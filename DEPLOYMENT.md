@@ -201,6 +201,7 @@ sudo git config core.sshCommand 'ssh -i /root/.ssh/strongbox'
 **Where:** the server, in `/opt/strongbox`.
 
 ```bash
+cd /opt/strongbox
 sudo bash scripts/setup.sh strongbox.myhomelab.local
 ```
 
@@ -217,6 +218,7 @@ sudo bash scripts/setup.sh strongbox.myhomelab.local
 **Where:** the server, in `/opt/strongbox`.
 
 ```bash
+cd /opt/strongbox
 sudo docker compose up -d --build
 ```
 
@@ -243,6 +245,7 @@ You see `container_t` in the line. If you see `spc_t` instead, do step 1.2, then
 **6.1** Create the password of the emergency account. It is shown once: save it.
 
 ```bash
+cd /opt/strongbox
 sudo docker compose exec app python -m strongbox set-emergency-password
 ```
 
@@ -385,6 +388,7 @@ Deployment is finished. Go to Part 2.
 **Where:** the server, in `/opt/strongbox`. It uses its own empty database: your Strongbox is not touched.
 
 ```bash
+cd /opt/strongbox
 sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
@@ -740,6 +744,7 @@ sudo docker compose logs --tail 50 app
 
 | Problem | Cause and solution |
 |---|---|
+| `no configuration file provided: not found` | You are in another folder. Run `cd /opt/strongbox` first |
 | Docker does not start | Do the [repair](#docker-does-not-start) below |
 | `git clone` on the server asks for a password | The server has no key, or GitLab does not know it. Do step 2.3 |
 | `git clone` on the server says that the project could not be found | Its address is wrong: do step 3.1. Or the key of step 2.3 is not in this project |
