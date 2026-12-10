@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from . import config, db, net
 from .core import Ctx, general, get_setting, maintenance
-from .tables import (Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, Certificate, CertRequest, Directory,
+from .tables import (Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, Certificate, CertRequest, Dependency, Directory,
                      Element, GroupRight, IpAddress, Person, PersonalSecret, Server, Subnet)
 
 try:
@@ -52,7 +52,40 @@ def certificate(x: Certificate, who: dict[str, str]) -> dict:
             "aliases": x.aliases, "ips": x.ips, "exp": day(x.expires), "soon": soon(x.expires)}
 
 
+def hidden(c: Ctx) -> set[str]:
+    """The components this person may not see."""
+    return set() if c.is_admin else set(c.s.scalars(select(Element.id).where(Element.restricted)))
+
+
+def needs(start: str, links: dict[str, dict[str, str]], unseen: set[str]) -> dict[str, str]:
+    """What a component needs. A hidden one is replaced by what it needs itself, so that the map stays true without naming it."""
+    found: dict[str, str] = {}
+    passed: dict[str, str] = {}
+    todo = [(start, "stop")]
+    while todo:
+        at, so_far = todo.pop()
+        for other, kind in links.get(at, {}).items():
+            k = "stop" if so_far == kind == "stop" else "limit"
+            if other in unseen:
+                if passed.get(other) not in ("stop", k):
+                    passed[other] = k
+                    todo.append((other, k))
+            elif other != start and found.get(other) != "stop":
+                found[other] = k
+    return found
+
+
+def components(c: Ctx) -> list[dict]:
+    unseen, links = hidden(c), {}
+    for d in c.s.scalars(select(Dependency).order_by(Dependency.kind.desc(), Dependency.needs_id)):
+        links.setdefault(d.element_id, {})[d.needs_id] = d.kind
+    return [{"id": e.id, "name": e.name, "kind": e.kind, "desc": e.descr, "env": e.env, "fqdns": e.fqdns, "ips": e.ips, "restricted": e.restricted, "all": e.everything,
+             "deps": [{"id": i, "k": k} for i, k in needs(e.id, links, unseen).items()]}
+            for e in c.s.scalars(select(Element).order_by(func.lower(Element.name))) if e.id not in unseen]
+
+
 def subnets(c: Ctx) -> list[dict]:
+    unseen = hidden(c)
     ips: dict[str, list] = {}
     for i in c.s.scalars(select(IpAddress)):
         ips.setdefault(i.subnet_id, []).append({"ip": i.ip, "host": i.host, "fqdn": i.fqdn, "fn": i.fn, "owner": i.owner})
@@ -61,7 +94,8 @@ def subnets(c: Ctx) -> list[dict]:
         my = net.right_on(x, c.me, c.role, c.groups)
         if my:
             out.append({"id": x.id, "name": x.name, "cidr": x.cidr, "gw": x.gw, "vlan": x.vlan, "who": x.who, "groups": x.groups, "user": x.person,
-                        "right": x.right, "my": my, "envs": x.envs, "els": x.els, "ranges": x.ranges, "ips": ips.get(x.id, [])})
+                        "right": x.right, "my": my, "envs": x.envs, "els": [e for e in x.els if e not in unseen],
+                        "ranges": [r | {"el": ""} if r.get("el") in unseen else r for r in x.ranges], "ips": ips.get(x.id, [])})
     return out
 
 
@@ -108,7 +142,7 @@ def build(c: Ctx) -> dict:
         "reqs": [{"id": r.id, "who": r.who, "type": r.type, "name": r.name, "aliases": r.aliases, "ips": r.ips, "kind": r.kind, "sent": day(r.sent), "why": r.why,
                   "key": "From a CSR" if r.own_key else "RSA 4096, created here", "status": r.status, "reason": r.reason}
                  for r in s.scalars(select(CertRequest).order_by(CertRequest.sent.desc())) if mine or r.who == c.me],
-        "elements": [{"id": e.id, "name": e.name, "kind": e.kind} for e in s.scalars(select(Element).order_by(func.lower(Element.name)))],
+        "elements": components(c),
         "subnets": subnets(c),
         "dirs": directories(c),
         "groupNames": {f"{r.dir_id}|{r.name}": names.get(r.dir_id, "") for r in s.scalars(select(GroupRight))} if mine else {},

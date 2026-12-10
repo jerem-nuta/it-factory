@@ -15,4 +15,5 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);max-width:min(640px,calc(100vw - 40px));box-sizing:border-box;padding:12px 20px;border-radius:14px;background:#101a3a;color:#fff;font:500 16px/1.4 'Onest','Segoe UI',sans-serif;transition:opacity .2s;pointer-events:none;z-index:10;overflow-wrap:anywhere}
 .wait{min-height:100vh;display:flex;align-items:center;justify-content:center;color:#b6c2cf;font:500 17px/1.5 'Onest','Segoe UI',sans-serif}
 noscript{display:block;padding:40px;color:#fff;font:500 18px/1.5 sans-serif}
+@media print{.side,.maint,.toast,.noprint{display:none!important}body{background:#fff}#app>div,#app>div>main{padding:0!important;background:#fff!important;border-radius:0!important}main>div{padding:0!important}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

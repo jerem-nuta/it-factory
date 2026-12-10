@@ -1,6 +1,6 @@
 # Strongbox: deployment, testing and migrations
 
-Version 1.0.1, for Rocky Linux 10 and Docker, with the code on your local GitLab or on GitHub.
+Version 1.1.0, for Rocky Linux 10 and Docker, with the code on your local GitLab or on GitHub.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -34,14 +34,15 @@ Version 1.0.1, for Rocky Linux 10 and Docker, with the code on your local GitLab
 | SELinux | Stays on, and Docker uses it. | If someone breaks into a container, the rest of the server stays out of reach. Docker leaves this off unless you ask. | [Step 1.2](#step-1-prepare-the-server) |
 | HTTPS | Self-signed at first, then your own certificate. | It works at once. | [Step 8](#step-8-install-your-https-certificate) |
 | Certificates | An admin signs requests by hand on the Windows PKI. | Safe and simple. Automatic signing can come later. | |
+| Dependency map | Everyone sees it. Only admins add and change components, also in Network. | You asked for it. | Hide a component: choose **Admins only** |
 | Wrong passwords | Five, then a 15 minute pause. | Stops guessing. If Active Directory locks accounts after more than five, Strongbox always pauses first. | |
 
 ## What is tested, and what is not
 
 | Tested | Not tested yet |
 |---|---|
-| The application, on PostgreSQL 16, with 209 automated tests and 124 checks in a real browser | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
-| Every Docker command of this guide: install, update, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:17`. My workspace cannot download them, so I used equivalents |
+| The application, on PostgreSQL 16, with 241 automated tests and 235 checks in a real browser | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| Every Docker command of this guide: install, update from 1.0.1, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:17`. My workspace cannot download them, so I used equivalents |
 | SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
 | The Kubernetes files, checked against the official Kubernetes description | A real Kubernetes cluster |
@@ -56,7 +57,7 @@ Replace them with yours.
 |---|---|
 | Address of Strongbox | `strongbox.myhomelab.local` |
 | Rocky server | `192.168.1.60` |
-| GitLab project | `gitlab.myhomelab.local`, `infra/strongbox` |
+| GitLab project | `gitlab.myhomelab.local`, `jerem/strongbox` |
 | Domain controllers | `dc01.myhomelab.local`, `dc02.myhomelab.local` |
 | Service account in Active Directory | `svc-strongbox` |
 | Groups | `GG-Strongbox-Admins`, `GG-Strongbox-Users` |
@@ -133,22 +134,28 @@ You see a line with `name=selinux`, then `Hello from Docker!`, then three addres
 |---|---|---|
 | Where | New project, Create blank project | New repository |
 | Visibility | Private | Private |
-| Address used below | `git@gitlab.myhomelab.local:infra/strongbox.git` | `git@github.com:YOUR-NAME/strongbox.git` |
+| Address used below | `git@gitlab.myhomelab.local:jerem/strongbox.git` | `git@github.com:YOUR-NAME/strongbox.git` |
 
-**2.2 Send the code.** Unzip `strongbox-1.0.1.zip` on your PC and open `strongbox.code-workspace` with Visual Studio Code. The folder is already a Git repository with version 1.0.1 in it. In **Terminal, New Terminal**:
+Is your address different? Use yours instead, here and in 2.2.
+
+**2.2 Send the code.** Unzip `strongbox-1.1.0.zip` on your PC and open `strongbox.code-workspace` with Visual Studio Code. The folder is already a Git repository with version 1.1.0 in it. In **Terminal, New Terminal**:
 
 ```bash
-git remote add origin git@gitlab.myhomelab.local:infra/strongbox.git
-git push -u origin main v1.0.1
+git remote add origin git@gitlab.myhomelab.local:jerem/strongbox.git
+git push -u origin main v1.1.0
 ```
 
-If your SSH key is not in your GitLab account, use `https://gitlab.myhomelab.local/infra/strongbox.git` instead.
+| If it says | Then |
+|---|---|
+| `remote origin already exists` | Write `git remote set-url origin` instead of `git remote add origin` |
+| `The project you were looking for could not be found` | The project does not exist, its address is different, or your account may not use it. `ssh -T git@gitlab.myhomelab.local` shows your account |
+| `Permission denied (publickey)` | Your SSH key is not in GitLab. Add it there, in your preferences |
 
-> **You already sent version 1.0.0?** Copy the new files over your old folder, all except the `.git` folder. Then `git add .`, `git commit -m "Strongbox 1.0.1"`, `git tag v1.0.1` and `git push origin main v1.0.1`.
+> **You already have an older version in GitLab?** Do not unzip. Go to [Install a new version](#install-a-new-version).
 
 The master key, the `.env` file and the backups can never be pushed by mistake: `.gitignore` excludes them.
 
-**2.3 Let the server read it.** On the server, create a key that can only read this project:
+**2.3 Let the server read it.** Do not skip this: without it, step 3 asks for a password, and none works. On the server, create a key that can only read this project:
 
 ```bash
 sudo mkdir -p -m 700 /root/.ssh
@@ -165,17 +172,24 @@ Copy the line it prints into the project:
 **Check:**
 
 ```bash
-sudo ssh -i /root/.ssh/strongbox git@gitlab.myhomelab.local
+sudo ssh -T -i /root/.ssh/strongbox git@gitlab.myhomelab.local
 ```
 
-Accept the server's fingerprint the first time. You see a welcome message, then the connection closes. For GitHub, use `git@github.com`.
+Accept the server's fingerprint the first time. You see a welcome message, without being asked for a password. For GitHub, use `git@github.com`.
 
 ## Step 3. Copy the code to the server
 
-**Where:** the server.
+**Where:** your PC, then the server.
+
+**3.1** On your PC, in the same terminal as in 2.2. This prints the next command, with the address of your project in it:
 
 ```bash
-sudo git -c core.sshCommand='ssh -i /root/.ssh/strongbox' clone git@gitlab.myhomelab.local:infra/strongbox.git /opt/strongbox
+echo "sudo git -c core.sshCommand='ssh -i /root/.ssh/strongbox' clone $(git remote get-url origin) /opt/strongbox"
+```
+
+**3.2** On the server, paste the line it printed. Then:
+
+```bash
 cd /opt/strongbox
 sudo git config core.sshCommand 'ssh -i /root/.ssh/strongbox'
 ```
@@ -346,6 +360,20 @@ It keeps the last 14 copies in `/opt/strongbox/backups`. Copy that folder to ano
 
 **Check:** sign out. The sign-in page has a button **Sign in with Authentik**, and it works.
 
+## Step 11. Draw the dependency map (optional)
+
+**Where:** your browser, as an admin: **Administration, Components, Add a component**.
+
+Start from the bottom, because a component must exist before another one can depend on it:
+
+1. **Your network.** Enter its name, its type, its FQDN and its IP addresses.
+2. **DNS, then Active Directory.** For both, tick **Everything depends on it**: you do not have to link them one by one.
+3. **Then go up:** nodes, clusters, Prism Centrals, Nutanix Central, NDB, applications. For each one, tick what **It depends on**, and choose **Stops without it** or **Works with limits**.
+
+The clusters and applications you entered in Network are already in the list. Edit them to complete them.
+
+**Check:** open **Dependency map** and click your network. Everything that depends on it turns red.
+
 Deployment is finished. Go to Part 2.
 
 ---
@@ -361,7 +389,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `209 passed`. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `241 passed`. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 ## Test 2. The installation
 
@@ -391,6 +419,9 @@ You need two accounts: yours, in `GG-Strongbox-Admins`, and a test one in `GG-St
 | 12 | Admin: turn on **Maintenance**, "Look, but not change anything" | The user sees a banner, and cannot save |
 | 13 | Enter a wrong password five times with the test user | A 15 minute pause. Active Directory may lock the account too, if its own limit is five or less |
 | 14 | Admin: **Export**, download the spreadsheet | Opens in Excel, with the users and their groups |
+| 15 | Admin: **Administration, Components**. Add a network, then a cluster that depends on it | Both are on the **Dependency map**, joined by a line |
+| 16 | User: open the **Dependency map** and click the network | `1 stops`. There is no button to add a component |
+| 17 | Admin: edit the cluster, choose **Admins only** | The cluster is gone from the user's map |
 
 ## Test 4. API forms
 
@@ -441,14 +472,16 @@ A backup that was never restored is only a hope.
 
 ## Install a new version
 
-**Where:** your PC for the first block, then the server.
+Each version comes as two files: the complete folder (`.zip`), for a first installation, and the update (`.bundle`), for the folder you already have.
+
+**1. On your PC,** in the `strongbox` folder, put the update in and send it to GitLab:
 
 ```bash
-git add .
-git commit -m "Strongbox 1.1.0"
-git tag v1.1.0
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/strongbox-1.1.0-update.bundle" main
 git push origin main v1.1.0
 ```
+
+**2. On the server,** make a backup, then install:
 
 ```bash
 cd /opt/strongbox
@@ -458,9 +491,9 @@ sudo docker compose up -d --build
 sudo bash scripts/check.sh
 ```
 
-The tables of the database are upgraded automatically when Strongbox starts.
+The tables of the database are upgraded automatically when Strongbox starts. What people entered is kept.
 
-**Check:** `Everything is fine.`
+**Check:** `Everything is fine.` Wait 30 seconds and run the last line again if it is not.
 
 ## Go back to the old version
 
@@ -577,8 +610,8 @@ sudo bash scripts/check.sh
 Both need Helm, an ingress controller, and the image in a registry that Kubernetes can reach. The image comes from [Option B](#option-b-the-image-comes-from-a-registry), or from the Docker server:
 
 ```bash
-sudo docker tag strongbox:local registry.myhomelab.local/infra/strongbox:1.0.1
-sudo docker push registry.myhomelab.local/infra/strongbox:1.0.1
+sudo docker tag strongbox:local registry.myhomelab.local/jerem/strongbox:1.1.0
+sudo docker push registry.myhomelab.local/jerem/strongbox:1.1.0
 ```
 
 **1. Create the secrets.** `master.key` is the file of your Docker server, copied for a moment to the machine where `kubectl` runs.
@@ -602,7 +635,7 @@ kubectl -n strongbox create secret generic strongbox-database --from-literal=pas
 
 ```yaml
 image:
-  repository: registry.myhomelab.local/infra/strongbox
+  repository: registry.myhomelab.local/jerem/strongbox
 host: strongbox.myhomelab.local
 database:
   external: true        # false for way B
@@ -673,10 +706,10 @@ Instead of building on the server, GitLab or GitHub builds the image at each pus
 |---|---|---|
 | File used | `.gitlab-ci.yml` | `.github/workflows/ci.yml` |
 | Needs | The container registry turned on, and a runner of type `docker` with `privileged = true` | Nothing |
-| Image | `registry.myhomelab.local/infra/strongbox:1.0.1` | `ghcr.io/your-name/strongbox:1.0.1` |
+| Image | `registry.myhomelab.local/jerem/strongbox:1.1.0` | `ghcr.io/your-name/strongbox:1.1.0` |
 | Password for the server | Settings, Repository, Deploy tokens, with `read_registry` | A personal token with `read:packages` |
 
-1. Push the tag `v1.0.1`. The pipeline tests the code, then makes the image `1.0.1`.
+1. Push the tag `v1.1.0`. The pipeline tests the code, then makes the image `1.1.0`.
 2. On the server, if the registry's certificate comes from your PKI:
    ```bash
    sudo mkdir -p /etc/docker/certs.d/registry.myhomelab.local
@@ -708,6 +741,9 @@ sudo docker compose logs --tail 50 app
 | Problem | Cause and solution |
 |---|---|
 | Docker does not start | Do the [repair](#docker-does-not-start) below |
+| `git clone` on the server asks for a password | The server has no key, or GitLab does not know it. Do step 2.3 |
+| `git clone` on the server says that the project could not be found | Its address is wrong: do step 3.1. Or the key of step 2.3 is not in this project |
+| `git push` is refused | See the table in step 2.2 |
 | `Permission denied`, and `sudo ausearch -m avc -ts recent` shows something | SELinux blocked it. Do not turn SELinux off. Files you moved from another place: `sudo restorecon -Rv /opt/strongbox`. A folder of the server used by a container: add `:z` after its name |
 | `The master key does not match this database` | The key was replaced. Put back the one saved in step 4 |
 | `The master key file ... exists but Strongbox may not read it` | Run `sudo bash scripts/setup.sh`: it corrects the rights |

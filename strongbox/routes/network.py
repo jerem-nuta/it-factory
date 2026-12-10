@@ -39,8 +39,11 @@ class SubnetIn(BaseModel):
 
 def _usage(c: Ctx, x: Subnet, body: SubnetIn) -> None:
     """The part that the person who manages the subnet may change too."""
-    known = set(c.s.scalars(select(Element.id)))
+    secret = set(c.s.scalars(select(Element.id).where(Element.restricted)))
+    known = set(c.s.scalars(select(Element.id))) - (set() if c.is_admin else secret)
     x.els = [e for e in dict.fromkeys(body.els) if e in known]
+    if x.who != "all" and x.right == "manage" and secret.intersection(x.els):
+        raise Stop(400, "The people who manage this subnet would see a component that is for admins only. Remove it from “Used on”.")
     x.envs = [e for e in config.ENVIRONMENTS if e in body.envs]
     ranges = [{"id": new_id(), "type": r.type, "from": r.from_.strip(), "to": r.to.strip(), "note": r.note.strip(), "el": r.el if r.type == "ipam" else ""} for r in body.ranges]
     net.check_ranges(net.cidr(x.cidr), ranges, x.els)
@@ -174,15 +177,15 @@ class ElementIn(BaseModel):
 
 
 @router.post("/elements")
-def add_element(body: ElementIn, c: Ctx = Depends(signed_in)):
-    """A cluster or an application that uses subnets."""
-    if not c.is_admin and not any(net.right_on(x, c.me, c.role, c.groups) == "manage" for x in c.s.scalars(select(Subnet))):
-        raise Stop(403, "Only an admin can do this.")
+def add_element(body: ElementIn, c: Ctx = Depends(admin)):
+    """A cluster or an application that uses subnets. It is also a component of the dependency map."""
     name = body.name.strip()
+    if not name:
+        raise Stop(400, "Give it a name.")
     for e in c.s.scalars(select(Element)):
         if e.name.lower() == name.lower():
             return c.done(id=e.id)
     e = Element(id=new_id(), name=name, kind=body.kind if body.kind in KINDS else "Other")
     c.s.add(e)
-    c.audit("Cluster or application added", name, e.kind)
+    c.audit("Component added", name, e.kind)
     return c.done(id=e.id)

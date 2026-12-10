@@ -1,7 +1,7 @@
 # Copy this file, change what you need, and give it to helm with -f.
 
 image:
-  repository: registry.myhomelab.local/infra/strongbox
+  repository: registry.myhomelab.local/jerem/strongbox
   tag: ""              # empty: the version of this chart
   pullPolicy: IfNotPresent
 imagePullSecrets: []   # for example [{name: registry-login}]

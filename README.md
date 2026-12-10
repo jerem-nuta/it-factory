@@ -1,15 +1,23 @@
 # Strongbox
 
-Service accounts, passwords, SSH keys, certificates and network addresses, with sign-in through Active Directory, LDAP or Authentik.
+Service accounts, passwords, SSH keys, certificates, network addresses and a dependency map, with sign-in through Active Directory, LDAP or Authentik.
 
 **To install, test, update or move it: [DEPLOYMENT.md](DEPLOYMENT.md).**
+
+## Versions
+
+| Version | What is new |
+|---|---|
+| 1.1.0 | The dependency map: what each component needs, what stops if it fails, and in which order to start everything. Each component has its own page, with its FQDN and IP addresses. Everyone looks, admins change. People who manage their own subnet now choose its clusters and applications from the list: only admins add new ones |
+| 1.0.1 | The guide: SELinux, and Docker on Rocky Linux 10. The sample, and the Visual Studio Code workspace |
+| 1.0.0 | First version |
 
 ## What is where
 
 | Folder | Content |
 |---|---|
 | `strongbox/` | The application: Python, FastAPI, PostgreSQL |
-| `strongbox/routes/` | One file for each part: sign-in, vault, certificates, network, API forms, settings |
+| `strongbox/routes/` | One file for each part: sign-in, vault, certificates, network, components, API forms, settings |
 | `strongbox/migrations/versions/` | The changes of the database tables, applied in order when Strongbox starts |
 | `strongbox/static/` | The finished interface, made from `frontend/`. It is kept here so that installing needs no Node |
 | `frontend/` | The source of the interface: `pages/` for what people see, `src/app.js` for what it does |

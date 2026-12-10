@@ -183,10 +183,25 @@ class Certificate(Base):
 # ---------- network
 
 class Element(Base):
+    """One component of the dependency map, such as a switch, a cluster or an application. Subnets are used on components."""
     __tablename__ = "element"
     id: Mapped[str] = Id()
     name: Mapped[str] = mapped_column(String(80), unique=True)
     kind: Mapped[str] = mapped_column(String(40))
+    descr: Mapped[str] = mapped_column(String(300), default="")
+    env: Mapped[str] = mapped_column(String(40), default="")
+    fqdns: Mapped[list] = mapped_column(Json, default=list)
+    ips: Mapped[list] = mapped_column(Json, default=list)
+    restricted: Mapped[bool] = mapped_column(Boolean, default=False)  # admins only
+    everything: Mapped[str] = mapped_column(String(5), default="")  # stop or limit: every other component needs it, such as DNS
+
+
+class Dependency(Base):
+    """One component needs another. Without it, it stops, or it works with limits."""
+    __tablename__ = "dependency"
+    element_id: Mapped[str] = mapped_column(ForeignKey("element.id", ondelete="CASCADE"), primary_key=True)
+    needs_id: Mapped[str] = mapped_column(ForeignKey("element.id", ondelete="CASCADE"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(5), default="stop")  # stop or limit
 
 
 class Subnet(Base):
@@ -269,7 +284,7 @@ class ApiCall(Base):
 # Copied in this order when the content moves to another server, so that links are always satisfied.
 CONTENT = [
     Setting, Directory, GroupRight, Person, Audit, Server, Account, AccountPassword, AccountServer, PersonalSecret,
-    CertRequest, Certificate, Element, Subnet, IpAddress, ApiModel, ApiEnvironment, ApiForm, ApiCall,
+    CertRequest, Certificate, Element, Dependency, Subnet, IpAddress, ApiModel, ApiEnvironment, ApiForm, ApiCall,
 ]
 # Not worth moving: people simply sign in again.
 TEMPORARY = [Session, LoginAttempt, SsoState]
