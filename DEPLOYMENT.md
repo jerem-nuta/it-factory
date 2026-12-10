@@ -87,6 +87,18 @@ sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin d
 sudo systemctl enable --now docker
 ```
 
+Then start Docker cleanly and check that it answers, even if you saw no error:
+
+```bash
+sudo dnf install iptables-nft &&
+sudo systemctl restart firewalld &&
+sudo systemctl reset-failed docker.service &&
+sudo systemctl start docker.service &&
+sudo docker -H unix:///var/run/docker.sock info
+```
+
+You see a `Client:` part, then a `Server:` part. If a line fails, the next ones do not run: see [Docker does not start](#docker-does-not-start).
+
 **1.2 Keep SELinux on, and let Docker use it.** Rocky Linux turns SELinux on by itself, but Docker does not use it for its containers unless you ask.
 
 ```bash
@@ -769,14 +781,21 @@ sudo docker compose logs --tail 50 app
 ## Docker does not start
 
 ```bash
-sudo dnf install -y iptables-nft kernel-modules-extra
-sudo systemctl restart firewalld
-sudo systemctl reset-failed docker.service
-sudo systemctl start docker.service
-sudo docker info
+sudo dnf install iptables-nft &&
+sudo systemctl restart firewalld &&
+sudo systemctl reset-failed docker.service &&
+sudo systemctl start docker.service &&
+sudo docker -H unix:///var/run/docker.sock info
 ```
 
-If it still fails, restart the server once: a package may be waiting for the new kernel. Then this line gives the real reason:
+If it still fails, add the missing kernel modules and restart the server once:
+
+```bash
+sudo dnf install -y kernel-modules-extra
+sudo reboot
+```
+
+Still not? This line gives the real reason:
 
 ```bash
 sudo journalctl -u docker -b --no-pager | grep 'failed to start daemon' | tail -1
