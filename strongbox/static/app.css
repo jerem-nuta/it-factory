@@ -1,0 +1,18 @@
+@font-face{font-family:'Onest';font-weight:100 900;font-display:swap;src:url(/static/onest.woff2) format('woff2')}
+@font-face{font-family:'JetBrains Mono';font-weight:100 800;font-display:swap;src:url(/static/jetbrains-mono.woff2) format('woff2')}
+body{margin:0;background:#11161c}
+a{color:#2346e8}
+button{font:inherit;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
+button,a{transition:background-color .15s,box-shadow .15s}
+button:hover:not(:disabled){box-shadow:0 0 0 3px rgba(120,130,160,.22)}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #ff9d3c;outline-offset:2px}
+.t{border-collapse:separate;border-spacing:0}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+@media(min-width:900px){.side{position:sticky;top:12px;align-self:flex-start;height:calc(100vh - 24px);overflow-y:auto}}
+.maint{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px 16px;padding:8px 16px;background:#f5b301;color:#2a1210;font:500 16px/1.4 'Onest','Segoe UI',sans-serif;overflow-wrap:anywhere}
+.maint button{min-height:40px;padding:0 16px;border:0;border-radius:12px;background:#2a1210;color:#fff;font-weight:600}
+.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);max-width:min(640px,calc(100vw - 40px));box-sizing:border-box;padding:12px 20px;border-radius:14px;background:#101a3a;color:#fff;font:500 16px/1.4 'Onest','Segoe UI',sans-serif;transition:opacity .2s;pointer-events:none;z-index:10;overflow-wrap:anywhere}
+.wait{min-height:100vh;display:flex;align-items:center;justify-content:center;color:#b6c2cf;font:500 17px/1.5 'Onest','Segoe UI',sans-serif}
+noscript{display:block;padding:40px;color:#fff;font:500 18px/1.5 sans-serif}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}

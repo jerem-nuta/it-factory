@@ -1,0 +1,153 @@
+import os
+import time
+
+import pytest
+from conftest import URL, Browser, audit, erase, sql
+from sqlalchemy import text
+from strongbox import crypto, db, dbmove
+from strongbox.core import moving
+from strongbox.net import Refused
+from test_vault import PW, account
+
+SECOND = os.environ.get("TEST_DATABASE_URL_2", "")
+
+
+def content(admin, user):
+    i = account(admin, key={"do": "new"})
+    user.post("/api/secrets", json={"kind": "password", "name": "mine", "value": "abc"})
+    admin.post("/api/servers", json={"f": "web01.lab.test", "ip": "10.0.0.1", "env": "Lab"})
+    admin.post("/api/subnets", json={"name": "N", "cidr": "10.1.0.0/24", "ranges": [{"type": "dhcp", "from": "10.1.0.5", "to": "10.1.0.9"}]})
+    return i
+
+
+def prints():
+    with db.db.engine.connect() as c:
+        return dbmove.fingerprint(c)
+
+
+def test_backup_then_restore(admin, user):
+    i = content(admin, user)
+    before, data = prints(), dbmove.backup(db.db.engine, "a long password")
+    assert PW.encode() not in data and b"svc-app" not in data
+    admin.delete(f"/api/accounts/{i}")
+    assert prints() != before
+    dbmove.restore(db.db.engine, data, "a long password")
+    assert prints() == before
+    b = Browser()
+    assert b.login("alice").status_code == 200 and b.post(f"/api/accounts/{i}/reveal", json={}).json() == {"value": PW}
+
+
+def test_a_wrong_password_or_a_damaged_file_changes_nothing(admin, user):
+    content(admin, user)
+    before, data = prints(), dbmove.backup(db.db.engine, "a long password")
+    for file, password in ((data, "another password"), (data[:-5] + b"xxxxx", "a long password"), (b"nonsense", "a long password"), (data[:40], "a long password")):
+        with pytest.raises(Refused):
+            dbmove.restore(db.db.engine, file, password)
+    assert prints() == before
+
+
+def test_a_backup_needs_the_same_master_key(admin):
+    data, good = dbmove.backup(db.db.engine, "a long password"), crypto._box
+    try:
+        crypto.use_key(crypto.parse_key(crypto.new_key()))
+        with pytest.raises(Refused, match="another master key"):
+            dbmove.restore(db.db.engine, data, "a long password")
+    finally:
+        crypto._box = good
+
+
+def test_backup_through_the_page(admin):
+    account(admin)
+    r = admin.post("/api/db/backup", json={"password": "a long password"})
+    assert r.status_code == 200 and r.content.startswith(crypto.BACKUP_MAGIC) and ".strongbox" in r.headers["content-disposition"]
+    assert admin.post("/api/db/backup", json={"password": "short"}).status_code == 400
+    r = admin.post("/api/db/restore", files={"file": ("b.strongbox", r.content)}, data={"password": "a long password"})
+    assert r.status_code == 200, r.text
+    assert Browser().login("alice").status_code == 200
+
+
+def test_changing_the_master_key(admin):
+    i = account(admin, key={"do": "new"})
+    good, new = crypto._box, crypto.Box(crypto.parse_key(crypto.new_key()))
+    try:
+        n = dbmove.change_key(db.db.engine, good, new)
+        assert n >= 3 and admin.post(f"/api/accounts/{i}/reveal", json={}).status_code == 500
+        crypto._box = new
+        db.check_key(db.db.engine)
+        b = Browser()
+        assert b.login("alice").status_code == 200 and b.post(f"/api/accounts/{i}/reveal", json={}).json() == {"value": PW} and "PRIVATE KEY" in b.post(f"/api/accounts/{i}/key").json()["value"]
+    finally:
+        crypto._box = good
+
+
+def test_nothing_can_change_during_a_move(admin, user):
+    i = account(admin)
+    moving.on = True
+    try:
+        assert admin.post("/api/servers", json={"f": "x.lab.test", "ip": "10.0.0.1", "env": "Lab"}).status_code == 423
+        assert user.get("/api/state").status_code == 200 and user.post(f"/api/accounts/{i}/reveal", json={}).status_code == 200
+    finally:
+        moving.on = False
+
+
+def test_the_upgrade_can_run_twice_and_refuses_an_older_version(admin):
+    account(admin)
+    before = prints()
+    db.migrate(db.db.engine)
+    assert prints() == before
+    sql("UPDATE alembic_version SET version_num = 'from-the-future'")
+    with pytest.raises(RuntimeError, match="newer version"):
+        db.migrate(db.db.engine)
+
+
+needs_second = pytest.mark.skipif(not SECOND, reason="set TEST_DATABASE_URL_2 to a second empty database")
+
+
+@needs_second
+def test_copy_to_another_database(admin, user):
+    content(admin, user)
+    erase(SECOND)
+    counts = dbmove.copy(db.db.engine, SECOND)
+    assert counts["account"] == 1 and counts["personal_secret"] == 1
+    other = db.make_engine(SECOND)
+    with other.connect() as c:
+        assert dbmove.fingerprint(c) == prints()
+    with pytest.raises(Refused, match="not empty"):
+        dbmove.copy(db.db.engine, SECOND)
+    assert dbmove.check(SECOND, True)[-1]["ok"] is False
+    other.dispose()
+
+
+@needs_second
+def test_a_database_used_by_something_else_is_refused():
+    erase(SECOND)
+    e = db.make_engine(SECOND)
+    with e.begin() as c:
+        c.execute(text("CREATE TABLE customers (x int)"))
+    e.dispose()
+    assert "something else" in dbmove.check(SECOND, True)[-1]["s"]
+
+
+@needs_second
+def test_moving_then_going_back(admin, user):
+    from urllib.parse import urlsplit
+    i = content(admin, user)
+    erase(SECOND)
+    u = urlsplit(SECOND)
+    r = admin.post("/api/db/move", json={"host": u.hostname, "port": u.port or 5432, "name": u.path[1:], "user": u.username, "password": u.password, "enc": "none"})
+    assert r.status_code == 200, r.text
+    for _ in range(60):
+        time.sleep(0.25)
+        if not moving.on:
+            break
+    assert SECOND.rpartition("/")[2] in str(db.db.engine.url) and db.current_dsn() != URL
+    b = Browser()
+    assert b.login("alice").status_code == 200 and b.post(f"/api/accounts/{i}/reveal", json={}).json() == {"value": PW}
+    assert any("Database moved" in x for x in audit()) and u.password not in (open(db._file()).read())
+    assert b.post("/api/db/back").status_code == 200
+    assert str(db.db.engine.url.database) == URL.rpartition("/")[2] and Browser().login("alice").status_code == 200
+
+
+def test_what_is_wrong_with_a_database_is_explained():
+    assert "does not answer" in dbmove.check("postgresql://a:b@127.0.0.1:1/x?sslmode=disable", False)[0]["s"]
+    assert "unknown to the DNS" in dbmove.check("postgresql://a:b@nowhere.invalid:5432/x", True)[0]["s"]

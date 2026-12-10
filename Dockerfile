@@ -1,0 +1,23 @@
+# Strongbox. Build it with: docker compose build
+# Behind a proxy or without Internet, give other sources: --build-arg BASE_IMAGE=... --build-arg PIP_INDEX_URL=...
+ARG BASE_IMAGE=python:3.13-slim
+
+FROM ${BASE_IMAGE} AS build
+ARG PIP_INDEX_URL=https://pypi.org/simple
+COPY requirements.txt /tmp/requirements.txt
+RUN python -m venv /opt/venv \
+ && /opt/venv/bin/pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: --index-url "${PIP_INDEX_URL}" -r /tmp/requirements.txt
+
+FROM ${BASE_IMAGE}
+LABEL org.opencontainers.image.title="Strongbox"
+ENV PATH=/opt/venv/bin:/usr/local/bin:/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Strongbox runs as user 10001, never as root. /data only holds the address of the database after a move.
+RUN mkdir -p -m 700 /data && chown 10001:10001 /data
+COPY --from=build /opt/venv /opt/venv
+COPY strongbox /app/strongbox
+WORKDIR /app
+USER 10001:10001
+EXPOSE 8080 8443
+HEALTHCHECK --interval=15s --timeout=6s --start-period=60s --retries=4 CMD ["python", "-m", "strongbox", "healthcheck"]
+ENTRYPOINT ["python", "-m", "strongbox"]
+CMD ["serve"]

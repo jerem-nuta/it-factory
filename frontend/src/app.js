@@ -1,0 +1,708 @@
+// The interface of Strongbox. Pages are in ../pages, this file says what they show and do.
+// The server decides everything: what is hidden here is refused there too.
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import * as T from './templates.js';
+import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from './models.js';
+import { workbook } from './xlsx.js';
+const h = React.createElement;
+const RED = ['Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
+const TITLES = { Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity' };
+
+// ---------- what this browser knows
+const NOBODY = () => ({
+  ready: false, closed: null, role: '', me: { id: '', name: '' }, toast: '', servers: [], accounts: [], secrets: [], certs: [], reqs: [], elements: [], subnets: [], dirs: [], map: {}, people: [], models: [], apiEnvs: [], forms: [], calls: [], envNames: [], maint: { on: false }, web: {}, db: {}, prevDb: null, totals: {}, emergency: {},
+  ops: {}, sel: '', srvSel: '', editId: null, curDir: '', netOpen: null, netIp: '', netEdit: null, formId: null, apiTab: 'forms' // where this person is in the pages
+});
+let S = { ...NOBODY(), app: 'Strongbox', pub: { dirs: [], maint: {}, emergency: false }, started: false, loginMsg: '' }, root = null, toastTimer;
+const set = (o) => { Object.assign(S, o); root && root.forceUpdate(); };
+const toast = (t) => { set({ toast: t }); clearTimeout(toastTimer); toastTimer = setTimeout(() => set({ toast: '' }), Math.max(3500, t.length * 70)); };
+const go = (p) => { location.hash = p; };
+const me = () => S.me.id;
+const uniq = (a) => [...new Set(a)];
+// people are known as login@directory; the directory is only shown when there are several
+const short = (p) => (S.dirs.length > 1 ? p : (p || '').split('@')[0]);
+const readOnly = () => S.maint.on && S.maint.mode === 'ro' && S.role === 'User';
+const roToast = () => toast('Read only during maintenance');
+
+// ---------- talking to the server
+async function call(method, path, body) {
+  const o = { method, headers: {}, credentials: 'same-origin' }; let r;
+  if (method !== 'GET') o.headers['X-Strongbox'] = '1';
+  if (body instanceof FormData) o.body = body; else if (body !== undefined) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
+  try { r = await fetch(path, o); } catch (e) { throw Error(S.app + ' does not answer. Check your connection.'); }
+  if (r.ok && !/json/.test(r.headers.get('content-type') || '')) return { blob: await r.blob(), name: (/filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '') || [])[1] };
+  let d = {}; try { d = await r.json(); } catch (e) { d = { error: 'The server answered ' + r.status + '.' }; }
+  if (r.ok) return d;
+  if (r.status === 401 && path !== '/api/login') { if (S.ready) { signedOut(); S.loginMsg = 'You were signed out. Sign in again.'; } throw Error(d.error); }
+  if (d.closed) set({ closed: d.closed, ready: true, role: 'User' });
+  throw Error(d.error || 'Something went wrong.');
+}
+// a change: the server answers with the fresh content of every page
+async function act(method, path, body, ok) { try { const d = await call(method, path, body); if (d.state) set(d.state); if (ok) toast(ok); return d; } catch (e) { toast(e.message); return null; } }
+async function load() { try { const d = await call('GET', '/api/state'); set({ ...d, ready: true, closed: null }); return true; } catch (e) { return false; } }
+function signedOut() { const { app, pub, started } = S; Object.keys(S).forEach((k) => delete S[k]); Object.assign(S, NOBODY(), { app, pub, started, loginMsg: '' }); go('Login'); set({}); }
+async function signOut(e) { if (e) e.preventDefault(); try { await call('POST', '/api/logout'); } catch (x) {} await look(); signedOut(); }
+async function look() { try { S.pub = await call('GET', '/api/public'); S.app = S.pub.app; } catch (e) { S.loginMsg = e.message; } }
+// the groups of each directory, read once from the server
+const GROUPS = {};
+async function readGroups(id, q = '') { const d = await call('GET', '/api/dirs/' + id + '/groups?q=' + encodeURIComponent(q)); if (!q) GROUPS[id] = d.groups; return d; }
+const isLdap = (d) => !/SAML|OpenID/.test(d.type);
+async function allGroups() { if (S.role !== 'Admin') return; await Promise.all(S.dirs.filter((d) => d.on && isLdap(d) && !GROUPS[d.id]).map((d) => readGroups(d.id).catch(() => { GROUPS[d.id] = []; }))); set({}); }
+const groupOpts = () => { const dn = (id) => (S.dirs.find((d) => d.id === id) || {}).name || '', all = new Map(); Object.keys(S.map).forEach((k) => all.set(k, { id: k, name: gName(k), sub: dn(k.split('|')[0]) })); Object.entries(GROUPS).forEach(([id, l]) => l.forEach((g) => all.set(id + '|' + g.n, { id: id + '|' + g.n, name: g.n, sub: dn(id) }))); return [...all.values()].sort((a, b) => a.name.localeCompare(b.name)); };
+
+function copyText(text, what) {
+  const ok = () => toast(what + ' copied');
+  const old = () => { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); let done = false; try { done = document.execCommand('copy'); } catch (e) {} t.remove(); done ? ok() : toast('Your browser blocked copying'); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, old); else old();
+}
+// copy something the server has to send first. Safari only allows copying when the text is promised at once.
+async function copyLater(get, what) {
+  if (navigator.clipboard && window.ClipboardItem && /^((?!chrome|android).)*safari/i.test(navigator.userAgent)) { try { let got = true; await navigator.clipboard.write([new ClipboardItem({ 'text/plain': get().then((t) => { if (t === null) { got = false; throw Error('none'); } return new Blob([t], { type: 'text/plain' }); }) })]); if (got) toast(what + ' copied'); return got; } catch (e) { return false; } }
+  const t = await get(); if (t === null) return false; copyText(t, what); return true;
+}
+function download(name, data) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: 'application/octet-stream' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(name + ' downloaded');
+}
+async function saveFrom(method, path, body) { try { const d = await call(method, path, body); download(d.name, d.blob || d.value); return true; } catch (e) { toast(e.message); return false; } }
+function pickFile(accept) { return new Promise((ok) => { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => ok(i.files[0] || null); i.click(); }); }
+const form = (o) => { const f = new FormData(); Object.entries(o).forEach(([k, v]) => { if (v !== null && v !== undefined) f.append(k, v); }); return f; };
+function genPw(len = 24, sym = true) {
+  const set_ = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789' + (sym ? '!#%+-=?@_' : ''), limit = 256 - (256 % set_.length); let o = '';
+  while (o.length < len) { const b = crypto.getRandomValues(new Uint8Array(64)); for (const x of b) if (x < limit && o.length < len) o += set_[x % set_.length]; }
+  return o;
+}
+const color = (p) => Array.from(p || '').map((c) => ({ c, k: /[0-9]/.test(c) ? '#2346e8' : /[A-Za-z]/.test(c) ? '#101a3a' : '#a34700' }));
+const stepList = (steps) => steps.map((x) => ({ t: x.t, s: x.s, k: x.ok === true ? '#0b6b4a' : x.ok === false ? '#9b1219' : '#6b5552' }));
+
+// ---------- base
+class Base extends React.Component {
+  common() { const n = S.reqs.filter((r) => r.status === 'Waiting').length; return { yes: true, app: S.app, isAdmin: S.role === 'Admin', roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role, userName: S.me.name, waiting: S.role === 'Admin' && n || '', signOut, envNames: S.envNames, aq: this.state && this.state.aq, onAq: (e) => this.setState({ aq: e.target.value }) }; }
+  catNames() { return uniq(S.servers.flatMap((x) => x.cats).concat(S.accounts.flatMap((a) => a.cats))).sort(); }
+  combo(id, all, pick, create, hint, verb = 'Create') {
+    const s = this.state, open = s.add === id, q = open ? s.aq.trim().toLowerCase() : '';
+    const hit = all.filter((o) => !q || (o.name + ' ' + o.sub).toLowerCase().includes(q)).slice(0, 5);
+    const canCreate = open && !!create && !!q && !all.some((o) => o.name.toLowerCase() === q);
+    return { open, hint: hint || '', canCreate, createLabel: verb + ' “' + s.aq.trim() + '”', none: hit.length === 0 && !canCreate && all.length > 0,
+      toggle: () => this.setState({ add: open ? null : id, aq: '' }),
+      opts: hit.map((o) => ({ ...o, pick: () => { pick(o.id); this.setState({ aq: '' }); } })),
+      create: () => { create(s.aq.trim()); this.setState({ aq: '' }); } };
+  }
+  render() { return T[this.props.page]({ ...this.common(), ...this.renderVals() }); }
+}
+const catOpt = (n) => ({ id: n, name: n, sub: '' });
+const srvOpt = (x) => ({ id: x.id, name: x.f, sub: x.ip + ', ' + x.env + ', ' + x.cats.join(', ') });
+
+// ---------- vault
+class Main extends Base {
+  state = { q: '', env: 'All environments', fc: [], left: 0, pw: '', copied: false, add: null, aq: '', pe: '' };
+  componentWillUnmount() { clearInterval(this.timer); }
+  hide() { clearInterval(this.timer); this.setState({ left: 0, pw: '' }); }
+  async get(how) { try { return (await call('POST', '/api/accounts/' + this.cur.id + '/reveal', { env: this.env, how })).value; } catch (e) { toast(e.message); return null; } }
+  async show() { const at = this.cur.id + this.env, pw = await this.get('show'); if (pw === null || at !== this.cur.id + this.env) return; clearInterval(this.timer); this.setState({ left: 30, pw }); this.timer = setInterval(() => { const n = this.state.left - 1; if (n <= 0) this.hide(); else this.setState({ left: n }); }, 1000); }
+  renderVals() {
+    const s = this.state, all = 'All environments', q = s.q.trim().toLowerCase(), names = this.catNames();
+    const go_ = (o) => { clearInterval(this.timer); this.setState({ left: 0, pw: '', copied: false, add: null, aq: '', ...o }); };
+    const found = S.accounts.map((a) => {
+      const mine = S.servers.filter((x) => a.srv.includes(x.id)), hosts = mine.filter((x) => s.env === all || x.env === s.env);
+      const cats = uniq(a.cats.concat(mine.flatMap((x) => x.cats))), hit = hosts.find((x) => x.f.toLowerCase().includes(q) || x.ip.includes(q));
+      const ok = (hosts.length || s.env === all) && s.fc.every((c) => cats.includes(c)) && (!q || (a.name + ' ' + a.desc).toLowerCase().includes(q) || hit || cats.some((c) => c.toLowerCase().includes(q)));
+      return { a, mine, hosts, hit, cats, ok };
+    }).filter((x) => x.ok);
+    const cur = found.find((x) => x.a.name === S.sel) || found[0];
+    const add = (o, t) => act('POST', '/api/accounts/' + cur.a.id + '/add', o, t), addCat = (c) => add({ category: c }, 'Category added');
+    const rows = found.map(({ a, mine, hosts, hit, cats }) => {
+      const x = (q && hit) || hosts[0], more = hosts.length - 1, on = !!cur && cur.a.name === a.name;
+      return { name: a.name, restricted: !!a.restricted, host: x ? x.f : 'No server yet', sub: x ? x.ip + (more ? ', plus ' + more + ' more' : '') : '', envText: uniq(mine.map((v) => v.env)).join(', '), catText: cats.join(', '), on, bg: on ? '#e3e9ff' : '#ffffff', pick: () => { S.sel = a.name; go_({ pe: '' }); } };
+    });
+    const sel = cur ? { ...cur.a, envs: S.envNames.filter((e) => cur.mine.some((x) => x.env === e)).map((env) => ({ env, hosts: cur.mine.filter((x) => x.env === env) })) } : { cats: [], srv: [], envs: [] };
+    const byEnv = sel.pwMode === 'env', pe = byEnv ? (sel.envs.some((e) => e.env === s.pe) ? s.pe : (sel.envs[0] || {}).env) : '';
+    this.cur = sel; this.env = byEnv ? pe || '' : ''; const has = !!cur && sel.has.includes(this.env);
+    return {
+      chars: color(s.pw), q: s.q, onQ: (e) => go_({ q: e.target.value }), clear: () => go_({ q: '', env: all, fc: [] }),
+      envs: [all, ...S.envNames].map((name) => ({ name, on: s.env === name, bg: s.env === name ? '#ffffff' : 'transparent', fw: s.env === name ? 600 : 500, pick: () => go_({ env: name }) })),
+      fcats: s.fc.map((name) => ({ name, label: 'Stop searching in ' + name, remove: () => go_({ fc: s.fc.filter((c) => c !== name) }) })),
+      cf: this.combo('cf', names.filter((n) => !s.fc.includes(n)).map(catOpt), (c) => go_({ fc: s.fc.concat(c) })),
+      cc: this.combo('cc', names.filter((n) => !sel.cats.includes(n)).map(catOpt), addCat, addCat),
+      cs: this.combo('cs', S.servers.filter((x) => !sel.srv.includes(x.id)).map(srvOpt), (id) => add({ server: id }, 'Server added'), null, 'Add new servers in Environments.'),
+      rows, hasRows: rows.length > 0, noRows: rows.length === 0, canClear: S.accounts.length > 0, emptyTitle: S.accounts.length ? 'Nothing matches this search' : 'No service account yet', emptyText: S.accounts.length ? 'Check the spelling, or search in every environment.' : S.role === 'Admin' ? 'Use the Add button to create the first one.' : 'An admin has not added any yet.', hasSel: !!cur, sel,
+      hasTabs: byEnv && sel.envs.length > 0, pwTabs: sel.envs.map((e) => ({ name: e.env, on: e.env === pe, bg: e.env === pe ? '#ffffff' : 'transparent', pick: () => go_({ pe: e.env }) })),
+      hidden: s.left === 0, shown: s.left > 0, left: s.left, toggle: () => (s.left > 0 ? this.hide() : has ? this.show() : toast('This account has no password yet')), toggleLabel: s.left > 0 ? 'Hide' : 'Show',
+      copy: async () => { if (!has) return toast('This account has no password yet'); if (!(await copyLater(() => this.get('copy'), 'Password'))) return; this.setState({ copied: true }); setTimeout(() => this.setState({ copied: false }), 2000); }, copyLabel: s.copied ? 'Copied' : 'Copy password',
+      copyKey: () => copyText(sel.key, 'Public key'), dlKey: () => saveFrom('POST', '/api/accounts/' + sel.id + '/key'),
+      goNew: () => { S.editId = null; }, goEdit: () => { S.editId = sel.id; }
+    };
+  }
+}
+
+// ---------- sign in
+class Login extends Base {
+  constructor(p) { super(p); const l = S.pub.dirs.filter(isLdap); this.state = { dir: l.length ? l[0].id : 'local', em: !l.length && !S.pub.dirs.length, user: '', pass: '', error: S.loginMsg, busy: false }; S.loginMsg = ''; }
+  async submit(e) {
+    e.preventDefault(); const s = this.state; if (s.busy) return; this.setState({ busy: true, error: '' });
+    try { await call('POST', '/api/login', { dir: s.em ? 'local' : s.dir, user: s.em && !s.user.trim() ? 'emergency' : s.user.trim(), password: s.pass }); await load(); go('Main'); }
+    catch (x) { this.setState({ busy: false, pass: '', error: x.message }); }
+  }
+  renderVals() {
+    const s = this.state, ldap = S.pub.dirs.filter(isLdap), sso = S.pub.dirs.filter((d) => !isLdap(d)), m = S.pub.maint || {}, hasForm = s.em ? S.pub.emergency : ldap.length > 0;
+    return {
+      maintMsg: m.on ? (m.mode === 'ro' ? 'Read only. ' : 'Maintenance in progress. ') + m.msg + ' ' + endText(m.until) : '', sso: s.em ? [] : sso.map((d) => ({ name: d.name, url: '/sso/' + d.id + '/start' })), orText: !s.em && sso.length > 0 && ldap.length > 0, hasForm, isEm: s.em,
+      chooseDir: !s.em && ldap.length > 1, dirs: ldap, dir: s.dir, onDir: (e) => this.setState({ dir: e.target.value }), user: s.user, onUser: (e) => this.setState({ user: e.target.value }), pass: s.pass, onPass: (e) => this.setState({ pass: e.target.value }), error: s.error, submit: (e) => this.submit(e),
+      cant: s.busy || !s.user.trim() || !s.pass, label: s.busy ? 'Signing in' : 'Sign in', nothing: !hasForm && !sso.length && !s.error, msgOnly: !hasForm && !!s.error, canEm: S.pub.emergency && S.pub.dirs.length > 0, toEm: () => this.setState({ em: !s.em, error: '', user: '', pass: '' }), emLabel: s.em ? 'Sign in with your own account' : 'Use the emergency account'
+    };
+  }
+}
+
+// ---------- edit account
+class EditAccount extends Base {
+  constructor(p) { super(p); const a = S.accounts.find((x) => x.id === S.editId); this.old = a || null; this.state = { add: null, aq: '', showPw: {}, imp: false, impText: '', del: false, busy: false, pw: a ? {} : { '': genPw() }, key: { do: 'keep', text: '' }, d: a ? { ...a } : { name: '', desc: '', cats: [], restricted: false, pwMode: 'one', has: [], key: '', srv: [] } }; }
+  async save() {
+    const s = this.state, d = s.d; this.setState({ busy: true });
+    const r = await act(this.old ? 'PUT' : 'POST', '/api/accounts' + (this.old ? '/' + this.old.id : ''), { name: d.name.trim(), desc: d.desc, cats: d.cats, restricted: d.restricted, pwMode: d.pwMode, passwords: Object.fromEntries(Object.entries(s.pw).filter(([k, v]) => v && (d.pwMode === 'one') === (k === ''))), key: s.key, srv: d.srv }, 'Account saved');
+    if (r) { S.sel = d.name.trim(); go('Main'); } else this.setState({ busy: false });
+  }
+  renderVals() {
+    const s = this.state, d = s.d, up = (o) => this.setState((st) => ({ d: { ...st.d, ...o } })), mine = S.servers.filter((x) => d.srv.includes(x.id)), envs = S.envNames.filter((e) => mine.some((x) => x.env === e));
+    const taken = S.accounts.some((a) => a.name === d.name.trim() && a !== this.old && a.id !== (this.old || {}).id), addCat = (c) => up({ cats: uniq(d.cats.concat(c)) }), byEnv = d.pwMode === 'env';
+    const put = (k, v) => this.setState((st) => ({ pw: { ...st.pw, [k]: v } }));
+    const pwRow = (k, label) => ({ id: 'pw-' + (k || 'one'), label, val: s.pw[k] || '', ph: d.has.includes(k) ? 'Unchanged' : '', type: s.showPw[k] ? 'text' : 'password', on: (e) => put(k, e.target.value), gen: () => { put(k, genPw()); this.setState({ showPw: { ...s.showPw, [k]: true } }); }, showLabel: s.showPw[k] ? 'Hide' : 'Show', show: () => this.setState({ showPw: { ...s.showPw, [k]: !s.showPw[k] } }) });
+    return {
+      title: this.old ? 'Edit ' + this.old.name : 'New service account', exists: !!this.old, taken, name: d.name, onName: (e) => up({ name: e.target.value }), desc: d.desc, onDesc: (e) => up({ desc: e.target.value }),
+      visAll: !d.restricted, visAdm: !!d.restricted, setAll: () => up({ restricted: false }), setAdm: () => up({ restricted: true }),
+      pwOne: !byEnv, pwEnv: byEnv, setOne: () => up({ pwMode: 'one' }), setEnv: () => up({ pwMode: 'env' }),
+      pws: byEnv ? envs.map((e) => pwRow(e, 'Password for ' + e)) : [pwRow('', 'Password')], noPws: byEnv && envs.length === 0, keepNote: d.has.length > 0,
+      keyText: { new: 'A new key will be created when you save.', import: 'The key you pasted will be saved.', remove: 'The key will be removed when you save.' }[s.key.do] || d.key || 'No key yet', keyLabel: d.key ? 'Replace with a new key' : 'Generate a key', hasKey: !!d.key, genKey: () => this.setState({ key: { do: 'new', text: '' } }), dropKey: () => this.setState({ key: { do: 'remove', text: '' } }),
+      imp: s.imp, toggleImp: () => this.setState({ imp: !s.imp }), impText: s.impText, onImp: (e) => this.setState({ impText: e.target.value }), useImp: () => { if (s.impText.trim()) this.setState({ key: { do: 'import', text: s.impText.trim() } }); this.setState({ imp: false, impText: '' }); },
+      cats: d.cats.map((name) => ({ name, label: 'Remove category ' + name, remove: () => up({ cats: d.cats.filter((c) => c !== name) }) })),
+      cc: this.combo('cc', uniq(this.catNames().concat(d.cats)).filter((n) => !d.cats.includes(n)).map(catOpt), addCat, addCat),
+      cs: this.combo('cs', S.servers.filter((x) => !d.srv.includes(x.id)).map(srvOpt), (id) => up({ srv: d.srv.concat(id) }), null, 'Add new servers in Environments.'),
+      envs: envs.map((env) => ({ env, hosts: mine.filter((x) => x.env === env).map((x) => ({ ...x, info: [x.ip, ...x.cats].join(', '), label: 'Remove ' + x.f, remove: () => up({ srv: d.srv.filter((i) => i !== x.id) }) })) })),
+      cantSave: !d.name.trim() || taken || s.busy, save: () => this.save(),
+      delLabel: s.del ? 'Click again to delete' : 'Delete account', del: async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/accounts/' + this.old.id, undefined, 'Account deleted')) go('Main'); }
+    };
+  }
+}
+
+// ---------- environments
+class Environments extends Base {
+  state = { q: '', fc: [], draft: null, add: null, aq: '', del: '' };
+  renderVals() {
+    const s = this.state, q = s.q.trim().toLowerCase(), A = S.accounts;
+    const acc = (x) => A.filter((a) => a.srv.includes(x.id)).map((a) => a.name);
+    const found = S.servers.filter((x) => s.fc.every((c) => x.cats.includes(c)) && (!q || [x.f, x.ip, x.env, ...x.cats, ...acc(x)].join(' ').toLowerCase().includes(q)));
+    const editing = !!s.draft, isNew = editing && !s.draft.id, sel = found.find((x) => x.id === S.srvSel) || found[0] || S.servers[0], cur = editing ? s.draft : sel || { f: '', ip: '', env: '', cats: [] }, curAcc = isNew ? cur.acc : acc(cur);
+    const body = (x) => ({ f: x.f, ip: x.ip, env: x.env, cats: x.cats }), upd = (o) => this.setState((st) => ({ draft: { ...st.draft, ...o } }));
+    const link = (n) => (isNew ? upd({ acc: cur.acc.concat(n) }) : act('POST', '/api/accounts/' + A.find((a) => a.name === n).id + '/add', { server: cur.id }, n + ' added to this server'));
+    const names = uniq(this.catNames().concat(cur.cats)), addCat = (c) => (editing ? upd({ cats: uniq(cur.cats.concat(c)) }) : act('PUT', '/api/servers/' + cur.id, { ...body(cur), cats: uniq(cur.cats.concat(c)) }, 'Category added')), linked = A.filter((a) => curAcc.includes(a.name));
+    return {
+      q: s.q, onQ: (e) => this.setState({ q: e.target.value, add: null, del: '' }),
+      fcats: s.fc.map((name) => ({ name, label: 'Stop searching in ' + name, remove: () => this.setState({ fc: s.fc.filter((c) => c !== name) }) })),
+      cf: this.combo('cf', names.filter((n) => !s.fc.includes(n)).map(catOpt), (c) => this.setState({ fc: s.fc.concat(c), add: null })),
+      cc: this.combo('cc', names.filter((n) => !cur.cats.includes(n)).map(catOpt), addCat, addCat),
+      ca: this.combo('ca', A.filter((a) => !curAcc.includes(a.name)).map((a) => ({ id: a.name, name: a.name, sub: a.restricted ? 'Admins only' : a.desc })), link, null, 'Add new accounts in the vault.'),
+      rows: found.map((x) => { const on = !editing && x.id === cur.id; return { ...x, catText: x.cats.join(', '), accText: acc(x).join(', ') || 'None', on, bg: on ? '#e3e9ff' : '#ffffff', pick: () => { S.srvSel = x.id; this.setState({ draft: null, add: null, aq: '', del: '' }); } }; }),
+      noRows: found.length === 0, cur, hasCur: editing || !!sel, linked: linked.map((a) => ({ ...a, open: () => { S.sel = a.name; } })), noAcc: linked.length === 0, editing, viewing: !editing, formTitle: isNew ? 'New server' : 'Edit server',
+      startNew: () => { this.setState({ draft: { f: '', ip: '', env: S.envNames[0], cats: [], acc: [] }, add: null, aq: '' }); }, startEdit: () => this.setState({ draft: { ...sel }, add: null, aq: '', del: '' }), cancelNew: () => this.setState({ draft: null, add: null }),
+      onF: (e) => upd({ f: e.target.value }), onIp: (e) => upd({ ip: e.target.value }), onEnv: (e) => upd({ env: e.target.value }), cantSave: !cur.f.trim() || !cur.ip.trim(),
+      saveNew: async () => { const d = s.draft, r = await act(d.id ? 'PUT' : 'POST', '/api/servers' + (d.id ? '/' + d.id : ''), { ...body(d), acc: (d.acc || []).map((n) => (A.find((a) => a.name === n) || {}).id).filter(Boolean) }, 'Server saved'); if (r) { S.srvSel = d.id || r.id; this.setState({ draft: null, add: null, q: '', fc: [] }); } },
+      delLabel: s.del === cur.id && cur.id ? 'Click again to delete' : 'Delete', del: async () => { if (s.del !== cur.id) return this.setState({ del: cur.id }); if (await act('DELETE', '/api/servers/' + cur.id, undefined, 'Server deleted')) this.setState({ del: '' }); }
+    };
+  }
+}
+
+// ---------- my secrets
+class MySecrets extends Base {
+  state = { len: 24, sym: true, pw: genPw(), pn: '', kt: 'ed', kn: '', kc: me(), open: {}, del: '', busy: false };
+  async get(r, how) { try { return (await call('POST', '/api/secrets/' + r.id + '/reveal', { how })).value; } catch (e) { toast(e.message); return null; } }
+  renderVals() {
+    const s = this.state, list = S.secrets;
+    return {
+      has: list.length > 0, empty: list.length === 0,
+      rows: list.map((r) => { const ssh = /^SSH/.test(r.type), open = s.open[r.id] !== undefined; return { ...r, isKey: /key/i.test(r.type), open, val: s.open[r.id] || '', copy: () => (ssh ? copyText(r.pub, 'Public key') : copyLater(() => this.get(r, 'copy'), r.type === 'Password' ? 'Password' : 'Private key')), showLabel: open ? 'Hide' : 'Show',
+        show: async () => { if (open) { const o = { ...s.open }; delete o[r.id]; return this.setState({ open: o }); } const v = ssh ? r.pub : await this.get(r, 'show'); if (v !== null) this.setState((z) => ({ open: { ...z.open, [r.id]: v } })); },
+        dl: async () => { const v = await this.get(r, 'copy'); if (v !== null) download(r.name.replace(/[^A-Za-z0-9._-]+/g, '-') + '.key', v); },
+        delLabel: s.del === r.id ? 'Click again' : 'Delete', del: () => { if (readOnly()) return roToast(); if (s.del !== r.id) return this.setState({ del: r.id }); act('DELETE', '/api/secrets/' + r.id, undefined, r.name + ' deleted'); } }; }),
+      chars: color(s.pw), len: s.len, sym: s.sym, pn: s.pn, kn: s.kn, kc: s.kc, isEd: s.kt === 'ed', isRsa: s.kt === 'rsa', noPn: !s.pn.trim() || readOnly() || s.busy, noKn: !s.kn.trim() || readOnly() || s.busy,
+      onLen: (e) => { const len = Number(e.target.value); this.setState({ len, pw: genPw(len, s.sym) }); }, onSym: (e) => { const sym = e.target.checked; this.setState({ sym, pw: genPw(s.len, sym) }); }, again: () => this.setState({ pw: genPw(s.len, s.sym) }),
+      onPn: (e) => this.setState({ pn: e.target.value }), onKn: (e) => this.setState({ kn: e.target.value }), onKc: (e) => this.setState({ kc: e.target.value }), setEd: () => this.setState({ kt: 'ed' }), setRsa: () => this.setState({ kt: 'rsa' }),
+      savePw: async () => { this.setState({ busy: true }); const r = await act('POST', '/api/secrets', { kind: 'password', name: s.pn.trim(), value: s.pw }, 'Password saved'); this.setState(r ? { busy: false, pn: '', pw: genPw(s.len, s.sym) } : { busy: false }); },
+      saveKey: async () => { this.setState({ busy: true }); const r = await act('POST', '/api/secrets', { kind: s.kt === 'ed' ? 'ed25519' : 'rsa', name: s.kn.trim(), comment: s.kc }, 'SSH key saved'); this.setState(r ? { busy: false, kn: '' } : { busy: false }); }
+    };
+  }
+}
+
+// ---------- certificates
+const KIND = { CA: 'Everyone', Windows: 'Windows', Linux: 'Linux', Other: 'Other' }, USE = { Linux: 'Linux', Windows: 'Windows', Other: 'Other equipment' };
+const isV4 = (x) => /^\d{1,3}(\.\d{1,3}){3}$/.test(x) && x.split('.').every((n) => +n < 256 && String(+n) === n);
+const isV6 = (x) => { try { return x.includes(':') && /^[0-9a-f:.]+$/i.test(x) && !!new URL('http://[' + x + ']/'); } catch (e) { return false; } };
+const isIp = (x) => isV4(x) || isV6(x);
+const LABEL = '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?';
+const isName = (x) => x.length < 254 && new RegExp('^' + LABEL + '(\\.' + LABEL + ')*$', 'i').test(x) && !/^[0-9.]+$/.test(x);
+const isFqdn = (x) => isName(x) && /\..*[a-z]/i.test(x);
+const split = (t) => t.split(/[\s,;]+/).filter(Boolean);
+const facts = (r) => [{ t: r.type === 'app' ? 'Application' : 'FQDN', v: r.name }].concat((r.aliases || []).length ? { t: r.aliases.length === 1 ? 'Alias' : 'Aliases', v: r.aliases.join('\n') } : [], (r.ips || []).length ? { t: r.ips.length === 1 ? 'IP address' : 'IP addresses', v: r.ips.join('\n') } : []);
+const extra = (r) => [(r.aliases || []).length ? r.aliases.length + (r.aliases.length === 1 ? ' alias' : ' aliases') : '', (r.ips || []).length ? r.ips.length + (r.ips.length === 1 ? ' IP address' : ' IP addresses') : ''].filter(Boolean).join(', ');
+class Certificates extends Base {
+  state = { q: '', kind: 'All', sel: '', form: false, use: 'Linux', type: 'server', fqdn: '', appName: '', aliases: [], ips: [], aliasErr: '', ipErr: '', key: 'gen', csrText: '', why: '', note: '', req: null, add: null, aq: '', busy: false };
+  renderVals() {
+    const s = this.state, q = s.q.trim().toLowerCase(), vis = S.certs;
+    const found = vis.filter((c) => (s.kind === 'All' || c.kind === s.kind) && (!q || c.name.toLowerCase().includes(q))), cur = found.find((c) => c.id === s.sel) || found[0] || vis[0] || { name: '', kind: 'CA', exp: '' };
+    const tone = { Waiting: ['#ffe2a3', '#4a2f00'], Issued: ['#d8f3e6', '#07452f'], Rejected: ['#fde0dd', '#8c0f16'] };
+    const addIps = (t) => { const l = split(t), bad = l.filter((x) => !isIp(x)); this.setState((st) => ({ ips: uniq(st.ips.concat(l.filter(isIp).map((x) => x.toLowerCase()))), ipErr: bad.length ? 'Not an IP address: ' + bad.join(', ') : '' })); };
+    const addAlias = (t) => { const l = split(t), bad = l.filter((x) => !isName(x)), ip = bad.find(isIp); this.setState((st) => ({ aliases: uniq(st.aliases.concat(l.filter(isName).map((x) => x.toLowerCase()))), aliasErr: ip ? ip + ' is an IP address. Add it below.' : bad.length ? 'Not a valid name: ' + bad.join(', ') : '' })); };
+    const fq = s.fqdn.trim().toLowerCase(), server = s.type === 'server';
+    const choice = (key, list) => list.map(([id, name]) => ({ name, on: s[key] === id, bd: s[key] === id ? '#2346e8' : '#dce1ee', bg: s[key] === id ? '#e3e9ff' : '#ffffff', pick: () => this.setState({ [key]: id }) }));
+    const req = s.req && S.reqs.find((r) => r.id === s.req), it = req || cur, isCaCert = !req && cur.kind === 'CA', base = (it.name || 'certificate').toLowerCase().replace(/[^a-z0-9.]+/g, '-'), fileOf = (n) => (n || '').toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'certificate', file = fileOf(it.name) + '.crt', cas = S.certs.filter((c) => c.kind === 'CA');
+    const fl = (t, f, run) => ({ t, file: f, label: 'Download ' + t, dl: run }), part = (t, f, k) => fl(t, f, () => saveFrom('GET', '/api/certs/' + cur.id + '/files/' + k)), rid = req ? req.id : cur.reqId || undefined, asked = S.reqs.find((r) => r.id === rid), app = (asked || it).type === 'app', mine = !!asked && asked.who === me(), myKey = rid !== undefined && S.secrets.some((x) => x.keyOf === rid), roots = cas.filter((c) => c.root), rootFile = roots.length === 1 ? fileOf(roots[0].name) + '.crt' : 'root-ca.crt';
+    const caFiles = { t: 'CA chain', files: [part('Root CA only', rootFile, 'root'), part('Root CA + Sub CA', rootFile.replace(/(-root-ca)?\.crt$/, '') + '-ca-chain.crt', 'chain')] };
+    const saved = asked ? [fl('Certificate request', base + '.csr', () => saveFrom('POST', '/api/requests/' + rid + '/csr'))].concat(myKey ? fl('Private key', base + '.key', () => saveFrom('POST', '/api/requests/' + rid + '/key')) : []) : [];
+    const groups = (isCaCert ? (cur.root ? [{ t: 'This certificate', files: [part('Root CA only', file, 'root')] }] : [{ t: 'This certificate', files: [part('Sub CA only', file, 'cert')] }, caFiles])
+      : (req ? [] : [{ t: app ? 'Application certificate' : 'Server certificate', files: [part(app ? 'Application only' : 'Server only', base + '.crt', 'cert'), part((app ? 'Application' : 'Server') + ' + Sub CA + Root CA', base + '-full-chain.crt', 'full')] }, caFiles]).concat(saved.length ? { t: 'Saved with the request', files: saved } : []));
+    const keyNote = isCaCert || myKey || rid === undefined ? '' : asked && asked.key === 'From a CSR' ? 'The private key stayed with the person who created the CSR.' : mine ? 'The private key is no longer in My secrets.' : 'The private key is only available to the person who requested this certificate.';
+    return {
+      q: s.q, onQ: (e) => this.setState({ q: e.target.value }), note: s.note,
+      kinds: ['All', 'CA', 'Linux', 'Windows', 'Other'].map((id) => ({ name: id, on: s.kind === id, bg: s.kind === id ? '#ffffff' : 'transparent', fw: s.kind === id ? 600 : 500, pick: () => this.setState({ kind: id }) })),
+      rows: found.map((c) => { const on = !s.form && !req && c.id === cur.id; return { ...c, kindText: KIND[c.kind], soon: c.soon || '', on, bg: on ? '#e3e9ff' : '#ffffff', pick: () => this.setState({ sel: c.id, req: null, form: false, note: '' }) }; }), noRows: found.length === 0,
+      hasReqs: S.reqs.some((r) => r.who === me()), noReqs: !S.reqs.some((r) => r.who === me()),
+      reqs: S.reqs.filter((r) => r.who === me()).map((r) => ({ ...r, reason: r.reason || '', extra: extra(r), pick: () => { const c = r.status === 'Issued' && S.certs.find((x) => x.reqId === r.id); this.setState(c ? { sel: c.id, req: null, kind: 'All', q: '', form: false, note: '' } : { req: r.id, form: false, note: '' }); window.scrollTo(0, 0); }, bg: tone[r.status][0], fg: tone[r.status][1] })),
+      cur: { ...it, name: it.name || 'No certificate yet', file, store: cur.root ? 'Root' : 'CA', info: req ? 'Sent ' + req.sent + '. ' + (req.status === 'Waiting' ? 'An admin has not answered yet.' : req.status + '. ' + (req.reason || '')) : (!cur.name ? 'Nothing is published yet.' : (isCaCert ? 'Certificate authority' : 'Certificate') + ', expires ' + cur.exp) }, isCa: isCaCert && !!cur.name, csrNote: '', viewing: !s.form, form: s.form, groups: it.name ? groups : [], keyNote,
+      covers: isCaCert ? [] : facts(it).slice(1),
+      openForm: () => (readOnly() ? roToast() : this.setState({ form: true, use: 'Linux', type: 'server', fqdn: '', appName: '', aliases: [], ips: [], aliasErr: '', ipErr: '', key: 'gen', csrText: '', why: '', note: '', add: null, aq: '' })), closeForm: () => this.setState({ form: false, add: null }),
+      uses: choice('use', Object.entries(USE)), keys: choice('key', [['gen', S.app + ' creates it and saves it in My secrets'], ['csr', 'I already have a certificate request (CSR)']]),
+      csr: s.key === 'csr', csrText: s.csrText, onCsr: (e) => this.setState({ csrText: e.target.value }), why: s.why, onWhy: (e) => this.setState({ why: e.target.value }),
+      types: choice('type', [['server', 'A server, with its FQDN'], ['app', 'An application only']]), isServer: server, isAppOnly: !server,
+      fqdn: s.fqdn, onFqdn: (e) => this.setState({ fqdn: e.target.value }), fqdnErr: fq.length > 3 && !isFqdn(fq) ? 'Enter the full name, such as web01.myhomelab.local.' : '',
+      fqdnOpts: fq.length < 2 || S.servers.some((x) => x.f.toLowerCase() === fq) ? [] : S.servers.filter((x) => (x.f + ' ' + x.ip).toLowerCase().includes(fq)).slice(0, 4).map((x) => ({ ...x, pick: () => { this.setState({ fqdn: x.f }); addIps(x.ip); } })),
+      appName: s.appName, onApp: (e) => this.setState({ appName: e.target.value.slice(0, 64) }), aliasErr: s.aliasErr, ipErr: s.ipErr,
+      aliasChips: s.aliases.map((name) => ({ name, label: 'Remove alias ' + name, remove: () => this.setState({ aliases: s.aliases.filter((n) => n !== name) }) })),
+      ipChips: s.ips.map((name) => ({ name, label: 'Remove IP address ' + name, remove: () => this.setState({ ips: s.ips.filter((n) => n !== name) }) })),
+      cal: this.combo('cal', [], addAlias, addAlias, '', 'Add'),
+      cip: this.combo('cip', S.servers.flatMap((x) => split(x.ip).map((ip) => ({ id: ip, name: ip, sub: x.f }))).filter((x) => !s.ips.includes(x.id)), addIps, addIps, '', 'Add'),
+      cantSend: s.busy || readOnly() || (server ? !isFqdn(fq) : !s.appName.trim()) || (s.key === 'csr' && !s.csrText.trim()),
+      send: async () => { this.setState({ busy: true }); const r = await act('POST', '/api/requests', { type: s.type, name: server ? fq : s.appName.trim(), aliases: s.aliases, ips: s.ips, kind: s.use, csr: s.key === 'csr' ? s.csrText : '', why: s.why }); this.setState(r ? { busy: false, form: false, add: null, req: r.id, note: 'Request sent to the admins.' } : { busy: false }); if (r) window.scrollTo(0, 0); }
+    };
+  }
+}
+// ---------- certificates (admins)
+class CertAdmin extends Base {
+  state = { sel: null, rejecting: false, reason: '', note: '', pub: false, pk: 'Linux', pv: 'all', file: null, signed: null, names: {}, wd: '', n: 0, busy: false };
+  look(r) { if (r && r.id && this.state.names[r.id] === undefined) { this.state.names[r.id] = null; call('GET', '/api/requests/' + r.id + '/names').then((d) => this.setState((z) => ({ names: { ...z.names, [r.id]: d } })), () => {}); } }
+  renderVals() {
+    const s = this.state, open = S.reqs.filter((r) => r.status === 'Waiting'), cur = open.find((r) => r.id === s.sel) || open[0] || { aliases: [], ips: [], name: '', type: 'server', who: '', kind: 'Linux', key: '', why: '' }, dom = (S.dirs.find((d) => d.type === 'Active Directory') || {}).name || '';
+    if (cur.id) setTimeout(() => this.look(cur));
+    const reset = { rejecting: false, reason: '', signed: null }, inside = s.names[cur.id], dns = (cur.type === 'app' ? [] : [cur.name]).concat(cur.aliases), inDom = dns.every((n) => !n.includes('.') || n.endsWith('.' + dom)), ipsOf = S.servers.flatMap((v) => split(v.ip)), unknownIps = cur.ips.filter((x) => !ipsOf.includes(x)), known = S.servers.some((x) => x.f === cur.name), dup = S.certs.some((c) => c.name === cur.name && c.kind === cur.kind);
+    const check = (t, ok, bad) => ({ t, s: ok ? 'Yes' : bad, k: ok ? '#0b6b4a' : '#8a4b00' }), base = cur.name.toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'certificate';
+    return {
+      heading: open.length === 0 ? 'No request is waiting' : open.length === 1 ? '1 request is waiting' : open.length + ' requests are waiting', note: s.note, hasReq: open.length > 0,
+      cur: { ...cur, who: short(cur.who), kind: (cur.type === 'app' ? 'Application only, for ' : 'Server, for ') + USE[cur.kind].toLowerCase().replace('linux', 'Linux').replace('windows', 'Windows') + ', asked by ' + short(cur.who) }, facts: facts(cur),
+      reqs: open.map((r) => ({ ...r, who: short(r.who), on: r.id === cur.id, bg: r.id === cur.id ? '#fde8e6' : 'transparent', pick: () => this.setState({ sel: r.id, note: '', ...reset, n: s.n + 1 }) })),
+      checks: [dom && dns.length && check('Names end in ' + dom, inDom, 'No, check before signing'), cur.type === 'server' && check('Server is listed in Environments', known, 'No, check before signing'), cur.ips.length && check('IP addresses are listed in Environments', !unknownIps.length, 'Not listed: ' + unknownIps.join(', ')), inside && cur.key === 'From a CSR' && check('The pasted request holds only these names', !inside.extra.length, 'No, also: ' + inside.extra.join(', ')), check('No certificate has this name yet', !dup, 'No, it will be replaced')].filter(Boolean),
+      signCmd: 'certreq -submit -attrib "CertificateTemplate:WebServer" ' + base + '.csr ' + base + '.cer', onSigned: (e) => this.setState({ signed: e.target.files[0] || null }), noSigned: !s.signed || s.busy,
+      rejecting: s.rejecting, deciding: !s.rejecting, reason: s.reason, noReason: !s.reason.trim(), onReason: (e) => this.setState({ reason: e.target.value }), startReject: () => this.setState({ rejecting: true }), stopReject: () => this.setState({ rejecting: false, reason: '' }),
+      dlCsr: () => saveFrom('POST', '/api/requests/' + cur.id + '/csr'),
+      approve: async () => { this.setState({ busy: true }); const d = await act('POST', '/api/requests/' + cur.id + '/issue', form({ file: s.signed })); this.setState(d ? { ...reset, busy: false, note: 'Issued. ' + short(cur.who) + ' can download ' + cur.name + ' now.' + (d.missing.length ? ' Warning: the certificate does not hold ' + d.missing.join(', ') + '.' : '') + (d.cas.length ? ' Also published: ' + d.cas.join(', ') + '.' : '') } : { busy: false }); },
+      reject: async () => { if (await act('POST', '/api/requests/' + cur.id + '/reject', { reason: s.reason.trim() })) this.setState({ ...reset, note: 'Rejected. ' + short(cur.who) + ' can see the reason.' }); },
+      pub: s.pub, togglePub: () => this.setState({ pub: !s.pub, file: null }), pk: s.pk, onPk: (e) => this.setState({ pk: e.target.value }), pv: s.pv, onPv: (e) => this.setState({ pv: e.target.value }), onFile: (e) => this.setState({ file: e.target.files[0] || null }),
+      publish: async () => { if (!s.file) return toast('Choose a certificate file first'); const d = await act('POST', '/api/certs', form({ file: s.file, kind: s.pk === 'Certificate authority' ? 'CA' : s.pk, hidden: s.pv === 'admin' })); if (d) { this.setState({ pub: false, file: null }); toast(d.names.join(', ') + ' published'); } },
+      pubs: S.certs.map((c) => ({ ...c, kindText: KIND[c.kind] + (c.hidden ? ', admins only' : ''), exp: c.exp + (c.soon ? ', ' + c.soon.toLowerCase() : ''), replace: async () => { const f = await pickFile('.pem,.crt,.cer,.p7b'); if (f) act('PUT', '/api/certs/' + c.id + '/file', form({ file: f }), c.name + ' replaced'); }, wl: s.wd === c.id ? 'Click again' : 'Withdraw', withdraw: async () => { if (s.wd !== c.id) return this.setState({ wd: c.id }); await act('DELETE', '/api/certs/' + c.id, undefined, c.name + ' withdrawn'); this.setState({ wd: '' }); } }))
+    };
+  }
+}
+
+// ---------- directories
+const STATUS = {};
+class Settings extends Base {
+  state = { adding: false, em: false, emPass: '' };
+  componentDidMount() { S.dirs.filter((d) => d.on && isLdap(d)).forEach((d) => { call('GET', '/api/dirs/' + d.id + '/status').then((r) => { STATUS[d.id] = r.status; this.setState({}); }, () => {}); }); }
+  renderVals() {
+    const s = this.state, n = (id) => Object.keys(S.map).filter((k) => k.startsWith(id + '|')).length, add = (type) => () => { S.curDir = 'new:' + type; };
+    return {
+      adding: s.adding, addLabel: 'Add directory', toggleAdd: () => this.setState({ adding: !s.adding }), addAd: add('Active Directory'), addLdap: add('LDAP'), addSaml: add('SAML'), addOidc: add('OpenID Connect'), noDirs: !S.dirs.length,
+      dirs: S.dirs.map((d) => { const sso = !isLdap(d), g = n(d.id); return { ...d, status: !d.on ? 'Turned off' : sso ? 'Turned on' : STATUS[d.id] || 'Checking', enc: sso ? 'HTTPS, signed' : d.enc + ', certificate checked', groups: g === 0 ? 'No groups' : g === 1 ? '1 group' : g + ' groups', sw: 'Allow sign-in from ' + d.name, just: d.on ? 'flex-end' : 'flex-start', bg: d.on ? '#b3161f' : '#8b7a78', toggle: () => act('POST', '/api/dirs/' + d.id + '/switch'), conf: () => { S.curDir = d.id; }, goGroups: () => { S.curDir = d.id; } }; }),
+      emState: S.emergency.on ? 'It is on' + (S.emergency.changed ? ', its password was changed on ' + S.emergency.changed : '') + '.' : 'It is off.', em: s.em, toggleEm: () => this.setState({ em: !s.em, emPass: '' }), emPass: s.emPass, onEmPass: (e) => this.setState({ emPass: e.target.value }), genEm: () => this.setState({ emPass: genPw(24, false) }), emCant: s.emPass.length < 16, saveEm: async () => { if (await act('PUT', '/api/emergency', { password: s.emPass }, 'Emergency password changed')) this.setState({ em: false, emPass: '' }); }
+    };
+  }
+}
+class Connection extends Base {
+  constructor(p) {
+    super(p); const isNew = S.curDir.startsWith('new:'), d = S.dirs.find((x) => x.id === S.curDir); this.isNew = isNew || !d; if (!d && !isNew) setTimeout(() => go('Settings'));
+    const c = (d || {}).config || {}, type = isNew ? S.curDir.slice(4) : (d || { type: 'Active Directory' }).type, id = d ? d.id : [...crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    this.state = { steps: null, testing: false, del: false, error: '', busy: false, d: { id, type, name: d ? d.name : '', servers: c.servers && c.servers.length ? c.servers : ['', ''], enc: c.enc || 'LDAPS', user: c.user || '', password: '', base: c.base || '', attr: c.attr || '', ca: c.ca || '', metadata_url: c.metadata_url || '', metadata_xml: c.metadata_xml || '', issuer: c.issuer || '', client_id: c.client_id || '', group_attr: c.group_attr || '', user_attr: c.user_attr || '' } }; this.hasPass = !!(d && d.hasPass);
+  }
+  body() { return { ...this.state.d, name: this.state.d.name.trim(), is_new: this.isNew }; }
+  async test() { this.setState({ testing: true, error: '', steps: null }); try { const r = await call('POST', '/api/dirs/test', this.body()); this.setState({ steps: r.steps, testing: false }); } catch (e) { this.setState({ testing: false, error: e.message }); } }
+  async save() { this.setState({ busy: true, error: '' }); try { const r = await call('POST', '/api/dirs', this.body()); delete GROUPS[this.state.d.id]; delete STATUS[this.state.d.id]; set(r.state); toast('Directory saved'); if (this.isNew) { S.curDir = r.id; go('Groups'); } else go('Settings'); } catch (e) { this.setState({ busy: false, error: e.message }); } }
+  renderVals() {
+    const s = this.state, d = s.d, ad = d.type === 'Active Directory', sso = !isLdap(d), up = (o) => this.setState((z) => ({ d: { ...z.d, ...o }, steps: null })), f = (k) => (e) => up({ [k]: e.target.value }), at = location.origin + '/sso/' + d.id, base = d.name.includes('.') ? d.name.trim().split('.').map((x) => 'DC=' + x).join(',') : 'DC=myhomelab,DC=local';
+    const names = sso ? ['Reach the provider', 'Check its certificate', 'Read its settings'] : ['Reach every server', 'Check their certificates', 'Sign in with the service account', 'Find users and groups'];
+    return {
+      title: this.isNew ? 'New directory' : d.name, type: d.type, exists: !this.isNew, ldap: !sso, sso, saml: d.type === 'SAML', oidc: d.type === 'OpenID Connect', name: d.name, onName: f('name'), nameHelp: ad ? 'The name of the Windows domain, such as myhomelab.local.' : 'People sign in as name@this.',
+      servers: d.servers.map((val, i) => ({ id: 'srv' + i, label: 'Server ' + (i + 1), val, rl: 'Remove server ' + (i + 1), only: d.servers.length < 2, on: (e) => up({ servers: d.servers.map((x, j) => (j === i ? e.target.value : x)) }), remove: () => up({ servers: d.servers.filter((_, j) => j !== i) }) })),
+      addServer: () => up({ servers: d.servers.concat('') }), ldaps: d.enc === 'LDAPS', stls: d.enc !== 'LDAPS', setLdaps: () => up({ enc: 'LDAPS' }), setStls: () => up({ enc: 'StartTLS' }), ca: d.ca, onCa: f('ca'), onCaFile: (e) => { const x = e.target.files[0]; if (x) x.text().then((t) => (t.includes('-----BEGIN') ? up({ ca: t }) : toast('This file is not in PEM format'))); },
+      bind: d.user, onBind: f('user'), bindHelp: ad ? 'Such as svc-strongbox@' + (d.name.trim() || 'myhomelab.local') + '.' : 'Such as uid=svc-strongbox,cn=users,' + (d.base || 'dc=myhomelab,dc=local') + '.', pass: d.password, onPass: f('password'), passHelp: this.hasPass ? 'Leave empty to keep the present one.' : '', base: d.base, onBase: f('base'), baseHelp: 'Leave empty for ' + base + '.', attr: d.attr, onAttr: f('attr'), attrHelp: 'Leave empty for ' + (ad ? 'sAMAccountName' : 'uid') + '.',
+      metaUrl: d.metadata_url, onMetaUrl: f('metadata_url'), metaXml: d.metadata_xml, onMetaXml: f('metadata_xml'), issuer: d.issuer, onIssuer: f('issuer'), clientId: d.client_id, onClientId: f('client_id'), groupAttr: d.group_attr, onGroupAttr: f('group_attr'), backLabel: d.type === 'SAML' ? 'Return address, also called ACS URL' : 'Return address, also called redirect URI', backUrl: at + (d.type === 'SAML' ? '/acs' : '/callback'), spId: at,
+      steps: stepList(s.steps || names.map((t) => ({ t, s: s.testing ? 'Testing' : 'Not tested', ok: null }))), test: () => this.test(), testing: s.testing, testLabel: s.testing ? 'Testing' : s.steps ? 'Test again' : 'Test connection', cantSave: !d.name.trim() || s.busy, error: s.error, save: () => this.save(),
+      delLabel: s.del ? 'Click again to delete' : 'Delete directory', del: async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/dirs/' + d.id, undefined, 'Directory deleted')) go('Settings'); }
+    };
+  }
+}
+class Groups extends Base {
+  constructor(p) { super(p); const dir = S.dirs.some((d) => d.id === S.curDir) ? S.curDir : (S.dirs[0] || {}).id || ''; this.state = { dir, ou: 'all', q: '', sel: '', note: '', map: { ...S.map }, list: GROUPS[dir] || [], loading: !GROUPS[dir], gErr: '', newG: '', sso: false }; }
+  componentDidMount() { this.read(); }
+  componentWillUnmount() { clearTimeout(this.timer); }
+  async read() { const id = this.state.dir, q = this.state.q.trim(); if (!id) return this.setState({ loading: false }); this.setState({ loading: true, gErr: '' }); try { const d = await readGroups(id, q); if (id === this.state.dir && q === this.state.q.trim()) this.setState({ list: d.groups, sso: d.sso, loading: false }); } catch (e) { if (id === this.state.dir) this.setState({ list: [], loading: false, gErr: e.message }); } }
+  renderVals() {
+    const s = this.state, q = s.q.trim().toLowerCase(), key = (n) => s.dir + '|' + n, dn = (id) => (S.dirs.find((x) => x.id === id) || {}).name || '';
+    const put = (k, v) => { const map = { ...s.map }; if (v) map[k] = v; else delete map[k]; this.setState({ map, note: 'Changes not saved yet' }); };
+    const chip = (r) => (r === 'Admin' ? ['#b3161f', '#ffffff'] : ['#fde8e6', '#2a1210']), ous = uniq(s.list.map((g) => g.ou).filter(Boolean)).sort(), shown = s.list.filter((g) => (s.ou === 'all' || g.ou === s.ou) && (!q || g.n.toLowerCase().includes(q))), sel = s.list.find((g) => g.n === s.sel), cur = sel ? s.map[key(sel.n)] || '' : '';
+    return {
+      dir: s.dir, q: s.q, noAdmin: !Object.values(s.map).includes('Admin'), note: s.note, dirOpts: S.dirs.map((x) => ({ id: x.id, name: x.name })), isSso: s.sso, loading: s.loading && !s.list.length, gErr: s.gErr, newG: s.newG, onNewG: (e) => this.setState({ newG: e.target.value }), noNewG: !s.newG.trim(), addG: () => { const n = s.newG.trim(); this.setState({ list: s.list.some((g) => g.n === n) ? s.list : s.list.concat({ n, ou: '', dn: 'Read from the groups the provider sends at sign-in', m: null }), sel: n, newG: '' }); },
+      onDir: (e) => { S.curDir = e.target.value; this.setState({ dir: e.target.value, ou: 'all', q: '', sel: '', list: GROUPS[e.target.value] || [], sso: false }, () => this.read()); }, onQ: (e) => { this.setState({ q: e.target.value }); clearTimeout(this.timer); this.timer = setTimeout(() => this.read(), 400); },
+      save: async () => { if (await act('PUT', '/api/rights', { map: s.map })) this.setState({ note: 'Rights saved' }); },
+      ous: [{ id: 'all', name: 'All groups' }].concat(ous.map((o) => ({ id: o, name: o }))).map((o) => ({ ...o, on: s.ou === o.id, bg: s.ou === o.id ? '#fde8e6' : 'transparent', pad: o.id === 'all' ? '10px' : '28px', pick: () => this.setState({ ou: o.id }) })),
+      groups: shown.slice(0, 200).map((g) => { const right = s.map[key(g.n)] || '', c = chip(right); return { name: g.n, members: g.m === null ? '' : g.m + (g.m === 1 ? ' member' : ' members'), right, chip: c[0], chipFg: c[1], on: g.n === s.sel, bg: g.n === s.sel ? '#f8f0ef' : 'transparent', pick: () => this.setState({ sel: g.n }) }; }),
+      noGroups: !s.loading && !s.gErr && shown.length === 0, noText: !S.dirs.length ? 'Add a directory first.' : s.sso ? 'Type the name of a group above.' : 'No group matches. Try another folder or directory.', hasSel: !!sel, selName: sel ? sel.n : '', selDn: sel ? sel.dn : '',
+      rights: [['Admin', 'Admin', 'Sees and changes everything'], ['User', 'User', 'Sees accounts that are not restricted'], ['', 'No access', 'Cannot sign in through this group']].map(([v, name, desc]) => ({ name, desc, on: cur === v, bd: cur === v ? '#b3161f' : '#ecd9d7', bg: cur === v ? '#fde8e6' : '#ffffff', pick: () => sel && put(key(sel.n), v) })),
+      assigned: Object.entries(s.map).map(([k, right]) => ({ name: gName(k), dir: dn(k.split('|')[0]), right, rl: 'Remove ' + gName(k), remove: () => put(k, '') }))
+    };
+  }
+}
+// ---------- export
+const XNAME = 'strongbox-export.xlsx';
+const envText = (x) => { const c = cidrOf(x.cidr), own = S.servers.filter((v) => split(v.ip).some((k) => isV4(k) && ip2n(k) >= c.lo && ip2n(k) <= c.hi)).map((v) => v.env); return S.envNames.filter((e) => (x.envs || []).includes(e) || own.includes(e)); };
+const vlanOf = (x) => (x.vlan ? Number(x.vlan) : '');
+function exportSheets(inc, groups, people = []) {
+  const out = [], col = (h_, w) => ({ h: h_, w }), rg = (x, t) => x.ranges.filter((r) => r.type === t).map((r) => r.from + ' to ' + r.to + (t === 'ipam' ? ', ' + ((elOf(r.el) || {}).name || 'no cluster') : r.note ? ', ' + r.note : '')).join('\n');
+  const subs = S.subnets.slice().sort((p, q) => cidrOf(p.cidr).lo - cidrOf(q.cidr).lo), subOf = (ip) => subs.filter((x) => isV4(ip) && ip2n(ip) >= cidrOf(x.cidr).lo && ip2n(ip) <= cidrOf(x.cidr).hi);
+  if (inc.sub) out.push({ id: 'sub', name: 'Subnets and VLANs', table: 'Subnets', cols: [col('Subnet', 18), col('CIDR', 18), col('VLAN', 8), col('Gateway', 15), col('Environments', 20), col('Clusters and applications', 26), col('For', 22), col('Reserved', 34), col('DHCP', 30), col('IPAM', 36), col('Usable addresses', 19), col('Taken', 10), col('Free', 10)], rows: subs.map((x) => { const k = usage(x), c = cidrOf(x.cidr); return [x.name, x.cidr, vlanOf(x), x.gw, envText(x).join(', '), x.els.map(elOf).filter(Boolean).map((e) => e.name).join(', '), x.who === 'all' ? 'Everyone' : x.who === 'user' ? x.user : x.groups.map(gName).join(', '), rg(x, 'reserved'), rg(x, 'dhcp'), rg(x, 'ipam'), c.size - 2, x.ips.length, k.free]; }) });
+  if (inc.ip) out.push({ id: 'ip', name: 'IP addresses', table: 'IPAddresses', cols: [col('IP address', 16), col('Subnet', 18), col('VLAN', 8), col('FQDN', 34), col('Hostname', 18), col('Function', 26), col('Taken by', 20)], rows: subs.flatMap((x) => x.ips.slice().sort((p, q) => ip2n(p.ip) - ip2n(q.ip)).map((i) => [i.ip, x.name, vlanOf(x), i.fqdn, i.host, i.fn, short(i.owner)])) });
+  if (inc.env) out.push({ id: 'env', name: 'Environments', table: 'Environments', cols: [col('Environment', 15), col('Server', 34), col('IP address', 16), col('Subnet', 18), col('VLAN', 8), col('Categories', 24)], rows: S.envNames.flatMap((e) => S.servers.filter((v) => v.env === e).sort((p, q) => p.f.localeCompare(q.f)).map((v) => { const x = subOf(split(v.ip)[0] || '')[0]; return [v.env, v.f, v.ip, x ? x.name : '', x ? vlanOf(x) : '', v.cats.join(', ')]; })) });
+  if (inc.app) out.push({ id: 'app', name: 'Applications', table: 'Applications', cols: [col('Name', 22), col('Type', 18), col('Subnets', 30), col('VLANs', 16), col('Environments', 24)], rows: S.elements.slice().sort((p, q) => p.name.localeCompare(q.name)).map((e) => { const x = subs.filter((k) => k.els.includes(e.id)); return [e.name, e.kind, x.map((k) => k.name + ', ' + k.cidr).join('\n'), uniq(x.map((k) => k.vlan).filter(Boolean)).sort((p, q) => p - q).join(', '), uniq(x.flatMap(envText)).join(', ')]; }) });
+  if (inc.usr) {
+    const dn = (id) => (S.dirs.find((d) => d.id === id) || { name: '' }).name, us = people, sam = (u) => u.sam;
+    out.push({ id: 'usr', name: 'Users', table: 'Users', cols: [col('Name', 26), col('Login', 36), col('sAMAccountName', 20), col('Status', 18), col('Directory', 22), col('Group membership', 34)], rows: us.slice().sort((p, q) => p.name.localeCompare(q.name)).map((u) => [u.name, u.login, sam(u), u.status, dn(u.dir), u.groups.join('\n')]) });
+    out.push({ id: 'mem', name: 'Group members', table: 'GroupMembers', cols: [col('Group', 26), col('Directory', 22), col('Name', 26), col('Login', 36), col('sAMAccountName', 20), col('Status', 18)], rows: groups.flatMap((g) => { const [id, n] = g.split('|'); return us.filter((u) => u.dir === id && u.of.includes(n)).map((u) => [n, dn(id), u.name, u.login, sam(u), u.status]); }) });
+  }
+  return out;
+}
+class Export extends Base {
+  state = { inc: { sub: true, ip: false, env: true, app: true, usr: true }, groups: Object.keys(S.map).filter((k) => S.dirs.some((d) => d.on && isLdap(d) && k.startsWith(d.id + '|'))), view: 'sub', add: null, aq: '', people: [], busy: false, problem: '' };
+  componentDidMount() { allGroups(); this.people(this.state.groups); }
+  async people(groups) { const g = groups.join('\n'); this.want = g; if (!g) return this.setState({ people: [], busy: false, problem: '' }); this.setState({ busy: true }); try { const d = await call('GET', '/api/export/people?g=' + encodeURIComponent(g)); if (this.want === g) this.setState({ people: d.people, busy: false, problem: d.problems.join(' ') }); } catch (e) { if (this.want === g) this.setState({ people: [], busy: false, problem: e.message }); } }
+  renderVals() {
+    const s = this.state, listable = S.dirs.filter((d) => d.on && isLdap(d)), groups = s.groups.filter((g) => listable.some((d) => g.startsWith(d.id + '|'))), sheets = exportSheets(s.inc, groups, s.people), cur = sheets.find((x) => x.id === s.view) || sheets[0];
+    const flip = (k) => () => this.setState({ inc: { ...s.inc, [k]: !s.inc[k] } });
+    return {
+      iSub: s.inc.sub, iIp: s.inc.ip, iEnv: s.inc.env, iApp: s.inc.app, iUsr: s.inc.usr, oSub: flip('sub'), oIp: flip('ip'), oEnv: flip('env'), oApp: flip('app'), oUsr: flip('usr'),
+      groups: groups.map((g) => ({ name: gName(g), label: 'Remove group ' + gName(g), remove: () => { const n = s.groups.filter((z) => z !== g); this.setState({ groups: n }); this.people(n); } })), cg: this.combo('cg', groupOpts().filter((g) => listable.some((d) => g.id.startsWith(d.id + '|')) && !groups.includes(g.id)), (id) => { const n = s.groups.concat(id); this.setState({ groups: n, view: 'usr' }); this.people(n); }), busy: s.busy && s.inc.usr, gErr: !s.inc.usr ? '' : !groups.length ? (listable.length ? 'Add at least one group.' : 'Add a directory first, or leave people out.') : s.problem,
+      has: sheets.length > 0, cant: !sheets.length || (s.inc.usr && (!groups.length || s.busy || !!s.problem)), views: sheets.map((x) => ({ name: x.name, on: x === cur, bg: x === cur ? '#ffffff' : 'transparent', fw: x === cur ? 600 : 500, pick: () => this.setState({ view: x.id }) })), cols: cur ? cur.cols : [], minw: cur ? Math.min(1700, cur.cols.reduce((t, c) => t + c.w, 0) * 7) + 'px' : '0', rows: cur ? cur.rows.map((r) => ({ cells: r.map((c) => (c === '' ? ' ' : c)) })) : [], empty: !!cur && !cur.rows.length,
+      dl: () => {
+        const now = new Date(), about = { id: 'about', name: 'About', table: 'About', cols: [{ h: 'About this file', w: 28 }, { h: 'Value', w: 60 }], rows: [['Created', now.toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })], ['Created by', me()], ['Source', S.app + ', ' + location.host], ...(s.inc.usr ? [['Groups', groups.map((g) => gName(g) + ', ' + (S.dirs.find((d) => g.startsWith(d.id + '|')) || {}).name).join('\n')]] : []), ...sheets.map((x) => ['Rows in ' + x.name, x.rows.length])] };
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([workbook(sheets.concat(about), S.app)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })); a.download = XNAME; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(XNAME + ' downloaded'); call('POST', '/api/export/done').catch(() => {});
+      },
+      copy: () => {
+        const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>'), html = '<table><thead><tr>' + cur.cols.map((c) => '<th>' + esc(c.h) + '</th>').join('') + '</tr></thead><tbody>' + cur.rows.map((r) => '<tr>' + r.map((c) => '<td>' + esc(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>', plain = [cur.cols.map((c) => c.h)].concat(cur.rows).map((r) => r.map((c) => String(c).replace(/[\t\n]+/g, ', ')).join('\t')).join('\n'), ok = () => toast(cur.name + ' copied. Paste it into your page.');
+        const old = () => { const d = document.createElement('div'); d.innerHTML = html; d.style.position = 'fixed'; d.style.left = '-9999px'; document.body.appendChild(d); const r = document.createRange(); r.selectNodeContents(d); const g = getSelection(); g.removeAllRanges(); g.addRange(r); let done = false; try { done = document.execCommand('copy'); } catch (e) {} g.removeAllRanges(); d.remove(); done ? ok() : toast('Your browser blocked copying'); };
+        if (navigator.clipboard && window.ClipboardItem) navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([plain], { type: 'text/plain' }) })]).then(ok, old); else old();
+      }
+    };
+  }
+}
+class General extends Base {
+  state = { name: S.app, w: { mode: S.web.mode, http: S.web.http, https: S.web.https, cert: S.web.cert, certFile: null, keyFile: null }, pfxPass: '', note: '', busy: false };
+  async save() {
+    const s = this.state, w = s.w; this.setState({ busy: true, note: '' });
+    const r = await act('POST', '/api/general', form({ name: s.name.trim(), mode: w.mode, http: w.http, https: w.https, cert: w.cert, password: s.pfxPass, cert_file: w.cert === 'own' ? w.certFile : null, key_file: w.cert === 'own' ? w.keyFile : null }), 'Settings saved');
+    this.setState(r ? { busy: false, name: S.app, pfxPass: '', w: { ...w, certFile: null, keyFile: null }, note: 'Settings saved. A new certificate, or a change between HTTP and HTTPS, applies within a few seconds.' } : { busy: false });
+  }
+  renderVals() {
+    const s = this.state, w = s.w, up = (o) => this.setState({ w: { ...w, ...o }, note: 'Changes not saved yet' }), num = (e) => e.target.value.replace(/\D/g, '').slice(0, 5);
+    const https = w.mode === 'https', bad = (p) => !p || +p < 1 || +p > 65535, host = S.web.host;
+    const portErr = bad(w.http) || bad(w.https) ? 'Use a port from 1 to 65535.' : w.http === w.https ? 'HTTP and HTTPS need different ports.' : '';
+    const url = https ? 'https://' + host + (w.https === '443' ? '' : ':' + w.https) : 'http://' + host + (w.http === '80' ? '' : ':' + w.http);
+    const fn = w.certFile ? w.certFile.name : '', pfx = /\.(pfx|p12)$/i.test(fn), own = w.cert === 'own', kept = own && S.web.cert === 'own' && !w.certFile, certOk = !own || kept || (w.certFile && (pfx || w.keyFile)), moved = !portErr && S.web.platform === 'docker' && (w.http !== S.web.envHttp || w.https !== S.web.envHttps);
+    return {
+      name: s.name, onName: (e) => this.setState({ name: e.target.value.slice(0, 24), note: 'Changes not saved yet' }), renamed: s.name !== 'Strongbox', resetName: () => this.setState({ name: 'Strongbox', note: 'Changes not saved yet' }),
+      https, http: !https, setHttps: () => up({ mode: 'https' }), setHttp: () => up({ mode: 'http' }), httpPort: w.http, httpsPort: w.https, onHttpPort: (e) => up({ http: num(e) }), onHttpsPort: (e) => up({ https: num(e) }),
+      portErr, address: portErr ? 'Fix the ports first' : url, redirect: portErr ? '' : S.web.behind ? 'HTTPS is handled in front of ' + S.app + ', for example by the Kubernetes ingress.' : https ? 'Anyone using http on port ' + w.http + ' is sent there.' : '',
+      portNote: moved ? 'After saving, also change the ports on the server: in /opt/strongbox/.env, then run the last line.' : '', portCmd: 'HTTP_PORT=' + w.http + '\nHTTPS_PORT=' + w.https + '\n\ncd /opt/strongbox && sudo docker compose up -d',
+      selfS: !own, own, setSelf: () => up({ cert: 'self' }), setOwn: () => up({ cert: 'own' }), selfExp: S.web.cert === 'self' ? S.web.selfExp : 'one year after saving', host, renew: () => act('POST', '/api/general/self-signed', undefined, 'New self-signed certificate ready'),
+      onCert: (e) => up({ certFile: e.target.files[0] || null }), onKey: (e) => up({ keyFile: e.target.files[0] || null }), isPfx: pfx, needKey: !pfx, pfxPass: s.pfxPass, onPfxPass: (e) => this.setState({ pfxPass: e.target.value }), certMsg: kept ? 'Your certificate is in use. It expires on ' + S.web.selfExp + '.' : own && fn ? (certOk ? fn + ' is ready to use.' : 'Add the private key too.') : '',
+      cantSave: !s.name.trim() || !!portErr || !certOk || s.busy, note: s.note, save: () => this.save()
+    };
+  }
+}
+class Database extends Base {
+  state = { host: '', port: '5432', name: 'strongbox', user: 'strongbox', pass: '', enc: 'full', stage: 'form', steps: [], back: false, drop: false, bpass: '', rfile: null, rpass: '', rsure: false, busy: false };
+  componentDidMount() { call('GET', '/api/db/job').then((j) => { if (j.state === 'running') { this.setState({ stage: 'moving', steps: j.steps }); this.follow(); } }, () => {}); }
+  componentWillUnmount() { this.gone = true; }
+  target() { const s = this.state; return { host: s.host.trim(), port: Number(s.port), name: s.name.trim(), user: s.user.trim(), password: s.pass, enc: s.enc }; }
+  async check() { this.setState({ stage: 'checking', steps: ['Reach the server', 'Check its certificate', 'Sign in to the database', 'Check the PostgreSQL version', 'Check the database is empty'].map((t) => ({ t, s: 'Testing', ok: null })) }); try { const r = await call('POST', '/api/db/check', this.target()); this.setState({ steps: r.steps, stage: r.steps.every((x) => x.ok) ? 'ready' : 'form' }); } catch (e) { toast(e.message); this.setState({ stage: 'form', steps: [] }); } }
+  async move() { try { await call('POST', '/api/db/move', this.target()); this.setState({ stage: 'moving' }); this.follow(); } catch (e) { toast(e.message); this.setState({ stage: 'form' }); } }
+  async follow() {
+    while (!this.gone) {
+      await new Promise((r) => setTimeout(r, 700)); let j; try { j = await call('GET', '/api/db/job'); } catch (e) { if (!S.ready) { S.loginMsg = 'Everything has moved to the new server. Sign in again.'; set({}); return; } j = null; } // sessions stay in the old database, so being signed out means that it moved
+      if (!j) continue; this.setState({ steps: j.steps });
+      if (j.state === 'done') { this.setState({ stage: 'done', pass: '' }); await new Promise((r) => setTimeout(r, 2500)); S.loginMsg = 'Everything has moved to the new server. Sign in again.'; const m = S.loginMsg; await look(); signedOut(); S.loginMsg = m; set({}); return; }
+      if (j.state === 'failed') { this.setState({ stage: 'form' }); load(); return; }
+    }
+  }
+  async again(path, message, body) { this.setState({ busy: true }); try { await call('POST', path, body); await look(); signedOut(); S.loginMsg = message; go('Login'); this.setState({}); set({}); } catch (e) { toast(e.message); this.setState({ busy: false, back: false, rsure: false }); } }
+  renderVals() {
+    const s = this.state, up = (o) => this.setState({ stage: 'form', steps: [], ...o }), f = (k) => (e) => up({ [k]: e.target.value }), addr = (d) => d.host + ':' + d.port + '/' + d.name, pl = (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), busy = s.stage === 'checking' || s.stage === 'moving' || s.stage === 'done';
+    const nIp = S.subnets.reduce((t, x) => t + x.ips.length, 0), portBad = !s.port || +s.port < 1 || +s.port > 65535;
+    return {
+      cur: { kind: S.db.kind, addr: addr(S.db) }, counts: [pl(S.accounts.length, 'account'), pl(S.servers.length, 'server'), pl(S.certs.length, 'certificate'), pl(S.reqs.length, 'certificate request'), pl(S.subnets.length, 'subnet'), nIp + (nIp === 1 ? ' IP address' : ' IP addresses')].join(', ') + ' and ' + pl(S.totals['personal secret'] || 0, 'personal secret'),
+      prev: S.prevDb, prevAddr: S.prevDb ? addr(S.prevDb) : '', backLabel: s.back ? 'Click again to go back' : 'Go back', dropLabel: s.drop ? 'Click again to forget it' : 'Forget it',
+      goBack: () => { if (!s.back) return this.setState({ back: true, drop: false }); this.again('/api/db/back', 'Back on the previous database. Sign in again.'); },
+      drop: async () => { if (!s.drop) return this.setState({ drop: true, back: false }); if (await act('POST', '/api/db/forget', undefined, 'Previous database forgotten. It still exists on its server.')) this.setState({ drop: false }); },
+      host: s.host, port: s.port, name: s.name, user: s.user, pass: s.pass, enc: s.enc, onEnc: f('enc'), encWarn: s.enc === 'none' ? 'Everything crosses the network unencrypted. Passwords stay encrypted with the master key, but names and addresses do not.' : s.enc === 'any' ? 'Nothing proves that it is the right server.' : '', onHost: f('host'), onPort: (e) => up({ port: e.target.value.replace(/\D/g, '').slice(0, 5) }), onName: f('name'), onUser: f('user'), onPass: f('pass'),
+      showSteps: s.steps.length > 0, stepsTitle: s.stage === 'moving' ? 'Moving, please wait' : s.stage === 'done' ? 'Moved' : s.stage === 'ready' ? 'This server is ready' : s.stage === 'checking' ? 'Checking' : 'This server is not ready', steps: stepList(s.steps),
+      canCheck: !busy && s.stage !== 'ready', ready: s.stage === 'ready', cantCheck: !s.host.trim() || portBad || !s.name.trim() || !s.user.trim() || !s.pass, check: () => this.check(), cancel: () => up({}), move: () => this.move(),
+      keyCmd: S.web.platform === 'kubernetes' ? 'kubectl -n strongbox get secret strongbox-master-key' : 'sudo cat /etc/strongbox/master.key',
+      bpass: s.bpass, onBpass: (e) => this.setState({ bpass: e.target.value }), noBpass: s.bpass.length < 12 || s.busy, backup: async () => { this.setState({ busy: true }); if (await saveFrom('POST', '/api/db/backup', { password: s.bpass })) this.setState({ bpass: '' }); this.setState({ busy: false }); },
+      onRestore: (e) => this.setState({ rfile: e.target.files[0] || null, rsure: false, rpass: '' }), hasRestore: !!s.rfile, rpass: s.rpass, onRpass: (e) => this.setState({ rpass: e.target.value, rsure: false }), restoreLabel: s.busy ? 'Restoring' : s.rsure ? 'Click again to replace everything' : 'Restore this file',
+      restore: () => { if (!s.rpass) return toast('Enter the password of this file'); if (!s.rsure) return this.setState({ rsure: true }); this.again('/api/db/restore', 'The backup is restored. Sign in again.', form({ file: s.rfile, password: s.rpass })); }
+    };
+  }
+}
+const endText = (u) => (u ? 'Expected back ' + new Date(u).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) + '.' : '');
+class Maintenance extends Base {
+  state = { mode: S.maint.mode, msg: S.maint.msg, until: S.maint.until };
+  renderVals() {
+    const s = this.state, on = S.maint.on, past = !!s.until && new Date(s.until) <= new Date(), keep = (o, t) => act('PUT', '/api/maintenance', { on: true, mode: s.mode, msg: s.msg, until: past ? '' : s.until, ...o }, t);
+    return {
+      on, off: !on, since: S.maint.since, effect: S.maint.mode === 'closed' ? 'Users see the maintenance page. Admins work normally.' : 'Users can look but not change anything. Admins work normally.',
+      closed: s.mode === 'closed', ro: s.mode === 'ro', setClosed: () => this.setState({ mode: 'closed' }), setRo: () => this.setState({ mode: 'ro' }), msg: s.msg, onMsg: (e) => this.setState({ msg: e.target.value.slice(0, 300) }), until: s.until, onUntil: (e) => this.setState({ until: e.target.value }), past, endText: past ? '' : endText(s.until),
+      turnOn: async () => { await keep({}, 'Maintenance is on'); window.scrollTo(0, 0); }, turnOff: async () => { await keep({ on: false }, 'Maintenance is off'); this.setState({ until: '' }); }, update: () => keep({}, 'Message updated')
+    };
+  }
+}
+class Closed extends Base { state = {}; renderVals() { return { msg: S.closed.msg, endText: endText(S.closed.until), again: async () => { if (await load()) go('Main'); else toast('Still under maintenance'); } }; } }
+class Activity extends Base {
+  state = { q: '', rows: [], more: false, done: false };
+  componentDidMount() { this.read(); }
+  componentWillUnmount() { clearTimeout(this.timer); }
+  async read(next) { const q = this.state.q, last = next && this.state.rows.at(-1); try { const d = await call('GET', '/api/audit?q=' + encodeURIComponent(q) + (last ? '&before=' + encodeURIComponent(last.at) : '')); if (q === this.state.q) this.setState((z) => ({ rows: last ? z.rows.concat(d.rows) : d.rows, more: d.more, done: true })); } catch (e) { toast(e.message); } }
+  renderVals() { const s = this.state; return { q: s.q, onQ: (e) => { this.setState({ q: e.target.value }); clearTimeout(this.timer); this.timer = setTimeout(() => this.read(), 300); }, rows: s.rows.map((r) => ({ ...r, who: r.who || 'Unknown' })), none: s.done && !s.rows.length, more: s.more, next: () => this.read(true) }; }
+}
+// ---------- network
+const persons = (...more) => uniq([...S.people, ...more, me()].filter(Boolean)).sort();
+const ip2n = (x) => x.split('.').reduce((t, b) => t * 256 + Number(b), 0);
+const n2ip = (n) => [16777216, 65536, 256, 1].map((k) => Math.floor(n / k) % 256).join('.');
+function cidrOf(t) { const m = /^(\d+\.\d+\.\d+\.\d+)\/(\d{1,2})$/.exec((t || '').trim()); if (!m || !isV4(m[1]) || +m[2] < 16 || +m[2] > 30) return null; const size = 2 ** (32 - m[2]), n = ip2n(m[1]), lo = Math.floor(n / size) * size; return { lo, hi: lo + size - 1, size, ok: n === lo, text: n2ip(lo) + '/' + m[2] }; }
+// 'manage', 'take' or null
+const rightOn = (x) => x.my; // decided by the server
+const gName = (k) => k.split('|').slice(1).join('|');
+const whoText = (x) => (x.who === 'all' ? 'Everyone' : x.who === 'user' ? (x.user === me() && x.right === 'manage' ? 'You manage it' : short(x.user)) : x.groups.map(gName).join(', '));
+const elOf = (id) => S.elements.find((e) => e.id === id);
+const usedText = (x) => x.els.map(elOf).filter(Boolean).map((e) => e.name).join(', ') || 'Nothing yet';
+const RNAME = { reserved: 'Reserved', dhcp: 'DHCP', ipam: 'IPAM' };
+function scan(x) { // status lookup for one subnet
+  const c = cidrOf(x.cidr), rec = new Map(x.ips.map((i) => [ip2n(i.ip), i])), rs = x.ranges.filter((r) => isV4(r.from) && isV4(r.to)).map((r) => ({ ...r, a: ip2n(r.from), b: ip2n(r.to) })), gw = isV4(x.gw || '') ? ip2n(x.gw) : -1;
+  const at = (n) => { const i = rec.get(n), r = rs.find((k) => n >= k.a && n <= k.b); if (n === c.lo || n === c.hi) return { t: 'sys', why: n === c.lo ? 'Network address' : 'Broadcast address' }; if (i) return { t: i.owner === me() ? 'mine' : 'taken', i, r }; if (n === gw) return { t: 'sys', why: 'Gateway' }; if (r) return { t: r.type, r }; return { t: 'free' }; };
+  return { c, at };
+}
+const usage = (x) => { const { c, at } = scan(x), k = { free: 0, mine: 0, taken: 0, reserved: 0, dhcp: 0, ipam: 0, sys: 0 }; for (let n = c.lo; n <= c.hi; n++) k[at(n).t]++; return k; };
+const freeInfo = (x) => { const c = cidrOf(x.cidr), k = usage(x); return { free: k.free + ' of ' + (c.size - 2), pct: Math.round((1 - k.free / (c.size - 2)) * 100) + '%' }; };
+const COL = { free: ['#ffffff', '#c3cbe0', 'Free'], mine: ['#2346e8', '#2346e8', 'Yours'], taken: ['#7d88a8', '#7d88a8', 'Taken'], reserved: ['#ffc680', '#ffc680', 'Reserved'], dhcp: ['#8fd3b4', '#8fd3b4', 'DHCP'], ipam: ['#c3a6f0', '#c3a6f0', 'IPAM'], sys: ['#101a3a', '#101a3a', 'Not usable'] };
+const recName = (i) => i.fqdn || i.host;
+class Network extends Base {
+  constructor(p) { super(p); this.state = { q: '', view: 'used', blk: 0, typed: '', f: null, rel: false }; const x = this.sub(); if (x && S.netIp) Object.assign(this.state, this.load(x, S.netIp)); else if (!x) S.netIp = ''; }
+  sub() { const x = S.subnets.find((k) => k.id === S.netOpen); return x && rightOn(x) ? x : null; }
+  load(x, ip) { const i = x.ips.find((k) => k.ip === ip), c = cidrOf(x.cidr); return { typed: ip, rel: false, blk: Math.floor((ip2n(ip) - c.lo) / 256), f: { fqdn: i ? i.fqdn : '', host: i ? i.host : '', fn: i ? i.fn : '', owner: i ? i.owner : me(), touched: !!i } }; }
+  open(x, ip) { S.netOpen = x.id; S.netIp = ip || ''; this.setState({ q: '', view: 'used', blk: 0, typed: '', f: null, rel: false, ...(ip ? this.load(x, ip) : {}) }); window.scrollTo(0, 0); }
+  pick(x, ip) { S.netIp = ip; this.setState(this.load(x, ip)); }
+  renderVals() {
+    const s = this.state, x = this.sub();
+    if (!x) {
+      const q = s.q.trim().toLowerCase(), all = S.subnets.filter(rightOn);
+      const subs = all.filter((k) => !q || [k.name, k.cidr, 'vlan ' + k.vlan, whoText(k), ...k.els.map(elOf).filter(Boolean).flatMap((e) => [e.name, e.kind])].join(' ').toLowerCase().includes(q) || (isV4(q) && ip2n(q) >= cidrOf(k.cidr).lo && ip2n(q) <= cidrOf(k.cidr).hi));
+      const hits = q ? all.flatMap((k) => k.ips.filter((i) => [i.ip, i.fqdn, i.host, i.fn, i.owner].join(' ').toLowerCase().includes(q)).map((i) => ({ ip: i.ip, name: recName(i), fn: i.fn, owner: i.owner === me() ? 'You' : short(i.owner), open: () => this.open(k, i.ip) }))).slice(0, 20) : [];
+      return { listing: true, detail: false, q: s.q, onQ: (e) => this.setState({ q: e.target.value }), hasSubs: subs.length > 0, subs: subs.map((k) => ({ ...k, ...freeInfo(k), used: usedText(k), who: whoText(k), open: () => this.open(k) })), hasHits: hits.length > 0, hits, nothing: !subs.length && !hits.length };
+    }
+    const right = rightOn(x), manage = right === 'manage', { c, at } = scan(x), k = usage(x), ip = S.netIp, f = s.f;
+    const start = c.lo + s.blk * 256, cells = []; for (let n = start; n <= Math.min(start + 255, c.hi); n++) { const st = at(n), col = COL[st.t], a = n2ip(n); cells.push({ bg: col[0], bd: col[1], ol: a === ip ? '3px solid #ff9d3c' : 'none', label: a + ', ' + (st.i ? recName(st.i) + (st.t === 'mine' ? ', yours' : ', ' + short(st.i.owner)) : st.why || (st.t === 'ipam' ? 'IPAM for ' + ((elOf(st.r.el) || {}).name || 'a cluster') : COL[st.t][2].toLowerCase())), pick: () => this.pick(x, a) }); }
+    const blocks = []; for (let b = 0; b * 256 < c.size; b++) blocks.push({ id: String(b), name: n2ip(c.lo + b * 256) + ' to ' + n2ip(Math.min(c.lo + b * 256 + 255, c.hi)) });
+    const nexts = []; for (let n = c.lo; n <= c.hi && nexts.length < 20; n++) if (at(n).t === 'free') nexts.push(n2ip(n));
+    const recs = x.ips.slice().sort((a, b) => ip2n(a.ip) - ip2n(b.ip)), list = s.view === 'free' ? nexts.map((a) => ({ ip: a })) : recs.filter((i) => s.view === 'used' || i.owner === me());
+    const st = ip ? at(ip2n(ip)) : null, t = st && st.t, exists = !!(st && st.i), canEdit = exists && (t === 'mine' || manage), canTake = t === 'free' || (manage && (t === 'reserved' || (t === 'sys' && st.why === 'Gateway')));
+    const form = !!f && (canEdit || canTake), fq = f ? f.fqdn.trim().toLowerCase() : '', ho = f ? f.host.trim().toLowerCase() : '', fqErr = fq && !isFqdn(fq) ? 'Enter the full name, such as web01.myhomelab.local.' : '', hoErr = ho && (!isName(ho) || ho.includes('.')) ? 'Use letters, digits and hyphens only.' : '';
+    const other = fq && x.ips.find((i) => i.fqdn === fq && i.ip !== ip), up = (o) => this.setState({ f: { ...f, ...o }, rel: false }), at_ = '/api/subnets/' + x.id + '/ips';
+    const say = { free: 'Free', mine: 'Yours', sys: st && st.why, dhcp: 'Given out by DHCP. It cannot be taken.', ipam: st && st.r ? 'Handled by IPAM for ' + ((elOf(st.r.el) || {}).name || 'a cluster') + '. It cannot be taken.' : '', reserved: st && st.r ? 'Reserved' + (st.r.note ? ' for ' + st.r.note.toLowerCase() : '') + (manage ? '. You can still use it because you manage this subnet.' : '. It cannot be taken.') : '', taken: st && st.i ? (manage ? 'Taken by ' + short(st.i.owner) : 'Taken by ' + short(st.i.owner) + '. Only they or an admin can change it.') : '' };
+    return {
+      listing: false, detail: true, name: x.name, cidr: x.cidr, manage, rights: manage ? (S.role === 'Admin' ? 'As an admin, you can change every address.' : 'You manage this whole subnet.') : 'You can take free addresses and change your own.',
+      back: () => { S.netOpen = null; S.netIp = ''; this.setState({ f: null }); }, edit: () => { S.netEdit = x.id; }, editHref: S.role === 'Admin' ? '#SubnetEdit' : '#MySubnet',
+      bigNet: c.size > 256, blk: String(s.blk), onBlk: (e) => this.setState({ blk: Number(e.target.value) }), blocks, cells,
+      legend: ['mine', 'taken', 'free', 'reserved', 'dhcp', 'ipam', 'sys'].filter((y) => k[y]).map((y) => ({ bg: COL[y][0], bd: COL[y][1], t: COL[y][2] + ', ' + k[y] })),
+      views: [['used', 'Taken'], ['mine', 'Yours'], ['free', 'Free']].map(([id, name]) => ({ name, on: s.view === id, bg: s.view === id ? '#ffffff' : 'transparent', fw: s.view === id ? 600 : 500, pick: () => this.setState({ view: id }) })),
+      rows: list.map((i) => ({ ip: i.ip, name: i.host ? recName(i) : i.fqdn || '', fn: i.fn || '', owner: i.owner ? (i.owner === me() ? 'You' : short(i.owner)) : 'Free', on: i.ip === ip, bg: i.ip === ip ? '#e3e9ff' : '#ffffff', pick: () => this.pick(x, i.ip) })), hasRows: list.length > 0, noRows: list.length === 0, emptyText: s.view === 'mine' ? 'You have no address here yet.' : s.view === 'free' ? 'This subnet is full.' : 'No address is taken yet.',
+      typed: s.typed, onTyped: (e) => { const v = e.target.value.trim(); if (isV4(v) && ip2n(v) >= c.lo && ip2n(v) <= c.hi) this.pick(x, v); else { S.netIp = ''; this.setState({ typed: v, f: null }); } }, typedErr: s.typed && !ip ? (isV4(s.typed) ? 'This address is not in ' + x.cidr + '.' : s.typed.split('.').length === 4 && !/\.$/.test(s.typed) ? 'Not an IP address.' : '') : '',
+      nextFree: () => (nexts.length ? this.pick(x, nexts[0]) : toast('This subnet is full')), picked: !!ip, ip, state: t ? say[t] + (other && form ? ' This FQDN is also on ' + other.ip + '.' : '') : '',
+      form, exists: canEdit, fqdn: f ? f.fqdn : '', host: f ? f.host : '', fn: f ? f.fn : '', owner: f ? f.owner : '', people: persons(f && f.owner), pickOwner: S.role === 'Admin',
+      onFq: (e) => up({ fqdn: e.target.value, ...(f.touched ? {} : { host: e.target.value.trim().split('.')[0] }) }), onHo: (e) => up({ host: e.target.value, touched: true }), onFn: (e) => up({ fn: e.target.value.slice(0, 60) }), onOw: (e) => up({ owner: e.target.value }), fqErr, hoErr,
+      cantSave: !!fqErr || !!hoErr || (!fq && !ho) || !(f && f.fn.trim()), saveLabel: exists ? 'Save changes' : 'Take this address',
+      save: async () => { if (readOnly()) return roToast(); const host = ho || fq.split('.')[0], r = await act('PUT', at_, { ip, fqdn: fq, host, fn: f.fn.trim(), owner: S.role === 'Admin' ? f.owner : '', was: exists }, exists ? 'Changes saved' : ip + ' is now taken by ' + (f.owner === me() ? 'you' : short(f.owner))); if (r) this.setState({ f: { ...f, host, touched: true } }); else load(); },
+      relLabel: s.rel ? 'Click again to release' : 'Release', release: () => { if (readOnly()) return roToast(); if (!s.rel) return this.setState({ rel: true }); act('DELETE', at_ + '/' + ip, undefined, ip + ' is free again').then((r) => { if (r) this.setState({ rel: false, f: { fqdn: '', host: '', fn: '', owner: me(), touched: false } }); }); },
+      facts: exists && !canEdit, factList: exists ? [['FQDN', st.i.fqdn], ['Hostname', st.i.host], ['Function', st.i.fn]].filter((y) => y[1]).map(([a, v]) => ({ t: a, v })) : [],
+      about: [['Gateway', x.gw], ['VLAN', x.vlan], ['Environments', (x.envs || []).join(', ')], ['For', whoText(x)], ['Used on', x.els.map(elOf).filter(Boolean).map((e) => e.name + ', ' + e.kind).join('\n')], ['Ranges', x.ranges.map((r) => RNAME[r.type] + (r.type === 'ipam' ? ' for ' + ((elOf(r.el) || {}).name || 'a cluster') : r.note ? ', ' + r.note.toLowerCase() : '') + '\n' + r.from + ' to ' + r.to).join('\n\n')]].filter((y) => y[1]).map(([a, v]) => ({ t: a, v }))
+    };
+  }
+}
+class NetAdmin extends Base {
+  state = {};
+  renderVals() { return { add: () => { S.netEdit = null; }, none: S.subnets.length === 0, rows: S.subnets.map((x) => ({ ...x, ...freeInfo(x), used: usedText(x), who: whoText(x) + (x.who !== 'all' && x.right === 'manage' ? ', full control' : ''), el: 'Edit ' + x.name, ol: 'Addresses in ' + x.name, edit: () => { S.netEdit = x.id; }, open: () => { S.netOpen = x.id; S.netIp = ''; } })) }; }
+}
+class SubnetEdit extends Base {
+  constructor(p) { super(p); const x = S.subnets.find((k) => k.id === S.netEdit), ok = x && rightOn(x) === 'manage'; this.adm = p.page === 'SubnetEdit'; this.old = ok ? x : null; if (!ok && !this.adm) setTimeout(() => go('Network')); allGroups(); this.state = { add: null, aq: '', ekind: 'VMware cluster', del: false, busy: false, d: this.old ? { ...x, ranges: x.ranges.map((r) => ({ ...r })) } : { name: '', cidr: '', gw: '', vlan: '', who: 'all', groups: [], user: '', right: 'take', envs: [], els: [], ranges: [], ips: [] } }; }
+  renderVals() {
+    const s = this.state, d = s.d, c = cidrOf(d.cidr), up = (o) => this.setState((z) => ({ d: { ...z.d, ...o }, del: false })), num = (e) => e.target.value.replace(/\D/g, '').slice(0, 4);
+    const inside = (n) => c && n >= c.lo && n <= c.hi, outIps = c ? d.ips.filter((i) => !inside(ip2n(i.ip))).length : 0, lap = c && S.subnets.find((x) => (!this.old || x.id !== this.old.id) && cidrOf(x.cidr).lo <= c.hi && cidrOf(x.cidr).hi >= c.lo);
+    const cidrErr = !d.cidr.trim() ? '' : !c ? 'Enter a CIDR from /16 to /30, such as 192.168.10.0/24.' : !c.ok ? 'This subnet starts at ' + c.text + '.' : outIps ? outIps + (outIps === 1 ? ' taken address' : ' taken addresses') + ' would be outside this subnet. Release ' + (outIps === 1 ? 'it' : 'them') + ' first.' : '';
+    const gwErr = d.gw.trim() && c && (!isV4(d.gw.trim()) || !inside(ip2n(d.gw.trim())) || [c.lo, c.hi].includes(ip2n(d.gw.trim()))) ? 'The gateway must be an address inside the subnet.' : d.vlan && (+d.vlan < 1 || +d.vlan > 4094) ? 'The VLAN must be from 1 to 4094.' : '';
+    const whoErr = d.who === 'group' && !d.groups.length ? 'Add at least one group.' : d.who === 'user' && !/^[^@\s]+@[^@\s]+$/.test(d.user.trim()) ? 'Enter the person, such as claire.martin@myhomelab.local.' : '';
+    const span = (r) => (isV4(r.from.trim()) && isV4(r.to.trim()) ? [ip2n(r.from.trim()), ip2n(r.to.trim())] : null);
+    const rErr = (r, i) => { const p = span(r); if (!r.from.trim() || !r.to.trim()) return ''; if (!p) return 'Enter two IP addresses.'; if (!c) return 'Enter the CIDR of the subnet first.'; if (p[0] > p[1]) return 'The first address must come before the last.'; if (!inside(p[0]) || !inside(p[1])) return 'This range is not inside ' + c.text + '.'; const o = d.ranges.findIndex((z, j) => j !== i && span(z) && span(z)[0] <= p[1] && span(z)[1] >= p[0]); return o >= 0 ? 'This range overlaps ' + RNAME[d.ranges[o].type] + ' ' + d.ranges[o].from + ' to ' + d.ranges[o].to + '.' : ''; };
+    const todo = (r) => !r.from.trim() || !r.to.trim() || (r.type === 'ipam' && !d.els.includes(r.el)), setR = (i, o) => up({ ranges: d.ranges.map((r, j) => (j === i ? { ...r, ...o } : r)) }), addR = (type) => () => up({ ranges: d.ranges.concat({ id: 'r' + Date.now(), type, from: '', to: '', note: '', el: '' }) });
+    const addEl = (id) => up({ els: uniq(d.els.concat(id)) }), allG = groupOpts();
+    const done = () => { if (this.adm) go('NetAdmin'); else { S.netOpen = this.old.id; go('Network'); } };
+    return {
+      adm: this.adm, title: this.old ? (this.adm ? 'Edit ' : '') + this.old.name : 'New subnet', subtitle: this.adm ? '' : this.old ? this.old.cidr + '. An admin sets its size and who can use it.' : '',
+      name: d.name, onName: (e) => up({ name: e.target.value.slice(0, 40) }), cidr: d.cidr, onCidr: (e) => up({ cidr: e.target.value }), cidrErr, cidrWarn: !cidrErr && lap ? 'Overlaps ' + lap.name + ', ' + lap.cidr + '. Save only if the two networks are separate.' : '', gw: d.gw, onGw: (e) => up({ gw: e.target.value }), vlan: d.vlan, onVlan: (e) => up({ vlan: num(e) }), gwErr,
+      wAll: d.who === 'all', wGroup: d.who === 'group', wUser: d.who === 'user', wSome: d.who !== 'all', setAll: () => up({ who: 'all', right: 'take' }), setGroup: () => up({ who: 'group', right: 'take' }), setUser: () => up({ who: 'user', right: 'manage' }), whoErr,
+      groups: d.groups.map((g) => ({ name: gName(g), label: 'Remove group ' + gName(g), remove: () => up({ groups: d.groups.filter((z) => z !== g) }) })), cg: this.combo('cg', allG.filter((g) => !d.groups.includes(g.id)), (id) => up({ groups: d.groups.concat(id) })), user: d.user, onUser: (e) => up({ user: e.target.value }), people: persons(),
+      rTake: d.right === 'take', rManage: d.right === 'manage', setTake: () => up({ right: 'take' }), setManage: () => up({ right: 'manage' }),
+      els: d.els.map(elOf).filter(Boolean).map((e) => ({ name: e.name + ', ' + e.kind, label: 'Remove ' + e.name, remove: () => up({ els: d.els.filter((z) => z !== e.id) }) })), senvs: (d.envs || []).map((name) => ({ name, label: 'Remove ' + name, remove: () => up({ envs: d.envs.filter((z) => z !== name) }) })), cen: this.combo('cen', S.envNames.filter((n) => !(d.envs || []).includes(n)).map(catOpt), (n) => up({ envs: (d.envs || []).concat(n) })), ekind: s.ekind, onKind: (e) => this.setState({ ekind: e.target.value }),
+      ce: this.combo('ce', S.elements.filter((e) => !d.els.includes(e.id)).map((e) => ({ id: e.id, name: e.name, sub: e.kind })), addEl, async (n) => { const r = await act('POST', '/api/elements', { name: n, kind: s.ekind }); if (r) addEl(r.id); }, '', 'Add'),
+      ranges: d.ranges.map((r, i) => { const p = span(r), er = rErr(r, i), n = p && !er && r.type !== 'reserved' ? d.ips.filter((z) => ip2n(z.ip) >= p[0] && ip2n(z.ip) <= p[1]).length : 0; return { title: RNAME[r.type] + ' range', rl: 'Remove ' + RNAME[r.type] + ' range ' + (i + 1), fid: 'rf' + i, tid: 'rt' + i, cid: 'rc' + i, nid: 'rn' + i, from: r.from, to: r.to, note: r.note, el: d.els.includes(r.el) ? r.el : '', els: d.els.map(elOf).filter(Boolean), ipam: r.type === 'ipam', reserved: r.type === 'reserved', onFrom: (e) => setR(i, { from: e.target.value }), onTo: (e) => setR(i, { to: e.target.value }), onEl: (e) => setR(i, { el: e.target.value }), onNote: (e) => setR(i, { note: e.target.value }), remove: () => up({ ranges: d.ranges.filter((_, j) => j !== i) }), err: er, warn: n ? n + (n === 1 ? ' address' : ' addresses') + ' already taken in this range.' : r.type === 'ipam' && !d.els.length ? 'Add the cluster under “Used on” first.' : '' }; }),
+      addRes: addR('reserved'), addDhcp: addR('dhcp'), addIpam: addR('ipam'),
+      cantSave: s.busy || !d.name.trim() || !c || !!cidrErr || !!gwErr || !!whoErr || d.ranges.some((r, i) => todo(r) || rErr(r, i)),
+      save: async () => { if (readOnly()) return roToast(); this.setState({ busy: true }); const { name, gw, vlan, who, groups, user, right, envs, els } = d, r = await act(this.old ? 'PUT' : 'POST', '/api/subnets' + (this.old ? '/' + this.old.id : ''), { name: name.trim(), cidr: c.text, gw: gw.trim(), vlan, who, groups, user: user.trim(), right, envs: envs || [], els, ranges: d.ranges.map((z) => ({ type: z.type, from: z.from.trim(), to: z.to.trim(), note: z.note || '', el: z.el || '' })) }, 'Subnet saved'); if (r) done(); else this.setState({ busy: false }); }, cancel: done,
+      canDel: this.adm && !!this.old, delLabel: s.del ? (d.ips.length ? 'Click again to delete ' + d.ips.length + (d.ips.length === 1 ? ' address too' : ' addresses too') : 'Click again to delete') : 'Delete subnet', del: () => { if (!s.del) return this.setState({ del: true }); act('DELETE', '/api/subnets/' + this.old.id, undefined, 'Subnet deleted').then((r) => { if (r) go('NetAdmin'); }); }
+    };
+  }
+}
+// ---------- API forms
+// the actions of a model are read once, when a page needs them
+const modelOf = (id) => S.models.find((m) => m.id === id), opsOf = (id) => { const m = modelOf(id), k = m && S.ops[id]; return k && k.ver === m.ver ? k.ops : null; }, opOf = (f) => (opsOf(f.model) || []).find((o) => o.id === f.op);
+const needOps = (id) => { const m = modelOf(id); if (!m || opsOf(id) || S.ops['?' + id]) return; S.ops['?' + id] = true; call('GET', '/api/models/' + id).then((d) => { delete S.ops['?' + id]; S.ops[id] = { ver: d.ver, ops: d.ops }; set({}); }, (e) => { delete S.ops['?' + id]; toast(e.message); }); };
+const loginOf = (id) => { const n = (modelOf(id) || { name: '' }).name; return /proxmox/i.test(n) ? 'pve' : /harbor/i.test(n) ? 'short' : 'full'; };
+const sees = (x) => x.shared || x.owner === me() || S.role === 'Admin', owns = (x) => x.owner === me() || S.role === 'Admin';
+const httpsOk = (u) => { try { const x = new URL(u); return x.protocol === 'https:' && !!x.hostname && !x.username && !x.password && x.pathname === '/' && !x.search && !x.hash; } catch (e) { return false; } };
+const urlErrText = (u) => (!u.trim() || 'https://'.startsWith(u.trim()) || httpsOk(u.trim()) ? '' : /^http:/i.test(u.trim()) ? 'Use https, so your password is encrypted on the network.' : /^https:\/\/.*@/i.test(u) ? 'Do not put a user name in the address.' : 'Enter the start of the address only, such as https://pc.myhomelab.local:9440.');
+// only accounts from a directory that checks passwords: never a local account
+function accountErr(v) { const t = v.trim().toLowerCase(), ok = S.dirs.filter((d) => d.on && isLdap(d)).map((d) => d.name.toLowerCase()); if (!t) return ''; const p = t.split('@'); if (p.length === 2 && p[0] && ok.includes(p[1])) return ''; return 'Local accounts are refused. Use your directory account, ending in @' + ok.join(' or @') + '.'; }
+const myAccount = () => { const l = S.dirs.filter((d) => d.on && isLdap(d)); return l.some((d) => me().endsWith('@' + d.name.toLowerCase())) ? me() : l.length ? '@' + l[0].name : ''; };
+// turns saved fields into inputs
+const optsOf = (f) => (f.enum || (f.type === 'bool' ? ['true', 'false'] : [])).map((v, i) => ({ v, t: f.names ? f.names[i] : f.type === 'bool' ? (v === 'true' ? 'Yes' : 'No') : v }));
+const given = (x, f, vals) => { const v = x.mode === 'fixed' ? x.value : vals[f.id]; return v === true || (typeof v === 'string' && v.trim() !== ''); };
+// a field that only exists for one type of object
+const applies = (form, f, vals) => { if (!f.when) return true; const x = form.find((y) => y.id === f.when.id); return !!x && (x.mode === 'fixed' ? x.value : vals[x.id]) === f.when.is; };
+function badValue(f, v) { const t = String(v === undefined ? '' : v).trim(); if (!t || f.type === 'bool') return ''; if (f.type === 'number') return !/^-?\d+(\.\d+)?$/.test(t) || (f.int && t.includes('.')) ? 'Enter a number.' : f.min !== undefined && +t < f.min ? 'The smallest value is ' + f.min + '.' : f.max !== undefined && +t > f.max ? 'The largest value is ' + f.max + '.' : ''; if (f.maxLength && t.length > f.maxLength) return 'Use at most ' + f.maxLength + ' characters.'; if (f.pattern) { try { if (!new RegExp(f.pattern).test(t)) return /\{8\}.*\{4\}.*\{12\}/.test(f.pattern) ? 'Enter an ID, such as 1a2b3c4d-1111-2222-3333-444455556666.' : 'This is not in the expected format.'; } catch (e) {} } return ''; }
+function inputs(form, op, vals, put, pre) {
+  return form.filter((x) => x.mode === 'ask').map((x) => {
+    const f = op.fields.find((y) => y.id === x.id); if (!f || !applies(form, f, vals)) return null; const v = vals[f.id];
+    const must = f.required || (!!f.nf && form.some((y) => { const g = op.fields.find((z) => z.id === y.id); return g && g !== f && under(g.key, f.nf) && applies(form, g, vals) && given(y, g, vals); }));
+    return { hid: pre + f.id.replace(/[^a-z0-9]/gi, '-'), label: x.label || f.label, star: must ? '' : ', optional', desc: f.desc.length > 120 ? f.desc.slice(0, 117) + '…' : f.desc, isBool: f.type === 'bool', isBox: f.type !== 'bool', isEnum: f.type === 'enum', isText: !['bool', 'enum'].includes(f.type), itype: f.secret ? 'password' : 'text', enums: optsOf(f), val: f.type === 'bool' ? v === true : v === undefined ? '' : v, on: (e) => put(f.id, e.target.value), onCheck: (e) => put(f.id, e.target.checked), err: badValue(f, v), need: must && f.type !== 'bool' && !String(v === undefined ? '' : v).trim() };
+  }).filter(Boolean);
+}
+// the request as text. Passwords inside it are always masked.
+function buildReq(form, op, vals, base) {
+  let path = op.path; const body = {}, query = [], head = op.auto ? [op.auto + ': created for each call'] : [];
+  form.fields.forEach((x) => { const f = op.fields.find((y) => y.id === x.id); if (!f || !applies(form.fields, f, vals)) return; let v = x.mode === 'fixed' ? x.value : vals[f.id]; if (v === undefined || v === '') { if (f.in === 'path') path = path.replace('{' + f.key + '}', '…'); return; } if (f.secret) v = '••••••'; else if (f.type === 'number') v = Number(v); if (f.type === 'bool') v = v === true || v === 'true'; if (f.type === 'list') v = String(v).split(',').map((z) => z.trim()).filter(Boolean); if (f.in === 'path') path = path.replace('{' + f.key + '}', encodeURIComponent(v)); else if (f.in === 'query') query.push(encodeURIComponent(f.key) + '=' + encodeURIComponent(v)); else if (f.in === 'header') head.push(f.key + ': ' + v); else setPath(body, f.key, v); });
+  return 'POST ' + base.replace(/\/+$/, '') + path + (query.length ? '?' + query.join('&') : '') + (head.length ? '\n' + head.join('\n') : '') + (Object.keys(body).length ? '\n\n' + JSON.stringify(body, null, 2) : '');
+}
+class ApiForms extends Base {
+  state = { del: null, xn: '', xu: '', xm: (S.models[0] || {}).id || '', xl: '', xr: '', call: null };
+  renderVals() {
+    const s = this.state, admin = S.role === 'Admin', forms = S.forms.filter(sees), envs = S.apiEnvs.filter(sees), calls = S.calls, who = (x) => (x.shared ? 'Everyone' : x.owner === me() ? 'Only you' : short(x.owner)), mn = (id) => (modelOf(id) || { name: 'Removed' }).name, call = calls.find((c) => c.id === s.call), xErr = urlErrText(s.xu);
+    return {
+      add: () => { S.formId = null; }, tabs: [['forms', 'Saved forms'], ['envs', 'Environments'], ['calls', 'History']].map(([id, name]) => ({ name, on: S.apiTab === id, bg: S.apiTab === id ? '#ffffff' : 'transparent', fw: S.apiTab === id ? 600 : 500, pick: () => { S.apiTab = id; this.setState({ del: null, call: null }); } })), tForms: S.apiTab === 'forms', tEnvs: S.apiTab === 'envs', tCalls: S.apiTab === 'calls',
+      hasForms: forms.length > 0, noForms: !forms.length, forms: forms.map((f) => ({ name: f.name, sys: mn(f.model), act: f.act || 'This action is no longer in the model', who: who(f), mine: owns(f), ul: 'Use ' + f.name, el: 'Edit ' + f.name, use: () => { S.formId = f.id; }, edit: () => { S.formId = f.id; }, delLabel: s.del === f.id ? 'Click again' : 'Delete', del: () => { if (readOnly()) return roToast(); if (s.del !== f.id) return this.setState({ del: f.id }); act('DELETE', '/api/forms/' + f.id, undefined, 'Form deleted'); } })),
+      envs: envs.map((e) => ({ ...e, sys: mn(e.model), who: who(e), mine: owns(e), canShare: admin && !e.shared, shareLabel: 'Share', share: () => act('POST', '/api/envs/' + e.id + '/share', undefined, e.name + ' is now for everyone'), del: () => { if (readOnly()) return roToast(); act('DELETE', '/api/envs/' + e.id, undefined, e.name + ' removed'); } })),
+      models: S.models, xn: s.xn, xu: s.xu, xm: s.xm, onXn: (e) => this.setState({ xn: e.target.value }), onXu: (e) => this.setState({ xu: e.target.value }), onXm: (e) => this.setState({ xm: e.target.value, xl: '' }), xl: s.xl || loginOf(s.xm), onXl: (e) => this.setState({ xl: e.target.value }), xPve: (s.xl || loginOf(s.xm)) === 'pve', xr: s.xr, onXr: (e) => this.setState({ xr: e.target.value }), xErr, xCant: !s.xm || !s.xn.trim() || !httpsOk(s.xu.trim()) || readOnly(),
+      addEnv: async () => { if (await act('POST', '/api/envs', { model: s.xm, name: s.xn.trim(), url: s.xu.trim().replace(/\/+$/, ''), login: s.xl || loginOf(s.xm), realm: s.xr.trim(), shared: admin }, 'Environment added')) this.setState({ xn: '', xu: '', xr: '' }); },
+      hasCalls: calls.length > 0, noCalls: !calls.length, calls: calls.map((c) => ({ ...c, account: c.account + (c.by !== c.account ? ', by ' + short(c.by) : ''), open: s.call === c.id, pick: () => this.setState({ call: s.call === c.id ? null : c.id }) })), call: call && { ...call, full: call.req + (call.resp ? '\n\n' + call.result + '\n' + call.resp : '') }
+    };
+  }
+}
+class FormEdit extends Base {
+  constructor(p) { super(p); const f = S.forms.find((x) => x.id === S.formId && owns(x)); this.old = f || null; this.state = { add: null, aq: '', q: '', model: f ? f.model : (S.models[0] || {}).id || (S.role === 'Admin' ? '+' : ''), op: f ? f.op : null, fields: f ? f.fields.map((x) => ({ ...x })) : [], name: f ? f.name : '', shared: f ? f.shared : S.role === 'Admin', vals: {}, mName: '', mErr: '', mRead: null, mTo: '', link: '', reading: false, busy: false, named: !!f }; }
+  renderVals() {
+    const s = this.state, admin = S.role === 'Admin', m = modelOf(s.model), ops = opsOf(s.model), op = ops && ops.find((o) => o.id === s.op), found = ops ? findOps(ops, s.q) : [], fld = (id) => op.fields.find((y) => y.id === id);
+    const pick = (o) => this.setState({ op: o.id, fields: o.fields.filter((f) => f.required).map((f) => ({ id: f.id, label: f.label, mode: 'ask', value: '' })), vals: {}, add: null, ...(s.named ? {} : { name: o.title + ', ' + m.name }) });
+    const bring = (list, ids) => { const all = closure(op, list.map((x) => x.id).concat(ids)), pos = (f) => { const k = list.findIndex((z) => z.id === f.id); return k < 0 ? 999 : k; }; return op.fields.filter((f) => all.includes(f.id)).sort((x, y) => pos(x) - pos(y)).map((f) => list.find((z) => z.id === f.id) || { id: f.id, label: f.label, mode: 'ask', value: '' }); };
+    const setVal = (x, v) => { const f = fld(x.id), list = s.fields.map((y) => (y.id === x.id ? { ...y, value: v } : y)); if (!/\$objectType$/.test(f.key)) return this.setState({ fields: list }); const keep = list.filter((y) => { const g = fld(y.id); return !(g && g.when && g.when.id === f.id && g.when.is !== v); }), need = op.fields.filter((g) => g.when && g.when.id === f.id && g.when.is === v && !g.own).map((g) => g.id); this.setState({ fields: keep.concat(need.filter((id) => !keep.some((y) => y.id === id)).map((id) => ({ id, label: fld(id).label, mode: 'ask', value: '' }))) }); };
+    const drop = (x) => { const f = fld(x.id); this.setState({ fields: s.fields.filter((y) => { const g = fld(y.id); return !g || (y.id !== x.id && !(f.nf && under(g.key, f.nf)) && !(g.when && g.when.id === f.id)); }) }); };
+    const upd = (id, o) => this.setState((z) => ({ fields: z.fields.map((f) => (f.id === id ? { ...f, ...o } : f)) }));
+    const rest = op ? op.fields.filter((f) => !s.fields.some((x) => x.id === f.id) && (!f.when || s.fields.some((x) => x.id === f.when.id && (x.mode === 'ask' || x.value === f.when.is)))) : [], taken = S.forms.some((f) => f !== this.old && f.owner === me() && f.name.toLowerCase() === s.name.trim().toLowerCase()), fixErr = (x) => { const f = fld(x.id); return x.mode !== 'fixed' ? '' : !String(x.value).trim() ? 'Enter the value.' : badValue(f, x.value); };
+    if (m && !ops) setTimeout(() => needOps(s.model));
+    const read = (t, more) => { try { const r = parseModel(t); this.setState({ mRead: r, mErr: '', mName: this.state.mName || r.name.slice(0, 40), mTo: (/nutanix/i.test(r.name) && (S.models.find((x) => /nutanix/i.test(x.name)) || {}).id) || this.state.mTo, ...more }); } catch (x) { this.setState({ mErr: x.message, mRead: null, ...more }); } };
+    return {
+      canModel: admin, noModel: !admin && !S.models.length, canStarter: admin && !S.models.length, addStarter: async () => { for (const x of SAMPLES) if (!(await act('POST', '/api/models', { name: x.name, ops: x.ops }))) return; this.setState({ model: S.models[0].id }); toast('API models added'); },
+      title: this.old ? 'Edit ' + this.old.name : 'New form', models: S.models, model: s.model, onModel: (e) => this.setState({ model: e.target.value, op: null, fields: [], q: '', mErr: '', mRead: null }), adding: admin && s.model === '+', hasModel: !!m,
+      link: s.link, onLink: (e) => this.setState({ link: e.target.value, mErr: '' }), linkCant: !modelLink(s.link) || s.reading,
+      readLink: async () => { this.setState({ reading: true, mErr: '', mRead: null }); try { read((await call('POST', '/api/models/read-link', { url: modelLink(s.link) })).text, { reading: false }); } catch (e) { this.setState({ mErr: e.message, reading: false }); } },
+      mTo: s.mTo, onMTo: (e) => this.setState({ mTo: e.target.value }), mNew: !s.mTo, mName: s.mName, onMName: (e) => this.setState({ mName: e.target.value }), mErr: s.mErr, mOk: s.mRead ? s.mRead.ops.length + (s.mRead.ops.length === 1 ? ' action found.' : ' actions found.') : '', mCant: !s.mRead || (!s.mTo && !s.mName.trim()) || readOnly(),
+      onMFile: (e) => { const f = e.target.files[0]; if (!f) return; if (f.size > 20e6) return this.setState({ mErr: 'This file is too large.', mRead: null }); f.text().then((t) => read(t)); },
+      addModel: async () => { const r = await act('POST', '/api/models', { id: s.mTo, name: s.mName.trim(), ops: s.mRead.ops }, 'API model added'); if (r) this.setState({ model: r.id, mRead: null, mName: '', link: '', q: '' }); },
+      q: s.q, onQ: (e) => this.setState({ q: e.target.value }), ops: found.slice(0, 6).map((o) => ({ title: o.title, area: o.area, path: o.path, on: s.op === o.id, bd: s.op === o.id ? '#2346e8' : '#dce1ee', bg: s.op === o.id ? '#e3e9ff' : '#ffffff', pick: () => pick(o) })), moreOps: found.length > 6 ? found.length - 6 + ' more. Type a word to narrow the list.' : '', noOps: !!ops && !found.length,
+      op, noOp: !op, fields: op ? s.fields.filter((x) => fld(x.id)).map((x) => { const f = fld(x.id), ch = f.enum || f.type === 'bool' ? optsOf(f) : null, wf = f.when && op.fields.find((y) => y.id === f.when.id); return { key: f.key.replace(/\[0\]/g, ''), req: f.required, only: wf ? 'Only for ' + wf.names[wf.enum.indexOf(f.when.is)].toLowerCase() : '', canRemove: !f.required, rl: 'Remove ' + x.label, remove: () => drop(x), label: x.label, ll: 'Label for ' + f.key.replace(/\[0\]/g, ''), ml: 'How to fill ' + x.label, vl: 'Value of ' + x.label, onLabel: (e) => upd(x.id, { label: e.target.value.slice(0, 60) }), mode: x.mode, onMode: (e) => upd(x.id, { mode: e.target.value }), fixed: x.mode === 'fixed', choices: ch, free: !ch, value: x.value, onValue: (e) => setVal(x, e.target.value), err: x.mode === 'fixed' && String(x.value).trim() ? fixErr(x) : '' }; }) : [],
+      hasMore: rest.length > 0, moreText: rest.length + (rest.length === 1 ? ' optional field' : ' optional fields'), cfld: op ? this.combo('cfld', rest.map((f) => ({ id: f.id, name: f.label, sub: f.key.replace(/\[0\]/g, '') })), (id) => this.setState({ fields: bring(s.fields, [id]) })) : { opts: [] },
+      name: s.name, onName: (e) => this.setState({ name: e.target.value.slice(0, 60), named: true }), taken, shAll: s.shared, shMe: !s.shared, setAll: () => this.setState({ shared: true }), setMe: () => this.setState({ shared: false }), notAdmin: !admin,
+      previewTitle: s.name.trim() || 'Preview', preview: op ? inputs(s.fields, op, s.vals, (id, v) => this.setState({ vals: { ...s.vals, [id]: v } }), 'pv-') : [],
+      cantSave: !op || !s.name.trim() || taken || s.fields.some((x) => fld(x.id) && fixErr(x)) || s.busy || readOnly(),
+      save: async () => { this.setState({ busy: true }); const r = await act(this.old ? 'PUT' : 'POST', '/api/forms' + (this.old ? '/' + this.old.id : ''), { name: s.name.trim(), model: s.model, op: s.op, shared: s.shared, fields: s.fields.filter((x) => fld(x.id)).map(({ id, label, mode, value }) => ({ id, label, mode, value })) }, 'Form saved'); if (!r) return this.setState({ busy: false }); S.apiTab = 'forms'; go('ApiForms'); }, cancel: () => go('ApiForms')
+    };
+  }
+}
+class FormRun extends Base {
+  constructor(p) { super(p); const f = S.forms.find((x) => x.id === S.formId); this.f = f && f.act ? f : null; if (this.f) needOps(f.model); else setTimeout(() => go('ApiForms')); const e = this.f && S.apiEnvs.filter(sees).find((x) => x.model === f.model); this.state = { env: e ? e.id : '+', nName: '', nUrl: '', nLogin: f ? loginOf(f.model) : 'full', nRealm: '', vals: {}, acct: myAccount(), pass: '', busy: false, done: '', failed: '', answer: '' }; }
+  renderVals() {
+    const s = this.state, f = this.f; if (!f || !opOf(f)) return { title: f ? f.name : '', fields: [], envs: [] };
+    const op = opOf(f), envs = S.apiEnvs.filter((x) => x.model === f.model && sees(x)), env = envs.find((x) => x.id === s.env), isNew = !env, base = isNew ? s.nUrl.trim().replace(/\/+$/, '') : env.url, okUrl = httpsOk(base), up = (o) => this.setState({ done: '', failed: '', answer: '', ...o });
+    const ins = inputs(f.fields, op, s.vals, (id, v) => up({ vals: { ...s.vals, [id]: v } }), 'rf-'), need = ins.filter((x) => x.need), acErr = accountErr(s.acct), busy = s.busy, mineAcct = s.acct.trim().toLowerCase() === me(), host = okUrl ? new URL(base).host : 'the environment you choose', req = buildReq(f, op, s.vals, okUrl ? base : 'https://…'), name = isNew ? s.nName.trim() : env.name;
+    const why = isNew && !s.nName.trim() ? 'Name the new environment.' : !okUrl ? 'Enter the address of the environment.' : need.length ? 'Fill in ' + need[0].label.toLowerCase() + '.' : ins.some((x) => x.err) ? 'Correct the fields in red.' : !s.acct.trim() ? 'Enter your user name.' : acErr ? 'Use a directory account.' : !s.pass ? 'Enter your password.' : readOnly() ? 'Read only during maintenance.' : '';
+    return {
+      title: f.name, sub: op.title + ' on ' + modelOf(f.model).name, envs, env: isNew ? '+' : s.env, onEnv: (e) => up({ env: e.target.value }), newEnv: isNew, oldEnv: !isNew, url: base, nLogin: s.nLogin, onNLogin: (e) => up({ nLogin: e.target.value }), nPve: s.nLogin === 'pve', nRealm: s.nRealm, onNRealm: (e) => up({ nRealm: e.target.value }), nName: s.nName, onNName: (e) => up({ nName: e.target.value }), nUrl: s.nUrl, onNUrl: (e) => up({ nUrl: e.target.value }), urlErr: isNew ? urlErrText(s.nUrl) : '', fields: ins,
+      roles: op.roles.join(', '), acct: s.acct, onAcct: (e) => up({ acct: e.target.value }), acErr, acNote: !acErr && s.acct.trim() && !mineAcct ? 'You are signed in as ' + me() + '. Both names will be recorded.' : '', pass: s.pass, onPass: (e) => up({ pass: e.target.value }), host, req,
+      steps: null, done: s.done, failed: s.failed, answer: s.answer, sendLabel: busy ? 'Sending' : 'Send', cantSend: !!why || busy, missing: busy || s.done || s.failed ? '' : why,
+      send: async () => {
+        if (why || busy) return; this.setState({ busy: true, done: '', failed: '', answer: '' });
+        try {
+          const d = await call('POST', '/api/calls', { form: f.id, env: isNew ? '' : s.env, new: isNew ? { model: f.model, name, url: base, login: s.nLogin, realm: s.nRealm.trim() } : null, values: s.vals, account: s.acct.trim(), password: s.pass });
+          const made = isNew && d.state.apiEnvs.find((x) => x.url === base && x.name === name); set(d.state);
+          this.setState({ busy: false, pass: '', answer: d.answer, ...(made ? { env: made.id } : {}), ...(d.ok ? { done: d.result + '. Its owner is ' + s.acct.trim().toLowerCase() + '.' } : { failed: d.result + '.' }) });
+        } catch (e) { this.setState({ busy: false, pass: '', failed: e.message }); load(); }
+      }
+    };
+  }
+}
+
+// ---------- shell
+const PAGES = { Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
+// why a sign-in through a provider such as Authentik did not work
+function cookieMessage() { const m = /(?:^|; )strongbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'strongbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
+class App extends React.Component {
+  state = { page: 'Login', n: 0 };
+  read() { const p = location.hash.slice(1); return !S.ready ? 'Login' : !PAGES[p] || p === 'Login' || (S.role === 'User' && RED.includes(p)) ? 'Main' : p; }
+  async componentDidMount() {
+    root = this; await look(); if (!(await load()) && !S.closed) S.loginMsg = cookieMessage(); S.started = true; this.move();
+    window.addEventListener('hashchange', () => { if (S.ready && !S.closed) load(); this.move(); });
+    // a menu entry always opens the first view of its page, even when that page is already open
+    document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('nav a[href^="#"]'); if (!a) return; if (a.getAttribute('href') === '#Network') { S.netOpen = null; S.netIp = ''; } if (a.getAttribute('href') === location.hash) this.move(); });
+    window.addEventListener('focus', () => { if (S.ready && !S.closed && !S.maint.moving) load(); });
+  }
+  move() { const page = this.read(); this.setState({ page, n: this.state.n + 1 }); window.scrollTo(0, 0); }
+  render() {
+    if (!S.started) return h('div', { className: 'wait' }, 'Opening');
+    const p = !S.ready ? 'Login' : this.state.page === 'Login' ? 'Main' : this.state.page, m = S.maint, admin = S.role === 'Admin';
+    document.title = TITLES[S.closed ? 'Closed' : p] + ', ' + S.app;
+    return h(React.Fragment, null,
+      S.ready && !S.closed && m.on && h('div', { className: 'maint', role: 'status' }, h('span', null, h('strong', null, admin ? 'Maintenance is on. ' : 'Read only. '), admin ? (m.mode === 'closed' ? 'Users see the maintenance page.' : 'Users can look but not change anything.') : m.msg + ' ' + endText(m.until)),
+        admin && p !== 'Maintenance' && p !== 'Database' && h('button', { type: 'button', onClick: () => act('PUT', '/api/maintenance', { on: false, mode: m.mode, msg: m.msg }, 'Maintenance is off') }, 'Turn off')),
+      S.closed ? h(Closed, { page: 'Closed', key: 'closed' }) : h(PAGES[p], { page: p, key: p + this.state.n + S.role + (p === 'Login' ? S.loginMsg : '') }),
+      h('div', { className: 'toast', role: 'status', style: { opacity: S.toast ? 1 : 0 } }, S.toast));
+  }
+}
+createRoot(document.getElementById('app')).render(h(App));

@@ -1,0 +1,95 @@
+{
+  // Double-click this file: Visual Studio Code opens the whole project.
+  "folders": [{ "name": "Strongbox", "path": "." }],
+
+  "settings": {
+    // ---------- CHANGE THIS LINE: your account and your Rocky server, for the tasks "Server: ..."
+    "strongbox.server": "jeremie.moreau@strongbox.myhomelab.local",
+
+    // Linux line endings: the scripts run on the server.
+    "files.eol": "\n",
+    "files.encoding": "utf8",
+    "files.insertFinalNewline": true,
+    "files.exclude": { "**/__pycache__": true, "**/.pytest_cache": true, "**/node_modules": true },
+    "search.exclude": { "strongbox/static": true, "samples": true, "frontend/package-lock.json": true },
+    "files.associations": { "*.service": "ini", "*.mako": "python", ".env.example": "properties" },
+    "git.autofetch": true,
+    "python.testing.pytestEnabled": true,
+    "python.testing.pytestArgs": ["tests"]
+  },
+
+  "extensions": {
+    "recommendations": [
+      "ms-python.python",
+      "ms-azuretools.vscode-containers",
+      "redhat.vscode-yaml",
+      "gitlab.gitlab-workflow"
+    ]
+  },
+
+  // Menu Terminal, Run Task.
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "Open the sample",
+        "detail": "The sample application, in your browser",
+        "type": "process",
+        "command": "xdg-open",
+        "args": ["${workspaceFolder}/samples/strongbox-demo.html"],
+        "osx": { "command": "open" },
+        "windows": { "command": "cmd", "args": ["/c", "start", "", "${workspaceFolder}\\samples\\strongbox-demo.html"] },
+        "presentation": { "reveal": "silent" },
+        "problemMatcher": []
+      },
+      {
+        "label": "Server: check",
+        "detail": "Checks the running Strongbox, changes nothing",
+        "type": "process",
+        "command": "ssh",
+        "args": ["-t", "${config:strongbox.server}", "cd /opt/strongbox && sudo bash scripts/check.sh"],
+        "problemMatcher": []
+      },
+      {
+        "label": "Server: show the log",
+        "detail": "Ctrl+C to stop",
+        "type": "process",
+        "command": "ssh",
+        "args": ["-t", "${config:strongbox.server}", "cd /opt/strongbox && sudo docker compose logs -f --tail 100 app"],
+        "problemMatcher": []
+      },
+      {
+        "label": "Server: install what is in Git",
+        "detail": "Push first. Backup, update, then check",
+        "type": "process",
+        "command": "ssh",
+        "args": ["-t", "${config:strongbox.server}", "cd /opt/strongbox && sudo bash scripts/backup.sh && sudo git pull && sudo docker compose up -d --build && sleep 30 && sudo bash scripts/check.sh"],
+        "problemMatcher": []
+      },
+      {
+        "label": "Server: automated tests",
+        "detail": "In their own empty database. A few minutes the first time",
+        "type": "process",
+        "command": "ssh",
+        "args": ["-t", "${config:strongbox.server}", "cd /opt/strongbox && sudo docker compose -f docker-compose.test.yml run --rm test; sudo docker compose -f docker-compose.test.yml down -v"],
+        "problemMatcher": []
+      },
+      {
+        "label": "Interface: prepare (once)",
+        "detail": "Downloads what the interface needs. Node 22",
+        "type": "npm",
+        "script": "install",
+        "path": "frontend",
+        "problemMatcher": []
+      },
+      {
+        "label": "Interface: build",
+        "detail": "After a change in frontend/",
+        "type": "npm",
+        "script": "build",
+        "path": "frontend",
+        "problemMatcher": []
+      }
+    ]
+  }
+}

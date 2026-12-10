@@ -1,0 +1,199 @@
+"""Who is asking, what they may do, and the record of everything they did."""
+
+import datetime as dt
+import secrets
+import threading
+from urllib.parse import urlsplit
+
+from fastapi import Depends, Request, Response
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session as DbSession
+
+from . import config, crypto, db
+from .tables import Audit, Directory, GroupRight, LoginAttempt, Person, Session, Setting, now
+
+EMERGENCY = "emergency@local"
+MAX_FAILURES, WINDOW = 5, dt.timedelta(minutes=15)  # wrong passwords for one name, before a pause
+MAX_FAILURES_IP = 40
+MAINT_TEXT = "We are doing some maintenance. Please come back later."
+
+
+class Stop(Exception):
+    """Ends a request with a message for the person."""
+
+    def __init__(self, status: int, message: str, **more):
+        self.status, self.message, self.more = status, message, more
+
+
+class _Moving:
+    """True while the content is being copied to another database: nobody may change anything."""
+    on = False
+    lock = threading.Lock()
+
+
+moving = _Moving()
+
+
+# ---------- settings kept in the database
+
+def get_setting(s: DbSession, key: str, default: dict | None = None) -> dict:
+    row = s.get(Setting, key)
+    return {**(default or {}), **(row.value if row else {})}
+
+
+def put_setting(s: DbSession, key: str, value: dict, secret: str | None = None) -> None:
+    row = s.get(Setting, key)
+    if row is None:
+        row = Setting(key=key, value={})
+        s.add(row)
+    row.value = value
+    if secret is not None:
+        row.secret = crypto.box().seal(secret, f"setting:{key}")
+
+
+def secret_setting(s: DbSession, key: str) -> str:
+    row = s.get(Setting, key)
+    return crypto.box().unseal(row.secret, f"setting:{key}") if row and row.secret else ""
+
+
+def general(s: DbSession) -> dict:
+    return get_setting(s, "general", {"name": config.DEFAULT_NAME, "mode": "https", "http": config.HTTP_PORT, "https": config.HTTPS_PORT, "cert": "self"})
+
+
+def maintenance(s: DbSession) -> dict:
+    m = get_setting(s, "maint", {"on": False, "mode": "closed", "msg": MAINT_TEXT, "until": "", "since": ""})
+    if moving.on:
+        m |= {"on": True, "mode": "ro", "msg": "Strongbox is moving to another database. You can look, but not change anything."}
+    return m
+
+
+# ---------- who is asking
+
+def client_ip(request: Request) -> str:
+    return (request.client.host if request.client else "")[:64]
+
+
+class Ctx:
+    """One request from someone who signed in."""
+
+    def __init__(self, s: DbSession, request: Request, row: Session, role: str):
+        self.s, self.request, self.row, self.role = s, request, row, role
+        self.me, self.name, self.groups = row.person, row.name or row.person, list(row.groups or [])
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == "Admin"
+
+    def audit(self, action: str, target: str = "", detail: str = "") -> None:
+        record(self.s, self.me, client_ip(self.request), action, target, detail)
+
+    def done(self, **more) -> dict:
+        """Save the changes, and give the browser its fresh view of everything."""
+        from . import state
+        self.s.commit()
+        return {"state": state.build(self), **more}
+
+
+def record(s: DbSession, who: str, ip: str, action: str, target: str = "", detail: str = "") -> None:
+    s.add(Audit(who=who[:320], ip=ip, action=action, target=target[:400], detail=detail[:4000]))
+
+
+def role_for(s: DbSession, person: str, dir_id: str, groups: list[str]) -> str | None:
+    """Admin, User, or None when this person may no longer come in. Looked up again at every request."""
+    if person == EMERGENCY:
+        return "Admin" if get_setting(s, "emergency", {"on": False}).get("on") else None
+    directory = s.get(Directory, dir_id)
+    if directory is None or not directory.on:
+        return None
+    names = [g.partition("|")[2] for g in groups if g.startswith(dir_id + "|")]
+    rights = set(s.scalars(select(GroupRight.right).where(GroupRight.dir_id == dir_id, func.lower(GroupRight.name).in_([n.lower() for n in names]))))
+    return "Admin" if "Admin" in rights else "User" if rights else None
+
+
+def start_session(s: DbSession, response: Response, request: Request, person: str, name: str, dir_id: str, groups: list[str]) -> None:
+    token = secrets.token_urlsafe(32)
+    s.execute(delete(Session).where(Session.created < now() - dt.timedelta(hours=config.SESSION_MAX_HOURS)))
+    s.add(Session(token=crypto.box().token_hash(token), person=person, name=name[:200], dir_id=dir_id, groups=groups))
+    if person != EMERGENCY:
+        p = s.get(Person, person)
+        if p is None:
+            p = Person(id=person)
+            s.add(p)
+        p.name, p.dir_id, p.last_seen = name[:200], dir_id, now()
+    response.set_cookie(config.COOKIE, token, httponly=True, samesite="lax", secure=request.url.scheme == "https", path="/")
+
+
+def find_session(s: DbSession, request: Request) -> Session | None:
+    token = request.cookies.get(config.COOKIE)
+    if not token:
+        return None
+    row = s.get(Session, crypto.box().token_hash(token))
+    if row is None:
+        return None
+    if now() - row.used > dt.timedelta(minutes=config.SESSION_IDLE_MINUTES) or now() - row.created > dt.timedelta(hours=config.SESSION_MAX_HOURS):
+        s.delete(row)
+        s.commit()
+        return None
+    return row
+
+
+def check_caller(request: Request) -> None:
+    """Changes are only accepted from Strongbox's own pages: another site cannot add this header or fake the origin."""
+    if request.method in ("GET", "HEAD"):
+        return
+    origin = request.headers.get("origin")
+    if request.headers.get("x-strongbox") != "1" or (origin and urlsplit(origin).netloc != request.headers.get("host")):
+        raise Stop(403, "This request did not come from Strongbox.")
+
+
+# Asking to see something is sent as a change so that it never stays in a browser's history or a proxy's cache.
+READING = ("/reveal", "/key", "/csr", "/logout", "/read-link")
+
+
+def signed_in(request: Request):
+    check_caller(request)
+    with db.session() as s:
+        row = find_session(s, request)
+        role = role_for(s, row.person, row.dir_id, row.groups) if row else None
+        if row is None or role is None:
+            raise Stop(401, "Sign in first.")
+        changing = request.method not in ("GET", "HEAD") and not request.url.path.endswith(READING)
+        m = maintenance(s)
+        if moving.on and changing:
+            raise Stop(423, "Strongbox is moving to another database. Try again in a moment.")
+        if m["on"] and role != "Admin":
+            if m["mode"] == "closed":
+                raise Stop(503, m["msg"], closed={"msg": m["msg"], "until": m["until"]})
+            if changing:
+                raise Stop(423, "Read only during maintenance")
+        if now() - row.used > dt.timedelta(minutes=1) and not moving.on:
+            row.used = now()
+            s.commit()
+        yield Ctx(s, request, row, role)
+
+
+def admin(c: Ctx = Depends(signed_in)) -> Ctx:
+    if not c.is_admin:
+        raise Stop(403, "Only an admin can do this.")
+    return c
+
+
+# ---------- wrong passwords
+
+def wait_before(s: DbSession, name: str, ip: str) -> int:
+    """Minutes to wait before another try, or 0. Keeps people's accounts from being locked in the directory."""
+    since = now() - WINDOW
+    for key, most in ((f"name:{name}", MAX_FAILURES), (f"ip:{ip}", MAX_FAILURES_IP)):
+        times = s.scalars(select(LoginAttempt.at).where(LoginAttempt.key == key, LoginAttempt.at > since).order_by(LoginAttempt.at)).all()
+        if len(times) >= most:
+            return max(1, round((times[-most] + WINDOW - now()).total_seconds() / 60))
+    return 0
+
+
+def failed(s: DbSession, name: str, ip: str) -> None:
+    s.execute(delete(LoginAttempt).where(LoginAttempt.at < now() - WINDOW))
+    s.add_all([LoginAttempt(key=f"name:{name}"), LoginAttempt(key=f"ip:{ip}")])
+
+
+def succeeded(s: DbSession, name: str) -> None:
+    s.execute(delete(LoginAttempt).where(LoginAttempt.key == f"name:{name}"))

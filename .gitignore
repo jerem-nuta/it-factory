@@ -1,0 +1,12 @@
+# secrets and settings of one server
+.env
+*.key
+*.strongbox
+backups/
+# made by the tools
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+node_modules/
+frontend/src/templates.js

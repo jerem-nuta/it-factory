@@ -1,0 +1,71 @@
+"""Nothing can be reached without the right. A new address must be added to one of these lists on purpose."""
+
+import pytest
+from conftest import APP
+from fastapi.routing import APIRoute
+from strongbox import core
+
+OPEN = {"GET /api/public", "POST /api/login", "POST /api/logout"}
+USERS = {
+    "GET /api/state", "PUT /api/emergency", "POST /api/accounts/{account_id}/reveal", "POST /api/accounts/{account_id}/key", "POST /api/secrets",
+    "POST /api/secrets/{secret_id}/reveal", "DELETE /api/secrets/{secret_id}", "POST /api/requests", "POST /api/requests/{request_id}/csr",
+    "POST /api/requests/{request_id}/key", "GET /api/certs/{cert_id}/files/{part}", "PUT /api/subnets/{subnet_id}", "PUT /api/subnets/{subnet_id}/ips",
+    "DELETE /api/subnets/{subnet_id}/ips/{ip}", "POST /api/elements", "GET /api/models/{model_id}", "POST /api/envs", "DELETE /api/envs/{env_id}", "POST /api/forms",
+    "PUT /api/forms/{form_id}", "DELETE /api/forms/{form_id}", "POST /api/calls",
+}
+
+
+def every_route(routes=None):
+    for r in APP.routes if routes is None else routes:
+        if isinstance(r, APIRoute):
+            for m in r.methods - {"HEAD"}:
+                yield f"{m} {r.path}", r
+        elif getattr(r, "original_router", None) is not None:
+            yield from every_route(r.original_router.routes)
+
+
+ROUTES = dict(every_route())
+API = {k: r for k, r in ROUTES.items() if " /api" in k}
+
+
+def needs(route, what, seen=None):
+    return any(d.call is what or needs(d, what) for d in (route.dependant if hasattr(route, "dependant") else route).dependencies)
+
+
+def fill(path):
+    for name in ("account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id"):
+        path = path.replace("{%s}" % name, "0" * 16)
+    return path.replace("{ip}", "10.0.0.1").replace("{part}", "cert")
+
+
+def test_there_are_routes():
+    assert len(API) > 50
+
+
+def test_every_address_is_in_one_list():
+    admins = {k for k, r in API.items() if needs(r, core.admin)}
+    assert set(API) - admins - OPEN == USERS
+
+
+@pytest.mark.parametrize("name", sorted(set(API) - OPEN))
+def test_nothing_without_signing_in(anyone, name):
+    method, path = name.split(" ")
+    assert anyone.request(method, fill(path), json={} if method != "GET" else None).status_code == 401
+
+
+def test_admin_addresses_refuse_users(user):
+    for name, route in API.items():
+        if needs(route, core.admin):
+            method, path = name.split(" ")
+            r = user.request(method, fill(path), json={} if method != "GET" else None)
+            assert r.status_code == 403, (name, r.status_code, r.text[:200])
+
+
+def test_a_user_cannot_change_the_emergency_password(user):
+    assert user.put("/api/emergency", json={"password": "x" * 20}).status_code == 403
+
+
+def test_what_a_user_sees_holds_no_settings(user):
+    s = user.state()
+    assert s["role"] == "User" and s["map"] == {} and "web" not in s and "db" not in s and "emergency" not in s and s["people"] == []
+    assert s["dirs"] == [{"id": "d" * 16, "name": "lab.test", "type": "Active Directory", "on": True}]

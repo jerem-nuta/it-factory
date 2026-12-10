@@ -1,0 +1,275 @@
+"""Database tables. Everything secret is in a column named "secret" and is encrypted."""
+
+import datetime as dt
+import secrets
+
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy.dialects.postgresql import JSONB as Json
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def new_id() -> str:
+    return secrets.token_hex(8)
+
+
+def now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+Id = lambda: mapped_column(String(32), primary_key=True, default=new_id)  # noqa: E731
+When = lambda: mapped_column(DateTime(timezone=True), default=now)  # noqa: E731
+
+
+class Setting(Base):
+    __tablename__ = "setting"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict] = mapped_column(Json, default=dict)
+    secret: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+
+# ---------- people
+
+class Directory(Base):
+    __tablename__ = "directory"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    type: Mapped[str] = mapped_column(String(20))  # Active Directory, LDAP, SAML, OpenID Connect
+    on: Mapped[bool] = mapped_column(Boolean, default=True)
+    config: Mapped[dict] = mapped_column(Json, default=dict)
+    secret: Mapped[bytes | None] = mapped_column(LargeBinary)
+    created: Mapped[dt.datetime] = When()
+
+
+class GroupRight(Base):
+    __tablename__ = "group_right"
+    dir_id: Mapped[str] = mapped_column(ForeignKey("directory.id", ondelete="CASCADE"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(256), primary_key=True)
+    right: Mapped[str] = mapped_column(String(10))  # Admin or User
+
+
+class Person(Base):
+    """Someone who signed in at least once. The id is login@directory."""
+    __tablename__ = "person"
+    id: Mapped[str] = mapped_column(String(320), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    dir_id: Mapped[str] = mapped_column(String(32), default="")
+    last_seen: Mapped[dt.datetime] = When()
+
+
+class Session(Base):
+    __tablename__ = "session"
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)  # only a hash of the cookie
+    person: Mapped[str] = mapped_column(String(320))
+    name: Mapped[str] = mapped_column(String(200), default="")
+    dir_id: Mapped[str] = mapped_column(String(32), default="")
+    groups: Mapped[list] = mapped_column(Json, default=list)  # "dir_id|group"
+    created: Mapped[dt.datetime] = When()
+    used: Mapped[dt.datetime] = When()
+
+
+class LoginAttempt(Base):
+    __tablename__ = "login_attempt"
+    id: Mapped[str] = Id()
+    key: Mapped[str] = mapped_column(String(400), index=True)
+    at: Mapped[dt.datetime] = When()
+
+
+class SsoState(Base):
+    __tablename__ = "sso_state"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    dir_id: Mapped[str] = mapped_column(String(32))
+    data: Mapped[dict] = mapped_column(Json, default=dict)
+    at: Mapped[dt.datetime] = When()
+
+
+class Audit(Base):
+    __tablename__ = "audit"
+    id: Mapped[str] = Id()
+    at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    who: Mapped[str] = mapped_column(String(320), default="")
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    action: Mapped[str] = mapped_column(String(80))
+    target: Mapped[str] = mapped_column(String(400), default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+
+
+# ---------- vault
+
+class Server(Base):
+    __tablename__ = "server"
+    id: Mapped[str] = Id()
+    f: Mapped[str] = mapped_column(String(253), unique=True)  # FQDN
+    ip: Mapped[str] = mapped_column(String(200), default="")
+    env: Mapped[str] = mapped_column(String(40))
+    cats: Mapped[list] = mapped_column(Json, default=list)
+
+
+class Account(Base):
+    __tablename__ = "account"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    descr: Mapped[str] = mapped_column(String(300), default="")
+    cats: Mapped[list] = mapped_column(Json, default=list)
+    restricted: Mapped[bool] = mapped_column(Boolean, default=False)
+    pw_mode: Mapped[str] = mapped_column(String(3), default="one")  # one or env
+    public_key: Mapped[str] = mapped_column(Text, default="")
+    secret: Mapped[bytes | None] = mapped_column(LargeBinary)  # SSH private key
+
+
+class AccountPassword(Base):
+    __tablename__ = "account_password"
+    account_id: Mapped[str] = mapped_column(ForeignKey("account.id", ondelete="CASCADE"), primary_key=True)
+    env: Mapped[str] = mapped_column(String(40), primary_key=True)  # empty: same password everywhere
+    secret: Mapped[bytes] = mapped_column(LargeBinary)
+    changed: Mapped[dt.datetime] = When()
+
+
+class AccountServer(Base):
+    __tablename__ = "account_server"
+    account_id: Mapped[str] = mapped_column(ForeignKey("account.id", ondelete="CASCADE"), primary_key=True)
+    server_id: Mapped[str] = mapped_column(ForeignKey("server.id", ondelete="CASCADE"), primary_key=True)
+
+
+class PersonalSecret(Base):
+    __tablename__ = "personal_secret"
+    id: Mapped[str] = Id()
+    owner: Mapped[str] = mapped_column(String(320), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    type: Mapped[str] = mapped_column(String(30))
+    public: Mapped[str] = mapped_column(Text, default="")
+    secret: Mapped[bytes] = mapped_column(LargeBinary)
+    key_of: Mapped[str | None] = mapped_column(String(32))  # certificate request this key belongs to
+    added: Mapped[dt.datetime] = When()
+
+
+# ---------- certificates
+
+class CertRequest(Base):
+    __tablename__ = "cert_request"
+    id: Mapped[str] = Id()
+    who: Mapped[str] = mapped_column(String(320))
+    type: Mapped[str] = mapped_column(String(10))  # server or app
+    name: Mapped[str] = mapped_column(String(253))
+    aliases: Mapped[list] = mapped_column(Json, default=list)
+    ips: Mapped[list] = mapped_column(Json, default=list)
+    kind: Mapped[str] = mapped_column(String(10))  # Linux, Windows, Other
+    own_key: Mapped[bool] = mapped_column(Boolean, default=False)  # the person pasted a CSR
+    why: Mapped[str] = mapped_column(String(500), default="")
+    csr: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(10), default="Waiting")
+    reason: Mapped[str] = mapped_column(String(500), default="")
+    sent: Mapped[dt.datetime] = When()
+
+
+class Certificate(Base):
+    __tablename__ = "certificate"
+    id: Mapped[str] = Id()
+    request_id: Mapped[str | None] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(253))
+    kind: Mapped[str] = mapped_column(String(10))  # CA, Linux, Windows, Other
+    is_root: Mapped[bool] = mapped_column(Boolean, default=False)
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False)  # admins only
+    aliases: Mapped[list] = mapped_column(Json, default=list)
+    ips: Mapped[list] = mapped_column(Json, default=list)
+    pem: Mapped[str] = mapped_column(Text)
+    expires: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    added: Mapped[dt.datetime] = When()
+
+
+# ---------- network
+
+class Element(Base):
+    __tablename__ = "element"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    kind: Mapped[str] = mapped_column(String(40))
+
+
+class Subnet(Base):
+    __tablename__ = "subnet"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(40))
+    cidr: Mapped[str] = mapped_column(String(18))
+    lo: Mapped[int] = mapped_column(BigInteger)
+    hi: Mapped[int] = mapped_column(BigInteger)
+    gw: Mapped[str] = mapped_column(String(15), default="")
+    vlan: Mapped[str] = mapped_column(String(4), default="")
+    who: Mapped[str] = mapped_column(String(5), default="all")  # all, group, user
+    groups: Mapped[list] = mapped_column(Json, default=list)
+    person: Mapped[str] = mapped_column(String(320), default="")
+    right: Mapped[str] = mapped_column(String(6), default="take")  # take, manage
+    envs: Mapped[list] = mapped_column(Json, default=list)
+    els: Mapped[list] = mapped_column(Json, default=list)
+    ranges: Mapped[list] = mapped_column(Json, default=list)
+
+
+class IpAddress(Base):
+    """One taken address. The primary key makes it impossible for two people to take the same one."""
+    __tablename__ = "ip_address"
+    subnet_id: Mapped[str] = mapped_column(ForeignKey("subnet.id", ondelete="CASCADE"), primary_key=True)
+    ip: Mapped[str] = mapped_column(String(15), primary_key=True)
+    host: Mapped[str] = mapped_column(String(63), default="")
+    fqdn: Mapped[str] = mapped_column(String(253), default="")
+    fn: Mapped[str] = mapped_column(String(60), default="")
+    owner: Mapped[str] = mapped_column(String(320))
+
+
+# ---------- API forms
+
+class ApiModel(Base):
+    __tablename__ = "api_model"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(60), unique=True)
+    ver: Mapped[int] = mapped_column(Integer, default=1)
+    ops: Mapped[list] = mapped_column(Json, default=list)
+    titles: Mapped[dict] = mapped_column(Json, default=dict)  # action id: its title, so that lists need not read "ops"
+
+
+class ApiEnvironment(Base):
+    __tablename__ = "api_environment"
+    id: Mapped[str] = Id()
+    model: Mapped[str] = mapped_column(ForeignKey("api_model.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(60))
+    url: Mapped[str] = mapped_column(String(300))
+    login: Mapped[str] = mapped_column(String(10), default="full")  # full, short, pve
+    realm: Mapped[str] = mapped_column(String(60), default="")  # Proxmox realm
+    shared: Mapped[bool] = mapped_column(Boolean, default=False)
+    owner: Mapped[str] = mapped_column(String(320))
+
+
+class ApiForm(Base):
+    __tablename__ = "api_form"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(60))
+    model: Mapped[str] = mapped_column(ForeignKey("api_model.id", ondelete="CASCADE"))
+    op: Mapped[str] = mapped_column(String(300))
+    shared: Mapped[bool] = mapped_column(Boolean, default=False)
+    owner: Mapped[str] = mapped_column(String(320))
+    fields: Mapped[list] = mapped_column(Json, default=list)
+
+
+class ApiCall(Base):
+    __tablename__ = "api_call"
+    id: Mapped[str] = Id()
+    at: Mapped[dt.datetime] = When()
+    form: Mapped[str] = mapped_column(String(60))
+    env: Mapped[str] = mapped_column(String(60))
+    by: Mapped[str] = mapped_column(String(320))
+    account: Mapped[str] = mapped_column(String(320))
+    status: Mapped[int] = mapped_column(Integer, default=0)
+    result: Mapped[str] = mapped_column(String(200))
+    req: Mapped[str] = mapped_column(Text, default="")
+    resp: Mapped[str] = mapped_column(Text, default="")
+
+
+# Copied in this order when the content moves to another server, so that links are always satisfied.
+CONTENT = [
+    Setting, Directory, GroupRight, Person, Audit, Server, Account, AccountPassword, AccountServer, PersonalSecret,
+    CertRequest, Certificate, Element, Subnet, IpAddress, ApiModel, ApiEnvironment, ApiForm, ApiCall,
+]
+# Not worth moving: people simply sign in again.
+TEMPORARY = [Session, LoginAttempt, SsoState]

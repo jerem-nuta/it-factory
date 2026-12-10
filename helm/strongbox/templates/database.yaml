@@ -1,0 +1,86 @@
+{{- if not .Values.database.external }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-db
+  labels: { app.kubernetes.io/name: strongbox-db, app.kubernetes.io/instance: {{ .Release.Name }} }
+spec:
+  selector: { app.kubernetes.io/name: strongbox-db, app.kubernetes.io/instance: {{ .Release.Name }} }
+  ports:
+    - { name: postgres, port: 5432, targetPort: postgres }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-db
+  labels: { app.kubernetes.io/name: strongbox-db, app.kubernetes.io/instance: {{ .Release.Name }} }
+spec:
+  serviceName: {{ .Release.Name }}-db
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: strongbox-db, app.kubernetes.io/instance: {{ .Release.Name }} }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: strongbox-db, app.kubernetes.io/instance: {{ .Release.Name }} }
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: {{ .Values.database.image | quote }}
+          env:
+            - { name: POSTGRES_USER, value: strongbox }
+            - { name: POSTGRES_DB, value: strongbox }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Values.database.secret }}, key: password } }
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          readinessProbe:
+            exec: { command: [pg_isready, -q, -h, 127.0.0.1, -U, strongbox, -d, strongbox] }
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: db, mountPath: /var/lib/postgresql/data }
+  volumeClaimTemplates:
+    - metadata:
+        name: db
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.database.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.database.storage }}
+---
+# Only Strongbox can reach its database.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-db
+  labels: { app.kubernetes.io/name: strongbox-db, app.kubernetes.io/instance: {{ .Release.Name }} }
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: strongbox-db, app.kubernetes.io/instance: {{ .Release.Name }} }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: strongbox, app.kubernetes.io/instance: {{ .Release.Name }} }
+      ports:
+        - { protocol: TCP, port: 5432 }
+{{- end }}

@@ -1,0 +1,27 @@
+
+<div style="min-height: 100vh; box-sizing: border-box; padding: 12px; display: flex; flex-wrap: wrap; gap: 12px; background: #11161c; color: #101a3a; font-family: 'Onest', 'Segoe UI', sans-serif; font-size: 16px; line-height: 1.5">
+<div aria-hidden="true" style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; overflow: clip; padding: 24px; box-sizing: border-box; font-family: 'JetBrains Mono', Consolas, monospace; font-weight: 600; font-size: clamp(64px, 11vw, 160px); line-height: 1.15">
+<div><span style="color: #47556a">k</span><span style="color: #47556a">R</span><span style="color: #8fa5ff">7</span><span style="color: #ffb870">#</span><span style="color: #47556a">v</span></div>
+<div><span style="color: #8fa5ff">2</span><span style="color: #47556a">Q</span><span style="color: #47556a">z</span><span style="color: #ffb870">!</span><span style="color: #8fa5ff">9</span></div>
+<div><span style="color: #47556a">p</span><span style="color: #47556a">L</span><span style="color: #ffb870">-</span><span style="color: #47556a">w</span><span style="color: #8fa5ff">4</span></div>
+<div><span style="color: #47556a">x</span><span style="color: #ffb870">?</span><span style="color: #8fa5ff">8</span><span style="color: #47556a">T</span><span style="color: #47556a">n</span></div>
+</div>
+<main style="flex: 1 1 480px; min-width: 0; box-sizing: border-box; background: #ffffff; border-radius: 20px; padding: 48px 32px; display: flex; align-items: center; justify-content: center">
+<div style="width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 20px">
+<h1 style="margin: 0; font-size: 32px; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; font-size: 40px">Sign in to {{ app }}</h1>
+<sc-if value="{{ maintMsg }}"><div style="background: #ffe2a3; color: #4a2f00; padding: 14px 18px; border-radius: 14px; overflow-wrap: anywhere">{{ maintMsg }}</div></sc-if>
+<sc-for list="{{ sso }}" as="d"><a href="{{ d.url }}" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 0; background: #2346e8; color: #ffffff; text-decoration: none; justify-content: center">Sign in with {{ d.name }}</a></sc-for>
+<sc-if value="{{ orText }}"><p style="margin: 0; color: #55607f; text-align: center">or with a user name</p></sc-if>
+<sc-if value="{{ hasForm }}"><form onSubmit="{{ submit }}" style="display: flex; flex-direction: column; gap: 16px; margin: 0"><sc-if value="{{ chooseDir }}"><div style="display: flex; flex-direction: column; gap: 6px"><label for="dir" style="font-weight: 500">Directory</label><select id="dir" value="{{ dir }}" onChange="{{ onDir }}" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; color: #101a3a; background: #ffffff; border: 1px solid #8a94b3; border-radius: 12px"><sc-for list="{{ dirs }}" as="o"><option value="{{ o.id }}">{{ o.name }}</option></sc-for>
+</select></div></sc-if>
+<sc-if value="{{ isEm }}"><div style="background: #ffe2a3; color: #4a2f00; padding: 14px 18px; border-radius: 14px">Emergency account. Every use is recorded.</div></sc-if>
+<div style="flex: 0 0 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px"><label for="u" style="font-weight: 500">User name</label><input id="u" type="text" value="{{ user }}" onChange="{{ onUser }}" autoComplete="username" autoCapitalize="none" spellCheck="false" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; color: #101a3a; background: #ffffff; border: 1px solid #8a94b3; border-radius: 12px"></div>
+<div style="flex: 0 0 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px"><label for="pw" style="font-weight: 500">Password</label><input id="pw" type="password" value="{{ pass }}" onChange="{{ onPass }}" autoComplete="current-password" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; color: #101a3a; background: #ffffff; border: 1px solid #8a94b3; border-radius: 12px"></div>
+<sc-if value="{{ error }}"><p role="alert" style="margin: 0; color: #a3211a; font-size: 15px; overflow-wrap: anywhere">{{ error }}</p></sc-if>
+<button type="submit" disabled="{{ cant }}" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 0; background: #2346e8; color: #ffffff">{{ label }}</button></form></sc-if>
+<sc-if value="{{ nothing }}"><p style="margin: 0; color: #55607f">No directory is set up yet. An administrator must create the emergency account on the server first.</p></sc-if>
+<sc-if value="{{ msgOnly }}"><p role="alert" style="margin: 0; color: #a3211a; font-size: 15px">{{ error }}</p></sc-if>
+<sc-if value="{{ canEm }}"><button type="button" onClick="{{ toEm }}" style="align-self: flex-start; border: 0; background: transparent; padding: 10px 0; color: #55607f; text-decoration: underline; min-height: 44px">{{ emLabel }}</button></sc-if>
+</div>
+</main>
+</div>

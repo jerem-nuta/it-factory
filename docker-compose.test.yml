@@ -1,0 +1,38 @@
+# Runs every automated test in containers, on an empty database of their own. Nothing of your Strongbox is touched.
+#   sudo docker compose -f docker-compose.test.yml run --rm test
+#   sudo docker compose -f docker-compose.test.yml down -v
+name: strongbox-test
+
+services:
+  test:
+    image: ${BASE_IMAGE:-python:3.13-slim}
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      TEST_DATABASE_URL: postgresql://strongbox:strongbox@db:5432/strongbox_test
+      TEST_DATABASE_URL_2: postgresql://strongbox:strongbox@db:5432/strongbox_test2
+      PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - .:/src:ro,z
+    working_dir: /src
+    command:
+      - sh
+      - -c
+      - >-
+        python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt &&
+        /tmp/venv/bin/python -c "import os, psycopg; c = psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True); c.execute('DROP DATABASE IF EXISTS strongbox_test2'); c.execute('CREATE DATABASE strongbox_test2')" &&
+        /tmp/venv/bin/python -m pytest -q -W ignore -p no:cacheprovider
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:17}
+    environment:
+      POSTGRES_USER: strongbox
+      POSTGRES_PASSWORD: strongbox
+      POSTGRES_DB: strongbox_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U strongbox -d strongbox_test"]
+      interval: 3s
+      timeout: 5s
+      retries: 30

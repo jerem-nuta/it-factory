@@ -1,0 +1,6 @@
+apiVersion: v2
+name: strongbox
+description: Service accounts, passwords, SSH keys, certificates and network addresses
+type: application
+version: 1.0.1
+appVersion: "1.0.1"

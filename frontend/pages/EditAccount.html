@@ -1,0 +1,106 @@
+<div style="min-height: 100vh; box-sizing: border-box; padding: 12px; display: flex; flex-wrap: wrap; gap: 12px; background: #6d1218; color: #2a1210; font-family: 'Onest', 'Segoe UI', sans-serif; font-size: 16px; line-height: 1.5">
+<div class="side" style="flex: 1 0 216px; box-sizing: border-box; padding: 16px 4px; display: flex; flex-direction: column; gap: 28px; color: #ffffff">
+<div style="padding: 0 14px; font-size: 24px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.2">{{ app }}</div>
+<nav aria-label="Main" style="display: flex; flex-direction: column; gap: 4px">
+<a href="Main" aria-current="page" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; text-decoration: none; color: #ffffff; background: rgba(255,255,255,0.16); font-weight: 600"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5V6.5M12 17.5v-2M15.5 12h2M6.5 12h2"/></svg>Vault</a>
+<a href="Environments" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; text-decoration: none; color: #ffffff; background: transparent; font-weight: 500"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>Environments</a>
+<a href="Network" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; text-decoration: none; color: #ffffff; background: transparent; font-weight: 500"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="9" y="3" width="6" height="5" rx="1.2"/><rect x="3" y="16" width="6" height="5" rx="1.2"/><rect x="15" y="16" width="6" height="5" rx="1.2"/><path d="M12 8v4M6 16v-4h12v4"/></svg>Network</a>
+<a href="ApiForms" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; text-decoration: none; color: #ffffff; background: transparent; font-weight: 500"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M8 6l-5 6 5 6M16 6l5 6-5 6M13.5 4l-3 16"/></svg>API forms</a>
+<a href="Certificates" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; text-decoration: none; color: #ffffff; background: transparent; font-weight: 500"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 8h6M7 11.5h4"/><circle cx="16" cy="14.5" r="3"/><path d="M14.5 17v4l1.5-1 1.5 1v-4"/></svg>Certificates</a>
+<a href="MySecrets" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; text-decoration: none; color: #ffffff; background: transparent; font-weight: 500"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg>My secrets</a>
+</nav>
+<div style="margin-top: auto; display: flex; flex-direction: column; gap: 4px">
+<sc-if value="{{ isAdmin }}"><a href="Settings" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; color: #ffffff; text-decoration: none"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Administration</a></sc-if>
+<div style="padding: 12px 14px 0; border-top: 1px solid #93393f; line-height: 1.35">{{ userName }}<div style="font-size: 14px">{{ roleLabel }}</div></div>
+<a href="Login" onClick="{{ signOut }}" style="padding: 10px 14px; color: #ffffff">Sign out</a>
+</div>
+</div>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; background: #ffffff; border-radius: 20px; overflow: clip; display: flex; flex-direction: column">
+<div style="height: 10px; background: repeating-linear-gradient(135deg, #f5b301 0 14px, #2a1210 14px 28px)" aria-hidden="true"></div>
+<div style="display: flex; align-items: center; gap: 10px; padding: 10px 36px; background: #ffe2a3; color: #4a2f00; font-weight: 500"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>Admin area. Changes here apply to everyone.</div>
+<div style="flex: 1; box-sizing: border-box; padding: 36px; display: flex; flex-direction: column; gap: 28px">
+<h1 style="margin: 0; font-size: 32px; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em">{{ title }}</h1>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); gap: 40px; align-items: start">
+<div style="display: flex; flex-direction: column; gap: 32px; min-width: 0">
+<section style="display: flex; flex-direction: column; gap: 16px; min-width: 0">
+<h2 style="margin: 0; font-size: 19px; font-weight: 650; line-height: 1.3">Account</h2>
+<div style="flex: 0 0 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px"><label for="an" style="font-weight: 500">Name</label><input id="an" type="text" value="{{ name }}" onChange="{{ onName }}" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; color: #2a1210; background: #ffffff; border: 1px solid #a0827f; border-radius: 12px"></div>
+<sc-if value="{{ taken }}"><p role="alert" style="margin: 0; color: #9b1219">Another account already has this name.</p></sc-if>
+<div style="flex: 0 0 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px"><label for="ad" style="font-weight: 500">What it is for</label><input id="ad" type="text" value="{{ desc }}" onChange="{{ onDesc }}" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; color: #2a1210; background: #ffffff; border: 1px solid #a0827f; border-radius: 12px"></div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-weight: 500">Categories</span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><sc-for list="{{ cats }}" as="x"><button type="button" onClick="{{ x.remove }}" aria-label="{{ x.label }}" style="display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; box-sizing: border-box; border-radius: 10px; background: #fde8e6; color: #2a1210; font-size: 15px; min-height: 44px; border: 0">{{ x.name }}<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6L6 18"/></svg></button></sc-for>
+<button type="button" aria-label="Add a category" aria-expanded="{{ cc.open }}" onClick="{{ cc.toggle }}" style="flex: none; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 12px; background: #2a1210; color: #ffffff"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M12 5v14M5 12h14"/></svg></button>
+</div>
+<sc-if value="{{ cc.open }}">
+<div style="padding: 14px; border-radius: 16px; background: #f8f0ef; display: flex; flex-direction: column; gap: 8px">
+<label for="cc-q" style="font-weight: 500; font-size: 15px">Find or create a category</label>
+<input id="cc-q" type="text" autoComplete="off" autoFocus="{{ yes }}" value="{{ aq }}" onChange="{{ onAq }}" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; color: #2a1210; background: #ffffff; border: 1px solid #a0827f; border-radius: 12px">
+<div role="group" aria-label="Suggestions" style="display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{ cc.opts }}" as="o"><button type="button" onClick="{{ o.pick }}" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 4px 12px; border: 0; border-radius: 10px; background: #ffffff; color: #2a1210; text-align: left; line-height: 1.3"><span style="color: #b3161f; display: flex"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M12 5v14M5 12h14"/></svg></span><span style="min-width: 0"><span style="display: block; font-weight: 600; overflow-wrap: anywhere">{{ o.name }}</span><span style="display: block; font-size: 14px; color: #6b5552">{{ o.sub }}</span></span></button></sc-for>
+<sc-if value="{{ cc.none }}"><p style="margin: 0; color: #6b5552; font-size: 15px">Nothing matches. {{ cc.hint }}</p></sc-if>
+<sc-if value="{{ cc.canCreate }}"><button type="button" onClick="{{ cc.create }}" style="min-height: 46px; padding: 4px 12px; border: 1px dashed #b3161f; border-radius: 10px; background: #ffffff; color: #b3161f; font-weight: 600; text-align: left; overflow-wrap: anywhere">{{ cc.createLabel }}</button></sc-if>
+</div>
+</div>
+</sc-if>
+</div>
+<fieldset style="margin: 0; padding: 0; border: 0"><legend style="padding: 0; margin-bottom: 6px; font-weight: 500">Who can see it</legend>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<label for="vis2891" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; background: #f8f0ef"><input id="vis2891" type="radio" name="vis" checked="{{ visAll }}" onChange="{{ setAll }}" style="width: 20px; height: 20px; margin: 0; accent-color: #b3161f">Users and admins</label>
+<label for="vis7128" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; background: #f8f0ef"><input id="vis7128" type="radio" name="vis" checked="{{ visAdm }}" onChange="{{ setAdm }}" style="width: 20px; height: 20px; margin: 0; accent-color: #b3161f">Admins only</label>
+</div></fieldset>
+</section>
+<section style="display: flex; flex-direction: column; gap: 16px; min-width: 0">
+<h2 style="margin: 0; font-size: 19px; font-weight: 650; line-height: 1.3">Password and SSH key</h2>
+<fieldset style="margin: 0; padding: 0; border: 0"><legend style="padding: 0; margin-bottom: 6px; font-weight: 500">Password use</legend>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<label for="pu1370" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; background: #f8f0ef"><input id="pu1370" type="radio" name="pu" checked="{{ pwOne }}" onChange="{{ setOne }}" style="width: 20px; height: 20px; margin: 0; accent-color: #b3161f">Same password on every server</label>
+<label for="pu3508" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; background: #f8f0ef"><input id="pu3508" type="radio" name="pu" checked="{{ pwEnv }}" onChange="{{ setEnv }}" style="width: 20px; height: 20px; margin: 0; accent-color: #b3161f">Different password in each environment</label>
+</div></fieldset>
+<sc-for list="{{ pws }}" as="w"><div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px"><div style="flex: 1 1 220px; display: flex; flex-direction: column; gap: 6px"><label for="{{ w.id }}" style="font-weight: 500">{{ w.label }}</label><input id="{{ w.id }}" type="{{ w.type }}" autoComplete="new-password" placeholder="{{ w.ph }}" value="{{ w.val }}" onChange="{{ w.on }}" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; font-size: 14px; color: #2a1210; background: #ffffff; border: 1px solid #a0827f; border-radius: 12px; font-family: 'JetBrains Mono', Consolas, monospace"></div><button type="button" onClick="{{ w.gen }}"  style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 1px solid #ecd9d7; background: #ffffff; color: #2a1210">Generate</button>
+<button type="button" onClick="{{ w.show }}"  style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 1px solid #ecd9d7; background: #ffffff; color: #2a1210">{{ w.showLabel }}</button>
+</div></sc-for>
+<sc-if value="{{ keepNote }}"><p style="margin: 0; color: #6b5552; font-size: 15px">Leave a password empty to keep the present one.</p></sc-if>
+<sc-if value="{{ noPws }}"><p style="margin: 0; color: #6b5552">Add a server first, then set a password for its environment.</p></sc-if>
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="font-weight: 500">SSH public key</span><div style="font-family: 'JetBrains Mono', Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; color: #6b5552">{{ keyText }}</div></div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+<button type="button" onClick="{{ genKey }}"  style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 1px solid #ecd9d7; background: #ffffff; color: #2a1210">{{ keyLabel }}</button>
+<button type="button" onClick="{{ toggleImp }}"  style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 1px solid #ecd9d7; background: #ffffff; color: #2a1210">Import a key</button><sc-if value="{{ hasKey }}"><button type="button" onClick="{{ dropKey }}" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 1px solid #e0a19b; background: #ffffff; color: #9b1219">Remove the key</button></sc-if>
+</div>
+<sc-if value="{{ imp }}"><div style="display: flex; flex-direction: column; gap: 8px"><label for="imp" style="font-weight: 500">Paste a private key, or only a public key</label><textarea id="imp" rows="3" value="{{ impText }}" onChange="{{ onImp }}" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; font-size: 14px; color: #2a1210; background: #ffffff; border: 1px solid #a0827f; border-radius: 12px; font-family: 'JetBrains Mono', Consolas, monospace; padding: 12px 14px"></textarea><div><button type="button" onClick="{{ useImp }}"  style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 1px solid #ecd9d7; background: #ffffff; color: #2a1210">Use this key</button>
+</div></div></sc-if>
+</section>
+</div>
+<section style="display: flex; flex-direction: column; gap: 16px; min-width: 0">
+<div style="display: flex; align-items: center; gap: 12px"><h2 style="flex: 1; margin: 0; font-size: 19px; font-weight: 650; line-height: 1.3">Where it is used</h2><button type="button" aria-label="Add a server that uses this account" aria-expanded="{{ cs.open }}" onClick="{{ cs.toggle }}" style="flex: none; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 12px; background: #2a1210; color: #ffffff"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M12 5v14M5 12h14"/></svg></button>
+</div>
+<sc-if value="{{ cs.open }}">
+<div style="padding: 14px; border-radius: 16px; background: #f8f0ef; display: flex; flex-direction: column; gap: 8px">
+<label for="cs-q" style="font-weight: 500; font-size: 15px">Find a server by name, IP address or category</label>
+<input id="cs-q" type="text" autoComplete="off" autoFocus="{{ yes }}" value="{{ aq }}" onChange="{{ onAq }}" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; color: #2a1210; background: #ffffff; border: 1px solid #a0827f; border-radius: 12px">
+<div role="group" aria-label="Suggestions" style="display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{ cs.opts }}" as="o"><button type="button" onClick="{{ o.pick }}" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 4px 12px; border: 0; border-radius: 10px; background: #ffffff; color: #2a1210; text-align: left; line-height: 1.3"><span style="color: #b3161f; display: flex"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M12 5v14M5 12h14"/></svg></span><span style="min-width: 0"><span style="display: block; font-weight: 600; overflow-wrap: anywhere">{{ o.name }}</span><span style="display: block; font-size: 14px; color: #6b5552">{{ o.sub }}</span></span></button></sc-for>
+<sc-if value="{{ cs.none }}"><p style="margin: 0; color: #6b5552; font-size: 15px">Nothing matches. {{ cs.hint }}</p></sc-if>
+<sc-if value="{{ cs.canCreate }}"><button type="button" onClick="{{ cs.create }}" style="min-height: 46px; padding: 4px 12px; border: 1px dashed #b3161f; border-radius: 10px; background: #ffffff; color: #b3161f; font-weight: 600; text-align: left; overflow-wrap: anywhere">{{ cs.createLabel }}</button></sc-if>
+</div>
+</div>
+</sc-if>
+<sc-for list="{{ envs }}" as="v">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span style="font-weight: 500">{{ v.env }}</span>
+<sc-for list="{{ v.hosts }}" as="h">
+<div style="display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 6px 8px 6px 14px; border-radius: 14px; background: #f8f0ef"><div style="flex: 1; min-width: 0"><div style="font-family: 'JetBrains Mono', Consolas, monospace; font-size: 14px; overflow-wrap: anywhere">{{ h.f }}</div><div style="font-size: 14px; color: #6b5552">{{ h.info }}</div></div><button type="button" onClick="{{ h.remove }}" aria-label="{{ h.label }}" style="flex: none; width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 12px; background: transparent; color: #9b1219"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+</sc-for>
+</div>
+</sc-for>
+</section>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px solid #ecd9d7; padding-top: 24px">
+<button type="button" onClick="{{ save }}" disabled="{{ cantSave }}" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 0; background: #2a1210; color: #ffffff">Save changes</button>
+<a href="Main" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 1px solid #ecd9d7; background: #ffffff; color: #2a1210">Cancel</a>
+<span style="flex: 1"></span><sc-if value="{{ exists }}"><button type="button" onClick="{{ del }}"  style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 1px solid #e0a19b; background: #ffffff; color: #9b1219">{{ delLabel }}</button>
+</sc-if>
+</div>
+</div>
+</main>
+</div>

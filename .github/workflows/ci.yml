@@ -1,0 +1,57 @@
+# GitHub: tests every change, then builds the image and puts it in the GitHub registry (ghcr.io).
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: strongbox
+          POSTGRES_PASSWORD: strongbox
+          POSTGRES_DB: strongbox_test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U strongbox" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://strongbox:strongbox@localhost:5432/strongbox_test
+      TEST_DATABASE_URL_2: postgresql://strongbox:strongbox@localhost:5432/strongbox_test2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet -r requirements-dev.txt
+      - run: python -c "import os, psycopg; psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True).execute('CREATE DATABASE strongbox_test2')"
+      - run: python -m pytest -q
+
+  image:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and push
+        env:
+          LOGIN: ${{ github.actor }}
+          PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          TAG="${GITHUB_SHA::8}"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then TAG="${GITHUB_REF_NAME#v}"; fi
+          echo "$PASSWORD" | docker login ghcr.io -u "$LOGIN" --password-stdin
+          docker build --pull -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:latest"

@@ -1,0 +1,128 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-data
+  labels: { app.kubernetes.io/name: strongbox, app.kubernetes.io/instance: {{ .Release.Name }} }
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels: { app.kubernetes.io/name: strongbox, app.kubernetes.io/instance: {{ .Release.Name }} }
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # never two versions at the same time on one database
+  selector:
+    matchLabels: { app.kubernetes.io/name: strongbox, app.kubernetes.io/instance: {{ .Release.Name }} }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: strongbox, app.kubernetes.io/instance: {{ .Release.Name }} }
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - { name: STRONGBOX_HOST, value: {{ .Values.host | quote }} }
+            - { name: STRONGBOX_TLS, value: "off" }   # the ingress handles HTTPS
+            - { name: STRONGBOX_PLATFORM, value: kubernetes }
+            - { name: STRONGBOX_BUILTIN_DB, value: {{ .Release.Name }}-db }
+            - { name: TZ, value: {{ .Values.timezone | quote }} }
+            {{- if .Values.database.external }}
+            - name: STRONGBOX_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: {{ .Values.database.secret }}, key: url } }
+            {{- else }}
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Values.database.secret }}, key: password } }
+            - { name: STRONGBOX_DATABASE_URL, value: "postgresql://strongbox:$(DB_PASSWORD)@{{ .Release.Name }}-db:5432/strongbox" }
+            {{- end }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 20
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: master-key, mountPath: /run/secrets/master.key, subPath: master.key, readOnly: true }
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+            {{- if .Values.database.caConfigMap }}
+            - { name: database-ca, mountPath: /run/database-ca, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: master-key
+          secret: { secretName: {{ .Values.masterKeySecret }}, defaultMode: 288 }   # 0440
+        - name: data
+          persistentVolumeClaim: { claimName: {{ .Release.Name }}-data }
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 512Mi }
+        {{- with .Values.database.caConfigMap }}
+        - name: database-ca
+          configMap: { name: {{ . }} }
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels: { app.kubernetes.io/name: strongbox, app.kubernetes.io/instance: {{ .Release.Name }} }
+spec:
+  selector: { app.kubernetes.io/name: strongbox, app.kubernetes.io/instance: {{ .Release.Name }} }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}
+  labels: { app.kubernetes.io/name: strongbox, app.kubernetes.io/instance: {{ .Release.Name }} }
+  {{- with .Values.ingress.annotations }}
+  annotations: {{ toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ .Values.host | quote }}]
+      secretName: {{ .Values.ingress.tlsSecret }}
+  rules:
+    - host: {{ .Values.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: {{ .Release.Name }}, port: { name: http } } }
+{{- end }}

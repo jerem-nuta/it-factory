@@ -1,0 +1,129 @@
+"""Tests run on a real PostgreSQL, in a database whose content they erase: set TEST_DATABASE_URL.
+
+Active Directory is replaced here by a small list of people.
+"""
+
+import os
+import pathlib
+import sys
+import tempfile
+
+URL = os.environ.get("TEST_DATABASE_URL", "postgresql://strongbox:strongbox@localhost:5432/strongbox_test")
+if "test" not in URL.rpartition("/")[2]:
+    sys.exit("The name of the test database must contain the word test: everything in it is erased.")
+FOLDER = pathlib.Path(tempfile.mkdtemp(prefix="strongbox-test-"))
+os.environ.update(STRONGBOX_DATABASE_URL=URL, STRONGBOX_DATA=str(FOLDER), STRONGBOX_KEY_FILE=str(FOLDER / "master.key"), STRONGBOX_HOST="strongbox.test", TZ="UTC")
+
+import pytest  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+from starlette.testclient import TestClient  # noqa: E402
+
+from strongbox import app as web_app, crypto, db, directory  # noqa: E402
+from strongbox.routes.sign_in import set_emergency  # noqa: E402
+from strongbox.tables import Directory, GroupRight  # noqa: E402
+
+(FOLDER / "master.key").write_text(crypto.new_key())
+DIR, DOMAIN, EMERGENCY = "d" * 16, "lab.test", "emergency-password-for-tests"
+PEOPLE = {  # login: password, name, groups
+    "alice": ("pw-alice", "Alice Admin", ["Admins"]),
+    "adam": ("pw-adam", "Adam Admin", ["Admins", "Users"]),
+    "bob": ("pw-bob", "Bob User", ["Users"]),
+    "carol": ("pw-carol", "Carol User", ["Users", "Network"]),
+    "nina": ("pw-nina", "Nina Nogroup", ["Something else"]),
+}
+
+
+def fake_sign_in(d, login, password):
+    login = login.lower().removesuffix("@" + DOMAIN)
+    person = PEOPLE.get(login)
+    if not person or person[0] != password:
+        return None
+    return {"login": login, "id": f"{login}@{DOMAIN}", "upn": f"{login}@{DOMAIN}", "name": person[1], "groups": person[2]}
+
+
+def erase(url=URL):
+    engine = db.make_engine(url)
+    with engine.begin() as c:
+        c.execute(text("DROP SCHEMA public CASCADE"))
+        c.execute(text("CREATE SCHEMA public"))
+    engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch):
+    """An empty Strongbox with one directory, for each test."""
+    (FOLDER / "database.json").unlink(missing_ok=True)
+    if db.db.engine is not None:
+        db.db.engine.dispose()
+    erase()
+    engine = db.connect()
+    db.migrate(engine)
+    db.check_key(engine)
+    with db.session() as s:
+        s.add(Directory(id=DIR, name=DOMAIN, type="Active Directory", config={"servers": ["dc.lab.test"], "enc": "LDAPS"}))
+        s.flush()
+        s.add_all([GroupRight(dir_id=DIR, name="Admins", right="Admin"), GroupRight(dir_id=DIR, name="Users", right="User")])
+        set_emergency(s, EMERGENCY)
+        s.commit()
+    monkeypatch.setattr(directory, "sign_in", fake_sign_in)
+    web_app.redirect_to["https"] = None
+    yield
+
+
+APP = web_app.create()
+
+
+class Browser(TestClient):
+    def __init__(self):
+        super().__init__(APP, base_url="https://strongbox.test", headers={"X-Strongbox": "1"}, raise_server_exceptions=False)
+
+    def login(self, user, password=None):
+        local = user == "emergency"
+        return self.post("/api/login", json={"dir": "local" if local else DIR, "user": user, "password": password or (EMERGENCY if local else PEOPLE[user][0])})
+
+    def state(self):
+        return self.get("/api/state").json()
+
+
+@pytest.fixture
+def anyone():
+    return Browser()
+
+
+def _as(user):
+    b = Browser()
+    assert b.login(user).status_code == 200
+    return b
+
+
+@pytest.fixture
+def admin():
+    return _as("alice")
+
+
+@pytest.fixture
+def user():
+    return _as("bob")
+
+
+@pytest.fixture
+def carol():
+    return _as("carol")
+
+
+def sql(query, **args):
+    with db.session() as s:
+        out = s.execute(text(query), args)
+        rows = out.all() if out.returns_rows else []
+        s.commit()
+        return rows
+
+
+def audit():
+    return [f"{who} {action} {target} {detail}" for who, action, target, detail in sql("SELECT who, action, target, detail FROM audit ORDER BY at")]
+
+
+def whole_database() -> str:
+    """Everything in every table, as text, to look for leaks."""
+    tables = [r[0] for r in sql("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")]
+    return "\n".join(str(r) for t in tables for r in sql(f"SELECT t::text FROM {t} t"))

@@ -1,0 +1,47 @@
+# Strongbox
+
+Service accounts, passwords, SSH keys, certificates and network addresses, with sign-in through Active Directory, LDAP or Authentik.
+
+**To install, test, update or move it: [DEPLOYMENT.md](DEPLOYMENT.md).**
+
+## What is where
+
+| Folder | Content |
+|---|---|
+| `strongbox/` | The application: Python, FastAPI, PostgreSQL |
+| `strongbox/routes/` | One file for each part: sign-in, vault, certificates, network, API forms, settings |
+| `strongbox/migrations/versions/` | The changes of the database tables, applied in order when Strongbox starts |
+| `strongbox/static/` | The finished interface, made from `frontend/`. It is kept here so that installing needs no Node |
+| `frontend/` | The source of the interface: `pages/` for what people see, `src/app.js` for what it does |
+| `tests/` | Automated tests |
+| `samples/` | The sample application, to open in a browser, and an example of the export |
+| `strongbox.code-workspace` | Opens the project in Visual Studio Code, with ready-made commands in Terminal, Run Task |
+| `scripts/` | Commands for the server: setup, check, backup, restore |
+| `helm/strongbox/` | Kubernetes |
+
+## Security, in short
+
+- Every password and private key is encrypted with AES-256-GCM before it reaches the database. The master key is never in the database.
+- Each encrypted value is tied to its own record: one copied onto another record cannot be opened.
+- Rights are checked by the server at every request. A restricted account does not exist for a user, even when searching.
+- Every sign-in, every password shown or copied, and every change is recorded in Administration, Activity.
+- API calls always use the person's own directory account. Its password is never stored.
+- The container runs as an ordinary user, with no privilege and a read-only file system.
+
+## Change something
+
+**The application.** Run the tests, in containers:
+
+```bash
+sudo docker compose -f docker-compose.test.yml run --rm test
+```
+
+**The interface.** With Node 22, then push `strongbox/static` with the rest:
+
+```bash
+cd frontend
+npm ci
+npm run build
+```
+
+**Add a new part.** Create a file in `strongbox/routes/` with a `router`: it is loaded automatically. If it needs tables, add them in `strongbox/tables.py` and write the next file in `strongbox/migrations/versions/`. Every new address must be added on purpose to one of the lists in `tests/test_rights.py`, or the tests fail: this is how nothing is exposed by mistake.
