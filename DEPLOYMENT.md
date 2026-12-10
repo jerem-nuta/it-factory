@@ -478,7 +478,7 @@ A backup that was never restored is only a hope.
 
 Each version comes as two files: the complete folder (`.zip`), for a first installation, and the update (`.bundle`), for the folder you already have.
 
-**1. On your PC,** in the `strongbox` folder, put the update in and send it to GitLab:
+**1. On your PC.** Leave the update in your Downloads folder. In the `strongbox` folder, these two lines put it in and send it to GitLab:
 
 ```bash
 git pull --no-rebase --no-edit --tags "$HOME/Downloads/strongbox-1.1.0-update.bundle" main

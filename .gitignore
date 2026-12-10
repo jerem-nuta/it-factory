@@ -3,6 +3,9 @@
 *.key
 *.strongbox
 backups/
+# the files that bring a new version
+*.bundle
+*.zip
 # made by the tools
 __pycache__/
 *.pyc
