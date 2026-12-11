@@ -95,7 +95,8 @@ class Ctx:
 
 
 def record(s: DbSession, who: str, ip: str, action: str, target: str = "", detail: str = "") -> None:
-    s.add(Audit(who=who[:320], ip=ip, action=action, target=target[:400], detail=detail[:4000]))
+    who, target, detail = who[:320], target[:400], detail[:4000]
+    s.add(Audit(who=who, ip=ip, action=action, target=target, detail=detail, words=crypto.box().words(who, action, target, detail, ip)))
 
 
 def role_for(s: DbSession, person: str, dir_id: str, groups: list[str]) -> str | None:

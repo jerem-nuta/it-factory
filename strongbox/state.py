@@ -40,7 +40,7 @@ def accounts(c: Ctx) -> list[dict]:
     for account_id, env in s.execute(select(AccountPassword.account_id, AccountPassword.env)):
         keys.setdefault(account_id, []).append(env)
     out = []
-    for a in s.scalars(select(Account).order_by(func.lower(Account.name))):
+    for a in sorted(s.scalars(select(Account)), key=lambda a: a.name.lower()):  # names are encrypted: sorted here
         if not access.can_see(c, a):
             continue
         x = {"id": a.id, "name": a.name, "desc": a.descr, "cats": a.cats, "restricted": a.restricted, "pwMode": a.pw_mode, "has": keys.get(a.id, []),
@@ -91,7 +91,7 @@ def workflows(c: Ctx) -> dict:
     me = s.get(Person, c.me)
     return {"teams": [{"id": t.id, "name": t.name, "groups": t.groups if c.is_admin else []} for t in teams], "myTeams": sorted(access.my_team_ids(c)),
             "asks": asks, "projects": projects, "preqs": preqs, "prefs": (me.prefs if me else {}) or {},
-            "persons": [{"id": p.id, "name": p.name or p.id.split("@")[0], "dir": p.dir_id} for p in s.scalars(select(Person).order_by(Person.name))]}
+            "persons": [{"id": p.id, "name": p.name or p.id.split("@")[0], "dir": p.dir_id} for p in sorted(s.scalars(select(Person)), key=lambda p: (p.name or p.id).lower())]}
 
 
 def certificate(x: Certificate, who: dict[str, str]) -> dict:
@@ -194,7 +194,7 @@ def build(c: Ctx) -> dict:
         "dirs": directories(c),
         "groupNames": {f"{r.dir_id}|{r.name}": names.get(r.dir_id, "") for r in s.scalars(select(GroupRight))} if mine else {},
         "map": {f"{r.dir_id}|{r.name}": r.right for r in s.scalars(select(GroupRight).order_by(GroupRight.right, GroupRight.name))} if mine else {},
-        "people": list(s.scalars(select(Person.id).order_by(Person.id))) if mine else [],
+        "people": sorted(s.scalars(select(Person.id))) if mine else [],
         "models": [{"id": m.id, "name": m.name, "ver": m.ver, "n": len(m.titles)} for m in models],
         "apiEnvs": [{"id": x.id, "model": x.model, "name": x.name, "url": x.url, "login": x.login, "realm": x.realm, "shared": x.shared, "owner": x.owner}
                     for x in s.scalars(select(ApiEnvironment).order_by(func.lower(ApiEnvironment.name))) if visible(x)],

@@ -3,9 +3,12 @@
 import datetime as dt
 import secrets
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text
 from sqlalchemy.dialects.postgresql import JSONB as Json
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from .sealed import Name, Names, Sealed
 
 
 def new_id() -> str:
@@ -54,8 +57,8 @@ class GroupRight(Base):
 class Person(Base):
     """Someone who signed in at least once. The id is login@directory."""
     __tablename__ = "person"
-    id: Mapped[str] = mapped_column(String(320), primary_key=True)
-    name: Mapped[str] = mapped_column(String(200), default="")
+    id: Mapped[str] = mapped_column(Name(), primary_key=True)
+    name: Mapped[str] = mapped_column(Sealed("person.name"), default="")
     dir_id: Mapped[str] = mapped_column(String(32), default="")
     last_seen: Mapped[dt.datetime] = When()
     prefs: Mapped[dict] = mapped_column(Json, default=dict)  # choices of this person, such as the view of the projects
@@ -64,8 +67,8 @@ class Person(Base):
 class Session(Base):
     __tablename__ = "session"
     token: Mapped[str] = mapped_column(String(64), primary_key=True)  # only a hash of the cookie
-    person: Mapped[str] = mapped_column(String(320))
-    name: Mapped[str] = mapped_column(String(200), default="")
+    person: Mapped[str] = mapped_column(Name())
+    name: Mapped[str] = mapped_column(Sealed("session.name"), default="")
     dir_id: Mapped[str] = mapped_column(String(32), default="")
     groups: Mapped[list] = mapped_column(Json, default=list)  # "dir_id|group"
     created: Mapped[dt.datetime] = When()
@@ -75,7 +78,7 @@ class Session(Base):
 class LoginAttempt(Base):
     __tablename__ = "login_attempt"
     id: Mapped[str] = Id()
-    key: Mapped[str] = mapped_column(String(400), index=True)
+    key: Mapped[str] = mapped_column(Name(), index=True)
     at: Mapped[dt.datetime] = When()
 
 
@@ -89,13 +92,15 @@ class SsoState(Base):
 
 class Audit(Base):
     __tablename__ = "audit"
+    __table_args__ = (Index("audit_words", "words", postgresql_using="gin"),)
     id: Mapped[str] = Id()
     at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
-    who: Mapped[str] = mapped_column(String(320), default="")
+    who: Mapped[str] = mapped_column(Name(), default="")
     ip: Mapped[str] = mapped_column(String(64), default="")
     action: Mapped[str] = mapped_column(String(80))
-    target: Mapped[str] = mapped_column(String(400), default="")
-    detail: Mapped[str] = mapped_column(Text, default="")
+    target: Mapped[str] = mapped_column(Sealed("audit.target"), default="")
+    detail: Mapped[str] = mapped_column(Sealed("audit.detail"), default="")
+    words: Mapped[list] = mapped_column(ARRAY(Text), default=list)  # keyed fingerprints of every word, for the search; see crypto.Box.words
 
 
 # ---------- vault
@@ -112,7 +117,7 @@ class Server(Base):
 class Account(Base):
     __tablename__ = "account"
     id: Mapped[str] = Id()
-    name: Mapped[str] = mapped_column(String(120), unique=True)
+    name: Mapped[str] = mapped_column(Name(), unique=True)
     descr: Mapped[str] = mapped_column(String(300), default="")
     cats: Mapped[list] = mapped_column(Json, default=list)
     restricted: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -121,7 +126,7 @@ class Account(Base):
     secret: Mapped[bytes | None] = mapped_column(LargeBinary)  # SSH private key
     teams: Mapped[list] = mapped_column(Json, default=list)  # team ids that see it; empty: everyone (unless restricted)
     approval: Mapped[dict | None] = mapped_column(Json)  # {"by": team id or "" for admins, "max": hours}; None: no approval
-    seen_note: Mapped[str] = mapped_column(String(300), default="")  # "X saw this password on ...": until it is changed
+    seen_note: Mapped[str] = mapped_column(Sealed("account.seen_note"), default="")  # "X saw this password on ...": until it is changed
 
 
 class AccountPassword(Base):
@@ -141,7 +146,7 @@ class AccountServer(Base):
 class PersonalSecret(Base):
     __tablename__ = "personal_secret"
     id: Mapped[str] = Id()
-    owner: Mapped[str] = mapped_column(String(320), index=True)
+    owner: Mapped[str] = mapped_column(Name(), index=True)
     name: Mapped[str] = mapped_column(String(120))
     type: Mapped[str] = mapped_column(String(30))
     public: Mapped[str] = mapped_column(Text, default="")
@@ -155,7 +160,7 @@ class PersonalSecret(Base):
 class CertRequest(Base):
     __tablename__ = "cert_request"
     id: Mapped[str] = Id()
-    who: Mapped[str] = mapped_column(String(320))
+    who: Mapped[str] = mapped_column(Name())
     type: Mapped[str] = mapped_column(String(10))  # server or app
     name: Mapped[str] = mapped_column(String(253))
     aliases: Mapped[list] = mapped_column(Json, default=list)
@@ -163,7 +168,7 @@ class CertRequest(Base):
     kind: Mapped[str] = mapped_column(String(10))  # Linux, Windows, Other
     own_key: Mapped[bool] = mapped_column(Boolean, default=False)  # the person pasted a CSR
     why: Mapped[str] = mapped_column(String(500), default="")
-    csr: Mapped[str] = mapped_column(Text)
+    csr: Mapped[str] = mapped_column(Sealed("cert_request.csr"))
     status: Mapped[str] = mapped_column(String(10), default="Waiting")
     reason: Mapped[str] = mapped_column(String(500), default="")
     sent: Mapped[dt.datetime] = When()
@@ -179,7 +184,7 @@ class Certificate(Base):
     hidden: Mapped[bool] = mapped_column(Boolean, default=False)  # admins only
     aliases: Mapped[list] = mapped_column(Json, default=list)
     ips: Mapped[list] = mapped_column(Json, default=list)
-    pem: Mapped[str] = mapped_column(Text)
+    pem: Mapped[str] = mapped_column(Sealed("certificate.pem"))
     expires: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
     added: Mapped[dt.datetime] = When()
 
@@ -219,7 +224,7 @@ class Subnet(Base):
     vlan: Mapped[str] = mapped_column(String(4), default="")
     who: Mapped[str] = mapped_column(String(5), default="all")  # all, group, user
     groups: Mapped[list] = mapped_column(Json, default=list)
-    person: Mapped[str] = mapped_column(String(320), default="")
+    person: Mapped[str] = mapped_column(Name(), default="")
     right: Mapped[str] = mapped_column(String(6), default="take")  # take, manage
     envs: Mapped[list] = mapped_column(Json, default=list)
     els: Mapped[list] = mapped_column(Json, default=list)
@@ -235,7 +240,7 @@ class IpAddress(Base):
     host: Mapped[str] = mapped_column(String(63), default="")
     fqdn: Mapped[str] = mapped_column(String(253), default="")
     fn: Mapped[str] = mapped_column(String(60), default="")
-    owner: Mapped[str] = mapped_column(String(320))
+    owner: Mapped[str] = mapped_column(Name())
 
 
 # ---------- API forms
@@ -258,7 +263,7 @@ class ApiEnvironment(Base):
     login: Mapped[str] = mapped_column(String(10), default="full")  # full, short, pve
     realm: Mapped[str] = mapped_column(String(60), default="")  # Proxmox realm
     shared: Mapped[bool] = mapped_column(Boolean, default=False)
-    owner: Mapped[str] = mapped_column(String(320))
+    owner: Mapped[str] = mapped_column(Name())
 
 
 class ApiForm(Base):
@@ -268,7 +273,7 @@ class ApiForm(Base):
     model: Mapped[str] = mapped_column(ForeignKey("api_model.id", ondelete="CASCADE"))
     op: Mapped[str] = mapped_column(String(300))
     shared: Mapped[bool] = mapped_column(Boolean, default=False)
-    owner: Mapped[str] = mapped_column(String(320))
+    owner: Mapped[str] = mapped_column(Name())
     fields: Mapped[list] = mapped_column(Json, default=list)
 
 
@@ -278,12 +283,12 @@ class ApiCall(Base):
     at: Mapped[dt.datetime] = When()
     form: Mapped[str] = mapped_column(String(60))
     env: Mapped[str] = mapped_column(String(60))
-    by: Mapped[str] = mapped_column(String(320))
-    account: Mapped[str] = mapped_column(String(320))
+    by: Mapped[str] = mapped_column(Name())
+    account: Mapped[str] = mapped_column(Name())
     status: Mapped[int] = mapped_column(Integer, default=0)
-    result: Mapped[str] = mapped_column(String(200))
-    req: Mapped[str] = mapped_column(Text, default="")
-    resp: Mapped[str] = mapped_column(Text, default="")
+    result: Mapped[str] = mapped_column(Sealed("api_call.result"))
+    req: Mapped[str] = mapped_column(Sealed("api_call.req"), default="")
+    resp: Mapped[str] = mapped_column(Sealed("api_call.resp"), default="")
 
 
 # Copied in this order when the content moves to another server, so that links are always satisfied.
@@ -310,11 +315,11 @@ class AccessRequest(Base):
     __tablename__ = "access_request"
     id: Mapped[str] = Id()
     account_id: Mapped[str] = mapped_column(ForeignKey("account.id", ondelete="CASCADE"), index=True)
-    who: Mapped[str] = mapped_column(String(320))
+    who: Mapped[str] = mapped_column(Name())
     why: Mapped[str] = mapped_column(String(200))
     hours: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(10), default="wait")  # wait, open, refused, cancelled, ended
-    by: Mapped[str] = mapped_column(String(320), default="")
+    by: Mapped[str] = mapped_column(Name(), default="")
     note: Mapped[str] = mapped_column(String(200), default="")
     how: Mapped[str] = mapped_column(String(80), default="")  # how an access ended
     at: Mapped[dt.datetime] = When()
@@ -329,14 +334,14 @@ class Project(Base):
     id: Mapped[str] = Id()
     title: Mapped[str] = mapped_column(String(80))
     why: Mapped[str] = mapped_column(String(300), default="")
-    owner_user: Mapped[str] = mapped_column(String(320), default="")
+    owner_user: Mapped[str] = mapped_column(Name(), default="")
     owner_team: Mapped[str] = mapped_column(String(32), default="")
-    admin: Mapped[str] = mapped_column(String(320))
+    admin: Mapped[str] = mapped_column(Name())
     start: Mapped[dt.date] = mapped_column(Date)
     due: Mapped[dt.date] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(5), default="todo")  # todo, doing, wait, done
     links: Mapped[list] = mapped_column(Json, default=list)  # "a|account id" or "s|server id"
-    past: Mapped[list] = mapped_column(Json, default=list)  # people who gave it away: they still see it
+    past: Mapped[list] = mapped_column(Names(), default=list)  # people who gave it away: they still see it
     created: Mapped[dt.datetime] = When()
 
 
@@ -345,22 +350,22 @@ class ProjectLog(Base):
     id: Mapped[str] = Id()
     project_id: Mapped[str] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
     at: Mapped[dt.datetime] = When()
-    by: Mapped[str] = mapped_column(String(320))
-    text: Mapped[str] = mapped_column(String(300))
+    by: Mapped[str] = mapped_column(Name())
+    text: Mapped[str] = mapped_column(Sealed("project_log.text"))
 
 
 class ProjectRequest(Base):
     """Someone who is not an admin asks for a project. An admin answers."""
     __tablename__ = "project_request"
     id: Mapped[str] = Id()
-    who: Mapped[str] = mapped_column(String(320))
+    who: Mapped[str] = mapped_column(Name())
     title: Mapped[str] = mapped_column(String(80))
     why: Mapped[str] = mapped_column(String(300))
     start: Mapped[dt.date] = mapped_column(Date)
     due: Mapped[dt.date] = mapped_column(Date)
     links: Mapped[list] = mapped_column(Json, default=list)
     status: Mapped[str] = mapped_column(String(10), default="wait")  # wait, approved, refused, cancelled
-    by: Mapped[str] = mapped_column(String(320), default="")
+    by: Mapped[str] = mapped_column(Name(), default="")
     note: Mapped[str] = mapped_column(String(200), default="")
     project_id: Mapped[str] = mapped_column(String(32), default="")
     at: Mapped[dt.datetime] = When()
@@ -370,9 +375,9 @@ class ProjectLink(Base):
     __tablename__ = "project_link"
     id: Mapped[str] = Id()
     project_id: Mapped[str] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
-    name: Mapped[str] = mapped_column(String(80))
-    url: Mapped[str] = mapped_column(String(500))
-    by: Mapped[str] = mapped_column(String(320))
+    name: Mapped[str] = mapped_column(Sealed("project_link.name"))
+    url: Mapped[str] = mapped_column(Sealed("project_link.url"))
+    by: Mapped[str] = mapped_column(Name())
     at: Mapped[dt.datetime] = When()
 
 
@@ -381,8 +386,12 @@ class ProjectFile(Base):
     __tablename__ = "project_file"
     id: Mapped[str] = Id()
     project_id: Mapped[str] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
-    name: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(Sealed("project_file.name"))
     size: Mapped[int] = mapped_column(Integer)
     data: Mapped[bytes] = mapped_column(LargeBinary)
-    by: Mapped[str] = mapped_column(String(320))
+    by: Mapped[str] = mapped_column(Name())
     at: Mapped[dt.datetime] = When()
+
+
+# The 1.2.0 tables were missing from the copies and backups until 1.3.0.
+CONTENT += [Team, AccessRequest, Project, ProjectLog, ProjectRequest, ProjectLink, ProjectFile]

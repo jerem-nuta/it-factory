@@ -15,7 +15,7 @@ FOLDER = pathlib.Path(tempfile.mkdtemp(prefix="strongbox-test-"))
 os.environ.update(STRONGBOX_DATABASE_URL=URL, STRONGBOX_DATA=str(FOLDER), STRONGBOX_KEY_FILE=str(FOLDER / "master.key"), STRONGBOX_HOST="strongbox.test", TZ="UTC")
 
 import pytest  # noqa: E402
-from sqlalchemy import text  # noqa: E402
+from sqlalchemy import select, text  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
 from strongbox import app as web_app, crypto, db, directory  # noqa: E402
@@ -120,7 +120,10 @@ def sql(query, **args):
 
 
 def audit():
-    return [f"{who} {action} {target} {detail}" for who, action, target, detail in sql("SELECT who, action, target, detail FROM audit ORDER BY at")]
+    """Activity as the application reads it: who, target and detail are encrypted in the database."""
+    from strongbox.tables import Audit
+    with db.session() as s:
+        return [f"{x.who} {x.action} {x.target} {x.detail}" for x in s.scalars(select(Audit).order_by(Audit.at))]
 
 
 def whole_database() -> str:

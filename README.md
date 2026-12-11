@@ -32,6 +32,10 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 
 - Every password and private key is encrypted with AES-256-GCM before it reaches the database. The master key is never in the database.
 - Each encrypted value is tied to its own record: one copied onto another record cannot be opened.
+- User names (people and service accounts) are encrypted too, with AES-SIV: the same name always gives the same encrypted text, so Strongbox can still find "the addresses of this person" without the name in the database.
+- Display names, Activity and project history, project links and files, API calls, certificates and certificate requests are encrypted with AES-256-GCM.
+- Activity is searched through keyed fingerprints of each word, kept in an index; part of a word is found by reading and decrypting the newest 200,000 records.
+- Host names, IP addresses, subnets and component names stay readable: they are network data, not people.
 - Rights are checked by the server at every request. A restricted account does not exist for a user, even when searching.
 - Every sign-in, every password shown or copied, and every change is recorded in Administration, Activity.
 - API calls always use the person's own directory account. Its password is never stored.

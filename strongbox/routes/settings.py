@@ -427,18 +427,31 @@ def exported(c: Ctx = Depends(admin)):
 
 # ---------- activity
 
+SCAN_MAX = 200_000  # records read, decrypted, when a word is only part of a word
+
+
 @router.get("/audit")
 def activity(q: str = "", before: str = "", c: Ctx = Depends(admin)):
-    """The latest lines first, 100 at a time."""
-    query = select(Audit).order_by(Audit.at.desc(), Audit.id).limit(101)
-    for word in q.split()[:6]:
-        like = "%" + word.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
-        query = query.where(or_(Audit.who.ilike(like), Audit.action.ilike(like), Audit.target.ilike(like), Audit.detail.ilike(like), Audit.ip.ilike(like)))
+    """The latest lines first, 100 at a time. People, targets and details are encrypted: a whole word is found through
+    its keyed fingerprint and an index; when nothing matches that way, the newest records are read and searched for part of a word."""
+    base = select(Audit).order_by(Audit.at.desc(), Audit.id)
     if before:
         try:
-            query = query.where(Audit.at < dt.datetime.fromisoformat(before))
+            base = base.where(Audit.at < dt.datetime.fromisoformat(before))
         except ValueError:
             raise Stop(400, "Not a date.") from None
-    rows = c.s.scalars(query).all()
+    words = [w.lower() for w in q.split()[:6]]
+    query = base
+    for word in words:
+        like = "%" + word.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_") + "%"
+        query = query.where(or_(Audit.words.contains([crypto.box().fingerprint(word)]), Audit.action.ilike(like), Audit.ip.ilike(like)))
+    rows = c.s.scalars(query.limit(101)).all()
+    if words and not rows:
+        for x in c.s.scalars(base.limit(SCAN_MAX).execution_options(yield_per=2000)):
+            text_ = " ".join((x.who, x.action, x.target, x.detail, x.ip)).lower()
+            if all(w in text_ for w in words):
+                rows.append(x)
+                if len(rows) > 100:
+                    break
     return {"rows": [{"id": x.id, "at": x.at.isoformat(), "when": state.moment(x.at), "who": x.who, "ip": x.ip, "action": x.action, "target": x.target, "detail": x.detail} for x in rows[:100]],
             "more": len(rows) > 100}

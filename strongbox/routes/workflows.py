@@ -9,9 +9,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from .. import access
+from .. import access, crypto
 from ..core import Ctx, Stop, admin, signed_in
-from ..tables import AccessRequest, Account, Person, Project, ProjectFile, ProjectLink, ProjectLog, ProjectRequest, Server, Team, now
+from ..tables import AccessRequest, Account, Person, Project, ProjectFile, ProjectLink, ProjectLog, ProjectRequest, Server, Team, new_id, now
 
 router = APIRouter(prefix="/api")
 HOURS = (1, 4, 8, 24, 168)
@@ -361,7 +361,8 @@ def add_file(project_id: str, file: UploadFile = File(), c: Ctx = Depends(signed
         raise Stop(400, "This file is larger than 10 MB.")
     if not data:
         raise Stop(400, "This file is empty.")
-    c.s.add(ProjectFile(project_id=p.id, name=name, size=len(data), data=data, by=c.me))
+    file_id = new_id()  # each file is encrypted and tied to its own record
+    c.s.add(ProjectFile(id=file_id, project_id=p.id, name=name, size=len(data), data=crypto.box().seal_bytes(data, f"project file:{file_id}"), by=c.me))
     _log(c, p, f"File added by {c.name}: {name}")
     c.audit("Project file added", p.title, f"{name}, {len(data)} bytes")
     return c.done()
@@ -373,7 +374,7 @@ def get_file(project_id: str, file_id: str, c: Ctx = Depends(signed_in)):
     if x is None or x.project_id != project_id:
         raise Stop(404, "This file does not exist any more.")
     # always a download, never shown here: an SVG or HTML file cannot run anything in Strongbox's pages
-    return Response(x.data, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{x.name}"', "X-Content-Type-Options": "nosniff"})
+    return Response(crypto.box().unseal_bytes(x.data, f"project file:{x.id}"), media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{x.name}"', "X-Content-Type-Options": "nosniff"})
 
 
 @router.delete("/projects/{project_id}/files/{file_id}")

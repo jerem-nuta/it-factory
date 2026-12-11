@@ -6,14 +6,25 @@ import gzip
 import hashlib
 import json
 
-from sqlalchemy import Engine, LargeBinary, func, insert, select, text
+from sqlalchemy import Column, Engine, LargeBinary, MetaData, Table, func, insert, select, text
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 
 from . import crypto, db
 from .net import Refused
+from .sealed import Name, Names, Sealed, raw_type
 from .tables import CONTENT, TEMPORARY, Base
 
-TABLES = [m.__table__ for m in CONTENT]
+RAW = MetaData()
+
+
+def _raw(t: Table) -> Table:
+    """The same table, read and written as stored: encrypted names, text and files are copied as they are, never opened."""
+    if t.name in RAW.tables:
+        return RAW.tables[t.name]
+    return Table(t.name, RAW, *[Column(c.name, raw_type(c.type), primary_key=c.primary_key) for c in t.columns])
+
+
+TABLES = [_raw(m.__table__) for m in CONTENT]
 
 
 def _plain(v):
@@ -204,17 +215,40 @@ PLACES = {  # how each encrypted value is tied to the place it is stored in
 }
 
 
+def _again(t: Table, row: dict, old: crypto.Box, new: crypto.Box) -> dict:
+    """The encrypted values of one row, encrypted again with the new key."""
+    out = {}
+    for col in t.columns:
+        v, typ = row[col.name], col.type
+        if v is None:
+            continue
+        if isinstance(typ, Name):
+            out[col.name] = new.name(old.unname(v))
+        elif isinstance(typ, Names):
+            out[col.name] = [new.name(old.unname(x)) for x in v]
+        elif isinstance(typ, Sealed):
+            out[col.name] = new.seal(old.unseal(v, typ.place), typ.place)
+    if "secret" in t.c and row.get("secret") is not None:
+        out["secret"] = new.seal(old.unseal(row["secret"], PLACES[t.name](row)), PLACES[t.name](row))
+    if t.name == "project_file":
+        out["data"] = new.seal_bytes(old.unseal_bytes(row["data"], f"project file:{row['id']}"), f"project file:{row['id']}")
+    if t.name == "audit":
+        out["words"] = new.words(old.unname(row["who"]), row["action"], old.unseal(row["target"], "audit.target"), old.unseal(row["detail"], "audit.detail"), row["ip"])
+    return out
+
+
 def change_key(engine: Engine, old: crypto.Box, new: crypto.Box) -> int:
-    """Encrypt every secret again with a new master key. All or nothing."""
+    """Encrypt everything again with a new master key: secrets, user names, text and files. All or nothing."""
     n = 0
     with engine.begin() as c:
-        for t in TABLES:
-            if "secret" not in t.c:
+        for model in Base.metadata.sorted_tables:
+            raw = _raw(model)
+            encrypted = [x for x in model.columns if isinstance(x.type, (Name, Names, Sealed))] or model.name in ("project_file", "audit") or "secret" in model.c
+            if not encrypted:
                 continue
-            assert isinstance(t.c.secret.type, LargeBinary)
-            place = PLACES[t.name]
-            for row in c.execute(select(t).where(t.c.secret.is_not(None))).mappings().all():
-                same = [col == row[col.name] for col in t.primary_key.columns]
-                c.execute(t.update().where(*same).values(secret=new.seal(old.unseal(row["secret"], place(row)), place(row))))
-                n += 1
+            for row in c.execute(select(raw)).mappings().all():
+                values = _again(model, dict(row), old, new)
+                if values:
+                    c.execute(raw.update().where(*[k == row[k.name] for k in raw.primary_key.columns]).values(**values))
+                    n += 1
     return n

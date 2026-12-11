@@ -12,10 +12,11 @@ import binascii
 import hashlib
 import hmac
 import os
+import re
 import secrets
 
 from cryptography.exceptions import InvalidTag
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM, AESSIV
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from . import config
@@ -48,6 +49,8 @@ class Box:
         self._aes = AESGCM(key)
         self.key_id = hashlib.sha256(b"strongbox key id" + key).digest()[:4]
         self._mac = hashlib.sha256(b"strongbox tokens" + key).digest()
+        self._siv = AESSIV(hashlib.sha512(b"strongbox names" + key).digest())
+        self._words = hashlib.sha256(b"strongbox search words" + key).digest()
 
     def seal(self, text: str, place: str) -> bytes:
         nonce = os.urandom(12)
@@ -62,9 +65,63 @@ class Box:
         except InvalidTag:
             raise KeyProblem("This secret cannot be opened: it was changed or moved in the database.") from None
 
+    def seal_bytes(self, data: bytes, place: str) -> bytes:
+        nonce = os.urandom(12)
+        return VERSION + self.key_id + nonce + self._aes.encrypt(nonce, bytes(data), place.encode())
+
+    def unseal_bytes(self, blob: bytes, place: str) -> bytes:
+        blob = bytes(blob)
+        if blob[:1] != VERSION or blob[1:5] != self.key_id:
+            raise KeyProblem("This document was encrypted with another master key.")
+        try:
+            return self._aes.decrypt(blob[5:17], blob[17:], place.encode())
+        except InvalidTag:
+            raise KeyProblem("This document cannot be opened: it was changed or moved in the database.") from None
+
+    # User names: always the same encrypted text for the same name, so that the database can still find
+    # "the addresses of this person" without ever holding the name. AES-SIV is made for exactly this.
+    def name(self, text: str) -> str:
+        if not text:
+            return ""
+        return "n1." + base64.urlsafe_b64encode(self._siv.encrypt(text.encode(), [b"user name"])).decode().rstrip("=")
+
+    def unname(self, token: str) -> str:
+        if not token:
+            return ""
+        if not token.startswith("n1."):
+            raise KeyProblem("A user name in the database is not encrypted.")
+        raw = token[3:]
+        try:
+            return self._siv.decrypt(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)), [b"user name"]).decode()
+        except (InvalidTag, binascii.Error, ValueError):
+            raise KeyProblem("A user name cannot be opened: it was encrypted with another master key, or changed.") from None
+
+    # Activity search: each word of a record is kept only as a keyed fingerprint, found through an index.
+    def fingerprint(self, word: str) -> str:
+        return hmac.new(self._words, word.lower().encode(), hashlib.sha256).hexdigest()[:24]
+
+    def words(self, *texts: str) -> list[str]:
+        return sorted({self.fingerprint(w) for x in texts for w in search_words(x)})
+
     def token_hash(self, token: str) -> str:
         """Session tokens are stored only as this hash."""
         return hmac.new(self._mac, token.encode(), hashlib.sha256).hexdigest()
+
+
+WORD = re.compile(r"[\w.@:/-]+")
+
+
+def search_words(text: str) -> set[str]:
+    """alice.martin@lab.test gives alice.martin@lab.test, alice.martin, lab.test, alice, martin, lab, test."""
+    out = set()
+    for w in WORD.findall((text or "").lower()):
+        w = w.strip(".:/-")
+        if not w:
+            continue
+        out.add(w)
+        out.update(x for x in re.split(r"@", w) if x)
+        out.update(x for x in re.split(r"[.@:/-]", w) if x)
+    return {w[:120] for w in out}
 
 
 _box: Box | None = None

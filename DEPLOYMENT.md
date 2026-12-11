@@ -477,13 +477,14 @@ You need two accounts: yours, in `GG-Strongbox-Admins`, and a test one in `GG-St
 
 **Expected:** `Accepted (202)` or `Created (201)`, and the new object appears in Prism Central, **created by you**. With `root` or `admin` instead of your account, Strongbox refuses.
 
-## Test 5. Passwords are really encrypted
+## Test 5. Passwords, names and documents are really encrypted
 
-1. Add an account whose password is `Find-Me-123`.
-2. Look for it in the whole database:
+1. Add an account named `svc-find-me` whose password is `Find-Me-123`.
+2. Add a file to a project, and take an IP address.
+3. Look for them, and for your own login, in the whole database:
 
 ```bash
-sudo docker compose exec -T db pg_dump -U strongbox strongbox | grep -c 'Find-Me-123'
+sudo docker compose exec -T db pg_dump -U strongbox strongbox | grep -c -e 'Find-Me-123' -e 'svc-find-me' -e 'jeremie.moreau'
 ```
 
 **Expected:** `0`.
