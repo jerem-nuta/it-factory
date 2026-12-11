@@ -2,14 +2,16 @@
 
 import datetime as dt
 
-from fastapi import APIRouter, Depends
+import re
+
+from fastapi import APIRouter, Depends, File, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .. import access
 from ..core import Ctx, Stop, admin, signed_in
-from ..tables import AccessRequest, Account, Person, Project, ProjectLog, ProjectRequest, Server, Team, now
+from ..tables import AccessRequest, Account, Person, Project, ProjectFile, ProjectLink, ProjectLog, ProjectRequest, Server, Team, now
 
 router = APIRouter(prefix="/api")
 HOURS = (1, 4, 8, 24, 168)
@@ -310,4 +312,77 @@ def prefs(body: PrefsIn, c: Ctx = Depends(signed_in)):
     p = c.s.get(Person, c.me)
     if p is not None:
         p.prefs = {**(p.prefs or {}), "projects": body.projects}
+    return c.done()
+
+
+# ---------- links and files of a project
+
+FILE_MAX = 10 * 1024 * 1024
+FILE_KINDS = ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "vsd", "vsdx", "drawio", "png", "jpg", "jpeg", "svg", "txt", "md", "csv")
+
+
+class LinkIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    url: str = Field(min_length=8, max_length=500)
+
+
+@router.post("/projects/{project_id}/links")
+def add_link(project_id: str, body: LinkIn, c: Ctx = Depends(signed_in)):
+    p = _project(c, project_id)
+    url = body.url.strip()
+    if not re.fullmatch(r"https?://[^\s<>\"']+", url):
+        raise Stop(400, "Enter an address that starts with https://")
+    c.s.add(ProjectLink(project_id=p.id, name=body.name.strip(), url=url, by=c.me))
+    _log(c, p, f"Link added by {c.name}: {body.name.strip()}")
+    c.audit("Project link added", p.title, url)
+    return c.done()
+
+
+@router.delete("/projects/{project_id}/links/{link_id}")
+def remove_link(project_id: str, link_id: str, c: Ctx = Depends(signed_in)):
+    p = _project(c, project_id)
+    x = c.s.get(ProjectLink, link_id)
+    if x is None or x.project_id != p.id:
+        raise Stop(404, "This link does not exist any more.")
+    _log(c, p, f"Link removed by {c.name}: {x.name}")
+    c.audit("Project link removed", p.title, x.url)
+    c.s.delete(x)
+    return c.done()
+
+
+@router.post("/projects/{project_id}/files")
+def add_file(project_id: str, file: UploadFile = File(), c: Ctx = Depends(signed_in)):
+    p = _project(c, project_id)
+    name = re.sub(r"[^\w .()-]+", "_", (file.filename or "file").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]).strip()[:200] or "file"
+    if name.rpartition(".")[2].lower() not in FILE_KINDS:
+        raise Stop(400, "Use a document or a diagram: PDF, Word, Excel, PowerPoint, Visio, draw.io, PNG, JPG, SVG, text or CSV.")
+    data = file.file.read(FILE_MAX + 1)
+    if len(data) > FILE_MAX:
+        raise Stop(400, "This file is larger than 10 MB.")
+    if not data:
+        raise Stop(400, "This file is empty.")
+    c.s.add(ProjectFile(project_id=p.id, name=name, size=len(data), data=data, by=c.me))
+    _log(c, p, f"File added by {c.name}: {name}")
+    c.audit("Project file added", p.title, f"{name}, {len(data)} bytes")
+    return c.done()
+
+
+@router.get("/projects/{project_id}/files/{file_id}")
+def get_file(project_id: str, file_id: str, c: Ctx = Depends(signed_in)):
+    x = c.s.get(ProjectFile, file_id)
+    if x is None or x.project_id != project_id:
+        raise Stop(404, "This file does not exist any more.")
+    # always a download, never shown here: an SVG or HTML file cannot run anything in Strongbox's pages
+    return Response(x.data, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{x.name}"', "X-Content-Type-Options": "nosniff"})
+
+
+@router.delete("/projects/{project_id}/files/{file_id}")
+def remove_file(project_id: str, file_id: str, c: Ctx = Depends(signed_in)):
+    p = _project(c, project_id)
+    x = c.s.get(ProjectFile, file_id)
+    if x is None or x.project_id != p.id:
+        raise Stop(404, "This file does not exist any more.")
+    _log(c, p, f"File removed by {c.name}: {x.name}")
+    c.audit("Project file removed", p.title, x.name)
+    c.s.delete(x)
     return c.done()

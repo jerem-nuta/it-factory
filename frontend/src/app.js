@@ -880,7 +880,7 @@ class Teams extends Base {
 
 // ---------- projects: cards on a timeline, vertical or horizontal
 class Projects extends Base {
-  state = { who: 'all', team: '', status: 'open', open: S.projOpen, form: null, add: null, aq: '', del: false, busy: false };
+  state = { who: 'all', team: '', status: 'open', open: S.projOpen, form: null, add: null, aq: '', del: false, busy: false, lName: '', lUrl: '' };
   componentDidMount() { S.projOpen = null; }
   renderVals() {
     const s = this.state, admin = S.role === 'Admin', view = S.prefs.projects || 'v', guard = (f) => () => (readOnly() ? roToast() : f());
@@ -920,7 +920,13 @@ class Projects extends Base {
         can, cant: !can, status: x.status, onStatus: (e) => { if (readOnly()) return roToast(); const v = e.target.value; act('PUT', '/api/projects/' + x.id + '/status', { status: v }, 'Moved to ' + PSTATUS[v][0]); },
         away: !can && (x.past || []).includes(me()) ? 'You gave this project away. You still see it, but cannot change it.' : !can ? 'Only ' + ownerName(x) + ' and the admins can change this project.' : '',
         links: x.links.map((k) => ({ name: linkName(k), acc: k.startsWith('a|'), text: !k.startsWith('a|'), go: () => { S.sel = linkName(k); } })), noLinks: !x.links.length,
-        log: x.log.slice().reverse().map((l) => ({ when: clock(l.at), text: l.text })), canDel: admin };
+        log: x.log.slice().reverse().map((l) => ({ when: clock(l.at), text: l.text })), canDel: admin,
+        urls: (x.urls || []).map((l) => { let host = ''; try { host = new URL(l.url).host; } catch (e) {} return { name: l.name, url: l.url, host, can, rl: 'Remove the link ' + l.name, remove: guard(() => act('DELETE', '/api/projects/' + x.id + '/links/' + l.id, undefined, 'Link removed')) }; }),
+        files: (x.files || []).map((f) => ({ name: f.name, dl: 'Download ' + f.name, sub: (f.size < 1048576 ? Math.max(1, Math.round(f.size / 1024)) + ' KB' : (f.size / 1048576).toFixed(1) + ' MB') + ', ' + f.byName + ', ' + clock(f.at), can, rf: 'Remove the file ' + f.name,
+          get: () => saveFrom('GET', '/api/projects/' + x.id + '/files/' + f.id), remove: guard(() => act('DELETE', '/api/projects/' + x.id + '/files/' + f.id, undefined, 'File removed')) })),
+        noUrls: !(x.urls || []).length && !(x.files || []).length, lName: s.lName, onLName: (e) => this.setState({ lName: e.target.value }), lUrl: s.lUrl, onLUrl: (e) => this.setState({ lUrl: e.target.value.trim() }),
+        cantLink: !s.lName.trim() || !/^https?:\/\/\S+$/.test(s.lUrl), addLink: guard(async () => { if (await act('POST', '/api/projects/' + x.id + '/links', { name: s.lName.trim(), url: s.lUrl }, 'Link added')) this.setState({ lName: '', lUrl: '' }); }),
+        addFile: guard(async () => { const f = await pickFile('.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.vsd,.vsdx,.drawio,.png,.jpg,.jpeg,.svg,.txt,.md,.csv'); if (!f) return; if (f.size > 10485760) return toast('This file is larger than 10 MB.'); act('POST', '/api/projects/' + x.id + '/files', form({ file: f }), 'File added'); }) };
     }
     const f = s.form, upf = (o) => this.setState({ form: { ...f, ...o } });
     let fv = {};

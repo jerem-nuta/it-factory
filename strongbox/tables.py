@@ -364,3 +364,25 @@ class ProjectRequest(Base):
     note: Mapped[str] = mapped_column(String(200), default="")
     project_id: Mapped[str] = mapped_column(String(32), default="")
     at: Mapped[dt.datetime] = When()
+
+
+class ProjectLink(Base):
+    __tablename__ = "project_link"
+    id: Mapped[str] = Id()
+    project_id: Mapped[str] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    url: Mapped[str] = mapped_column(String(500))
+    by: Mapped[str] = mapped_column(String(320))
+    at: Mapped[dt.datetime] = When()
+
+
+class ProjectFile(Base):
+    """A document or a diagram of a project. Always sent as a download, never shown inside the pages."""
+    __tablename__ = "project_file"
+    id: Mapped[str] = Id()
+    project_id: Mapped[str] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    by: Mapped[str] = mapped_column(String(320))
+    at: Mapped[dt.datetime] = When()

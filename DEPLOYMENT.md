@@ -1,6 +1,6 @@
 # Strongbox: deployment, testing and migrations
 
-Version 1.1.0, for Rocky Linux 10 and Docker, with the code on your local GitLab or on GitHub.
+Version 1.2.0, for Rocky Linux 10 and Docker, with the code on your local GitLab or on GitHub.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -35,14 +35,18 @@ Version 1.1.0, for Rocky Linux 10 and Docker, with the code on your local GitLab
 | HTTPS | Self-signed at first, then your own certificate. | It works at once. | [Step 8](#step-8-install-your-https-certificate) |
 | Certificates | An admin signs requests by hand on the Windows PKI. | Safe and simple. Automatic signing can come later. | |
 | Dependency map | Everyone sees it. Only admins add and change components, also in Network. | You asked for it. | Hide a component: choose **Admins only** |
+| Teams | A team is one or more directory groups. Being in a team also gives the User right. | Access by team, without new groups for each right. | [Step 12](#step-12-teams-approvals-and-projects-optional) |
+| Approvals | An account can need someone's agreement before its password opens: admins, or the team you choose. Nobody approves their own request, and admins never need to ask. | Four eyes on the most sensitive passwords. | Edit the account |
+| Projects | Admins create them; users ask for them in **Approvals**. Each project has an owner (a person or a team) and an admin. | Track work next to the accounts and servers it touches. | |
+| Subnet scan | Ping and the usual ports of each family, inside the subnet only, at most a /22. It never frees or overwrites an address. | Find what is already in use. | Admins change the ports on the subnet page |
 | Wrong passwords | Five, then a 15 minute pause. | Stops guessing. If Active Directory locks accounts after more than five, Strongbox always pauses first. | |
 
 ## What is tested, and what is not
 
 | Tested | Not tested yet |
 |---|---|
-| The application, on PostgreSQL 16, with 241 automated tests and 235 checks in a real browser | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
-| Every Docker command of this guide: install, update from 1.0.1, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:17`. My workspace cannot download them, so I used equivalents |
+| The application, on PostgreSQL 16, with 282 automated tests and checks in a real browser for sign-in, vault, map, teams, approvals, projects and scan | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| Every Docker command of this guide: install, update from 1.1.0 with data, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:17`. My workspace cannot download them, so I used equivalents |
 | SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
 | The Kubernetes files, checked against the official Kubernetes description | A real Kubernetes cluster |
@@ -150,11 +154,11 @@ You see a line with `name=selinux`, then `Hello from Docker!`, then three addres
 
 Is your address different? Use yours instead, here and in 2.2.
 
-**2.2 Send the code.** Unzip `strongbox-1.1.0.zip` on your PC and open `strongbox.code-workspace` with Visual Studio Code. The folder is already a Git repository with version 1.1.0 in it. In **Terminal, New Terminal**:
+**2.2 Send the code.** Unzip `strongbox-1.2.0.zip` on your PC and open `strongbox.code-workspace` with Visual Studio Code. The folder is already a Git repository with version 1.2.0 in it. In **Terminal, New Terminal**:
 
 ```bash
 git remote add origin git@gitlab.myhomelab.local:jerem/strongbox.git
-git push -u origin main v1.1.0
+git push -u origin main v1.2.0
 ```
 
 | If it says | Then |
@@ -389,6 +393,25 @@ The clusters and applications you entered in Network are already in the list. Ed
 
 **Check:** open **Dependency map** and click your network. Everything that depends on it turns red.
 
+## Step 12. Teams, approvals and projects (optional)
+
+**Where:** your browser, as an admin.
+
+1. **Administration, Teams, Add a team.** Give it a name, add one or more groups of your directory, **Save team**. Everyone in those groups is in the team, and can sign in as a user even without `GG-Strongbox-Users`.
+2. **In an account**, under **Who can see it**, choose **Some teams** and add the team. Others no longer see that account, even by searching.
+3. **To protect a password**, tick **People must ask before they see the password**. Choose who answers (Admins or a team) and the longest time it may stay open.
+4. **Projects**: admins press **New project**. Users press **Ask for a project**; the request appears in **Approvals** for every admin.
+
+**Check:** sign in as a user of the team. The account is there, with **Ask for access** instead of the password. Ask, answer as an admin in **Approvals**, and the password opens until the time chosen.
+
+## Step 13. Scan a subnet (optional)
+
+When you create a subnet, **Scan it now** is ticked: Strongbox pings every address and tries the usual ports, then shows what answered. On any subnet, **Network**, open it, **Scan now**.
+
+Ping works without root rights: `docker-compose.yml` sets `net.ipv4.ping_group_range` for the Strongbox container only. Nothing is needed on the server. On Kubernetes, the Helm chart sets the same setting, which Kubernetes counts as safe.
+
+**Check:** the subnet page shows **Last scan**, and the addresses that answered are orange: **In use, found by scan**.
+
 Deployment is finished. Go to Part 2.
 
 ---
@@ -405,7 +428,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `241 passed`. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `282 passed`. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 ## Test 2. The installation
 
@@ -438,6 +461,12 @@ You need two accounts: yours, in `GG-Strongbox-Admins`, and a test one in `GG-St
 | 15 | Admin: **Administration, Components**. Add a network, then a cluster that depends on it | Both are on the **Dependency map**, joined by a line |
 | 16 | User: open the **Dependency map** and click the network | `1 stops`. There is no button to add a component |
 | 17 | Admin: edit the cluster, choose **Admins only** | The cluster is gone from the user's map |
+| 18 | Admin: in an account, **Some teams**, a team the test user is not in | The user no longer sees the account |
+| 19 | Admin: an account with **People must ask**. User: **Ask for access** | The user waits; the admin sees a badge on **Approvals** |
+| 20 | Admin: **Approve**. User: **Show** | The password opens. The admin sees "… saw this password. Change it." until it is changed |
+| 21 | User: **Projects, Ask for a project**. Admin: approve it in **Approvals** | The project appears, owned by the user, with its history |
+| 22 | User: in the project, add a link and a file, then **Give to someone else** | The user still sees the project, but can no longer change it, unless they are in the team it was given to |
+| 23 | Admin: **Network**, a subnet with servers, **Scan now** | The servers that answer are listed, with the ports that answered |
 
 ## Test 4. API forms
 
@@ -493,8 +522,8 @@ Each version comes as two files: the complete folder (`.zip`), for a first insta
 **1. On your PC.** Leave the update in your Downloads folder. In the `strongbox` folder, these two lines put it in and send it to GitLab:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/strongbox-1.1.0-update.bundle" main
-git push origin main v1.1.0
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/strongbox-1.2.0-update.bundle" main
+git push origin main v1.2.0
 ```
 
 **2. On the server,** make a backup, then install:
@@ -517,7 +546,7 @@ Use the backup made just before the update. What people changed since is lost.
 
 ```bash
 cd /opt/strongbox
-sudo git checkout v1.0.1
+sudo git checkout v1.1.0
 sudo docker compose build
 sudo bash scripts/restore.sh backups/FILE-MADE-BEFORE-THE-UPDATE.dump
 sudo bash scripts/check.sh
@@ -626,8 +655,8 @@ sudo bash scripts/check.sh
 Both need Helm, an ingress controller, and the image in a registry that Kubernetes can reach. The image comes from [Option B](#option-b-the-image-comes-from-a-registry), or from the Docker server:
 
 ```bash
-sudo docker tag strongbox:local registry.myhomelab.local/jerem/strongbox:1.1.0
-sudo docker push registry.myhomelab.local/jerem/strongbox:1.1.0
+sudo docker tag strongbox:local registry.myhomelab.local/jerem/strongbox:1.2.0
+sudo docker push registry.myhomelab.local/jerem/strongbox:1.2.0
 ```
 
 **1. Create the secrets.** `master.key` is the file of your Docker server, copied for a moment to the machine where `kubectl` runs.
@@ -722,10 +751,10 @@ Instead of building on the server, GitLab or GitHub builds the image at each pus
 |---|---|---|
 | File used | `.gitlab-ci.yml` | `.github/workflows/ci.yml` |
 | Needs | The container registry turned on, and a runner of type `docker` with `privileged = true` | Nothing |
-| Image | `registry.myhomelab.local/jerem/strongbox:1.1.0` | `ghcr.io/your-name/strongbox:1.1.0` |
+| Image | `registry.myhomelab.local/jerem/strongbox:1.2.0` | `ghcr.io/your-name/strongbox:1.2.0` |
 | Password for the server | Settings, Repository, Deploy tokens, with `read_registry` | A personal token with `read:packages` |
 
-1. Push the tag `v1.1.0`. The pipeline tests the code, then makes the image `1.1.0`.
+1. Push the tag `v1.2.0`. The pipeline tests the code, then makes the image `1.2.0`.
 2. On the server, if the registry's certificate comes from your PKI:
    ```bash
    sudo mkdir -p /etc/docker/certs.d/registry.myhomelab.local
@@ -777,6 +806,10 @@ sudo docker compose logs --tail 50 app
 | `git pull` says that local files would be overwritten | Someone changed a file in `/opt/strongbox`. `sudo git stash`, then try again |
 | The build cannot download Python packages | The server has no Internet access. In `.env`, use your own mirror: `PIP_INDEX_URL`, `BASE_IMAGE`, `POSTGRES_IMAGE` |
 | `denied` when pulling the image, option B | `sudo docker login` again, with a token that can read the registry |
+| `Someone must agree before you see this password` | The account needs approval. Press **Ask for access**, then wait for an answer in **Approvals** |
+| A user does not see an account | It is for **Some teams**, and the user is in none of them. Groups are read at sign-in: they sign out and in again |
+| `Ping is not allowed on this server` after a scan | The container was started without the setting of step 13. Run `sudo docker compose up -d --force-recreate app`. Ports were still tried |
+| `Scans are limited to a /22` | Split the subnet in smaller ones, or scan it from the parts you use |
 
 ## Docker does not start
 

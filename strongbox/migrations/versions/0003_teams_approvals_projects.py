@@ -69,6 +69,19 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('id')
     )
     op.create_index('ix_project_log_project_id', 'project_log', ['project_id'])
+    for name, cols in (('project_link', [sa.Column('name', sa.String(length=80), nullable=False), sa.Column('url', sa.String(length=500), nullable=False)]),
+                       ('project_file', [sa.Column('name', sa.String(length=200), nullable=False), sa.Column('size', sa.Integer(), nullable=False),
+                                         sa.Column('data', sa.LargeBinary(), nullable=False)])):
+        op.create_table(name,
+            sa.Column('id', sa.String(length=32), nullable=False),
+            sa.Column('project_id', sa.String(length=32), nullable=False),
+            *cols,
+            sa.Column('by', sa.String(length=320), nullable=False),
+            sa.Column('at', sa.DateTime(timezone=True), nullable=False),
+            sa.ForeignKeyConstraint(['project_id'], ['project.id'], ondelete='CASCADE'),
+            sa.PrimaryKeyConstraint('id')
+        )
+        op.create_index(f'ix_{name}_project_id', name, ['project_id'])
     op.create_table('project_request',
         sa.Column('id', sa.String(length=32), nullable=False),
         sa.Column('who', sa.String(length=320), nullable=False),
@@ -87,7 +100,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for name in ('project_request', 'project_log', 'project', 'access_request', 'team'):
+    for name in ('project_request', 'project_file', 'project_link', 'project_log', 'project', 'access_request', 'team'):
         op.drop_table(name)
     op.drop_column('person', 'prefs')
     op.drop_column('subnet', 'scan')

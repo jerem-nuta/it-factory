@@ -10,7 +10,7 @@ from . import access, config, db, net, scanner
 from .core import Ctx, general, get_setting, maintenance
 from .tables import (Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, Certificate, CertRequest, Dependency, Directory,
                      Element, GroupRight, IpAddress, Person, PersonalSecret, Server, Subnet,
-                     AccessRequest, Project, ProjectLog, ProjectRequest, Team)
+                     AccessRequest, Project, ProjectFile, ProjectLink, ProjectLog, ProjectRequest, Team)
 
 try:
     ZONE: dt.tzinfo = zoneinfo.ZoneInfo(os.environ.get("TZ") or "UTC")
@@ -74,11 +74,17 @@ def workflows(c: Ctx) -> dict:
     logs: dict[str, list] = {}
     for g in s.scalars(select(ProjectLog).order_by(ProjectLog.at)):
         logs.setdefault(g.project_id, []).append({"at": access.ms(g.at), "text": g.text})
+    plinks: dict[str, list] = {}
+    pfiles: dict[str, list] = {}
+    for x in s.scalars(select(ProjectLink).order_by(ProjectLink.at)):
+        plinks.setdefault(x.project_id, []).append({"id": x.id, "name": x.name, "url": x.url})
+    for x in s.execute(select(ProjectFile.id, ProjectFile.project_id, ProjectFile.name, ProjectFile.size, ProjectFile.by, ProjectFile.at).order_by(ProjectFile.at)):
+        pfiles.setdefault(x.project_id, []).append({"id": x.id, "name": x.name, "size": x.size, "byName": nm(x.by), "at": access.ms(x.at)})
     for p in s.scalars(select(Project).order_by(Project.due, Project.start)):
         projects.append({"id": p.id, "title": p.title, "why": p.why, "owner": {"t": p.owner_team} if p.owner_team else {"u": p.owner_user},
                          "ownerName": nm(p.owner_user) if p.owner_user else "",
                          "admin": p.admin, "adminName": nm(p.admin), "start": p.start.isoformat(), "due": p.due.isoformat(), "status": p.status,
-                         "links": [k for k in p.links if seen(k)], "past": p.past, "log": logs.get(p.id, []), "canChange": bool(access.can_change(c, p))})
+                         "links": [k for k in p.links if seen(k)], "past": p.past, "log": logs.get(p.id, []), "urls": plinks.get(p.id, []), "files": pfiles.get(p.id, []), "canChange": bool(access.can_change(c, p))})
     preqs = [{"id": r.id, "who": r.who, "whoName": nm(r.who), "title": r.title, "why": r.why, "start": r.start.isoformat(), "due": r.due.isoformat(),
               "links": [k for k in r.links if seen(k)], "status": r.status, "by": r.by, "byName": nm(r.by), "note": r.note, "at": access.ms(r.at)}
              for r in s.scalars(select(ProjectRequest).order_by(ProjectRequest.at.desc()).limit(300)) if c.is_admin or r.who == c.me]

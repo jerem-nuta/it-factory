@@ -160,3 +160,18 @@ def test_dates_must_be_in_order_and_view_is_remembered(admin, user):
     assert admin.post("/api/projects", json={**project_body(), "start": s, "due": d}).status_code == 400
     assert user.put("/api/me/prefs", json={"projects": "h"}).status_code == 200
     assert user.state()["prefs"] == {"projects": "h"}
+
+
+def test_links_and_files_of_a_project(admin, user):
+    pid = admin.post("/api/projects", json=project_body()).json()["id"]
+    assert admin.post(f"/api/projects/{pid}/links", json={"name": "Issue", "url": "javascript:alert(1)"}).status_code == 400
+    assert user.post(f"/api/projects/{pid}/links", json={"name": "Issue", "url": "https://gitlab.lab.test/x"}).status_code == 403
+    assert admin.post(f"/api/projects/{pid}/links", json={"name": "Issue", "url": "https://gitlab.lab.test/x"}).status_code == 200
+    assert admin.post(f"/api/projects/{pid}/files", files={"file": ("run.exe", b"MZ")}).status_code == 400
+    assert admin.post(f"/api/projects/{pid}/files", files={"file": ("schema.svg", b"<svg onload=alert(1)/>")}).status_code == 200
+    p = user.state()["projects"][0]
+    assert p["urls"][0]["url"] == "https://gitlab.lab.test/x" and p["files"][0]["name"] == "schema.svg" and "data" not in p["files"][0]
+    r = user.get(f"/api/projects/{pid}/files/{p['files'][0]['id']}")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/octet-stream" and r.headers["content-disposition"].startswith("attachment")
+    assert admin.delete(f"/api/projects/{pid}/files/{p['files'][0]['id']}").status_code == 200
+    assert [x["text"].split(":")[0] for x in admin.state()["projects"][0]["log"]][-3:] == ["Link added by Alice Admin", "File added by Alice Admin", "File removed by Alice Admin"]
