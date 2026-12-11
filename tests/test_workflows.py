@@ -112,7 +112,7 @@ def dates(a=0, b=7):
 
 def project_body(title="Move PostgreSQL", links=()):
     s, d = dates()
-    return {"title": title, "why": "One database server", "start": s, "due": d, "links": list(links)}
+    return {"title": title, "why": "One database server", "objective": "Strongbox and GitLab on pg01.\nDone when both run there.", "start": s, "due": d, "links": list(links)}
 
 
 def test_users_ask_and_admins_answer(admin, user):

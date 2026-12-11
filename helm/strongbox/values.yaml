@@ -25,7 +25,7 @@ database:
   # Then end the url with ?sslmode=verify-full&sslrootcert=/run/database-ca/ca.crt
   caConfigMap: ""
   # Used when external is false.
-  image: postgres:17
+  image: postgres:18
   storage: 5Gi
   storageClass: ""     # empty: the default one
 

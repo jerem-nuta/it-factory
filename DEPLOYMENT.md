@@ -1,6 +1,6 @@
 # Strongbox: deployment, testing and migrations
 
-Version 1.2.0, for Rocky Linux 10 and Docker, with the code on your local GitLab or on GitHub.
+Version 1.0b, the first release, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. Install it fresh: nothing is carried over from earlier test versions.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -27,7 +27,7 @@ Version 1.2.0, for Rocky Linux 10 and Docker, with the code on your local GitLab
 |---|---|---|---|
 | Code | On your local GitLab. GitHub works the same way. | You asked for either. | [Step 2](#step-2-put-the-code-on-gitlab-or-github) |
 | Installation | The server copies the code from Git and builds the image itself. | Nothing else to install: no registry, no runner. | [Option B](#option-b-the-image-comes-from-a-registry) |
-| Database | PostgreSQL 17, in a container next to Strongbox. | Simplest start. | [Migration 1](#migration-1-to-your-own-postgresql-server) |
+| Database | PostgreSQL 18, in a container next to Strongbox. Its files are in `/var/lib/postgresql/18/docker`, on the Docker volume `strongbox_db18`. | Simplest start. | [Migration 1](#migration-1-to-your-own-postgresql-server) |
 | Sign-in | Active Directory, two servers, always encrypted. | You asked for it. | [Step 7](#step-7-connect-active-directory) |
 | One directory per person | Someone who signs in through Active Directory **and** Authentik is two different people for Strongbox, with separate secrets and IP addresses. | Otherwise whoever manages Authentik could act as anyone. | Choose one for each person |
 | Emergency account | On. It is the only local account. | You still get in if Active Directory is down. Every use is recorded. | `set-emergency-password --off` |
@@ -37,6 +37,9 @@ Version 1.2.0, for Rocky Linux 10 and Docker, with the code on your local GitLab
 | Dependency map | Everyone sees it. Only admins add and change components, also in Network. | You asked for it. | Hide a component: choose **Admins only** |
 | Teams | A team is one or more directory groups. Being in a team also gives the User right. | Access by team, without new groups for each right. | [Step 12](#step-12-teams-approvals-and-projects-optional) |
 | Approvals | An account can need someone's agreement before its password opens: admins, or the team you choose. Nobody approves their own request, and admins never need to ask. | Four eyes on the most sensitive passwords. | Edit the account |
+| Managers | A third right, given to a directory group in **Groups and rights**, next to Admin and User. Admins and users who are also in that group get it too. A group with only this right lets its members sign in as users. | Critical projects need people who answer for dates, who are not always admins. | [Step 12](#step-12-teams-approvals-and-projects-optional) |
+| Project dates | Written MM/DD/YYYY and picked in Strongbox's own calendar. Every project has a start and an estimated due date, changed at once by its owner and the admins. Only managers mark a project critical; a critical project gets a due date that managers change at once, and that others ask to change in **Approvals**. | Firm dates only where they matter, under the managers' control. | |
+| Encryption in the database | Passwords and keys, and also user names (people and service accounts), display names, Activity, project history, links and files, API calls, certificates and requests. Host names, IP addresses and subnets stay readable. | A stolen database or dump is useless without the master key. | |
 | Projects | Admins create them; users ask for them in **Approvals**. Each project has an owner (a person or a team) and an admin. | Track work next to the accounts and servers it touches. | |
 | Subnet scan | Ping and the usual ports of each family, inside the subnet only, at most a /22. It never frees or overwrites an address. | Find what is already in use. | Admins change the ports on the subnet page |
 | Wrong passwords | Five, then a 15 minute pause. | Stops guessing. If Active Directory locks accounts after more than five, Strongbox always pauses first. | |
@@ -45,8 +48,8 @@ Version 1.2.0, for Rocky Linux 10 and Docker, with the code on your local GitLab
 
 | Tested | Not tested yet |
 |---|---|
-| The application, on PostgreSQL 16, with 282 automated tests and checks in a real browser for sign-in, vault, map, teams, approvals, projects and scan | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
-| Every Docker command of this guide: install, update from 1.1.0 with data, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:17`. My workspace cannot download them, so I used equivalents |
+| The application, with 316 automated tests and checks in a real browser for sign-in, vault, map, teams, approvals, projects, critical projects, subnet import and scan. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| Every Docker command of this guide: install, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:18`. My workspace cannot download them, so I used equivalents. PostgreSQL 18 itself: run Part 2 on your server |
 | SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
 | The Kubernetes files, checked against the official Kubernetes description | A real Kubernetes cluster |
@@ -64,7 +67,7 @@ Replace them with yours.
 | GitLab project | `gitlab.myhomelab.local`, `jerem/strongbox` |
 | Domain controllers | `dc01.myhomelab.local`, `dc02.myhomelab.local` |
 | Service account in Active Directory | `svc-strongbox` |
-| Groups | `GG-Strongbox-Admins`, `GG-Strongbox-Users` |
+| Groups | `GG-Strongbox-Admins`, `GG-Strongbox-Users`, and `GG-Strongbox-Managers` for critical projects |
 
 ---
 
@@ -154,11 +157,11 @@ You see a line with `name=selinux`, then `Hello from Docker!`, then three addres
 
 Is your address different? Use yours instead, here and in 2.2.
 
-**2.2 Send the code.** Unzip `strongbox-1.2.0.zip` on your PC and open `strongbox.code-workspace` with Visual Studio Code. The folder is already a Git repository with version 1.2.0 in it. In **Terminal, New Terminal**:
+**2.2 Send the code.** Unzip `strongbox-1.0b.zip` on your PC and open `strongbox.code-workspace` with Visual Studio Code. The folder is already a Git repository with version 1.0b in it. In **Terminal, New Terminal**:
 
 ```bash
 git remote add origin git@gitlab.myhomelab.local:jerem/strongbox.git
-git push -u origin main v1.2.0
+git push -u origin main v1.0b
 ```
 
 | If it says | Then |
@@ -167,7 +170,7 @@ git push -u origin main v1.2.0
 | `The project you were looking for could not be found` | The project does not exist, its address is different, or your account may not use it. `ssh -T git@gitlab.myhomelab.local` shows your account |
 | `Permission denied (publickey)` | Your SSH key is not in GitLab. Add it there, in your preferences |
 
-> **You already have an older version in GitLab?** Do not unzip. Go to [Install a new version](#install-a-new-version).
+> **Your GitLab still holds an older Strongbox project?** For 1.0b, push to a new empty project (or rename the old one first): 1.0b starts a fresh history, and the server is installed fresh. From the next version on, updates go through [Install a new version](#install-a-new-version).
 
 The master key, the `.env` file and the backups can never be pushed by mistake: `.gitignore` excludes them.
 
@@ -400,9 +403,13 @@ The clusters and applications you entered in Network are already in the list. Ed
 1. **Administration, Teams, Add a team.** Give it a name, add one or more groups of your directory, **Save team**. Everyone in those groups is in the team, and can sign in as a user even without `GG-Strongbox-Users`.
 2. **In an account**, under **Who can see it**, choose **Some teams** and add the team. Others no longer see that account, even by searching.
 3. **To protect a password**, tick **People must ask before they see the password**. Choose who answers (Admins or a team) and the longest time it may stay open.
-4. **Projects**: admins press **New project**. Users press **Ask for a project**; the request appears in **Approvals** for every admin.
+4. **Projects**: admins press **New project**. Users press **Ask for a project**; the request appears in **Approvals** for every admin. A project has a name, why (100 characters), an objective (500 characters, several lines), a start and an estimated due date, and links and files from the start.
+5. **Managers**: create the group `GG-Strongbox-Managers` in Active Directory and put the managers in it. In **Administration, Groups and rights**, give it the right **Manager**. A manager who is also an admin stays in `GG-Strongbox-Admins` too.
+6. **Critical projects**: a manager opens a project, **Mark as critical**, and gives its due date. The owner then uses **Ask to change the due date**; another manager answers in **Approvals**.
 
 **Check:** sign in as a user of the team. The account is there, with **Ask for access** instead of the password. Ask, answer as an admin in **Approvals**, and the password opens until the time chosen.
+
+**Check the managers:** sign in as a manager, open a project: **Mark as critical** is there. As an admin who is not in `GG-Strongbox-Managers`, it is not.
 
 ## Step 13. Scan a subnet (optional)
 
@@ -411,6 +418,8 @@ When you create a subnet, **Scan it now** is ticked: Strongbox pings every addre
 Ping works without root rights: `docker-compose.yml` sets `net.ipv4.ping_group_range` for the Strongbox container only. Nothing is needed on the server. On Kubernetes, the Helm chart sets the same setting, which Kubernetes counts as safe.
 
 **Check:** the subnet page shows **Last scan**, and the addresses that answered are orange: **In use, found by scan**.
+
+**Many subnets at once:** **Administration, Network, Import from CSV**. Columns `name, cidr, gateway, vlan, environments, clusters`, commas or semicolons; **Download the sample** shows one. Every line is checked, a line with an error is never imported, and nothing is saved until you press **Import**.
 
 Deployment is finished. Go to Part 2.
 
@@ -428,7 +437,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `282 passed`. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `316 passed`. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 ## Test 2. The installation
 
@@ -467,6 +476,8 @@ You need two accounts: yours, in `GG-Strongbox-Admins`, and a test one in `GG-St
 | 21 | User: **Projects, Ask for a project**. Admin: approve it in **Approvals** | The project appears, owned by the user, with its history |
 | 22 | User: in the project, add a link and a file, then **Give to someone else** | The user still sees the project, but can no longer change it, unless they are in the team it was given to |
 | 23 | Admin: **Network**, a subnet with servers, **Scan now** | The servers that answer are listed, with the ports that answered |
+| 24 | User: **Ask for a project** with an objective, a Lucidchart link and a PDF. Admin: approve it | The project has the objective, the link (shown as Lucidchart) and the PDF |
+| 25 | Manager: open the project, **Mark as critical**. User (its owner): **Ask to change the due date**. Another manager: approve it in **Approvals** | The new due date, and in the history who asked and which manager approved. An admin who is not a manager has no **Mark as critical** |
 
 ## Test 4. API forms
 
@@ -518,13 +529,13 @@ A backup that was never restored is only a hope.
 
 ## Install a new version
 
-Each version comes as two files: the complete folder (`.zip`), for a first installation, and the update (`.bundle`), for the folder you already have.
+Version 1.0b comes as one complete folder (`.zip`), installed fresh. The next versions will come as two files: the complete folder, and the update (`.bundle`) for the folder you already have. For a version named 1.0c, for example:
 
 **1. On your PC.** Leave the update in your Downloads folder. In the `strongbox` folder, these two lines put it in and send it to GitLab:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/strongbox-1.2.0-update.bundle" main
-git push origin main v1.2.0
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/strongbox-1.0c-update.bundle" main
+git push origin main v1.0c
 ```
 
 **2. On the server,** make a backup, then install:
@@ -547,7 +558,7 @@ Use the backup made just before the update. What people changed since is lost.
 
 ```bash
 cd /opt/strongbox
-sudo git checkout v1.1.0
+sudo git checkout v1.0b
 sudo docker compose build
 sudo bash scripts/restore.sh backups/FILE-MADE-BEFORE-THE-UPDATE.dump
 sudo bash scripts/check.sh
@@ -572,7 +583,7 @@ If you forget the restore, nothing breaks: Strongbox refuses to start, and its l
 
 People can look but not change anything during the move. It takes less than a minute, then everyone signs in again.
 
-**1. Prepare the new server.** It needs PostgreSQL 13 or later. On it, with `sudo -u postgres psql`:
+**1. Prepare the new server.** Use PostgreSQL 18, like the one that comes with Strongbox (13 or later works). On it, with `sudo -u postgres psql`:
 
 ```sql
 CREATE ROLE strongbox LOGIN PASSWORD 'choose-a-long-password';
@@ -656,8 +667,8 @@ sudo bash scripts/check.sh
 Both need Helm, an ingress controller, and the image in a registry that Kubernetes can reach. The image comes from [Option B](#option-b-the-image-comes-from-a-registry), or from the Docker server:
 
 ```bash
-sudo docker tag strongbox:local registry.myhomelab.local/jerem/strongbox:1.2.0
-sudo docker push registry.myhomelab.local/jerem/strongbox:1.2.0
+sudo docker tag strongbox:local registry.myhomelab.local/jerem/strongbox:1.0b
+sudo docker push registry.myhomelab.local/jerem/strongbox:1.0b
 ```
 
 **1. Create the secrets.** `master.key` is the file of your Docker server, copied for a moment to the machine where `kubectl` runs.
@@ -752,10 +763,10 @@ Instead of building on the server, GitLab or GitHub builds the image at each pus
 |---|---|---|
 | File used | `.gitlab-ci.yml` | `.github/workflows/ci.yml` |
 | Needs | The container registry turned on, and a runner of type `docker` with `privileged = true` | Nothing |
-| Image | `registry.myhomelab.local/jerem/strongbox:1.2.0` | `ghcr.io/your-name/strongbox:1.2.0` |
+| Image | `registry.myhomelab.local/jerem/strongbox:1.0b` | `ghcr.io/your-name/strongbox:1.0b` |
 | Password for the server | Settings, Repository, Deploy tokens, with `read_registry` | A personal token with `read:packages` |
 
-1. Push the tag `v1.2.0`. The pipeline tests the code, then makes the image `1.2.0`.
+1. Push the tag `v1.0b`. The pipeline tests the code, then makes the image `1.0b`.
 2. On the server, if the registry's certificate comes from your PKI:
    ```bash
    sudo mkdir -p /etc/docker/certs.d/registry.myhomelab.local
@@ -841,7 +852,7 @@ sudo journalctl -u docker -b --no-pager | grep 'failed to start daemon' | tail -
 |---|---|---|
 | Master key | `/etc/strongbox/master.key` | **No. Save it yourself** |
 | Settings of the server | `/opt/strongbox/.env` | No |
-| Everything people enter | Docker volume `strongbox_db` | Yes |
+| Everything people enter | Docker volume `strongbox_db18` (PostgreSQL 18) | Yes |
 | Address of the database after migration 1 | Docker volume `strongbox_data`, encrypted | No |
 | Nightly backups | `/opt/strongbox/backups` | |
 

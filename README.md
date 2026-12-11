@@ -8,10 +8,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 
 | Version | What is new |
 |---|---|
-| 1.2.0 | Teams made of directory groups; accounts seen by some teams only; passwords that open only after someone agrees, for a limited time; projects on a timeline (vertical or horizontal), asked for by users and approved by admins, with owner, history, links and files; subnet scan by ping and port families. Also: no lock-up under heavy load (a queue at the door) |
-| 1.1.0 | The dependency map: what each component needs, what stops if it fails, and in which order to start everything. Each component has its own page, with its FQDN and IP addresses. Everyone looks, admins change. People who manage their own subnet now choose its clusters and applications from the list: only admins add new ones |
-| 1.0.1 | The guide: SELinux, and Docker on Rocky Linux 10. The sample, and the Visual Studio Code workspace |
-| 1.0.0 | First version |
+| 1.0b | First release, on PostgreSQL 18. Vault of service accounts, passwords and SSH keys; certificates; network addresses with subnet scan and import from a CSV file; dependency map; API forms; teams and approvals; projects with objective, links and files, dates written MM/DD/YYYY, and critical projects whose due date only managers change. User names, the text that names people, and documents are encrypted in the database |
 
 ## What is where
 

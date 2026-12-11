@@ -177,7 +177,7 @@ def save_rights(body: Rights, c: Ctx = Depends(admin)):
     rows = {}
     for key, right in body.map.items():
         dir_id, _, name = key.partition("|")
-        if dir_id not in known or not name or right not in ("Admin", "User"):
+        if dir_id not in known or not name or right not in ("Admin", "User", "Manager"):
             raise Stop(400, "One of these groups cannot be used.")
         rows[(dir_id, name[:256])] = right
     if "Admin" not in rows.values():

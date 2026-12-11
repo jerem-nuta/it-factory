@@ -1,6 +1,7 @@
 """What one person sees: everything the pages show, without a single password or private key."""
 
 import datetime as dt
+import json
 import os
 import zoneinfo
 
@@ -8,9 +9,9 @@ from sqlalchemy import func, select
 
 from . import access, config, db, net, scanner
 from .core import Ctx, general, get_setting, maintenance
-from .tables import (Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, Certificate, CertRequest, Dependency, Directory,
-                     Element, GroupRight, IpAddress, Person, PersonalSecret, Server, Subnet,
-                     AccessRequest, Project, ProjectFile, ProjectLink, ProjectLog, ProjectRequest, Team)
+from .tables import (AccessRequest, Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
+                     DueRequest, Element, GroupRight, IpAddress, Person, PersonalSecret, Project, ProjectFile, ProjectLink, ProjectLog,
+                     ProjectRequest, ProjectRequestFile, Server, Subnet, Team)
 
 try:
     ZONE: dt.tzinfo = zoneinfo.ZoneInfo(os.environ.get("TZ") or "UTC")
@@ -84,13 +85,22 @@ def workflows(c: Ctx) -> dict:
         projects.append({"id": p.id, "title": p.title, "why": p.why, "owner": {"t": p.owner_team} if p.owner_team else {"u": p.owner_user},
                          "ownerName": nm(p.owner_user) if p.owner_user else "",
                          "admin": p.admin, "adminName": nm(p.admin), "start": p.start.isoformat(), "due": p.due.isoformat(), "status": p.status,
+                         "objective": p.objective, "critical": p.critical, "firm": p.firm.isoformat() if p.firm else "",
                          "links": [k for k in p.links if seen(k)], "past": p.past, "log": logs.get(p.id, []), "urls": plinks.get(p.id, []), "files": pfiles.get(p.id, []), "canChange": bool(access.can_change(c, p))})
-    preqs = [{"id": r.id, "who": r.who, "whoName": nm(r.who), "title": r.title, "why": r.why, "start": r.start.isoformat(), "due": r.due.isoformat(),
-              "links": [k for k in r.links if seen(k)], "status": r.status, "by": r.by, "byName": nm(r.by), "note": r.note, "at": access.ms(r.at)}
+    rfiles: dict[str, list] = {}
+    for x in s.execute(select(ProjectRequestFile.id, ProjectRequestFile.request_id, ProjectRequestFile.name, ProjectRequestFile.size).order_by(ProjectRequestFile.at)):
+        rfiles.setdefault(x.request_id, []).append({"id": x.id, "name": x.name, "size": x.size})
+    preqs = [{"id": r.id, "who": r.who, "whoName": nm(r.who), "title": r.title, "why": r.why, "objective": r.objective, "start": r.start.isoformat(), "due": r.due.isoformat(),
+              "links": [k for k in r.links if seen(k)], "urls": json.loads(r.urls or "[]"), "files": rfiles.get(r.id, []),
+              "status": r.status, "by": r.by, "byName": nm(r.by), "note": r.note, "at": access.ms(r.at)}
              for r in s.scalars(select(ProjectRequest).order_by(ProjectRequest.at.desc()).limit(300)) if c.is_admin or r.who == c.me]
+    titles = {p["id"]: p["title"] for p in projects}
+    dreqs = [{"id": r.id, "pid": r.project_id, "title": titles.get(r.project_id, ""), "who": r.who, "whoName": nm(r.who), "old": r.old.isoformat(), "new": r.new.isoformat(),
+              "why": r.why, "status": r.status, "by": r.by, "byName": nm(r.by), "note": r.note, "at": access.ms(r.at)}
+             for r in s.scalars(select(DueRequest).order_by(DueRequest.at.desc()).limit(300)) if c.is_manager or r.who == c.me]
     me = s.get(Person, c.me)
     return {"teams": [{"id": t.id, "name": t.name, "groups": t.groups if c.is_admin else []} for t in teams], "myTeams": sorted(access.my_team_ids(c)),
-            "asks": asks, "projects": projects, "preqs": preqs, "prefs": (me.prefs if me else {}) or {},
+            "asks": asks, "projects": projects, "preqs": preqs, "dreqs": dreqs, "manager": c.is_manager, "prefs": (me.prefs if me else {}) or {},
             "persons": [{"id": p.id, "name": p.name or p.id.split("@")[0], "dir": p.dir_id} for p in sorted(s.scalars(select(Person)), key=lambda p: (p.name or p.id).lower())]}
 
 

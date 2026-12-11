@@ -84,6 +84,16 @@ class Ctx:
     def is_admin(self) -> bool:
         return self.role == "Admin"
 
+    @property
+    def is_manager(self) -> bool:
+        """In a directory group that has the Manager right: marks projects critical and changes their due date.
+        It comes on top of Admin or User; a group with only this right gives the User right to sign in."""
+        if not hasattr(self, "_manager"):
+            names = [g.partition("|")[2].lower() for g in self.groups if g.startswith(self.row.dir_id + "|")]
+            self._manager = bool(names) and bool(self.s.scalar(select(func.count()).select_from(GroupRight).where(
+                GroupRight.dir_id == self.row.dir_id, GroupRight.right == "Manager", func.lower(GroupRight.name).in_(names))))
+        return self._manager
+
     def audit(self, action: str, target: str = "", detail: str = "") -> None:
         record(self.s, self.me, client_ip(self.request), action, target, detail)
 

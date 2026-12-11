@@ -342,6 +342,9 @@ class Project(Base):
     status: Mapped[str] = mapped_column(String(5), default="todo")  # todo, doing, wait, done
     links: Mapped[list] = mapped_column(Json, default=list)  # "a|account id" or "s|server id"
     past: Mapped[list] = mapped_column(Names(), default=list)  # people who gave it away: they still see it
+    objective: Mapped[str] = mapped_column(Text, default="")
+    critical: Mapped[bool] = mapped_column(Boolean, default=False)  # marked by a manager
+    firm: Mapped[dt.date | None] = mapped_column(Date)  # the due date of a critical project; "due" is then the estimated one
     created: Mapped[dt.datetime] = When()
 
 
@@ -368,6 +371,8 @@ class ProjectRequest(Base):
     by: Mapped[str] = mapped_column(Name(), default="")
     note: Mapped[str] = mapped_column(String(200), default="")
     project_id: Mapped[str] = mapped_column(String(32), default="")
+    objective: Mapped[str] = mapped_column(Text, default="")
+    urls: Mapped[str | None] = mapped_column(Sealed("project_request.urls"), default="[]")  # JSON list of {name, url}; empty before 1.0b
     at: Mapped[dt.datetime] = When()
 
 
@@ -393,5 +398,31 @@ class ProjectFile(Base):
     at: Mapped[dt.datetime] = When()
 
 
-# The 1.2.0 tables were missing from the copies and backups until 1.3.0.
-CONTENT += [Team, AccessRequest, Project, ProjectLog, ProjectRequest, ProjectLink, ProjectFile]
+class ProjectRequestFile(Base):
+    """A document sent with a request for a project. It becomes a file of the project when an admin agrees."""
+    __tablename__ = "project_request_file"
+    id: Mapped[str] = Id()
+    request_id: Mapped[str] = mapped_column(ForeignKey("project_request.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(Sealed("project_request_file.name"))
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary)  # encrypted, tied to "request file:<id>"
+    at: Mapped[dt.datetime] = When()
+
+
+class DueRequest(Base):
+    """Someone who is not a manager asks to move the due date of a critical project. Another manager answers."""
+    __tablename__ = "due_request"
+    id: Mapped[str] = Id()
+    project_id: Mapped[str] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
+    who: Mapped[str] = mapped_column(Name())
+    old: Mapped[dt.date] = mapped_column(Date)
+    new: Mapped[dt.date] = mapped_column(Date)
+    why: Mapped[str] = mapped_column(Sealed("due_request.why"))
+    status: Mapped[str] = mapped_column(String(10), default="wait")  # wait, approved, refused, cancelled
+    by: Mapped[str] = mapped_column(Name(), default="")
+    note: Mapped[str] = mapped_column(Sealed("due_request.note"), default="")
+    at: Mapped[dt.datetime] = When()
+
+
+# Teams, approvals and projects, in the copies and backups too.
+CONTENT += [Team, AccessRequest, Project, ProjectLog, ProjectRequest, ProjectLink, ProjectFile, ProjectRequestFile, DueRequest]

@@ -1,17 +1,19 @@
 """Teams, requests to see a password, and projects with their requests."""
 
 import datetime as dt
+import json
 
 import re
 
 from fastapi import APIRouter, Depends, File, Response, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from .. import access, crypto
 from ..core import Ctx, Stop, admin, signed_in
-from ..tables import AccessRequest, Account, Person, Project, ProjectFile, ProjectLink, ProjectLog, ProjectRequest, Server, Team, new_id, now
+from ..tables import (AccessRequest, Account, DueRequest, Person, Project, ProjectFile, ProjectLink, ProjectLog, ProjectRequest, ProjectRequestFile, Server,
+                      Team, new_id, now)
 
 router = APIRouter(prefix="/api")
 HOURS = (1, 4, 8, 24, 168)
@@ -156,19 +158,40 @@ def close(ask_id: str, c: Ctx = Depends(signed_in)):
 
 # ---------- projects
 
+URL = re.compile(r"https?://[^\s<>\"']+")
+DOCS_MAX = 20  # links, and files, sent with a new project
+
+
+class LinkIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    url: str = Field(min_length=8, max_length=500)
+
+
 class ProjectIn(BaseModel):
     title: str = Field(min_length=1, max_length=80)
-    why: str = Field(min_length=1, max_length=300)
+    why: str = Field(min_length=1, max_length=100)
+    objective: str = Field(min_length=1, max_length=500)
     start: dt.date
-    due: dt.date
+    due: dt.date  # the estimated due date
     links: list[str] = Field(default_factory=list, max_length=50)
+    urls: list[LinkIn] = Field(default_factory=list, max_length=DOCS_MAX)
+
+
+def _urls(body: ProjectIn) -> list[dict]:
+    out = []
+    for u in body.urls:
+        url = u.url.strip()
+        if not URL.fullmatch(url):
+            raise Stop(400, f"The address of {u.name.strip()} must start with https:// or http://")
+        out.append({"name": u.name.strip(), "url": url})
+    return out
 
 
 def _checked(c: Ctx, body: ProjectIn) -> list[str]:
-    if not body.title.strip() or not body.why.strip():
-        raise Stop(400, "Enter a name and say why.")
+    if not body.title.strip() or not body.why.strip() or not body.objective.strip():
+        raise Stop(400, "Enter a name, say why, and give the objective.")
     if body.due < body.start:
-        raise Stop(400, "The due date is before the start.")
+        raise Stop(400, "The estimated due date is before the start.")
     out = []
     for k in dict.fromkeys(body.links):
         kind, _, key = k.partition("|")
@@ -184,9 +207,12 @@ def _log(c: Ctx, p: Project, text: str) -> None:
 
 @router.post("/projects")
 def create_project(body: ProjectIn, c: Ctx = Depends(admin)):
-    p = Project(title=body.title.strip(), why=body.why.strip(), owner_user=c.me, admin=c.me, start=body.start, due=body.due, links=_checked(c, body), past=[])
+    p = Project(title=body.title.strip(), why=body.why.strip(), objective=body.objective.strip(), owner_user=c.me, admin=c.me, start=body.start, due=body.due,
+                links=_checked(c, body), past=[])
     c.s.add(p)
     c.s.flush()
+    for u in _urls(body):
+        c.s.add(ProjectLink(project_id=p.id, name=u["name"], url=u["url"], by=c.me))
     _log(c, p, f"Created by {c.name}")
     c.audit("Project created", p.title)
     return c.done(id=p.id)
@@ -194,10 +220,11 @@ def create_project(body: ProjectIn, c: Ctx = Depends(admin)):
 
 @router.post("/project-requests")
 def ask_project(body: ProjectIn, c: Ctx = Depends(signed_in)):
-    r = ProjectRequest(who=c.me, title=body.title.strip(), why=body.why.strip(), start=body.start, due=body.due, links=_checked(c, body))
+    r = ProjectRequest(id=new_id(), who=c.me, title=body.title.strip(), why=body.why.strip(), objective=body.objective.strip(), start=body.start, due=body.due,
+                       links=_checked(c, body), urls=json.dumps(_urls(body)))
     c.s.add(r)
     c.audit("Project asked", r.title)
-    return c.done()
+    return c.done(id=r.id)
 
 
 def _preq(c: Ctx, request_id: str) -> ProjectRequest:
@@ -214,9 +241,16 @@ def approve_project(request_id: str, c: Ctx = Depends(admin)):
         raise Stop(403, "Nobody answers their own request.")
     if r.status != "wait":
         raise Stop(409, "Someone already answered this request.")
-    p = Project(title=r.title, why=r.why, owner_user=r.who, admin=c.me, start=r.start, due=r.due, links=r.links, past=[])
+    p = Project(title=r.title, why=r.why, objective=r.objective, owner_user=r.who, admin=c.me, start=r.start, due=r.due, links=r.links, past=[])
     c.s.add(p)
     c.s.flush()
+    for u in json.loads(r.urls or "[]"):  # the links and documents sent with the request become the project's
+        c.s.add(ProjectLink(project_id=p.id, name=u["name"], url=u["url"], by=r.who))
+    for f in c.s.scalars(select(ProjectRequestFile).where(ProjectRequestFile.request_id == r.id)):
+        file_id = new_id()
+        data = crypto.box().unseal_bytes(f.data, f"request file:{f.id}")
+        c.s.add(ProjectFile(id=file_id, project_id=p.id, name=f.name, size=f.size, data=crypto.box().seal_bytes(data, f"project file:{file_id}"), by=r.who))
+        c.s.delete(f)
     asker = c.s.get(Person, r.who)
     c.s.add(ProjectLog(project_id=p.id, by=r.who, at=r.at, text=f"Asked for by {asker.name if asker and asker.name else r.who}"))
     _log(c, p, f"Approved by {c.name}")
@@ -265,6 +299,180 @@ def project_status(project_id: str, body: StatusIn, c: Ctx = Depends(signed_in))
         p.status = body.status
         _log(c, p, f"Moved to {STATUS[body.status]} by {c.name}")
         c.audit("Project changed", p.title, STATUS[body.status])
+    return c.done()
+
+
+class ObjectiveIn(BaseModel):
+    objective: str = Field(min_length=1, max_length=500)
+
+
+@router.put("/projects/{project_id}/objective")
+def project_objective(project_id: str, body: ObjectiveIn, c: Ctx = Depends(signed_in)):
+    p = _project(c, project_id)
+    if not body.objective.strip():
+        raise Stop(400, "Give the objective.")
+    p.objective = body.objective.strip()
+    _log(c, p, f"Objective changed by {c.name}")
+    c.audit("Project changed", p.title, "objective")
+    return c.done()
+
+
+def mdy(d: dt.date | None) -> str:
+    return d.strftime("%m/%d/%Y") if d else ""
+
+
+class DatesIn(BaseModel):
+    start: dt.date
+    due: dt.date  # the estimated due date
+
+
+@router.put("/projects/{project_id}/dates")
+def project_dates(project_id: str, body: DatesIn, c: Ctx = Depends(signed_in)):
+    """The start and the estimated due date: the owner and the admins change them at once."""
+    p = _project(c, project_id)
+    if body.due < body.start:
+        raise Stop(400, "The estimated due date is before the start.")
+    if p.critical and p.firm and body.start > p.firm:
+        raise Stop(400, f"The start is after the due date, {mdy(p.firm)}. Only a manager changes the due date.")
+    if (p.start, p.due) != (body.start, body.due):
+        p.start, p.due = body.start, body.due
+        _log(c, p, f"Dates changed by {c.name}: start {mdy(p.start)}, estimated due {mdy(p.due)}")
+        c.audit("Project changed", p.title, f"start {mdy(p.start)}, estimated due {mdy(p.due)}")
+    return c.done()
+
+
+def manager(c: Ctx = Depends(signed_in)) -> Ctx:
+    if not c.is_manager:
+        raise Stop(403, "Only a manager can do this.")
+    return c
+
+
+def _any_project(c: Ctx, project_id: str) -> Project:
+    p = c.s.get(Project, project_id, with_for_update=True)
+    if p is None:
+        raise Stop(404, "This project does not exist any more.")
+    return p
+
+
+def _close_due_requests(c: Ctx, p: Project, how: str) -> None:
+    for r in c.s.scalars(select(DueRequest).where(DueRequest.project_id == p.id, DueRequest.status == "wait")):
+        r.status, r.by, r.note = "cancelled", c.me, how
+
+
+class CriticalIn(BaseModel):
+    critical: bool
+    firm: dt.date | None = None  # the due date, needed to mark a project critical
+
+
+@router.put("/projects/{project_id}/critical")
+def project_critical(project_id: str, body: CriticalIn, c: Ctx = Depends(manager)):
+    p = _any_project(c, project_id)
+    if body.critical:
+        if body.firm is None or body.firm < p.start:
+            raise Stop(400, f"Give a due date on or after the start, {mdy(p.start)}.")
+        if p.critical:
+            raise Stop(409, "This project is already critical.")
+        p.critical, p.firm = True, body.firm
+        _log(c, p, f"Marked as critical by {c.name}, due {mdy(p.firm)}")
+        c.audit("Project marked critical", p.title, f"due {mdy(p.firm)}")
+    elif p.critical:
+        _close_due_requests(c, p, "no longer critical")
+        p.critical, p.firm = False, None
+        _log(c, p, f"No longer critical, by {c.name}")
+        c.audit("Project no longer critical", p.title)
+    return c.done()
+
+
+class FirmIn(BaseModel):
+    firm: dt.date
+
+
+@router.put("/projects/{project_id}/firm")
+def project_firm(project_id: str, body: FirmIn, c: Ctx = Depends(manager)):
+    """A manager changes the due date of a critical project at once."""
+    p = _any_project(c, project_id)
+    if not p.critical:
+        raise Stop(409, "This project is not critical: it has no due date, only an estimated one.")
+    if body.firm < p.start:
+        raise Stop(400, f"The due date is before the start, {mdy(p.start)}.")
+    if body.firm != p.firm:
+        _log(c, p, f"Due date moved from {mdy(p.firm)} to {mdy(body.firm)} by {c.name}, manager")
+        c.audit("Project due date changed", p.title, f"{mdy(p.firm)} to {mdy(body.firm)}")
+        p.firm = body.firm
+        _close_due_requests(c, p, f"due date changed by {c.name}")
+    return c.done()
+
+
+class DueAskIn(BaseModel):
+    firm: dt.date
+    why: str = Field(min_length=1, max_length=100)
+
+
+@router.post("/projects/{project_id}/due-requests")
+def ask_due(project_id: str, body: DueAskIn, c: Ctx = Depends(signed_in)):
+    """The owner (or an admin) of a critical project asks the managers to move its due date."""
+    p = _project(c, project_id)
+    if not p.critical:
+        raise Stop(409, "This project is not critical: change its estimated due date directly.")
+    if c.is_manager:
+        raise Stop(400, "As a manager, change the due date directly.")
+    if body.firm < p.start:
+        raise Stop(400, f"The due date is before the start, {mdy(p.start)}.")
+    if body.firm == p.firm:
+        raise Stop(400, "This is already the due date.")
+    if not body.why.strip():
+        raise Stop(400, "Say why.")
+    if c.s.scalar(select(DueRequest.id).where(DueRequest.project_id == p.id, DueRequest.status == "wait")):
+        raise Stop(409, "A request to move this due date is already waiting.")
+    c.s.add(DueRequest(project_id=p.id, who=c.me, old=p.firm, new=body.firm, why=body.why.strip()))
+    _log(c, p, f"{c.name} asked to move the due date to {mdy(body.firm)}")
+    c.audit("Due date asked", p.title, f"{mdy(p.firm)} to {mdy(body.firm)}: {body.why.strip()}")
+    return c.done()
+
+
+def _dreq(c: Ctx, request_id: str) -> DueRequest:
+    r = c.s.get(DueRequest, request_id, with_for_update=True)
+    if r is None:
+        raise Stop(404, "This request does not exist any more.")
+    if r.status != "wait":
+        raise Stop(409, "Someone already answered this request.")
+    return r
+
+
+@router.post("/due-requests/{request_id}/approve")
+def approve_due(request_id: str, c: Ctx = Depends(manager)):
+    r = _dreq(c, request_id)
+    if r.who == c.me:
+        raise Stop(403, "Nobody answers their own request.")
+    p = _any_project(c, r.project_id)
+    if not p.critical:
+        raise Stop(409, "This project is no longer critical.")
+    asker = c.s.get(Person, r.who)
+    _log(c, p, f"Due date moved from {mdy(p.firm)} to {mdy(r.new)}: asked by {asker.name if asker and asker.name else r.who}, approved by {c.name}, manager")
+    c.audit("Due date approved", p.title, f"{mdy(p.firm)} to {mdy(r.new)}, for {r.who}")
+    p.firm, r.status, r.by = r.new, "approved", c.me
+    return c.done()
+
+
+@router.post("/due-requests/{request_id}/refuse")
+def refuse_due(request_id: str, body: Answer, c: Ctx = Depends(manager)):
+    r = _dreq(c, request_id)
+    if r.who == c.me:
+        raise Stop(403, "Nobody answers their own request.")
+    p = _any_project(c, r.project_id)
+    r.status, r.by, r.note = "refused", c.me, body.note.strip()
+    _log(c, p, f"Due date change refused by {c.name}" + (f": {r.note}" if r.note else ""))
+    c.audit("Due date refused", p.title, f"for {r.who}: {r.note}")
+    return c.done()
+
+
+@router.post("/due-requests/{request_id}/cancel")
+def cancel_due(request_id: str, c: Ctx = Depends(signed_in)):
+    r = _dreq(c, request_id)
+    if r.who != c.me:
+        raise Stop(403, "Only the person who asked can cancel this request.")
+    r.status = "cancelled"
+    c.audit("Due date request cancelled", r.project_id)
     return c.done()
 
 
@@ -321,16 +529,11 @@ FILE_MAX = 10 * 1024 * 1024
 FILE_KINDS = ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "vsd", "vsdx", "drawio", "png", "jpg", "jpeg", "svg", "txt", "md", "csv")
 
 
-class LinkIn(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    url: str = Field(min_length=8, max_length=500)
-
-
 @router.post("/projects/{project_id}/links")
 def add_link(project_id: str, body: LinkIn, c: Ctx = Depends(signed_in)):
     p = _project(c, project_id)
     url = body.url.strip()
-    if not re.fullmatch(r"https?://[^\s<>\"']+", url):
+    if not URL.fullmatch(url):
         raise Stop(400, "Enter an address that starts with https://")
     c.s.add(ProjectLink(project_id=p.id, name=body.name.strip(), url=url, by=c.me))
     _log(c, p, f"Link added by {c.name}: {body.name.strip()}")
@@ -350,9 +553,8 @@ def remove_link(project_id: str, link_id: str, c: Ctx = Depends(signed_in)):
     return c.done()
 
 
-@router.post("/projects/{project_id}/files")
-def add_file(project_id: str, file: UploadFile = File(), c: Ctx = Depends(signed_in)):
-    p = _project(c, project_id)
+def _file(file: UploadFile) -> tuple[str, bytes]:
+    """A document or a diagram up to 10 MB, with a safe name."""
     name = re.sub(r"[^\w .()-]+", "_", (file.filename or "file").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]).strip()[:200] or "file"
     if name.rpartition(".")[2].lower() not in FILE_KINDS:
         raise Stop(400, "Use a document or a diagram: PDF, Word, Excel, PowerPoint, Visio, draw.io, PNG, JPG, SVG, text or CSV.")
@@ -361,6 +563,13 @@ def add_file(project_id: str, file: UploadFile = File(), c: Ctx = Depends(signed
         raise Stop(400, "This file is larger than 10 MB.")
     if not data:
         raise Stop(400, "This file is empty.")
+    return name, data
+
+
+@router.post("/projects/{project_id}/files")
+def add_file(project_id: str, file: UploadFile = File(), c: Ctx = Depends(signed_in)):
+    p = _project(c, project_id)
+    name, data = _file(file)
     file_id = new_id()  # each file is encrypted and tied to its own record
     c.s.add(ProjectFile(id=file_id, project_id=p.id, name=name, size=len(data), data=crypto.box().seal_bytes(data, f"project file:{file_id}"), by=c.me))
     _log(c, p, f"File added by {c.name}: {name}")
@@ -387,3 +596,34 @@ def remove_file(project_id: str, file_id: str, c: Ctx = Depends(signed_in)):
     c.audit("Project file removed", p.title, x.name)
     c.s.delete(x)
     return c.done()
+
+
+# ---------- documents sent with a request for a project, before an admin answers
+
+def _my_request(c: Ctx, request_id: str) -> ProjectRequest:
+    r = _preq(c, request_id)
+    if r.who != c.me or r.status != "wait":
+        raise Stop(403, "Only the person who asked can add documents, while the request waits.")
+    return r
+
+
+@router.post("/project-requests/{request_id}/files")
+def add_request_file(request_id: str, file: UploadFile = File(), c: Ctx = Depends(signed_in)):
+    r = _my_request(c, request_id)
+    if c.s.scalar(select(func.count()).select_from(ProjectRequestFile).where(ProjectRequestFile.request_id == r.id)) >= DOCS_MAX:
+        raise Stop(400, f"Up to {DOCS_MAX} files.")
+    name, data = _file(file)
+    file_id = new_id()
+    c.s.add(ProjectRequestFile(id=file_id, request_id=r.id, name=name, size=len(data), data=crypto.box().seal_bytes(data, f"request file:{file_id}")))
+    c.audit("Project request file added", r.title, f"{name}, {len(data)} bytes")
+    return c.done()
+
+
+@router.get("/project-requests/{request_id}/files/{file_id}")
+def get_request_file(request_id: str, file_id: str, c: Ctx = Depends(signed_in)):
+    r = c.s.get(ProjectRequest, request_id)
+    x = c.s.get(ProjectRequestFile, file_id)
+    if r is None or x is None or x.request_id != r.id or not (c.is_admin or r.who == c.me):
+        raise Stop(404, "This file does not exist any more.")
+    return Response(crypto.box().unseal_bytes(x.data, f"request file:{x.id}"), media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{x.name}"', "X-Content-Type-Options": "nosniff"})

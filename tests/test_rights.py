@@ -17,6 +17,12 @@ USERS = {
     "POST /api/projects/{project_id}/give", "PUT /api/me/prefs", "POST /api/subnets/{subnet_id}/scan", "GET /api/subnets/{subnet_id}/scan",
     "POST /api/projects/{project_id}/links", "DELETE /api/projects/{project_id}/links/{link_id}", "POST /api/projects/{project_id}/files",
     "GET /api/projects/{project_id}/files/{file_id}", "DELETE /api/projects/{project_id}/files/{file_id}",
+    "PUT /api/projects/{project_id}/objective", "PUT /api/projects/{project_id}/dates", "POST /api/projects/{project_id}/due-requests",
+    "POST /api/due-requests/{request_id}/cancel", "POST /api/project-requests/{request_id}/files", "GET /api/project-requests/{request_id}/files/{file_id}",
+}
+MANAGERS = {  # people in a group with the Manager right, whether they are admins or users
+    "PUT /api/projects/{project_id}/critical", "PUT /api/projects/{project_id}/firm", "POST /api/due-requests/{request_id}/approve",
+    "POST /api/due-requests/{request_id}/refuse",
 }
 
 
@@ -48,8 +54,11 @@ def test_there_are_routes():
 
 
 def test_every_address_is_in_one_list():
+    from strongbox.routes import workflows
     admins = {k for k, r in API.items() if needs(r, core.admin)}
-    assert set(API) - admins - OPEN == USERS
+    managers = {k for k, r in API.items() if needs(r, workflows.manager)}
+    assert managers == MANAGERS
+    assert set(API) - admins - managers - OPEN == USERS
 
 
 @pytest.mark.parametrize("name", sorted(set(API) - OPEN))

@@ -7,7 +7,7 @@ test:
   stage: test
   image: python:3.13-slim
   services:
-    - name: postgres:17
+    - name: postgres:18
       alias: db
   variables:
     POSTGRES_USER: strongbox

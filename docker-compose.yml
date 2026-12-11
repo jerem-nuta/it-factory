@@ -44,7 +44,7 @@ services:
   # The database that comes with Strongbox. It is not reachable from the network.
   # It only runs while COMPOSE_PROFILES=builtin-db is in .env.
   db:
-    image: ${POSTGRES_IMAGE:-postgres:17}
+    image: ${POSTGRES_IMAGE:-postgres:18}
     profiles: [builtin-db]
     restart: unless-stopped
     environment:
@@ -52,7 +52,9 @@ services:
       POSTGRES_DB: strongbox
       POSTGRES_PASSWORD: ${DB_PASSWORD:-}
     volumes:
-      - db:/var/lib/postgresql/data
+      # PostgreSQL 18 keeps its files in /var/lib/postgresql/18/docker: the volume is mounted one level up.
+      # A new volume, so that the PostgreSQL 17 files of earlier versions (volume "db") are never touched.
+      - db18:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U strongbox -d strongbox"]
       interval: 5s
@@ -66,4 +68,4 @@ services:
 
 volumes:
   data:
-  db:
+  db18:

@@ -39,7 +39,7 @@ spec:
           env:
             - { name: POSTGRES_USER, value: strongbox }
             - { name: POSTGRES_DB, value: strongbox }
-            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            - { name: PGDATA, value: /var/lib/postgresql/18/docker }
             - name: POSTGRES_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ .Values.database.secret }}, key: password } }
           ports:
@@ -54,10 +54,10 @@ spec:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
           volumeMounts:
-            - { name: db, mountPath: /var/lib/postgresql/data }
+            - { name: db18, mountPath: /var/lib/postgresql }  # PostgreSQL 18: one level up from its files
   volumeClaimTemplates:
     - metadata:
-        name: db
+        name: db18
       spec:
         accessModes: [ReadWriteOnce]
         {{- with .Values.database.storageClass }}
