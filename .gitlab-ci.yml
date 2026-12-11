@@ -10,14 +10,14 @@ test:
     - name: postgres:18
       alias: db
   variables:
-    POSTGRES_USER: strongbox
-    POSTGRES_PASSWORD: strongbox
-    POSTGRES_DB: strongbox_test
-    TEST_DATABASE_URL: postgresql://strongbox:strongbox@db:5432/strongbox_test
-    TEST_DATABASE_URL_2: postgresql://strongbox:strongbox@db:5432/strongbox_test2
+    POSTGRES_USER: adminbox
+    POSTGRES_PASSWORD: adminbox
+    POSTGRES_DB: adminbox_test
+    TEST_DATABASE_URL: postgresql://adminbox:adminbox@db:5432/adminbox_test
+    TEST_DATABASE_URL_2: postgresql://adminbox:adminbox@db:5432/adminbox_test2
   script:
     - pip install --quiet --disable-pip-version-check -r requirements-dev.txt
-    - python -c "import os, psycopg; psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True).execute('CREATE DATABASE strongbox_test2')"
+    - python -c "import os, psycopg; psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True).execute('CREATE DATABASE adminbox_test2')"
     - python -m pytest -q
 
 image:

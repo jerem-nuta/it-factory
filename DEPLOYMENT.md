@@ -1,14 +1,15 @@
-# Strongbox: deployment, testing and migrations
+# Adminbox: deployment, testing and migrations
 
-Version 1.0c, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Already on 1.0b? Go to [Install a new version](#install-a-new-version) instead.
+Version 1.0d, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d).
 
 | Part | What it does | Time |
 |---|---|---|
 | [Read this first](#read-this-first) | Decisions, warnings, what is not tested yet | 5 min |
-| [Part 1. Deployment](#part-1-deployment) | From an empty Rocky server to a working Strongbox | 1 h |
+| [Part 1. Deployment](#part-1-deployment) | From an empty Rocky server to a working Adminbox | 1 h |
 | [Part 2. Testing](#part-2-testing) | Proves that it works and that it is safe | 45 min |
 | [Part 3. Updates](#part-3-updates) | Install a new version, or go back to the old one | 10 min |
 | [Part 4. Migrations](#part-4-migrations) | To your own PostgreSQL, another server, or Kubernetes | 20 to 60 min |
+| [Git](#git-keys-projects-and-copies) | SSH keys, a new GitLab project, keeping your PC, GitLab and the server in step, deleting | |
 | [Help](#help) | Problems and their solutions | |
 
 ---
@@ -17,7 +18,7 @@ Version 1.0c, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on you
 
 ## Three things you cannot undo
 
-1. **If you lose the master key, you lose every password.** It is one small file on the server, `/etc/strongbox/master.key`. Nobody can recover it. You save a copy in [step 4](#step-4-create-the-key-and-the-settings).
+1. **If you lose the master key, you lose every password.** It is one small file on the server, `/etc/adminbox/master.key`. Nobody can recover it. You save a copy in [step 4](#step-4-create-the-key-and-the-settings).
 2. **Never keep the master key and the database backups in the same place.** Together they open everything. Apart, each one is useless.
 3. **Before every update, make a backup.** Going back to an older version needs it ([Part 3](#part-3-updates)).
 
@@ -27,9 +28,10 @@ Version 1.0c, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on you
 |---|---|---|---|
 | Code | On your local GitLab. GitHub works the same way. | You asked for either. | [Step 2](#step-2-put-the-code-on-gitlab-or-github) |
 | Installation | The server copies the code from Git and builds the image itself. | Nothing else to install: no registry, no runner. | [Option B](#option-b-the-image-comes-from-a-registry) |
-| Database | PostgreSQL 18, in a container next to Strongbox. Its files are in `/var/lib/postgresql/18/docker`, on the Docker volume `strongbox_db18`. | Simplest start. | [Migration 1](#migration-1-to-your-own-postgresql-server) |
+| Database | PostgreSQL 18, in a container next to Adminbox. Its files are in `/var/lib/postgresql/18/docker`, on the Docker volume `adminbox_db18`. | Simplest start. | [Migration 1](#migration-1-to-your-own-postgresql-server) |
+| Database network | The database publishes no port, and is alone with Adminbox on the internal Docker network `adminbox_database`: it cannot connect to anything, not the LAN, not the Internet, not even the server. On Kubernetes, a NetworkPolicy does the same. | If the database were ever broken into, it could not send data anywhere. | |
 | Sign-in | Active Directory, two servers, always encrypted. | You asked for it. | [Step 7](#step-7-connect-active-directory) |
-| One directory per person | Someone who signs in through Active Directory **and** Authentik is two different people for Strongbox, with separate secrets and IP addresses. | Otherwise whoever manages Authentik could act as anyone. | Choose one for each person |
+| One directory per person | Someone who signs in through Active Directory **and** Authentik is two different people for Adminbox, with separate secrets and IP addresses. | Otherwise whoever manages Authentik could act as anyone. | Choose one for each person |
 | Emergency account | On. It is the only local account. | You still get in if Active Directory is down. Every use is recorded. | `set-emergency-password --off` |
 | SELinux | Stays on, and Docker uses it. | If someone breaks into a container, the rest of the server stays out of reach. Docker leaves this off unless you ask. | [Step 1.2](#step-1-prepare-the-server) |
 | HTTPS | Self-signed at first, then your own certificate. | It works at once. | [Step 8](#step-8-install-your-https-certificate) |
@@ -38,11 +40,11 @@ Version 1.0c, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on you
 | Teams | A team is one or more directory groups. Being in a team also gives the User right. | Access by team, without new groups for each right. | [Step 12](#step-12-teams-approvals-and-projects-optional) |
 | Approvals | An account can need someone's agreement before its password opens: admins, or the team you choose. Nobody approves their own request, and admins never need to ask. | Four eyes on the most sensitive passwords. | Edit the account |
 | Managers | A third right, given to a directory group in **Groups and rights**, next to Admin and User. Admins and users who are also in that group get it too. A group with only this right lets its members sign in as users. | Critical projects need people who answer for dates, who are not always admins. | [Step 12](#step-12-teams-approvals-and-projects-optional) |
-| Project dates | Written MM/DD/YYYY and picked in Strongbox's own calendar. Every project has a start and an estimated due date, changed at once by its owner and the admins. Only managers mark a project critical; a critical project gets a due date that managers change at once, and that others ask to change in **Approvals**. | Firm dates only where they matter, under the managers' control. | |
+| Project dates | Written MM/DD/YYYY and picked in Adminbox's own calendar. Every project has a start and an estimated due date, changed at once by its owner and the admins. Only managers mark a project critical; a critical project gets a due date that managers change at once, and that others ask to change in **Approvals**. | Firm dates only where they matter, under the managers' control. | |
 | Encryption in the database | Passwords and keys, and also user names (people and service accounts), display names, Activity, project history, links and files, API calls, certificates and requests. Host names, IP addresses and subnets stay readable. | A stolen database or dump is useless without the master key. | |
 | Projects | Admins create them; users ask for them in **Approvals**. Each project has an owner (a person or a team) and an admin. | Track work next to the accounts and servers it touches. | |
 | Subnet scan | Ping and the usual ports of each family, inside the subnet only, at most a /22. It never frees or overwrites an address. | Find what is already in use. | Admins change the ports on the subnet page |
-| Wrong passwords | Five, then a 15 minute pause. | Stops guessing. If Active Directory locks accounts after more than five, Strongbox always pauses first. | |
+| Wrong passwords | Five, then a 15 minute pause. | Stops guessing. If Active Directory locks accounts after more than five, Adminbox always pauses first. | |
 
 ## What is tested, and what is not
 
@@ -62,12 +64,12 @@ Replace them with yours.
 
 | What | In this guide |
 |---|---|
-| Address of Strongbox | `strongbox.myhomelab.local` |
+| Address of Adminbox | `adminbox.myhomelab.local` |
 | Rocky server | `192.168.1.60` |
-| GitLab project | `gitlab.myhomelab.local`, `jerem/strongbox` |
+| GitLab project | `gitlab.myhomelab.local`, `jerem/adminbox` |
 | Domain controllers | `dc01.myhomelab.local`, `dc02.myhomelab.local` |
-| Service account in Active Directory | `svc-strongbox` |
-| Groups | `GG-Strongbox-Admins`, `GG-Strongbox-Users`, and `GG-Strongbox-Managers` for critical projects |
+| Service account in Active Directory | `svc-adminbox` |
+| Groups | `GG-Adminbox-Admins`, `GG-Adminbox-Users`, and `GG-Adminbox-Managers` for critical projects |
 
 ---
 
@@ -125,20 +127,23 @@ sudo systemctl restart docker
 >
 > **If other containers already run on this server**, the setting applies to them too. Those that use a folder of the server need `:z` after its name, or they get `Permission denied`.
 
-There is nothing else to set: the files of Strongbox already carry their SELinux label, and Docker may use any port.
+There is nothing else to set: the files of Adminbox already carry their SELinux label, and Docker may use any port.
 
-**1.3 Give it a name.** On your Windows DNS server, in PowerShell:
+**1.3 Give it a name**, with its reverse record (PTR): subnet scans use it to name what they find.
 
-```powershell
-Add-DnsServerResourceRecordA -ZoneName myhomelab.local -Name strongbox -IPv4Address 192.168.1.60
-```
+| Your DNS | Command |
+|---|---|
+| FreeIPA, on an IPA server after `kinit admin` | `ipa dnsrecord-add myhomelab.local adminbox --a-rec=192.168.1.60 --a-create-reverse` |
+| Windows, in PowerShell | `Add-DnsServerResourceRecordA -ZoneName myhomelab.local -Name adminbox -IPv4Address 192.168.1.60 -CreatePtr` |
+
+The reverse zone of the subnet must exist. On FreeIPA, if it does not: `ipa dnszone-add --name-from-ip=192.168.1.0/24`.
 
 **Check:**
 
 ```bash
 sudo docker info --format '{{.SecurityOptions}}'
 sudo docker run --rm hello-world
-getent hosts strongbox.myhomelab.local dc01.myhomelab.local dc02.myhomelab.local
+getent hosts adminbox.myhomelab.local dc01.myhomelab.local dc02.myhomelab.local
 ```
 
 You see a line with `name=selinux`, then `Hello from Docker!`, then three addresses. There is nothing to open in the firewall: Docker opens ports 80 and 443 itself.
@@ -147,30 +152,33 @@ You see a line with `name=selinux`, then `Hello from Docker!`, then three addres
 
 **Where:** your PC, then the server.
 
-**2.1 Create an empty project**, without a README.
+**2.1 Create an empty project.** Untick **Initialize repository with a README**: with a README, GitLab refuses your first push (see [Start a new GitLab project](#start-a-new-gitlab-project) if it already has one).
 
 | | Local GitLab | GitHub |
 |---|---|---|
 | Where | New project, Create blank project | New repository |
 | Visibility | Private | Private |
-| Address used below | `git@gitlab.myhomelab.local:jerem/strongbox.git` | `git@github.com:YOUR-NAME/strongbox.git` |
+| Address used below | `git@gitlab.myhomelab.local:jerem/adminbox.git` | `git@github.com:YOUR-NAME/adminbox.git` |
 
 Is your address different? Use yours instead, here and in 2.2.
 
-**2.2 Send the code.** Unzip `strongbox-1.0c.zip` on your PC and open `strongbox.code-workspace` with Visual Studio Code. The folder is already a Git repository with versions 1.0b and 1.0c in it. In **Terminal, New Terminal**:
+**2.2 Send the code.** Unzip `adminbox-1.0d.zip` on your PC and open `adminbox.code-workspace` with Visual Studio Code. The folder is already a Git repository with every version in it, but without the address of your GitLab. In **Terminal, New Terminal**:
 
 ```bash
-git remote add origin git@gitlab.myhomelab.local:jerem/strongbox.git
-git push -u origin main v1.0b v1.0c
+git remote add origin git@gitlab.myhomelab.local:jerem/adminbox.git
+git push -u origin main --tags
 ```
+
+Your PC needs its own SSH key in GitLab first: see [Your PC's key](#your-pcs-key).
 
 | If it says | Then |
 |---|---|
 | `remote origin already exists` | Write `git remote set-url origin` instead of `git remote add origin` |
 | `The project you were looking for could not be found` | The project does not exist, its address is different, or your account may not use it. `ssh -T git@gitlab.myhomelab.local` shows your account |
 | `Permission denied (publickey)` | Your SSH key is not in GitLab. Add it there, in your preferences |
+| `rejected ... (fetch first)` | The project is not empty, usually because GitLab created a README. See [Start a new GitLab project](#start-a-new-gitlab-project) |
 
-> **Your GitLab still holds an older Strongbox project?** For 1.0b, push to a new empty project (or rename the old one first): 1.0b starts a fresh history, and the server is installed fresh. From the next version on, updates go through [Install a new version](#install-a-new-version).
+> **Do not push into an older project with other commits,** such as the Strongbox project of the test versions. Git would mix both histories. Use a new empty project, and keep the old one or delete it ([Delete](#delete)).
 
 The master key, the `.env` file and the backups can never be pushed by mistake: `.gitignore` excludes them.
 
@@ -178,8 +186,8 @@ The master key, the `.env` file and the backups can never be pushed by mistake: 
 
 ```bash
 sudo mkdir -p -m 700 /root/.ssh
-sudo ssh-keygen -t ed25519 -N '' -C strongbox-server -f /root/.ssh/strongbox
-sudo cat /root/.ssh/strongbox.pub
+sudo ssh-keygen -t ed25519 -N '' -C adminbox-server -f /root/.ssh/adminbox
+sudo cat /root/.ssh/adminbox.pub
 ```
 
 Copy the line it prints into the project:
@@ -191,10 +199,12 @@ Copy the line it prints into the project:
 **Check:**
 
 ```bash
-sudo ssh -T -i /root/.ssh/strongbox git@gitlab.myhomelab.local
+sudo ssh -T -i /root/.ssh/adminbox git@gitlab.myhomelab.local
 ```
 
 Accept the server's fingerprint the first time. You see a welcome message, without being asked for a password. For GitHub, use `git@github.com`.
+
+If it asks for a password, GitLab does not know this key, or it is not enabled on this project: see [When GitLab asks for a password](#when-gitlab-asks-for-a-password).
 
 ## Step 3. Copy the code to the server
 
@@ -203,41 +213,41 @@ Accept the server's fingerprint the first time. You see a welcome message, witho
 **3.1** On your PC, in the same terminal as in 2.2. This prints the next command, with the address of your project in it:
 
 ```bash
-echo "sudo git -c core.sshCommand='ssh -i /root/.ssh/strongbox' clone $(git remote get-url origin) /opt/strongbox"
+echo "sudo git -c core.sshCommand='ssh -i /root/.ssh/adminbox' clone $(git remote get-url origin) /opt/adminbox"
 ```
 
 **3.2** On the server, paste the line it printed. Then:
 
 ```bash
-cd /opt/strongbox
-sudo git config core.sshCommand 'ssh -i /root/.ssh/strongbox'
+cd /opt/adminbox
+sudo git config core.sshCommand 'ssh -i /root/.ssh/adminbox'
 ```
 
 **Check:** `ls` shows `docker-compose.yml`, `Dockerfile` and `scripts`.
 
 ## Step 4. Create the key and the settings
 
-**Where:** the server, in `/opt/strongbox`.
+**Where:** the server, in `/opt/adminbox`.
 
 ```bash
-cd /opt/strongbox
-sudo bash scripts/setup.sh strongbox.myhomelab.local
+cd /opt/adminbox
+sudo bash scripts/setup.sh adminbox.myhomelab.local
 ```
 
 > **Save the master key now.** Show it with the command below, and keep a copy in a safe place that is not this server and not next to the backups.
 >
 > ```bash
-> sudo cat /etc/strongbox/master.key
+> sudo cat /etc/adminbox/master.key
 > ```
 
 **Check:** the last line of the script starts with `Ready.` Running the script again is safe: it never replaces an existing key.
 
-## Step 5. Start Strongbox
+## Step 5. Start Adminbox
 
-**Where:** the server, in `/opt/strongbox`.
+**Where:** the server, in `/opt/adminbox`.
 
 ```bash
-cd /opt/strongbox
+cd /opt/adminbox
 sudo docker compose up -d --build
 ```
 
@@ -249,7 +259,7 @@ The first time takes a few minutes.
 sudo bash scripts/check.sh
 ```
 
-Every line starts with `OK`, and the last one is `Everything is fine.` Then check that SELinux protects Strongbox:
+Every line starts with `OK`, and the last one is `Everything is fine.` Then check that SELinux protects Adminbox:
 
 ```bash
 sudo docker compose exec app cat /proc/1/attr/current
@@ -264,13 +274,13 @@ You see `container_t` in the line. If you see `spc_t` instead, do step 1.2, then
 **6.1** Create the password of the emergency account. It is shown once: save it.
 
 ```bash
-cd /opt/strongbox
-sudo docker compose exec app python -m strongbox set-emergency-password
+cd /opt/adminbox
+sudo docker compose exec app python -m adminbox set-emergency-password
 ```
 
-**6.2** Open `https://strongbox.myhomelab.local`. Accept the browser's warning: the certificate is self-signed until step 8. Sign in as `emergency`.
+**6.2** Open `https://adminbox.myhomelab.local`. Accept the browser's warning: the certificate is self-signed until step 8. Sign in as `emergency`.
 
-**6.3** Publish your certificate authorities, so that Strongbox trusts your servers: **Administration, Certificates, Publish a certificate**. Choose the file, **For: Certificate authority**, **Publish**. Do it once for the Root CA and once for the Sub CA.
+**6.3** Publish your certificate authorities, so that Adminbox trusts your servers: **Administration, Certificates, Publish a certificate**. Choose the file, **For: Certificate authority**, **Publish**. Do it once for the Root CA and once for the Sub CA.
 
 To get the files, on each CA server:
 
@@ -287,15 +297,15 @@ certutil -ca.cert my-ca.cer
 **7.1** Create the service account and the two groups, in PowerShell:
 
 ```powershell
-New-ADUser -Name svc-strongbox -SamAccountName svc-strongbox -UserPrincipalName svc-strongbox@myhomelab.local -AccountPassword (Read-Host -AsSecureString "Password") -Enabled $true -PasswordNeverExpires $true -CannotChangePassword $true
-New-ADGroup -Name GG-Strongbox-Admins -GroupScope Global
-New-ADGroup -Name GG-Strongbox-Users -GroupScope Global
-Add-ADGroupMember GG-Strongbox-Admins jeremie.moreau
+New-ADUser -Name svc-adminbox -SamAccountName svc-adminbox -UserPrincipalName svc-adminbox@myhomelab.local -AccountPassword (Read-Host -AsSecureString "Password") -Enabled $true -PasswordNeverExpires $true -CannotChangePassword $true
+New-ADGroup -Name GG-Adminbox-Admins -GroupScope Global
+New-ADGroup -Name GG-Adminbox-Users -GroupScope Global
+Add-ADGroupMember GG-Adminbox-Admins jeremie.moreau
 ```
 
 This account only reads the directory. It needs no other right.
 
-**7.2** In Strongbox: **Administration, Directories, Add directory, Active Directory**.
+**7.2** In Adminbox: **Administration, Directories, Add directory, Active Directory**.
 
 | Field | Value |
 |---|---|
@@ -304,50 +314,93 @@ This account only reads the directory. It needs no other right.
 | Server 2 | `dc02.myhomelab.local` |
 | Method | LDAPS, port 636 |
 | Certificate of the CA | Leave empty: you published it in step 6 |
-| Account | `svc-strongbox@myhomelab.local` |
+| Account | `svc-adminbox@myhomelab.local` |
 | Password | The one you just chose |
 | Search base, user name attribute | Leave empty |
 
 Press **Test connection**. Four lines must be green. Then **Save directory**.
 
-**7.3** **Groups and rights** opens. Find `GG-Strongbox-Admins`, choose **Admin**. Find `GG-Strongbox-Users`, choose **User**. Press **Save rights**.
+**7.3** **Groups and rights** opens. Find `GG-Adminbox-Admins`, choose **Admin**. Find `GG-Adminbox-Users`, choose **User**. Press **Save rights**.
 
 **Check:** sign out, and sign in with your own account. You see **Administration** in the menu. Keep the emergency password in a safe place: from now on you do not need it.
+
+### Step 7 with FreeIPA instead (lab)
+
+The same, with FreeIPA as the directory. Do 6.3 with the IPA CA first: it is `/etc/ipa/ca.crt` on any enrolled machine.
+
+**7.1** A system account that only reads, which never expires. On an IPA server:
+
+```bash
+ldapadd -x -H ldaps://ipa01.myhomelab.local -D "cn=Directory Manager" -W <<'EOF'
+dn: uid=svc-adminbox,cn=sysaccounts,cn=etc,dc=myhomelab,dc=local
+objectclass: account
+objectclass: simplesecurityobject
+uid: svc-adminbox
+userPassword: CHOOSE-A-LONG-PASSWORD
+passwordExpirationTime: 20380119031407Z
+nsIdleTimeout: 0
+EOF
+```
+
+Then the groups:
+
+```bash
+kinit admin
+ipa group-add adminbox-admins --desc "Adminbox admins"
+ipa group-add adminbox-users --desc "Adminbox users"
+ipa group-add-member adminbox-admins --users=jeremie.moreau
+```
+
+**7.2** **Administration, Directories, Add directory, LDAP**:
+
+| Field | Value |
+|---|---|
+| Directory name | `myhomelab.local` |
+| Server 1, Server 2 | `ipa01.myhomelab.local`, `ipa02.myhomelab.local` |
+| Method | LDAPS, port 636 |
+| Account | `uid=svc-adminbox,cn=sysaccounts,cn=etc,dc=myhomelab,dc=local` |
+| Password | The one in 7.1 |
+| Search base | `cn=accounts,dc=myhomelab,dc=local` |
+| User name attribute | Leave empty: it is `uid` |
+
+**7.3** In **Groups and rights**: `adminbox-admins` **Admin**, `adminbox-users` **User**, and a managers group if you use critical projects.
+
+**Check:** **Test connection** shows four green lines, then sign in with your IPA account.
 
 ## Step 8. Install your HTTPS certificate
 
 **Where:** your browser, then the Windows PKI server.
 
-Strongbox asks for its own certificate with its own tool.
+Adminbox asks for its own certificate with its own tool.
 
-1. In Strongbox, **Certificates, Request a certificate**. FQDN: `strongbox.myhomelab.local`. Press **Send request**.
+1. In Adminbox, **Certificates, Request a certificate**. FQDN: `adminbox.myhomelab.local`. Press **Send request**.
 2. **Administration, Certificates**: press **Download request (CSR)** and copy the file to the PKI server.
 3. On the PKI server:
    ```powershell
-   certreq -submit -attrib "CertificateTemplate:WebServer" strongbox.myhomelab.local.csr strongbox.myhomelab.local.cer
+   certreq -submit -attrib "CertificateTemplate:WebServer" adminbox.myhomelab.local.csr adminbox.myhomelab.local.cer
    ```
 4. Back in **Administration, Certificates**: choose the `.cer` file, press **Issue certificate**.
-5. In **Certificates**, open `strongbox.myhomelab.local`. Download **Server + Sub CA + Root CA** and **Private key**.
+5. In **Certificates**, open `adminbox.myhomelab.local`. Download **Server + Sub CA + Root CA** and **Private key**.
 6. **Administration, General settings, My own certificate**: choose the two files, press **Save settings**.
 7. Delete the two files from your PC.
 
-**Check:** close the browser and open `https://strongbox.myhomelab.local` again. There is no warning any more, as long as the PC trusts your Root CA.
+**Check:** close the browser and open `https://adminbox.myhomelab.local` again. There is no warning any more, as long as the PC trusts your Root CA.
 
 ## Step 9. Back up every night
 
 **Where:** the server.
 
 ```bash
-sudo tee /etc/systemd/system/strongbox-backup.service >/dev/null <<'EOF'
+sudo tee /etc/systemd/system/adminbox-backup.service >/dev/null <<'EOF'
 [Unit]
-Description=Strongbox backup
+Description=Adminbox backup
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/bash /opt/strongbox/scripts/backup.sh
+ExecStart=/usr/bin/bash /opt/adminbox/scripts/backup.sh
 EOF
-sudo tee /etc/systemd/system/strongbox-backup.timer >/dev/null <<'EOF'
+sudo tee /etc/systemd/system/adminbox-backup.timer >/dev/null <<'EOF'
 [Unit]
-Description=Strongbox backup, every night
+Description=Adminbox backup, every night
 [Timer]
 OnCalendar=*-*-* 02:00
 Persistent=true
@@ -355,29 +408,29 @@ Persistent=true
 WantedBy=timers.target
 EOF
 sudo systemctl daemon-reload
-sudo systemctl enable --now strongbox-backup.timer
-sudo systemctl start strongbox-backup.service
+sudo systemctl enable --now adminbox-backup.timer
+sudo systemctl start adminbox-backup.service
 ```
 
-It keeps the last 14 copies in `/opt/strongbox/backups`. Copy that folder to another machine, such as your NAS, but **never next to the master key**.
+It keeps the last 14 copies in `/opt/adminbox/backups`. Copy that folder to another machine, such as your NAS, but **never next to the master key**.
 
-**Check:** `sudo ls -l /opt/strongbox/backups` shows one file with today's date.
+**Check:** `sudo ls -l /opt/adminbox/backups` shows one file with today's date.
 
 ## Step 10. Add Authentik (optional)
 
 **Where:** your browser. Publish the CA of Authentik first, as in step 6.3.
 
-1. In Strongbox: **Administration, Directories, Add directory, SAML**. Name: `Authentik`. Keep this page open: it shows two addresses.
+1. In Adminbox: **Administration, Directories, Add directory, SAML**. Name: `Authentik`. Keep this page open: it shows two addresses.
 2. In Authentik: create an application with a **SAML provider**.
 
 | Authentik | Value |
 |---|---|
-| ACS URL | The **return address** shown by Strongbox |
-| Audience | The **audience** shown by Strongbox |
+| ACS URL | The **return address** shown by Adminbox |
+| Audience | The **audience** shown by Adminbox |
 | Service provider binding | Post |
 | Signing certificate | Choose one, and keep **Sign assertions** on |
 
-3. In Strongbox: **Metadata address** is `https://authentik.myhomelab.local/application/saml/APPLICATION-SLUG/metadata/`. Press **Test connection**, then **Save directory**.
+3. In Adminbox: **Metadata address** is `https://authentik.myhomelab.local/application/saml/APPLICATION-SLUG/metadata/`. Press **Test connection**, then **Save directory**.
 4. **Groups and rights** opens. Type the name of an Authentik group exactly, press **Add**, choose its right, and **Save rights**.
 
 **Check:** sign out. The sign-in page has a button **Sign in with Authentik**, and it works.
@@ -408,22 +461,22 @@ The clusters and applications you entered in Network are already in the list. Ed
 
 **Where:** your browser, as an admin.
 
-1. **Administration, Teams, Add a team.** Give it a name, add one or more groups of your directory, **Save team**. Everyone in those groups is in the team, and can sign in as a user even without `GG-Strongbox-Users`.
+1. **Administration, Teams, Add a team.** Give it a name, add one or more groups of your directory, **Save team**. Everyone in those groups is in the team, and can sign in as a user even without `GG-Adminbox-Users`.
 2. **In an account**, under **Who can see it**, choose **Some teams** and add the team. Others no longer see that account, even by searching.
 3. **To protect a password**, tick **People must ask before they see the password**. Choose who answers (Admins or a team) and the longest time it may stay open.
 4. **Projects**: admins press **New project**. Users press **Ask for a project**; the request appears in **Approvals** for every admin. A project has a name, why (100 characters), an objective (500 characters, several lines), a start and an estimated due date, and links and files from the start.
-5. **Managers**: create the group `GG-Strongbox-Managers` in Active Directory and put the managers in it. In **Administration, Groups and rights**, give it the right **Manager**. A manager who is also an admin stays in `GG-Strongbox-Admins` too.
+5. **Managers**: create the group `GG-Adminbox-Managers` in Active Directory and put the managers in it. In **Administration, Groups and rights**, give it the right **Manager**. A manager who is also an admin stays in `GG-Adminbox-Admins` too.
 6. **Critical projects**: a manager opens a project, **Mark as critical**, and gives its due date. The owner then uses **Ask to change the due date**; another manager answers in **Approvals**.
 
 **Check:** sign in as a user of the team. The account is there, with **Ask for access** instead of the password. Ask, answer as an admin in **Approvals**, and the password opens until the time chosen.
 
-**Check the managers:** sign in as a manager, open a project: **Mark as critical** is there. As an admin who is not in `GG-Strongbox-Managers`, it is not.
+**Check the managers:** sign in as a manager, open a project: **Mark as critical** is there. As an admin who is not in `GG-Adminbox-Managers`, it is not.
 
 ## Step 13. Scan a subnet (optional)
 
-When you create a subnet, **Scan it now** is ticked: Strongbox pings every address and tries the usual ports, then shows what answered. On any subnet, **Network**, open it, **Scan now**.
+When you create a subnet, **Scan it now** is ticked: Adminbox pings every address and tries the usual ports, then shows what answered. On any subnet, **Network**, open it, **Scan now**.
 
-Ping works without root rights: `docker-compose.yml` sets `net.ipv4.ping_group_range` for the Strongbox container only. Nothing is needed on the server. On Kubernetes, the Helm chart sets the same setting, which Kubernetes counts as safe.
+Ping works without root rights: `docker-compose.yml` sets `net.ipv4.ping_group_range` for the Adminbox container only. Nothing is needed on the server. On Kubernetes, the Helm chart sets the same setting, which Kubernetes counts as safe.
 
 **Check:** the subnet page shows **Last scan**, and the addresses that answered are orange: **In use, found by scan**.
 
@@ -437,10 +490,10 @@ Deployment is finished. Go to Part 2.
 
 ## Test 1. Automated tests
 
-**Where:** the server, in `/opt/strongbox`. It uses its own empty database: your Strongbox is not touched.
+**Where:** the server, in `/opt/adminbox`. It uses its own empty database: your Adminbox is not touched.
 
 ```bash
-cd /opt/strongbox
+cd /opt/adminbox
 sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
@@ -453,11 +506,11 @@ sudo docker compose -f docker-compose.test.yml down -v
 sudo bash scripts/check.sh
 ```
 
-**Expected:** `Everything is fine.` It checks the key, the containers, HTTPS, the redirection, and that the database cannot be reached from the network.
+**Expected:** `Everything is fine.` It checks the key, the containers, HTTPS, the redirection, and the database's network: nothing outside reaches it, it is only on an internal network, alone with Adminbox, and it cannot connect out, not even to the server.
 
 ## Test 3. What people see
 
-You need two accounts: yours, in `GG-Strongbox-Admins`, and a test one in `GG-Strongbox-Users`. Use two browsers.
+You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adminbox-Users`. Use two browsers.
 
 | # | Do this | You must see |
 |---|---|---|
@@ -496,7 +549,7 @@ You need two accounts: yours, in `GG-Strongbox-Admins`, and a test one in `GG-St
 3. In **Environments**, add the address of your Prism Central.
 4. Open the form, fill it in, and enter your Active Directory account.
 
-**Expected:** `Accepted (202)` or `Created (201)`, and the new object appears in Prism Central, **created by you**. With `root` or `admin` instead of your account, Strongbox refuses.
+**Expected:** `Accepted (202)` or `Created (201)`, and the new object appears in Prism Central, **created by you**. With `root` or `admin` instead of your account, Adminbox refuses.
 
 ## Test 5. Passwords, names and documents are really encrypted
 
@@ -505,7 +558,7 @@ You need two accounts: yours, in `GG-Strongbox-Admins`, and a test one in `GG-St
 3. Look for them, and for your own login, in the whole database:
 
 ```bash
-sudo docker compose exec -T db pg_dump -U strongbox strongbox | grep -c -e 'Find-Me-123' -e 'svc-find-me' -e 'jeremie.moreau'
+sudo docker compose exec -T db pg_dump -U adminbox adminbox | grep -c -e 'Find-Me-123' -e 'svc-find-me' -e 'jeremie.moreau'
 ```
 
 **Expected:** `0`.
@@ -513,7 +566,7 @@ sudo docker compose exec -T db pg_dump -U strongbox strongbox | grep -c -e 'Find
 ## Test 6. A domain controller fails
 
 1. Shut down `dc01`.
-2. Sign in to Strongbox.
+2. Sign in to Adminbox.
 
 **Expected:** it works, a few seconds slower. **Administration, Directories** says that `dc01` does not answer. Start `dc01` again.
 
@@ -522,16 +575,16 @@ sudo docker compose exec -T db pg_dump -U strongbox strongbox | grep -c -e 'Find
 A backup that was never restored is only a hope.
 
 1. `sudo bash scripts/backup.sh`
-2. In Strongbox, delete the account of test 5.
+2. In Adminbox, delete the account of test 5.
 3. Restore the file that the first command named:
    ```bash
-   sudo bash scripts/restore.sh backups/strongbox-2026-12-10-020000.dump
+   sudo bash scripts/restore.sh backups/adminbox-2026-12-10-020000.dump
    ```
 4. Sign in again.
 
 **Expected:** the account is back, and its password is readable.
 
-**When these seven tests are good, Strongbox is ready for real passwords.** Delete the test accounts first.
+**When these seven tests are good, Adminbox is ready for real passwords.** Delete the test accounts first.
 
 ---
 
@@ -539,36 +592,86 @@ A backup that was never restored is only a hope.
 
 ## Install a new version
 
-Each version comes as two files: the complete folder (`.zip`), and the update (`.bundle`) for the folder you already have. Version 1.0c updates 1.0b.
+Each version comes as two files: the complete folder (`.zip`), and the update (`.bundle`) for the folder you already have. **Use the bundle, not the zip:** replacing your folder with a new zip loses the address of your GitLab ([Keep the copies in step](#keep-the-copies-in-step)).
 
-**1. On your PC.** Leave the update in your Downloads folder. In the `strongbox` folder, these two lines put it in and send it to GitLab:
+**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.0e, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/strongbox-1.0c-update.bundle" main
-git push origin main v1.0c
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.0e-update.bundle" main
+git push origin main v1.0e
 ```
 
 **2. On the server,** make a backup, then install:
 
 ```bash
-cd /opt/strongbox
+cd /opt/adminbox
 sudo bash scripts/backup.sh
 sudo git pull
 sudo docker compose up -d --build
 sudo bash scripts/check.sh
 ```
 
-The tables of the database are upgraded automatically when Strongbox starts. What people entered is kept.
+The tables of the database are upgraded automatically when Adminbox starts. What people entered is kept.
 
 **Check:** `Everything is fine.` Wait 30 seconds and run the last line again if it is not.
+
+## From Strongbox 1.0c to Adminbox 1.0d
+
+Version 1.0d renames everything: the application, the master key folder (`/etc/adminbox`), the database and its Docker volumes, and the commands. Adminbox starts empty, next to the old Strongbox data, which is kept until you remove it. The folder on the server can keep its name.
+
+**1. On your PC,** in the folder that has 1.0c and the address of your GitLab:
+
+```bash
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.0d-update.bundle" main
+git push origin main v1.0d
+```
+
+**2. On the server,** in the folder with 1.0c (here `/opt/adminbox`). Stop Strongbox **before** taking the new files: the old ones still know its containers.
+
+```bash
+cd /opt/adminbox
+sudo docker compose down
+sudo git pull
+sudo mv .env .env.strongbox
+sudo bash scripts/setup.sh adminbox.myhomelab.local
+sudo docker compose up -d --build
+sleep 30
+sudo bash scripts/check.sh
+sudo docker compose exec app python -m adminbox set-emergency-password
+```
+
+The old settings (`.env`) use the old names, so they are set aside, and `setup.sh` writes new ones. It also makes a new master key in `/etc/adminbox`: save it as in [step 4](#step-4-create-the-key-and-the-settings). Then continue from [step 6](#step-6-sign-in-for-the-first-time). The address `adminbox.myhomelab.local` needs its DNS record ([step 1.3](#step-1-prepare-the-server)) and its own certificate ([step 8](#step-8-install-your-https-certificate)).
+
+**3. The names you already made keep working.** Groups and the directory account are only names you choose in **Groups and rights** and **Directories**: `GG-Strongbox-Admins` works as well as `GG-Adminbox-Admins`. The server's key `/root/.ssh/strongbox` also works; to rename it:
+
+```bash
+sudo mv /root/.ssh/strongbox /root/.ssh/adminbox
+sudo mv /root/.ssh/strongbox.pub /root/.ssh/adminbox.pub
+sudo git -C /opt/adminbox config core.sshCommand 'ssh -i /root/.ssh/adminbox'
+```
+
+**4. The nightly backup** has a new name. Replace the old timer, then do [step 9](#step-9-back-up-every-night) again:
+
+```bash
+sudo systemctl disable --now strongbox-backup.timer
+sudo rm -f /etc/systemd/system/strongbox-backup.service /etc/systemd/system/strongbox-backup.timer
+```
+
+**5. When Adminbox works,** remove what is left of Strongbox. This deletes its data for good:
+
+```bash
+sudo docker volume rm strongbox_db18 strongbox_data
+sudo rm -rf /etc/strongbox
+sudo rm -f /opt/adminbox/.env.strongbox
+```
 
 ## Go back to the old version
 
 Use the backup made just before the update. What people changed since is lost.
 
 ```bash
-cd /opt/strongbox
-sudo git checkout v1.0b
+cd /opt/adminbox
+sudo git checkout v1.0d
 sudo docker compose build
 sudo bash scripts/restore.sh backups/FILE-MADE-BEFORE-THE-UPDATE.dump
 sudo bash scripts/check.sh
@@ -576,7 +679,9 @@ sudo bash scripts/check.sh
 
 Later, to follow the new versions again: `sudo git checkout main`.
 
-If you forget the restore, nothing breaks: Strongbox refuses to start, and its log says that the database was upgraded by a newer version.
+Write the tag of the version you had before, such as `v1.0d`. Going back from 1.0d to 1.0c is not possible this way: 1.0c is Strongbox, with other folders and volumes. Your Strongbox data is still there until step 5 above.
+
+If you forget the restore, nothing breaks: Adminbox refuses to start, and its log says that the database was upgraded by a newer version.
 
 ---
 
@@ -593,24 +698,24 @@ If you forget the restore, nothing breaks: Strongbox refuses to start, and its l
 
 People can look but not change anything during the move. It takes less than a minute, then everyone signs in again.
 
-**1. Prepare the new server.** Use PostgreSQL 18, like the one that comes with Strongbox (13 or later works). On it, with `sudo -u postgres psql`:
+**1. Prepare the new server.** Use PostgreSQL 18, like the one that comes with Adminbox (13 or later works). On it, with `sudo -u postgres psql`:
 
 ```sql
-CREATE ROLE strongbox LOGIN PASSWORD 'choose-a-long-password';
-CREATE DATABASE strongbox OWNER strongbox ENCODING 'UTF8' TEMPLATE template0;
+CREATE ROLE adminbox LOGIN PASSWORD 'choose-a-long-password';
+CREATE DATABASE adminbox OWNER adminbox ENCODING 'UTF8' TEMPLATE template0;
 ```
 
-In its `pg_hba.conf`, allow the Strongbox server:
+In its `pg_hba.conf`, allow the Adminbox server:
 
 ```
-hostssl  strongbox  strongbox  192.168.1.60/32  scram-sha-256
+hostssl  adminbox  adminbox  192.168.1.60/32  scram-sha-256
 ```
 
 In its `postgresql.conf`, check that `listen_addresses` lets it answer the network, and that `ssl = on` with a certificate. Open port 5432 in its firewall, and restart it. If that server runs Rocky Linux, first run `sudo restorecon -Rv /var/lib/pgsql`: without it, SELinux may stop PostgreSQL from reading a certificate you copied there.
 
 **2. Make a backup:** `sudo bash scripts/backup.sh`
 
-**3. Move.** In Strongbox: **Administration, Database**. Fill in the new server, press **Check this server**, then **Move everything**.
+**3. Move.** In Adminbox: **Administration, Database**. Fill in the new server, press **Check this server**, then **Move everything**.
 
 Choose **Encrypted, and its certificate is checked** if the certificate of PostgreSQL comes from your PKI. Otherwise, choose **without checking its certificate**.
 
@@ -621,7 +726,7 @@ Choose **Encrypted, and its certificate is checked** if the certificate of Postg
 **4. A few days later, stop the old database:**
 
 ```bash
-cd /opt/strongbox
+cd /opt/adminbox
 sudo docker compose stop db
 sudo sed -i 's/^COMPOSE_PROFILES=/#COMPOSE_PROFILES=/' .env
 sudo docker compose up -d
@@ -630,7 +735,7 @@ sudo bash scripts/check.sh
 
 Then press **Forget it** in **Administration, Database**.
 
-> **`scripts/backup.sh` does not work any more from here.** Turn it off with `sudo systemctl disable --now strongbox-backup.timer`, and back up the new PostgreSQL server instead.
+> **`scripts/backup.sh` does not work any more from here.** Turn it off with `sudo systemctl disable --now adminbox-backup.timer`, and back up the new PostgreSQL server instead.
 
 ## Migration 2. To another Docker server
 
@@ -639,7 +744,7 @@ You need two things from the old server: the **master key** and a **backup**.
 **1. On the old server:**
 
 ```bash
-cd /opt/strongbox
+cd /opt/adminbox
 sudo docker compose stop app
 sudo bash scripts/backup.sh
 ```
@@ -647,21 +752,21 @@ sudo bash scripts/backup.sh
 **2. On the new server**, do [step 1](#step-1-prepare-the-server), 2.3 and [step 3](#step-3-copy-the-code-to-the-server). Then put the **old** key in place, before anything else:
 
 ```bash
-sudo install -d -m 700 /etc/strongbox /opt/strongbox/backups
-sudo sh -c 'cat > /etc/strongbox/master.key'     # paste the key of the old server, press Enter, then Ctrl+D
-cd /opt/strongbox
-sudo bash scripts/setup.sh strongbox.myhomelab.local
+sudo install -d -m 700 /etc/adminbox /opt/adminbox/backups
+sudo sh -c 'cat > /etc/adminbox/master.key'     # paste the key of the old server, press Enter, then Ctrl+D
+cd /opt/adminbox
+sudo bash scripts/setup.sh adminbox.myhomelab.local
 sudo docker compose up -d --build
 ```
 
-The script must say `Master key:  kept`. Copy the backup file to `/opt/strongbox/backups/`, then:
+The script must say `Master key:  kept`. Copy the backup file to `/opt/adminbox/backups/`, then:
 
 ```bash
 sudo bash scripts/restore.sh backups/THE-FILE.dump
 sudo bash scripts/check.sh
 ```
 
-**3. Change the DNS name** `strongbox.myhomelab.local` to the new address.
+**3. Change the DNS name** `adminbox.myhomelab.local` to the new address.
 
 **Check:** sign in, and open one password. Keep the old server turned off for a week before deleting it.
 
@@ -677,40 +782,40 @@ sudo bash scripts/check.sh
 Both need Helm, an ingress controller, and the image in a registry that Kubernetes can reach. The image comes from [Option B](#option-b-the-image-comes-from-a-registry), or from the Docker server:
 
 ```bash
-sudo docker tag strongbox:local registry.myhomelab.local/jerem/strongbox:1.0c
-sudo docker push registry.myhomelab.local/jerem/strongbox:1.0c
+sudo docker tag adminbox:local registry.myhomelab.local/jerem/adminbox:1.0d
+sudo docker push registry.myhomelab.local/jerem/adminbox:1.0d
 ```
 
 **1. Create the secrets.** `master.key` is the file of your Docker server, copied for a moment to the machine where `kubectl` runs.
 
 ```bash
-kubectl create namespace strongbox
-kubectl -n strongbox create secret generic strongbox-master-key --from-file=master.key
-kubectl -n strongbox create secret tls strongbox-tls --cert=strongbox-full-chain.crt --key=strongbox.key
+kubectl create namespace adminbox
+kubectl -n adminbox create secret generic adminbox-master-key --from-file=master.key
+kubectl -n adminbox create secret tls adminbox-tls --cert=adminbox-full-chain.crt --key=adminbox.key
 ```
 
 Then one of these two lines:
 
 ```bash
 # Way A
-kubectl -n strongbox create secret generic strongbox-database --from-literal=url='postgresql://strongbox:PASSWORD@pg01.myhomelab.local:5432/strongbox?sslmode=require'
+kubectl -n adminbox create secret generic adminbox-database --from-literal=url='postgresql://adminbox:PASSWORD@pg01.myhomelab.local:5432/adminbox?sslmode=require'
 # Way B (letters and digits only)
-kubectl -n strongbox create secret generic strongbox-database --from-literal=password='LettersAndDigits'
+kubectl -n adminbox create secret generic adminbox-database --from-literal=password='LettersAndDigits'
 ```
 
 **2. Write your settings** in `my-values.yaml`:
 
 ```yaml
 image:
-  repository: registry.myhomelab.local/jerem/strongbox
-host: strongbox.myhomelab.local
+  repository: registry.myhomelab.local/jerem/adminbox
+host: adminbox.myhomelab.local
 database:
   external: true        # false for way B
 ingress:
   className: traefik    # or nginx
 ```
 
-**3. Stop Strongbox on Docker**, so that two copies never work at the same time:
+**3. Stop Adminbox on Docker**, so that two copies never work at the same time:
 
 ```bash
 sudo docker compose stop app
@@ -721,43 +826,43 @@ Way B only: also run `sudo bash scripts/backup.sh`, and copy the file it names t
 **4. Install:**
 
 ```bash
-helm upgrade --install strongbox helm/strongbox -n strongbox -f my-values.yaml
-kubectl -n strongbox rollout status deployment/strongbox
+helm upgrade --install adminbox helm/adminbox -n adminbox -f my-values.yaml
+kubectl -n adminbox rollout status deployment/adminbox
 ```
 
 **5. Way B only: put the data in.**
 
 ```bash
-kubectl -n strongbox scale deployment/strongbox --replicas=0
-kubectl -n strongbox exec strongbox-db-0 -- dropdb -U strongbox --if-exists --force strongbox
-kubectl -n strongbox exec strongbox-db-0 -- createdb -U strongbox strongbox
-kubectl -n strongbox exec -i strongbox-db-0 -- pg_restore -U strongbox -d strongbox --no-owner --exit-on-error < THE-FILE.dump
-kubectl -n strongbox scale deployment/strongbox --replicas=1
+kubectl -n adminbox scale deployment/adminbox --replicas=0
+kubectl -n adminbox exec adminbox-db-0 -- dropdb -U adminbox --if-exists --force adminbox
+kubectl -n adminbox exec adminbox-db-0 -- createdb -U adminbox adminbox
+kubectl -n adminbox exec -i adminbox-db-0 -- pg_restore -U adminbox -d adminbox --no-owner --exit-on-error < THE-FILE.dump
+kubectl -n adminbox scale deployment/adminbox --replicas=1
 ```
 
-**6. Change the DNS name** `strongbox.myhomelab.local` to the address of the ingress.
+**6. Change the DNS name** `adminbox.myhomelab.local` to the address of the ingress.
 
-**Check:** `kubectl -n strongbox get pods` shows everything `Running` and `1/1`. Sign in, and open one password. Then delete the copies of `master.key` and of the certificate key that you made for step 1.
+**Check:** `kubectl -n adminbox get pods` shows everything `Running` and `1/1`. Sign in, and open one password. Then delete the copies of `master.key` and of the certificate key that you made for step 1.
 
-**To go back, way A:** `helm uninstall strongbox -n strongbox`, change the DNS name back, then `sudo docker compose up -d` on the Docker server.
+**To go back, way A:** `helm uninstall adminbox -n adminbox`, change the DNS name back, then `sudo docker compose up -d` on the Docker server.
 
 ## Migration 4. Change the master key
 
-Do it if someone who knew the key leaves. Strongbox is closed for about a minute.
+Do it if someone who knew the key leaves. Adminbox is closed for about a minute.
 
 ```bash
-cd /opt/strongbox
+cd /opt/adminbox
 sudo bash scripts/backup.sh
 sudo docker compose stop app
-sudo bash -c 'umask 077; head -c 32 /dev/urandom | base64 > /etc/strongbox/new.key; chown 10001:10001 /etc/strongbox/new.key; chmod 400 /etc/strongbox/new.key'
-sudo docker compose run --rm -v /etc/strongbox/new.key:/run/secrets/new.key:ro,z app change-master-key /run/secrets/new.key
+sudo bash -c 'umask 077; head -c 32 /dev/urandom | base64 > /etc/adminbox/new.key; chown 10001:10001 /etc/adminbox/new.key; chmod 400 /etc/adminbox/new.key'
+sudo docker compose run --rm -v /etc/adminbox/new.key:/run/secrets/new.key:ro,z app change-master-key /run/secrets/new.key
 ```
 
 It must say how many secrets were encrypted again. Only then:
 
 ```bash
-sudo mv /etc/strongbox/master.key /etc/strongbox/old.key
-sudo mv /etc/strongbox/new.key /etc/strongbox/master.key
+sudo mv /etc/adminbox/master.key /etc/adminbox/old.key
+sudo mv /etc/adminbox/new.key /etc/adminbox/master.key
 sudo docker compose up -d --force-recreate app
 ```
 
@@ -773,20 +878,20 @@ Instead of building on the server, GitLab or GitHub builds the image at each pus
 |---|---|---|
 | File used | `.gitlab-ci.yml` | `.github/workflows/ci.yml` |
 | Needs | The container registry turned on, and a runner of type `docker` with `privileged = true` | Nothing |
-| Image | `registry.myhomelab.local/jerem/strongbox:1.0c` | `ghcr.io/your-name/strongbox:1.0c` |
+| Image | `registry.myhomelab.local/jerem/adminbox:1.0d` | `ghcr.io/your-name/adminbox:1.0d` |
 | Password for the server | Settings, Repository, Deploy tokens, with `read_registry` | A personal token with `read:packages` |
 
-1. Push the tag `v1.0c`. The pipeline tests the code, then makes the image `1.0c`.
+1. Push the tag `v1.0d`. The pipeline tests the code, then makes the image `1.0d`.
 2. On the server, if the registry's certificate comes from your PKI:
    ```bash
    sudo mkdir -p /etc/docker/certs.d/registry.myhomelab.local
    sudo cp my-root-ca.crt /etc/docker/certs.d/registry.myhomelab.local/ca.crt
    ```
-3. Do steps 1 to 4 of Part 1. In `/opt/strongbox/.env`, remove the `#` in front of `STRONGBOX_IMAGE`, and write the address of the image.
+3. Do steps 1 to 4 of Part 1. In `/opt/adminbox/.env`, remove the `#` in front of `ADMINBOX_IMAGE`, and write the address of the image.
 4. Instead of step 5:
    ```bash
    sudo docker login registry.myhomelab.local
-   cd /opt/strongbox
+   cd /opt/adminbox
    sudo docker compose pull app
    sudo docker compose up -d --no-build
    ```
@@ -795,26 +900,170 @@ For an update, change the version in `.env` and run the last three lines again.
 
 ---
 
+# Git: keys, projects and copies
+
+## Three copies of the code
+
+| Copy | Where | Who changes it |
+|---|---|---|
+| Your PC | Your `adminbox` folder, such as `~/Documents/ADMINBOX/adminbox` | You. New versions come in here, as a bundle |
+| GitLab | `git@gitlab.myhomelab.local:jerem/adminbox.git` | Only your pushes |
+| The server | `/opt/adminbox` | Nobody: it only reads GitLab, with a read-only key |
+
+A new version always goes the same way: **bundle → your PC → GitLab → the server.** On all three, `git log --oneline -1` shows the same line when they are in step.
+
+## SSH keys
+
+### Your PC's key
+
+It lets you push. Make it once per PC. In Git Bash on Windows, or a terminal on Mac or Linux:
+
+```bash
+ls ~/.ssh/id_ed25519.pub || ssh-keygen -t ed25519 -C "jeremie.moreau@dev01"
+cat ~/.ssh/id_ed25519.pub
+```
+
+In GitLab: your avatar, **Edit profile, SSH Keys, Add new key**. Paste the line, then:
+
+```bash
+ssh -T git@gitlab.myhomelab.local
+```
+
+**Expected:** `Welcome to GitLab, @jerem!`
+
+### The server's key
+
+It only reads one project. This is [step 2.3](#step-2-put-the-code-on-gitlab-or-github): the key `/root/.ssh/adminbox`, added to the project in **Settings, Repository, Deploy keys** with write access **off**.
+
+- **It must be enabled on this project.** In **Deploy keys**, it must be in the **Enabled deploy keys** tab. In **Privately accessible deploy keys**, press **Enable**. A new project needs it again.
+- **Compare it with GitLab:** `sudo ssh-keygen -lf /root/.ssh/adminbox.pub` shows `SHA256:…`, which must be the one GitLab shows for the key.
+- **Git on the server uses it** through `sudo git -C /opt/adminbox config core.sshCommand 'ssh -i /root/.ssh/adminbox'`, set in [step 3](#step-3-copy-the-code-to-the-server).
+
+### When GitLab asks for a password
+
+GitLab never needs a password over SSH: a password prompt means it refused the key. To see why:
+
+```bash
+sudo ssh -T -v -i /root/.ssh/adminbox -o IdentitiesOnly=yes git@gitlab.myhomelab.local 2>&1 | grep -E "Connecting to|Offering|Authentications that can continue|remote software version"
+```
+
+| You see | Cause and solution |
+|---|---|
+| `Offering public key: /root/.ssh/adminbox`, then `Authentications that can continue: publickey,…,password` | GitLab does not know this key, or it is not enabled on this project. See the server's key above |
+| No `Offering public key` line | The key file is not there. `sudo ls -l /root/.ssh/adminbox*` |
+| `Connecting to … port 22` and GitLab uses another port, such as 2222 | GitLab runs in Docker with its SSH on another port. Add `-p 2222` to the test, and write the address as `ssh://git@gitlab.myhomelab.local:2222/jerem/adminbox.git` |
+| `Too many authentication failures` | SSH tried other keys first. Keep `-o IdentitiesOnly=yes` |
+| `Host key verification failed` | GitLab was reinstalled and has a new identity. `sudo ssh-keygen -R gitlab.myhomelab.local`, then test again and accept it |
+
+## Start a new GitLab project
+
+1. **New project, Create blank project**, private, **without** "Initialize repository with a README".
+2. On your PC, in your `adminbox` folder:
+   ```bash
+   git remote add origin git@gitlab.myhomelab.local:jerem/adminbox.git
+   git push -u origin main --tags
+   ```
+   `remote origin already exists`: write `git remote set-url origin` instead of `git remote add origin`.
+3. Add the server's key to the project, as above.
+
+**GitLab created a README anyway?** The push says `rejected … (fetch first)`. Check that GitLab holds only that README:
+
+```bash
+git fetch origin
+git log --oneline origin/main
+```
+
+One line, such as `Initial commit`: replace it. GitLab protects `main` against that, so allow it for a minute: **Settings, Repository, Protected branches**, on `main`, turn on **Allowed to force push**. Then:
+
+```bash
+git push -uf origin main
+```
+
+Turn **Allowed to force push** off again. More than one line: stop, and do not force anything: it would delete those commits.
+
+**Never pull an older project into a new one,** such as the Strongbox project of the test versions. Git mixes both histories into one merge commit. If it happened, put `main` back on the version and push it again, with force push allowed for a minute:
+
+```bash
+git reset --hard v1.0d
+git push -f origin main
+```
+
+## Keep the copies in step
+
+**See where your PC is:**
+
+```bash
+git status -sb
+```
+
+| First line | Meaning | Do |
+|---|---|---|
+| `## main...origin/main` | Same as GitLab | Nothing |
+| `## main...origin/main [ahead 2]` | Your PC has 2 commits GitLab does not have | `git push` |
+| `## main...origin/main [behind 1]` | GitLab has a commit your PC does not have | `git pull --no-rebase` |
+| `## main...origin/main [ahead 19, behind 1]` | Both changed | Look first: `git log --oneline main..origin/main` |
+| `## main` alone | Your folder does not know GitLab | `git remote add origin git@gitlab.myhomelab.local:jerem/adminbox.git`, then `git fetch origin` |
+
+**A new version:** pull the bundle into your folder, never replace the folder with a new zip ([Install a new version](#install-a-new-version)). A new zip has no GitLab address, and `git push` then says `No configured push destination`: add the address back as in the last line of the table.
+
+**On the server**, never change files in `/opt/adminbox`. If `git pull` says that local files would be overwritten, or after a forced push on GitLab:
+
+```bash
+cd /opt/adminbox
+sudo git fetch origin
+sudo git reset --hard origin/main
+sudo git log --oneline -1
+```
+
+`.env` and `backups` are not part of the code: this keeps them.
+
+**The project moved or got a new name:**
+
+```bash
+git remote set-url origin git@gitlab.myhomelab.local:jerem/NEW-NAME.git
+```
+
+On your PC, then on the server with `sudo git -C /opt/adminbox remote set-url origin …`. Enable the server's key on the new project too.
+
+## Delete
+
+**A GitLab project:** **Settings, General, Advanced, Delete project**. If GitLab then says the name is still taken, it waits before removing it: give the new project another name, or rename the old one before deleting it.
+
+**The copy on the server.** Its folder holds `.env` and the backups, and Adminbox runs from it. Save them, stop Adminbox, and leave the folder before deleting it: a shell inside a deleted folder gives `getcwd: cannot access parent directories`, and Git fails there.
+
+```bash
+cd /opt/adminbox
+sudo docker compose down
+sudo cp -a .env /root/adminbox.env.save
+sudo cp -a backups /root/adminbox-backups.save
+cd /
+sudo rm -rf /opt/adminbox
+```
+
+`docker compose down` without `-v` keeps the database. To install again: [step 3](#step-3-copy-the-code-to-the-server), then put `.env` back with `sudo cp -a /root/adminbox.env.save /opt/adminbox/.env`, and `sudo docker compose up -d --build`. The master key stays in `/etc/adminbox`: never delete it while you need the data.
+
+---
+
 # Help
 
 First look here:
 
 ```bash
-cd /opt/strongbox
+cd /opt/adminbox
 sudo bash scripts/check.sh
 sudo docker compose logs --tail 50 app
 ```
 
 | Problem | Cause and solution |
 |---|---|
-| `no configuration file provided: not found` | You are in another folder. Run `cd /opt/strongbox` first |
+| `no configuration file provided: not found` | You are in another folder. Run `cd /opt/adminbox` first |
 | Docker does not start | Do the [repair](#docker-does-not-start) below |
 | `git clone` on the server asks for a password | The server has no key, or GitLab does not know it. Do step 2.3 |
 | `git clone` on the server says that the project could not be found | Its address is wrong: do step 3.1. Or the key of step 2.3 is not in this project |
 | `git push` is refused | See the table in step 2.2 |
-| `Permission denied`, and `sudo ausearch -m avc -ts recent` shows something | SELinux blocked it. Do not turn SELinux off. Files you moved from another place: `sudo restorecon -Rv /opt/strongbox`. A folder of the server used by a container: add `:z` after its name |
+| `Permission denied`, and `sudo ausearch -m avc -ts recent` shows something | SELinux blocked it. Do not turn SELinux off. Files you moved from another place: `sudo restorecon -Rv /opt/adminbox`. A folder of the server used by a container: add `:z` after its name |
 | `The master key does not match this database` | The key was replaced. Put back the one saved in step 4 |
-| `The master key file ... exists but Strongbox may not read it` | Run `sudo bash scripts/setup.sh`: it corrects the rights |
+| `The master key file ... exists but Adminbox may not read it` | Run `sudo bash scripts/setup.sh`: it corrects the rights |
 | `This database was upgraded by a newer version` | See [Go back to the old version](#go-back-to-the-old-version) |
 | Test connection: `its name is unknown to the DNS` | The server does not use your DNS. Check with `getent hosts dc01.myhomelab.local` |
 | Test connection: `its certificate is not signed by a trusted CA` | Publish the Root CA **and** the Sub CA, as in step 6.3 |
@@ -825,13 +1074,21 @@ sudo docker compose logs --tail 50 app
 | No one can sign in any more | Use the emergency account. If its password is lost, do step 6.1 again |
 | `Too many wrong passwords` | Wait 15 minutes. For the emergency account, step 6.1 removes the pause |
 | `port is already allocated` at start | Something else uses port 80 or 443. Change `HTTP_PORT` and `HTTPS_PORT` in `.env`, then `sudo docker compose up -d` |
-| `git pull` says that local files would be overwritten | Someone changed a file in `/opt/strongbox`. `sudo git stash`, then try again |
+| `git pull` says that local files would be overwritten | Someone changed a file in `/opt/adminbox`. `sudo git stash`, then try again |
 | The build cannot download Python packages | The server has no Internet access. In `.env`, use your own mirror: `PIP_INDEX_URL`, `BASE_IMAGE`, `POSTGRES_IMAGE` |
 | `denied` when pulling the image, option B | `sudo docker login` again, with a token that can read the registry |
 | `Someone must agree before you see this password` | The account needs approval. Press **Ask for access**, then wait for an answer in **Approvals** |
 | A user does not see an account | It is for **Some teams**, and the user is in none of them. Groups are read at sign-in: they sign out and in again |
 | `Ping is not allowed on this server` after a scan | The container was started without the setting of step 13. Run `sudo docker compose up -d --force-recreate app`. Ports were still tried |
 | `Scans are limited to a /22` | Split the subnet in smaller ones, or scan it from the parts you use |
+| A scan shows `No reverse DNS (PTR) record for this address` | The DNS that the server uses has no reverse record for that address. Add it in the reverse zone: FreeIPA `ipa dnsrecord-add 10.10.10.in-addr.arpa. 100 --ptr-rec=ipa01.myhomelab.local.` (create the zone first with `ipa dnszone-add --name-from-ip=10.10.10.0/24` if needed); Windows `Add-DnsServerResourceRecordPtr -ZoneName 10.10.10.in-addr.arpa -Name 100 -PtrDomainName ipa01.myhomelab.local`. Then **Scan now** again |
+| A scan says `The DNS says …` and `Check the DNS` | The reverse record names another machine than Environments does. Correct the one that is wrong |
+| `git push`: `No configured push destination` | Your folder does not know GitLab, usually after replacing it with a zip. See [Keep the copies in step](#keep-the-copies-in-step) |
+| `git push`: `rejected … (fetch first)` or `non-fast-forward` | GitLab has commits your PC does not have. See [Start a new GitLab project](#start-a-new-gitlab-project) and [Keep the copies in step](#keep-the-copies-in-step) |
+| `You are not allowed to force push code to a protected branch` | Allow force push for a minute, as in [Start a new GitLab project](#start-a-new-gitlab-project) |
+| `ssh` or `git` asks for a password for `git@gitlab…` | GitLab refused the key. See [When GitLab asks for a password](#when-gitlab-asks-for-a-password) |
+| `getcwd: cannot access parent directories` | Your shell is in a folder that was deleted. Run `cd /` and start again |
+| `the database cannot connect out` is a PROBLEM in check.sh | Docker is too old to remove the server's address from the internal network. Update Docker, then `sudo docker compose down` and `sudo docker compose up -d` |
 
 ## Docker does not start
 
@@ -860,20 +1117,20 @@ sudo journalctl -u docker -b --no-pager | grep 'failed to start daemon' | tail -
 
 | What | Where | In the backup? |
 |---|---|---|
-| Master key | `/etc/strongbox/master.key` | **No. Save it yourself** |
-| Settings of the server | `/opt/strongbox/.env` | No |
-| Everything people enter | Docker volume `strongbox_db18` (PostgreSQL 18) | Yes |
-| Address of the database after migration 1 | Docker volume `strongbox_data`, encrypted | No |
-| Nightly backups | `/opt/strongbox/backups` | |
+| Master key | `/etc/adminbox/master.key` | **No. Save it yourself** |
+| Settings of the server | `/opt/adminbox/.env` | No |
+| Everything people enter | Docker volume `adminbox_db18` (PostgreSQL 18) | Yes |
+| Address of the database after migration 1 | Docker volume `adminbox_data`, encrypted | No |
+| Nightly backups | `/opt/adminbox/backups` | |
 
 ## Commands
 
-| To | Command, in `/opt/strongbox` |
+| To | Command, in `/opt/adminbox` |
 |---|---|
 | Stop, start | `sudo docker compose stop`, `sudo docker compose up -d` |
 | See what happens | `sudo docker compose logs -f app` |
-| New emergency password | `sudo docker compose exec app python -m strongbox set-emergency-password` |
-| Turn the emergency account off | `sudo docker compose exec app python -m strongbox set-emergency-password --off` |
-| Every other command | `sudo docker compose exec app python -m strongbox --help` |
+| New emergency password | `sudo docker compose exec app python -m adminbox set-emergency-password` |
+| Turn the emergency account off | `sudo docker compose exec app python -m adminbox set-emergency-password --off` |
+| Every other command | `sudo docker compose exec app python -m adminbox --help` |
 
 > **Never run `docker compose down -v`.** The `-v` deletes the database.

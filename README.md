@@ -1,4 +1,4 @@
-# Strongbox
+# Adminbox
 
 Service accounts, passwords, SSH keys, certificates, network addresses and a dependency map, with sign-in through Active Directory, LDAP or Authentik.
 
@@ -8,6 +8,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 
 | Version | What is new |
 |---|---|
+| 1.0d | Strongbox is now called Adminbox: application, commands, folders, database and images (see DEPLOYMENT.md to switch). The database is alone with Adminbox on an internal Docker network and cannot connect out; on Kubernetes, a NetworkPolicy blocks its outgoing traffic. Subnet scans show the name Adminbox knows when the DNS has none, and say when the DNS disagrees. The guide explains Git: SSH keys, new projects, keeping copies in step, deleting |
 | 1.0c | Dependency map for large labs: focus on one component, filter by type, addresses that open in a new tab or as a bookmark. Clusters with their CVMs and nodes, folded into one box; a cluster needs N of its CVMs. Each node's network: vswitches, bonds, NICs and the switch port of each NIC. Several failures at once with Shift+click |
 | 1.0b | First release, on PostgreSQL 18. Vault of service accounts, passwords and SSH keys; certificates; network addresses with subnet scan and import from a CSV file; dependency map; API forms; teams and approvals; projects with objective, links and files, dates written MM/DD/YYYY, and critical projects whose due date only managers change. User names, the text that names people, and documents are encrypted in the database |
 
@@ -15,22 +16,22 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 
 | Folder | Content |
 |---|---|
-| `strongbox/` | The application: Python, FastAPI, PostgreSQL |
-| `strongbox/routes/` | One file for each part: sign-in, vault, certificates, network, components, API forms, settings |
-| `strongbox/migrations/versions/` | The changes of the database tables, applied in order when Strongbox starts |
-| `strongbox/static/` | The finished interface, made from `frontend/`. It is kept here so that installing needs no Node |
+| `adminbox/` | The application: Python, FastAPI, PostgreSQL |
+| `adminbox/routes/` | One file for each part: sign-in, vault, certificates, network, components, API forms, settings |
+| `adminbox/migrations/versions/` | The changes of the database tables, applied in order when Adminbox starts |
+| `adminbox/static/` | The finished interface, made from `frontend/`. It is kept here so that installing needs no Node |
 | `frontend/` | The source of the interface: `pages/` for what people see, `src/app.js` for what it does |
 | `tests/` | Automated tests |
 | `samples/` | The sample application, to open in a browser, and an example of the export |
-| `strongbox.code-workspace` | Opens the project in Visual Studio Code, with ready-made commands in Terminal, Run Task |
+| `adminbox.code-workspace` | Opens the project in Visual Studio Code, with ready-made commands in Terminal, Run Task |
 | `scripts/` | Commands for the server: setup, check, backup, restore |
-| `helm/strongbox/` | Kubernetes |
+| `helm/adminbox/` | Kubernetes |
 
 ## Security, in short
 
 - Every password and private key is encrypted with AES-256-GCM before it reaches the database. The master key is never in the database.
 - Each encrypted value is tied to its own record: one copied onto another record cannot be opened.
-- User names (people and service accounts) are encrypted too, with AES-SIV: the same name always gives the same encrypted text, so Strongbox can still find "the addresses of this person" without the name in the database.
+- User names (people and service accounts) are encrypted too, with AES-SIV: the same name always gives the same encrypted text, so Adminbox can still find "the addresses of this person" without the name in the database.
 - Display names, Activity and project history, project links and files, API calls, certificates and certificate requests are encrypted with AES-256-GCM.
 - Activity is searched through keyed fingerprints of each word, kept in an index; part of a word is found by reading and decrypting the newest 200,000 records.
 - Host names, IP addresses, subnets and component names stay readable: they are network data, not people.
@@ -38,6 +39,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 - Every sign-in, every password shown or copied, and every change is recorded in Administration, Activity.
 - API calls always use the person's own directory account. Its password is never stored.
 - The container runs as an ordinary user, with no privilege and a read-only file system.
+- The database publishes no port, and is alone with Adminbox on an internal network: it cannot connect to anything, not even the server.
 
 ## Change something
 
@@ -47,7 +49,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 sudo docker compose -f docker-compose.test.yml run --rm test
 ```
 
-**The interface.** With Node 22, then push `strongbox/static` with the rest:
+**The interface.** With Node 22, then push `adminbox/static` with the rest:
 
 ```bash
 cd frontend
@@ -55,4 +57,4 @@ npm ci
 npm run build
 ```
 
-**Add a new part.** Create a file in `strongbox/routes/` with a `router`: it is loaded automatically. If it needs tables, add them in `strongbox/tables.py` and write the next file in `strongbox/migrations/versions/`. Every new address must be added on purpose to one of the lists in `tests/test_rights.py`, or the tests fail: this is how nothing is exposed by mistake.
+**Add a new part.** Create a file in `adminbox/routes/` with a `router`: it is loaded automatically. If it needs tables, add them in `adminbox/tables.py` and write the next file in `adminbox/migrations/versions/`. Every new address must be added on purpose to one of the lists in `tests/test_rights.py`, or the tests fail: this is how nothing is exposed by mistake.

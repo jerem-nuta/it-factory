@@ -1,6 +1,6 @@
-// npm run build: writes the finished interface in ../strongbox/static
+// npm run build: writes the finished interface in ../adminbox/static
 import fs from 'fs'; import crypto from 'crypto'; import * as esbuild from 'esbuild'; import './compile.mjs';
-const OUT = '../strongbox/static/';
+const OUT = '../adminbox/static/';
 fs.rmSync(OUT, { recursive: true, force: true }); fs.mkdirSync(OUT, { recursive: true });
 const r = await esbuild.build({ entryPoints: ['src/app.js'], bundle: true, minify: true, write: false, define: { 'process.env.NODE_ENV': '"production"' }, target: 'es2020', charset: 'utf8', legalComments: 'none' });
 const js = r.outputFiles[0].text, css = fs.readFileSync('src/app.css', 'utf8');

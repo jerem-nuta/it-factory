@@ -1,0 +1,118 @@
+"""Runs the web server: HTTPS and HTTP together, in one process."""
+
+import asyncio
+import logging
+import os
+import signal
+import ssl
+import tempfile
+
+import uvicorn
+from sqlalchemy.exc import SQLAlchemyError
+
+from . import __version__, app as web_app, config, crypto, db, pki
+from .core import general, get_setting, secret_setting
+from .routes.settings import put_tls
+
+log = logging.getLogger("adminbox")
+
+
+def prepare() -> None:
+    """Check the master key, then create or upgrade the tables."""
+    crypto.box()
+    engine = db.connect()
+    db.migrate(engine)
+    db.check_key(engine)
+    with db.session() as s:
+        if config.TLS and not get_setting(s, "tls"):
+            put_tls(s, *pki.self_signed(config.HOST), False)
+            s.commit()
+
+
+def new_context(cert: str, key: str) -> ssl.SSLContext:
+    """HTTPS settings with one certificate. A new one is made for each certificate: changing an existing one could keep the old certificate too."""
+    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    # Python only reads certificates from files, so these exist for an instant, readable by nobody else.
+    with tempfile.TemporaryDirectory() as folder:
+        paths = []
+        for name, text in (("c", cert), ("k", key)):
+            path = os.path.join(folder, name)
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+                f.write(text)
+            paths.append(path)
+        ctx.load_cert_chain(*paths)
+    return ctx
+
+
+def _settings() -> tuple[dict, dict, str]:
+    with db.session() as s:
+        tls = get_setting(s, "tls")
+        return general(s), tls, secret_setting(s, "tls") if tls else ""
+
+
+async def run() -> None:
+    app = web_app.create()
+    # An ingress in front of Adminbox says who the visitor is; on Docker nothing is, so nothing is trusted.
+    proxy = {"proxy_headers": not config.TLS, "forwarded_allow_ips": "*" if not config.TLS else "127.0.0.1"}
+    common = {"app": app, "host": "0.0.0.0", "log_config": None, "access_log": False, "server_header": False, "timeout_graceful_shutdown": 10, **proxy}
+    servers = [uvicorn.Server(uvicorn.Config(port=config.LISTEN_HTTP, **common))]
+    current, loaded = None, ""  # the HTTPS settings with the certificate now in use
+
+    def apply() -> None:
+        nonlocal current, loaded
+        g, tls, key = _settings()
+        # On Docker the real port is the one in .env, even if another one was already chosen in General settings.
+        port = config.HTTPS_PORT if config.PLATFORM == "docker" else g["https"]
+        web_app.redirect_to["https"] = port if config.TLS and g["mode"] == "https" else None
+        if config.TLS and tls.get("id") and tls["id"] != loaded:
+            fresh = new_context(tls["cert"], key)
+            current, loaded = fresh, tls["id"]
+            log.info("HTTPS certificate loaded, valid until %s", tls.get("exp"))
+
+    apply()
+    if config.TLS:
+        first = current
+
+        def choose(connection, _name, _context) -> None:
+            connection.context = current  # each new visitor gets the certificate now in use
+
+        first.sni_callback = choose
+        servers.append(uvicorn.Server(uvicorn.Config(port=config.LISTEN_HTTPS, ssl_context_factory=lambda *_: first, **common)))
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
+
+    async def follow() -> None:
+        """A new certificate or a change from HTTP to HTTPS applies within seconds, without a restart."""
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), 3)
+            except TimeoutError:
+                try:
+                    await asyncio.to_thread(apply)
+                except (SQLAlchemyError, crypto.KeyProblem, ssl.SSLError, OSError) as e:
+                    log.warning("Settings not read: %s", e)
+        for server in servers:
+            server.should_exit = True
+
+    for server in servers:
+        server.capture_signals = _no_signals  # both servers stop together, from follow()
+    log.info("Adminbox %s is ready: HTTP on %s%s", __version__, config.LISTEN_HTTP, f", HTTPS on {config.LISTEN_HTTPS}" if config.TLS else "")
+    await asyncio.gather(follow(), *(server.serve() for server in servers))
+
+
+class _no_signals:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    prepare()
+    asyncio.run(run())

@@ -1,4 +1,4 @@
-// The interface of Strongbox. Pages are in ../pages, this file says what they show and do.
+// The interface of Adminbox. Pages are in ../pages, this file says what they show and do.
 // The server decides everything: what is hidden here is refused there too.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -15,7 +15,7 @@ const NOBODY = () => ({
   ready: false, closed: null, role: '', me: { id: '', name: '' }, toast: '', servers: [], accounts: [], secrets: [], certs: [], reqs: [], elements: [], subnets: [], dirs: [], map: {}, people: [], models: [], apiEnvs: [], forms: [], calls: [], envNames: [], maint: { on: false }, web: {}, db: {}, prevDb: null, totals: {}, emergency: {}, teams: [], myTeams: [], asks: [], projects: [], preqs: [], dreqs: [], manager: false, prefs: {}, persons: [],
   scanFamilies: [], portNames: {}, ops: {}, projOpen: null, sel: '', srvSel: '', editId: null, curDir: '', netOpen: null, netIp: '', netEdit: null, formId: null, apiTab: 'forms', mapView: 'map', mapSel: null, mapAlso: [], unfold: [], mapQ: '', mapOnly: [], focus: null, compId: null, compEdit: null, compBack: 'CompAdmin' // where this person is in the pages
 });
-let S = { ...NOBODY(), app: 'Strongbox', pub: { dirs: [], maint: {}, emergency: false }, started: false, loginMsg: '' }, root = null, toastTimer;
+let S = { ...NOBODY(), app: 'Adminbox', pub: { dirs: [], maint: {}, emergency: false }, started: false, loginMsg: '' }, root = null, toastTimer;
 const set = (o) => { Object.assign(S, o); root && root.forceUpdate(); };
 const toast = (t) => { set({ toast: t }); clearTimeout(toastTimer); toastTimer = setTimeout(() => set({ toast: '' }), Math.max(3500, t.length * 70)); };
 const go = (p) => { location.hash = p; };
@@ -33,7 +33,7 @@ const roToast = () => toast('Read only during maintenance');
 // ---------- talking to the server
 async function call(method, path, body) {
   const o = { method, headers: {}, credentials: 'same-origin' }; let r;
-  if (method !== 'GET') o.headers['X-Strongbox'] = '1';
+  if (method !== 'GET') o.headers['X-Adminbox'] = '1';
   if (body instanceof FormData) o.body = body; else if (body !== undefined) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
   try { r = await fetch(path, o); } catch (e) { throw Error(S.app + ' does not answer. Check your connection.'); }
   if (r.ok && !/json/.test(r.headers.get('content-type') || '')) return { blob: await r.blob(), name: (/filename="([^"]+)"/.exec(r.headers.get('content-disposition') || '') || [])[1] };
@@ -49,8 +49,8 @@ async function load() { try { const d = await call('GET', '/api/state'); set({ .
 function signedOut() { const { app, pub, started } = S; Object.keys(S).forEach((k) => delete S[k]); Object.assign(S, NOBODY(), { app, pub, started, loginMsg: '' }); go('Login'); set({}); }
 async function signOut(e) { if (e) e.preventDefault(); try { await call('POST', '/api/logout'); } catch (x) {} await look(); signedOut(); }
 // The page asked for before signing in, such as a link to a component: kept for this tab, even through a sign-in provider.
-const keepAfter = (h_) => { try { if (h_ && !/^(Login|Main|Code)?$/.test(h_)) sessionStorage.setItem('strongbox-after', h_); } catch (e) {} };
-const takeAfter = () => { try { const h_ = sessionStorage.getItem('strongbox-after') || ''; sessionStorage.removeItem('strongbox-after'); return h_; } catch (e) { return ''; } };
+const keepAfter = (h_) => { try { if (h_ && !/^(Login|Main|Code)?$/.test(h_)) sessionStorage.setItem('adminbox-after', h_); } catch (e) {} };
+const takeAfter = () => { try { const h_ = sessionStorage.getItem('adminbox-after') || ''; sessionStorage.removeItem('adminbox-after'); return h_; } catch (e) { return ''; } };
 async function look() { try { S.pub = await call('GET', '/api/public'); S.app = S.pub.app; } catch (e) { S.loginMsg = e.message; } }
 // the groups of each directory, read once from the server
 const GROUPS = {};
@@ -416,7 +416,7 @@ class Connection extends Base {
       title: this.isNew ? 'New directory' : d.name, type: d.type, exists: !this.isNew, ldap: !sso, sso, saml: d.type === 'SAML', oidc: d.type === 'OpenID Connect', name: d.name, onName: f('name'), nameHelp: ad ? 'The name of the Windows domain, such as myhomelab.local.' : 'People sign in as name@this.',
       servers: d.servers.map((val, i) => ({ id: 'srv' + i, label: 'Server ' + (i + 1), val, rl: 'Remove server ' + (i + 1), only: d.servers.length < 2, on: (e) => up({ servers: d.servers.map((x, j) => (j === i ? e.target.value : x)) }), remove: () => up({ servers: d.servers.filter((_, j) => j !== i) }) })),
       addServer: () => up({ servers: d.servers.concat('') }), ldaps: d.enc === 'LDAPS', stls: d.enc !== 'LDAPS', setLdaps: () => up({ enc: 'LDAPS' }), setStls: () => up({ enc: 'StartTLS' }), ca: d.ca, onCa: f('ca'), onCaFile: (e) => { const x = e.target.files[0]; if (x) x.text().then((t) => (t.includes('-----BEGIN') ? up({ ca: t }) : toast('This file is not in PEM format'))); },
-      bind: d.user, onBind: f('user'), bindHelp: ad ? 'Such as svc-strongbox@' + (d.name.trim() || 'myhomelab.local') + '.' : 'Such as uid=svc-strongbox,cn=users,' + (d.base || 'dc=myhomelab,dc=local') + '.', pass: d.password, onPass: f('password'), passHelp: this.hasPass ? 'Leave empty to keep the present one.' : '', base: d.base, onBase: f('base'), baseHelp: 'Leave empty for ' + base + '.', attr: d.attr, onAttr: f('attr'), attrHelp: 'Leave empty for ' + (ad ? 'sAMAccountName' : 'uid') + '.',
+      bind: d.user, onBind: f('user'), bindHelp: ad ? 'Such as svc-adminbox@' + (d.name.trim() || 'myhomelab.local') + '.' : 'Such as uid=svc-adminbox,cn=users,' + (d.base || 'dc=myhomelab,dc=local') + '.', pass: d.password, onPass: f('password'), passHelp: this.hasPass ? 'Leave empty to keep the present one.' : '', base: d.base, onBase: f('base'), baseHelp: 'Leave empty for ' + base + '.', attr: d.attr, onAttr: f('attr'), attrHelp: 'Leave empty for ' + (ad ? 'sAMAccountName' : 'uid') + '.',
       metaUrl: d.metadata_url, onMetaUrl: f('metadata_url'), metaXml: d.metadata_xml, onMetaXml: f('metadata_xml'), issuer: d.issuer, onIssuer: f('issuer'), clientId: d.client_id, onClientId: f('client_id'), groupAttr: d.group_attr, onGroupAttr: f('group_attr'), backLabel: d.type === 'SAML' ? 'Return address, also called ACS URL' : 'Return address, also called redirect URI', backUrl: at + (d.type === 'SAML' ? '/acs' : '/callback'), spId: at,
       steps: stepList(s.steps || names.map((t) => ({ t, s: s.testing ? 'Testing' : 'Not tested', ok: null }))), test: () => this.test(), testing: s.testing, testLabel: s.testing ? 'Testing' : s.steps ? 'Test again' : 'Test connection', cantSave: !d.name.trim() || s.busy, error: s.error, save: () => this.save(),
       delLabel: s.del ? 'Click again to delete' : 'Delete directory', del: async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/dirs/' + d.id, undefined, 'Directory deleted')) go('Settings'); }
@@ -445,7 +445,7 @@ class Groups extends Base {
   }
 }
 // ---------- export
-const XNAME = 'strongbox-export.xlsx';
+const XNAME = 'adminbox-export.xlsx';
 const envText = (x) => { const c = cidrOf(x.cidr), own = S.servers.filter((v) => split(v.ip).some((k) => isV4(k) && ip2n(k) >= c.lo && ip2n(k) <= c.hi)).map((v) => v.env); return S.envNames.filter((e) => (x.envs || []).includes(e) || own.includes(e)); };
 const vlanOf = (x) => (x.vlan ? Number(x.vlan) : '');
 function exportSheets(inc, groups, people = []) {
@@ -499,10 +499,10 @@ class General extends Base {
     const url = https ? 'https://' + host + (w.https === '443' ? '' : ':' + w.https) : 'http://' + host + (w.http === '80' ? '' : ':' + w.http);
     const fn = w.certFile ? w.certFile.name : '', pfx = /\.(pfx|p12)$/i.test(fn), own = w.cert === 'own', kept = own && S.web.cert === 'own' && !w.certFile, certOk = !own || kept || (w.certFile && (pfx || w.keyFile)), moved = !portErr && S.web.platform === 'docker' && (w.http !== S.web.envHttp || w.https !== S.web.envHttps);
     return {
-      name: s.name, onName: (e) => this.setState({ name: e.target.value.slice(0, 24), note: 'Changes not saved yet' }), renamed: s.name !== 'Strongbox', resetName: () => this.setState({ name: 'Strongbox', note: 'Changes not saved yet' }),
+      name: s.name, onName: (e) => this.setState({ name: e.target.value.slice(0, 24), note: 'Changes not saved yet' }), renamed: s.name !== 'Adminbox', resetName: () => this.setState({ name: 'Adminbox', note: 'Changes not saved yet' }),
       https, http: !https, setHttps: () => up({ mode: 'https' }), setHttp: () => up({ mode: 'http' }), httpPort: w.http, httpsPort: w.https, onHttpPort: (e) => up({ http: num(e) }), onHttpsPort: (e) => up({ https: num(e) }),
       portErr, address: portErr ? 'Fix the ports first' : url, redirect: portErr ? '' : S.web.behind ? 'HTTPS is handled in front of ' + S.app + ', for example by the Kubernetes ingress.' : https ? 'Anyone using http on port ' + w.http + ' is sent there.' : '',
-      portNote: moved ? 'After saving, also change the ports on the server: in /opt/strongbox/.env, then run the last line.' : '', portCmd: 'HTTP_PORT=' + w.http + '\nHTTPS_PORT=' + w.https + '\n\ncd /opt/strongbox && sudo docker compose up -d',
+      portNote: moved ? 'After saving, also change the ports on the server: in /opt/adminbox/.env, then run the last line.' : '', portCmd: 'HTTP_PORT=' + w.http + '\nHTTPS_PORT=' + w.https + '\n\ncd /opt/adminbox && sudo docker compose up -d',
       selfS: !own, own, setSelf: () => up({ cert: 'self' }), setOwn: () => up({ cert: 'own' }), selfExp: S.web.cert === 'self' ? S.web.selfExp : 'one year after saving', host, renew: () => act('POST', '/api/general/self-signed', undefined, 'New self-signed certificate ready'),
       onCert: (e) => up({ certFile: e.target.files[0] || null }), onKey: (e) => up({ keyFile: e.target.files[0] || null }), isPfx: pfx, needKey: !pfx, pfxPass: s.pfxPass, onPfxPass: (e) => this.setState({ pfxPass: e.target.value }), certMsg: kept ? 'Your certificate is in use. It expires on ' + S.web.selfExp + '.' : own && fn ? (certOk ? fn + ' is ready to use.' : 'Add the private key too.') : '',
       cantSave: !s.name.trim() || !!portErr || !certOk || s.busy, note: s.note, save: () => this.save()
@@ -510,7 +510,7 @@ class General extends Base {
   }
 }
 class Database extends Base {
-  state = { host: '', port: '5432', name: 'strongbox', user: 'strongbox', pass: '', enc: 'full', stage: 'form', steps: [], back: false, drop: false, bpass: '', rfile: null, rpass: '', rsure: false, busy: false };
+  state = { host: '', port: '5432', name: 'adminbox', user: 'adminbox', pass: '', enc: 'full', stage: 'form', steps: [], back: false, drop: false, bpass: '', rfile: null, rpass: '', rsure: false, busy: false };
   componentDidMount() { call('GET', '/api/db/job').then((j) => { if (j.state === 'running') { this.setState({ stage: 'moving', steps: j.steps }); this.follow(); } }, () => {}); }
   componentWillUnmount() { this.gone = true; }
   target() { const s = this.state; return { host: s.host.trim(), port: Number(s.port), name: s.name.trim(), user: s.user.trim(), password: s.pass, enc: s.enc }; }
@@ -536,7 +536,7 @@ class Database extends Base {
       host: s.host, port: s.port, name: s.name, user: s.user, pass: s.pass, enc: s.enc, onEnc: f('enc'), encWarn: s.enc === 'none' ? 'Everything crosses the network unencrypted. Passwords stay encrypted with the master key, but names and addresses do not.' : s.enc === 'any' ? 'Nothing proves that it is the right server.' : '', onHost: f('host'), onPort: (e) => up({ port: e.target.value.replace(/\D/g, '').slice(0, 5) }), onName: f('name'), onUser: f('user'), onPass: f('pass'),
       showSteps: s.steps.length > 0, stepsTitle: s.stage === 'moving' ? 'Moving, please wait' : s.stage === 'done' ? 'Moved' : s.stage === 'ready' ? 'This server is ready' : s.stage === 'checking' ? 'Checking' : 'This server is not ready', steps: stepList(s.steps),
       canCheck: !busy && s.stage !== 'ready', ready: s.stage === 'ready', cantCheck: !s.host.trim() || portBad || !s.name.trim() || !s.user.trim() || !s.pass, check: () => this.check(), cancel: () => up({}), move: () => this.move(),
-      keyCmd: S.web.platform === 'kubernetes' ? 'kubectl -n strongbox get secret strongbox-master-key' : 'sudo cat /etc/strongbox/master.key',
+      keyCmd: S.web.platform === 'kubernetes' ? 'kubectl -n adminbox get secret adminbox-master-key' : 'sudo cat /etc/adminbox/master.key',
       bpass: s.bpass, onBpass: (e) => this.setState({ bpass: e.target.value }), noBpass: s.bpass.length < 12 || s.busy, backup: async () => { this.setState({ busy: true }); if (await saveFrom('POST', '/api/db/backup', { password: s.bpass })) this.setState({ bpass: '' }); this.setState({ busy: false }); },
       onRestore: (e) => this.setState({ rfile: e.target.files[0] || null, rsure: false, rpass: '' }), hasRestore: !!s.rfile, rpass: s.rpass, onRpass: (e) => this.setState({ rpass: e.target.value, rsure: false }), restoreLabel: s.busy ? 'Restoring' : s.rsure ? 'Click again to replace everything' : 'Restore this file',
       restore: () => { if (!s.rpass) return toast('Enter the password of this file'); if (!s.rsure) return this.setState({ rsure: true }); this.again('/api/db/restore', 'The backup is restored. Sign in again.', form({ file: s.rfile, password: s.rpass })); }
@@ -622,8 +622,11 @@ class Network extends Base {
     // the scan of this subnet
     const admin = S.role === 'Admin', sv = x.scan, job = s.job, fams = S.scanFamilies || [];
     const answered = (sv ? sv.results : []).map((r) => { const i = x.ips.find((v) => v.ip === r.ip), srv = S.servers.find((v) => v.ip.split(/[\s,;]+/).includes(r.ip) || (r.name && v.f === r.name));
-      return { n: ip2n(r.ip), ip: r.ip, name: r.name || 'No DNS name', found: foundText(r), inSb: i ? 'Taken by ' + (i.owner === me() ? 'you' : short(i.owner)) : srv ? 'Server ' + srv.f + ', ' + srv.env : 'Not known', color: i || srv ? '#07452f' : '#6b4100',
-        can: !i && !srv && admin && !!r.name, label: 'Add', al: 'Add ' + r.name + ' to Environments', note: i || srv ? 'Matches' : !r.name && admin ? 'Add it in Environments' : '',
+      const known = srv ? srv.f : i ? i.fqdn || '' : '', same = !!r.name && r.name === known;
+      // the DNS has no name, or another name than the one Adminbox knows
+      const dnsNote = !r.name && known ? 'No reverse DNS (PTR) record for this address' : r.name && known && !same ? 'The DNS says ' + r.name : '';
+      return { n: ip2n(r.ip), ip: r.ip, name: r.name || known || 'No DNS name', dnsNote, found: foundText(r), inSb: i ? 'Taken by ' + (i.owner === me() ? 'you' : short(i.owner)) : srv ? 'Server ' + srv.f + ', ' + srv.env : 'Not known', color: i || srv ? '#07452f' : '#6b4100',
+        can: !i && !srv && admin && !!r.name, label: 'Add', al: 'Add ' + r.name + ' to Environments', note: !(i || srv) ? (!r.name && admin ? 'Add it in Environments' : '') : same || !known ? 'Matches' : r.name ? 'Check the DNS' : 'Matches by IP',
         go: () => act('POST', '/api/servers', { f: r.name, ip: r.ip, env: (x.envs || [])[0] || S.envNames[0], cats: uniq(fams.filter((f) => r.ports.some((p) => f.ports.includes(p))).map((f) => f.name)) }, r.name + ' added to Environments') }; });
     const silent = sv ? x.ips.filter((i) => !sv.results.some((r) => r.ip === i.ip)).map((i) => ({ n: ip2n(i.ip), ip: i.ip, name: recName(i) || '', found: 'Nothing answered', inSb: 'Taken by ' + (i.owner === me() ? 'you' : short(i.owner)), color: '#9b1219', can: false, note: 'Check it' })) : [];
     const results = answered.concat(silent).sort((a, b) => a.n - b.n), running = !!(job && job.running), on = fams.filter((f) => !s.scOff[f.name]);
@@ -732,11 +735,11 @@ class SubnetImport extends Base {
     this.setState({ file: name, text, sep: p.sep, res: r, err: '' });
   }
   renderVals() {
-    // checked again at each render, against what Strongbox holds now
+    // checked again at each render, against what Adminbox holds now
     const s = this.state, res = s.text ? checkCsv(parseCsv(s.text)) : null, rows = res ? res.rows : [], good = rows.filter((r) => !r.err), nNew = good.filter((r) => !r.same).length, nSame = good.length - nNew, nUpd = s.exist === 'upd' ? nSame : 0, nErr = rows.length - good.length, total = nNew + nUpd;
     return {
       pick: async () => { const f = await pickFile('.csv,.txt'); if (!f) return; if (f.size > 1048576) return this.setState({ file: '', text: '', res: null, err: 'This file is larger than 1 MB.' }); this.load(f.name, await f.text()); },
-      useSample: () => this.load('strongbox-subnets-sample.csv', SAMPLE_CSV), getSample: () => download('strongbox-subnets-sample.csv', new Blob([SAMPLE_CSV], { type: 'text/csv' })),
+      useSample: () => this.load('adminbox-subnets-sample.csv', SAMPLE_CSV), getSample: () => download('adminbox-subnets-sample.csv', new Blob([SAMPLE_CSV], { type: 'text/csv' })),
       fileLine: res ? s.file + ': ' + rows.length + (rows.length === 1 ? ' line' : ' lines') + ', separated by ' + (s.sep === ';' ? 'semicolons' : 'commas') + '.' + (res.extra.length ? ' Ignored: ' + res.extra.join(', ') + '.' : '') + (res.more ? ' Only the first 500 lines are read.' : '') : '',
       fileErr: s.err ? (s.file ? s.file + ': ' : '') + s.err : '', hasRows: rows.length > 0,
       summary: [nNew + ' new', nSame ? nSame + ' already in ' + S.app : '', nErr ? nErr + (nErr === 1 ? ' with an error' : ' with errors') : ''].filter(Boolean).join(', ') + '.' + (nErr ? ' Lines with an error are not imported: fix them in the file and choose it again.' : ''),
@@ -1193,7 +1196,7 @@ class Projects extends Base {
 // ---------- shell
 const PAGES = { SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
 // why a sign-in through a provider such as Authentik did not work
-function cookieMessage() { const m = /(?:^|; )strongbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'strongbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
+function cookieMessage() { const m = /(?:^|; )adminbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'adminbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
 class App extends React.Component {
   state = { page: 'Login', n: 0 };
   read() {

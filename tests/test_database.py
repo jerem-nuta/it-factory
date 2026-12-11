@@ -4,9 +4,9 @@ import time
 import pytest
 from conftest import URL, Browser, audit, erase, sql
 from sqlalchemy import text
-from strongbox import crypto, db, dbmove
-from strongbox.core import moving
-from strongbox.net import Refused
+from adminbox import crypto, db, dbmove
+from adminbox.core import moving
+from adminbox.net import Refused
 from test_vault import PW, account
 
 SECOND = os.environ.get("TEST_DATABASE_URL_2", "")
@@ -59,9 +59,9 @@ def test_a_backup_needs_the_same_master_key(admin):
 def test_backup_through_the_page(admin):
     account(admin)
     r = admin.post("/api/db/backup", json={"password": "a long password"})
-    assert r.status_code == 200 and r.content.startswith(crypto.BACKUP_MAGIC) and ".strongbox" in r.headers["content-disposition"]
+    assert r.status_code == 200 and r.content.startswith(crypto.BACKUP_MAGIC) and ".adminbox" in r.headers["content-disposition"]
     assert admin.post("/api/db/backup", json={"password": "short"}).status_code == 400
-    r = admin.post("/api/db/restore", files={"file": ("b.strongbox", r.content)}, data={"password": "a long password"})
+    r = admin.post("/api/db/restore", files={"file": ("b.adminbox", r.content)}, data={"password": "a long password"})
     assert r.status_code == 200, r.text
     assert Browser().login("alice").status_code == 200
 

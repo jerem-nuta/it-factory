@@ -2,7 +2,7 @@ import threading
 
 import pytest
 from conftest import DIR, audit
-from strongbox import net
+from adminbox import net
 
 SUBNET = {"name": "Servers", "cidr": "10.1.0.0/24", "gw": "10.1.0.1", "vlan": "10", "ranges": [
     {"type": "reserved", "from": "10.1.0.2", "to": "10.1.0.9", "note": "Switches"}, {"type": "dhcp", "from": "10.1.0.200", "to": "10.1.0.250"}]}
@@ -106,7 +106,7 @@ def test_names():
 
 def test_a_scan_finds_what_answers_and_never_frees_anything(admin, user, monkeypatch):
     import time as _t
-    from strongbox import scanner
+    from adminbox import scanner
 
     async def fake_port(ip, port, gate):
         return ip.endswith(".5") and port == 5432
@@ -172,7 +172,7 @@ def test_import_adds_good_lines_and_never_bad_ones(admin):
 
 
 def test_import_reasons_match_the_page():
-    from strongbox.routes.network import ImportLine, check_lines
+    from adminbox.routes.network import ImportLine, check_lines
     lines = [line(4, "", "10.30.0.0/24"), line(5, "No cidr", ""), line(6, "Wide", "10.0.0.0/8"), line(7, "Middle", "10.40.0.5/24"),
              line(8, "Gw", "10.41.0.0/24", "10.42.0.1"), line(10, "Vlan", "10.43.0.0/24", vlan="0"), line(11, "Env", "10.44.0.0/24", envs=["Prod"]),
              line(12, "A", "10.46.0.0/23"), line(13, "B", "10.46.1.0/24")]
@@ -216,7 +216,7 @@ def test_only_admins_import_and_lines_are_limited(admin, user):
 
 
 def test_import_scans_new_subnets_up_to_a_22_one_after_another(admin, monkeypatch):
-    from strongbox import scanner
+    from adminbox import scanner
     queued = []
     monkeypatch.setattr(scanner, "start_many", lambda subnets, *a: queued.extend(c for _, c in subnets) or len(subnets))
     r = bring(admin, [line(2, "Small", "10.5.0.0/24"), line(3, "Edge", "10.6.0.0/22"), line(4, "Big", "10.7.0.0/21")], [2, 3, 4], scan=True)
@@ -228,7 +228,7 @@ def test_import_refuses_a_cidr_held_by_two_subnets(admin):
     subnet(admin, name="Servers bis")  # the form allows it, after a warning
     r = bring(admin, [line(2, "Servers", "10.1.0.0/24", vlan="30")], [], exist="upd")
     assert r.status_code == 400 and {x["vlan"] for x in admin.state()["subnets"]} == {"10"}
-    from strongbox.routes.network import ImportLine, check_lines
-    from strongbox.tables import Subnet
+    from adminbox.routes.network import ImportLine, check_lines
+    from adminbox.tables import Subnet
     two = [Subnet(name=n, cidr="10.1.0.0/24", lo=167837696, hi=167837951) for n in ("A", "B")]
-    assert check_lines([ImportLine(**line(2, "X", "10.1.0.0/24"))], two)[0]["err"] == "2 subnets in Strongbox have this CIDR. Change them by hand."
+    assert check_lines([ImportLine(**line(2, "X", "10.1.0.0/24"))], two)[0]["err"] == "2 subnets in Adminbox have this CIDR. Change them by hand."

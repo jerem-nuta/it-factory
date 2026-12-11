@@ -1,8 +1,8 @@
 import httpx
 import pytest
 from conftest import audit, whole_database
-from strongbox import apiforms, web
-from strongbox.net import Refused
+from adminbox import apiforms, web
+from adminbox.net import Refused
 
 OP = {"id": "createSubnet", "title": "Create a subnet", "path": "/api/v1/{zone}/subnets", "auto": "X-Request-Id", "roles": [], "area": "", "words": "", "fields": [
     {"id": "path:zone", "key": "zone", "in": "path", "type": "text", "required": True, "nf": "", "label": "Zone"},
@@ -44,7 +44,7 @@ def test_only_the_start_of_an_https_address(url):
 
 
 @pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "169.254.169.254", "[::1]", "0.0.0.0"])
-def test_strongbox_never_calls_itself(host):
+def test_adminbox_never_calls_itself(host):
     with pytest.raises(Refused):
         web.check_target(f"https://{host}/")
 

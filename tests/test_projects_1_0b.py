@@ -35,7 +35,7 @@ def test_why_is_short_and_the_objective_is_needed(admin):
     r = admin.post("/api/projects", json={**project_body(), "urls": [{"name": "Flows", "url": "https://lucid.app/lucidchart/abc/edit"}]})
     assert r.status_code == 200
     p = project(admin, r.json()["id"])
-    assert p["objective"] == "Strongbox and GitLab on pg01.\nDone when both run there." and [u["name"] for u in p["urls"]] == ["Flows"]
+    assert p["objective"] == "Adminbox and GitLab on pg01.\nDone when both run there." and [u["name"] for u in p["urls"]] == ["Flows"]
     assert admin.post("/api/projects", json={**project_body(), "urls": [{"name": "Bad", "url": "javascript:alert(1)"}]}).status_code == 400
 
 

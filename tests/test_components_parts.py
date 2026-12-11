@@ -2,7 +2,7 @@
 
 import pytest
 from conftest import audit
-from strongbox import db, dbmove
+from adminbox import db, dbmove
 from test_components import add, change, parts
 
 

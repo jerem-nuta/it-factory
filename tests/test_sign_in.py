@@ -1,7 +1,7 @@
 import datetime as dt
 
 from conftest import DIR, DOMAIN, Browser, audit, sql
-from strongbox import app as web_app
+from adminbox import app as web_app
 
 
 def test_right_password(anyone):
@@ -68,23 +68,23 @@ def test_session_ends_after_ten_hours_even_when_used(user):
 
 
 def test_signing_out_really_ends_the_session(user):
-    cookie = user.cookies["strongbox_session"]
+    cookie = user.cookies["adminbox_session"]
     user.post("/api/logout")
     other = Browser()
-    other.cookies.set("strongbox_session", cookie)
+    other.cookies.set("adminbox_session", cookie)
     assert other.get("/api/state").status_code == 401
 
 
 def test_the_cookie_itself_is_not_in_the_database(user):
-    cookie = user.cookies["strongbox_session"]
+    cookie = user.cookies["adminbox_session"]
     assert cookie not in str(sql("SELECT * FROM session"))
 
 
 def test_another_site_cannot_act_for_someone(user):
     body = {"kind": "password", "name": "x", "value": "y"}
-    assert user.post("/api/secrets", json=body, headers={"X-Strongbox": ""}).status_code == 403
+    assert user.post("/api/secrets", json=body, headers={"X-Adminbox": ""}).status_code == 403
     assert user.post("/api/secrets", json=body, headers={"Origin": "https://evil.test"}).status_code == 403
-    assert user.post("/api/secrets", json=body, headers={"Origin": "https://strongbox.test"}).status_code == 200
+    assert user.post("/api/secrets", json=body, headers={"Origin": "https://adminbox.test"}).status_code == 200
 
 
 def test_emergency_account_is_recorded(anyone):
@@ -105,9 +105,9 @@ def test_security_headers_and_redirect(anyone):
     assert "script-src 'self'" in r.headers["content-security-policy"] and "unsafe-inline" not in r.headers["content-security-policy"]
     assert r.headers["x-frame-options"] == "DENY" and anyone.get("/api/public").headers["cache-control"] == "no-store"
     web_app.redirect_to["https"] = "8443"
-    r = anyone.get("http://strongbox.test:8080/a?b=1", follow_redirects=False)
-    assert r.status_code == 308 and r.headers["location"] == "https://strongbox.test:8443/a?b=1"
-    assert anyone.get("http://strongbox.test/health").status_code == 200
+    r = anyone.get("http://adminbox.test:8080/a?b=1", follow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"] == "https://adminbox.test:8443/a?b=1"
+    assert anyone.get("http://adminbox.test/health").status_code == 200
 
 
 def test_maintenance(user, admin):

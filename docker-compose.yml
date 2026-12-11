@@ -1,9 +1,9 @@
-# Strongbox on Docker. Its settings are in the file .env, made by scripts/setup.sh.
-name: strongbox
+# Adminbox on Docker. Its settings are in the file .env, made by scripts/setup.sh.
+name: adminbox
 
 services:
   app:
-    image: ${STRONGBOX_IMAGE:-strongbox:local}
+    image: ${ADMINBOX_IMAGE:-adminbox:local}
     build:
       context: .
       args:
@@ -16,17 +16,20 @@ services:
         condition: service_healthy
         required: false
     environment:
-      STRONGBOX_HOST: ${STRONGBOX_HOST:?Run scripts/setup.sh first}
-      STRONGBOX_DATABASE_URL: ${DATABASE_URL:-postgresql://strongbox:${DB_PASSWORD}@db:5432/strongbox}
-      STRONGBOX_PLATFORM: docker
+      ADMINBOX_HOST: ${ADMINBOX_HOST:?Run scripts/setup.sh first}
+      ADMINBOX_DATABASE_URL: ${DATABASE_URL:-postgresql://adminbox:${DB_PASSWORD}@db:5432/adminbox}
+      ADMINBOX_PLATFORM: docker
       HTTP_PORT: ${HTTP_PORT:-80}
       HTTPS_PORT: ${HTTPS_PORT:-443}
       TZ: ${TZ:-Europe/Paris}
     ports:
       - "${HTTP_PORT:-80}:8080"
       - "${HTTPS_PORT:-443}:8443"
+    networks:
+      - default    # browsers, Active Directory, subnet scans, API forms
+      - database   # its own database, and nothing else
     volumes:
-      - ${MASTER_KEY_FILE:-/etc/strongbox/master.key}:/run/secrets/master.key:ro,z
+      - ${MASTER_KEY_FILE:-/etc/adminbox/master.key}:/run/secrets/master.key:ro,z
       - data:/data
     read_only: true
     tmpfs:
@@ -41,22 +44,23 @@ services:
       driver: json-file
       options: { max-size: 10m, max-file: "5" }
 
-  # The database that comes with Strongbox. It is not reachable from the network.
-  # It only runs while COMPOSE_PROFILES=builtin-db is in .env.
+  # The database that comes with Adminbox. It only runs while COMPOSE_PROFILES=builtin-db is in .env.
+  # It publishes no port, and it is only on the network "database": Adminbox reaches it, and it reaches nothing.
   db:
     image: ${POSTGRES_IMAGE:-postgres:18}
     profiles: [builtin-db]
     restart: unless-stopped
+    networks: [database]
     environment:
-      POSTGRES_USER: strongbox
-      POSTGRES_DB: strongbox
+      POSTGRES_USER: adminbox
+      POSTGRES_DB: adminbox
       POSTGRES_PASSWORD: ${DB_PASSWORD:-}
     volumes:
       # PostgreSQL 18 keeps its files in /var/lib/postgresql/18/docker: the volume is mounted one level up.
       # A new volume, so that the PostgreSQL 17 files of earlier versions (volume "db") are never touched.
       - db18:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U strongbox -d strongbox"]
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U adminbox -d adminbox"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -65,6 +69,15 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *logging
+
+networks:
+  default:
+  # Internal: Docker gives it no way out. Containers on it reach each other, and nothing else: not the LAN, not the Internet.
+  database:
+    internal: true
+    driver_opts:
+      # The server itself has no address on it either, so the database cannot reach what runs on the server.
+      com.docker.network.bridge.inhibit_ipv4: "true"
 
 volumes:
   data:

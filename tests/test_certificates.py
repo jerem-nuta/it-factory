@@ -5,7 +5,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
-from strongbox import pki
+from adminbox import pki
 
 name = lambda t: x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, t)])  # noqa: E731
 NOW = dt.datetime.now(dt.timezone.utc)
@@ -112,9 +112,9 @@ def test_incomplete_chain_is_explained(admin, user):
     assert user.get(f"/api/certs/{c}/files/cert").status_code == 200 and "not published" in user.get(f"/api/certs/{c}/files/full").json()["error"]
 
 
-def test_https_certificate_of_strongbox(admin):
-    cert, key, _ = pki.self_signed("strongbox.test")
-    _, other, _ = pki.self_signed("strongbox.test")
+def test_https_certificate_of_adminbox(admin):
+    cert, key, _ = pki.self_signed("adminbox.test")
+    _, other, _ = pki.self_signed("adminbox.test")
     send = lambda k: admin.post("/api/general", data={"name": "Vault", "mode": "https", "http": "80", "https": "443", "cert": "own"}, files={"cert_file": ("c.pem", cert), "key_file": ("k.pem", k)})
     assert send(other).status_code == 400 and send(key).status_code == 200
     assert admin.state()["app"] == "Vault"
