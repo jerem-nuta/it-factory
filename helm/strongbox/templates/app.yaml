@@ -37,6 +37,8 @@ spec:
         runAsGroup: 10001
         fsGroup: 10001
         seccompProfile: { type: RuntimeDefault }
+        sysctls:
+          - { name: net.ipv4.ping_group_range, value: "0 2147483647" }  # a safe sysctl: the subnet scan pings without any special right
       containers:
         - name: app
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"

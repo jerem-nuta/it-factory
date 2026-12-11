@@ -32,6 +32,8 @@ services:
     tmpfs:
       - /tmp
     cap_drop: [ALL]
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"  # lets the subnet scan ping without any special right
     security_opt:
       - no-new-privileges:true
     stop_grace_period: 20s

@@ -224,6 +224,7 @@ class Subnet(Base):
     envs: Mapped[list] = mapped_column(Json, default=list)
     els: Mapped[list] = mapped_column(Json, default=list)
     ranges: Mapped[list] = mapped_column(Json, default=list)
+    scan: Mapped[dict | None] = mapped_column(Json)  # the last scan: when, by whom, and what answered
 
 
 class IpAddress(Base):

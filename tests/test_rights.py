@@ -14,7 +14,7 @@ USERS = {
     "PUT /api/forms/{form_id}", "DELETE /api/forms/{form_id}", "POST /api/calls",
     "POST /api/asks", "POST /api/asks/{ask_id}/approve", "POST /api/asks/{ask_id}/refuse", "POST /api/asks/{ask_id}/cancel", "POST /api/asks/{ask_id}/close",
     "POST /api/project-requests", "POST /api/project-requests/{request_id}/cancel", "PUT /api/projects/{project_id}/status",
-    "POST /api/projects/{project_id}/give", "PUT /api/me/prefs",
+    "POST /api/projects/{project_id}/give", "PUT /api/me/prefs", "POST /api/subnets/{subnet_id}/scan", "GET /api/subnets/{subnet_id}/scan",
 }
 
 

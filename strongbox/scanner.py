@@ -1,0 +1,136 @@
+"""Scan a subnet: ping, then try the usual ports of each family. Nothing is ever freed or overwritten: a silent address may sit
+behind a firewall. Ping uses the Linux "ping socket", which needs no special right when net.ipv4.ping_group_range allows it."""
+
+import asyncio
+import ipaddress
+import socket
+import struct
+import threading
+import time
+
+from sqlalchemy import select
+
+from . import db
+from .core import record
+from .tables import Subnet, now
+
+PORT_NAMES = {1521: "Oracle", 5432: "PostgreSQL", 1433: "SQL Server", 3306: "MySQL", 27017: "MongoDB", 6379: "Redis", 80: "HTTP", 443: "HTTPS", 8080: "HTTP",
+              8443: "HTTPS", 53: "DNS", 88: "Kerberos", 389: "LDAP", 636: "LDAPS", 22: "SSH", 3389: "RDP", 5985: "WinRM", 5986: "WinRM", 9440: "Prism",
+              8006: "Proxmox", 902: "ESXi", 445: "SMB", 2049: "NFS", 3260: "iSCSI"}
+FAMILIES = [
+    {"name": "Databases", "ports": [1521, 5432, 1433, 3306, 27017, 6379]},
+    {"name": "Web apps", "ports": [80, 443, 8080, 8443]},
+    {"name": "Directory", "ports": [53, 88, 389, 636]},
+    {"name": "Remote access", "ports": [22, 3389, 5985, 5986]},
+    {"name": "Virtualization", "ports": [9440, 8006, 902]},
+    {"name": "Storage", "ports": [445, 2049, 3260]},
+]
+MAX_ADDRESSES = 1024  # a /22 at most
+AT_ONCE = 200  # connection tries at the same time: gentle enough for firewalls and intrusion detection
+JOBS: dict[str, dict] = {}  # subnet id: progress of the scan running in this process
+LOCK = threading.Lock()
+
+
+class NoPing(Exception):
+    pass
+
+
+def _checksum(b: bytes) -> int:
+    if len(b) % 2:
+        b += b"\0"
+    s = sum(struct.unpack(f"!{len(b) // 2}H", b))
+    s = (s >> 16) + (s & 0xFFFF)
+    return ~(s + (s >> 16)) & 0xFFFF
+
+
+def ping(ip: str, timeout: float = 1.0) -> bool:
+    try:
+        sk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
+    except (PermissionError, OSError) as e:
+        raise NoPing(str(e)) from None
+    with sk:
+        body = b"strongbox"
+        packet = struct.pack("!BBHHH", 8, 0, 0, 0, 1) + body
+        packet = struct.pack("!BBHHH", 8, 0, _checksum(packet), 0, 1) + body
+        end = time.monotonic() + timeout
+        try:
+            sk.sendto(packet, (ip, 0))
+            while (left := end - time.monotonic()) > 0:
+                sk.settimeout(left)
+                data, addr = sk.recvfrom(1024)
+                if addr[0] == ip and data[:1] == b"\0":  # echo reply
+                    return True
+        except (socket.timeout, OSError):
+            return False
+    return False
+
+
+async def _port(ip: str, port: int, gate: asyncio.Semaphore) -> bool:
+    async with gate:
+        try:
+            _, w = await asyncio.wait_for(asyncio.open_connection(ip, port), 0.8)
+            w.close()
+            return True
+        except (OSError, asyncio.TimeoutError):
+            return False
+
+
+async def _name(ip: str) -> str:
+    try:
+        return (await asyncio.wait_for(asyncio.to_thread(socket.gethostbyaddr, ip), 2))[0].lower()
+    except (OSError, asyncio.TimeoutError):
+        return ""
+
+
+async def scan(hosts: list[str], do_ping: bool, ports: list[int], job: dict) -> tuple[list[dict], bool]:
+    gate, threads, no_ping = asyncio.Semaphore(AT_ONCE), asyncio.Semaphore(64), False
+
+    async def one(ip: str) -> dict | None:
+        nonlocal no_ping
+        alive = False
+        if do_ping and not no_ping:
+            async with threads:
+                try:
+                    alive = await asyncio.to_thread(ping, ip)
+                except NoPing:
+                    no_ping = True
+        found = [p for p, ok in zip(ports, await asyncio.gather(*(_port(ip, p, gate) for p in ports))) if ok]
+        job["done"] += 1
+        if not alive and not found:
+            return None
+        return {"ip": ip, "ping": alive, "ports": found, "name": await _name(ip)}
+
+    out = [r for r in await asyncio.gather(*(one(h) for h in hosts)) if r]
+    return out, no_ping
+
+
+def hosts_of(cidr: str) -> list[str]:
+    n = ipaddress.ip_network(cidr, strict=False)
+    return [str(h) for h in n.hosts()]
+
+
+def start(subnet_id: str, cidr: str, do_ping: bool, ports: list[int], who: str, name: str, ip: str) -> bool:
+    """Run in the background. False when a scan of this subnet is already running."""
+    with LOCK:
+        if JOBS.get(subnet_id, {}).get("running"):
+            return False
+        hosts = hosts_of(cidr)
+        job = JOBS[subnet_id] = {"running": True, "done": 0, "total": len(hosts), "found": 0}
+
+    def run() -> None:
+        t0 = time.monotonic()
+        try:
+            results, no_ping = asyncio.run(scan(hosts, do_ping, sorted(set(ports)), job))
+            with db.session() as s:
+                x = s.get(Subnet, subnet_id)
+                if x is not None:
+                    x.scan = {"at": now().isoformat(), "by": name, "secs": round(time.monotonic() - t0), "total": len(hosts), "ping": do_ping and not no_ping,
+                              "noPing": do_ping and no_ping, "ports": sorted(set(ports)), "results": results}
+                    record(s, who, ip, "Subnet scanned", x.name, f"{len(results)} answered, {len(hosts) - len(results)} silent")
+                    s.commit()
+            job["found"] = len(results)
+        finally:
+            job["running"] = False
+
+    threading.Thread(target=run, name=f"scan-{subnet_id}", daemon=True).start()
+    return True

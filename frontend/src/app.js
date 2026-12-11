@@ -7,13 +7,13 @@ import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from
 import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES } from './map.js';
 const h = React.createElement;
-const RED = ['CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
-const TITLES = { Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component' };
+const RED = ['Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
+const TITLES = { Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects' };
 
 // ---------- what this browser knows
 const NOBODY = () => ({
-  ready: false, closed: null, role: '', me: { id: '', name: '' }, toast: '', servers: [], accounts: [], secrets: [], certs: [], reqs: [], elements: [], subnets: [], dirs: [], map: {}, people: [], models: [], apiEnvs: [], forms: [], calls: [], envNames: [], maint: { on: false }, web: {}, db: {}, prevDb: null, totals: {}, emergency: {},
-  ops: {}, sel: '', srvSel: '', editId: null, curDir: '', netOpen: null, netIp: '', netEdit: null, formId: null, apiTab: 'forms', mapView: 'map', mapSel: null, compId: null, compEdit: null, compBack: 'CompAdmin' // where this person is in the pages
+  ready: false, closed: null, role: '', me: { id: '', name: '' }, toast: '', servers: [], accounts: [], secrets: [], certs: [], reqs: [], elements: [], subnets: [], dirs: [], map: {}, people: [], models: [], apiEnvs: [], forms: [], calls: [], envNames: [], maint: { on: false }, web: {}, db: {}, prevDb: null, totals: {}, emergency: {}, teams: [], myTeams: [], asks: [], projects: [], preqs: [], prefs: {}, persons: [],
+  scanFamilies: [], portNames: {}, ops: {}, projOpen: null, sel: '', srvSel: '', editId: null, curDir: '', netOpen: null, netIp: '', netEdit: null, formId: null, apiTab: 'forms', mapView: 'map', mapSel: null, compId: null, compEdit: null, compBack: 'CompAdmin' // where this person is in the pages
 });
 let S = { ...NOBODY(), app: 'Strongbox', pub: { dirs: [], maint: {}, emergency: false }, started: false, loginMsg: '' }, root = null, toastTimer;
 const set = (o) => { Object.assign(S, o); root && root.forceUpdate(); };
@@ -77,8 +77,28 @@ const color = (p) => Array.from(p || '').map((c) => ({ c, k: /[0-9]/.test(c) ? '
 const stepList = (steps) => steps.map((x) => ({ t: x.t, s: x.s, k: x.ok === true ? '#0b6b4a' : x.ok === false ? '#9b1219' : '#6b5552' }));
 
 // ---------- base
+// ---------- teams, approvals, projects: the server decides, these only say it in words
+const HOURS = [[1, '1 hour'], [4, '4 hours'], [8, '8 hours'], [24, '1 day'], [168, '1 week']];
+const howLong = (n) => (HOURS.find((x) => x[0] === n) || [0, n + ' hours'])[1];
+const teamName = (id) => (S.teams.find((x) => x.id === id) || {}).name;
+const whoAnswers = (a) => (a.approval && a.approval.by && teamName(a.approval.by)) || 'Admins';
+const personName = (id) => (S.persons.find((x) => x.id === id) || {}).name || short(id);
+const clock = (ms) => { const d = new Date(ms), at = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? at : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) + ', ' + at; };
+const sinceWhen = (ms) => (new Date(ms).toDateString() === new Date().toDateString() ? 'at ' : 'on ') + clock(ms);
+const DAY = 864e5, day0 = () => { const d = new Date(); d.setHours(12, 0, 0, 0); return d.getTime(); }, dayN = (n) => day0() + n * DAY;
+const fromIso = (s) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return NaN; const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12).getTime(); };
+const isoDay = (ms) => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const dateText = (ms) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
+const PSTATUS = { todo: ['To do', '#eef1f8', '#3b4566', '#8a94b3'], doing: ['In progress', '#e3e9ff', '#1c34b8', '#2346e8'], wait: ['Waiting', '#fff1cc', '#6b4100', '#d99a00'], done: ['Done', '#d8f3e6', '#07452f', '#1d8a5c'], late: ['Late', '#fde0dd', '#7c0d14', '#b3161f'] };
+const isLate = (x) => x.status !== 'done' && fromIso(x.due) < day0() - DAY / 2;
+const stOf = (x) => { const k = isLate(x) ? 'late' : x.status, v = PSTATUS[k]; return { name: k === 'late' ? 'Late, ' + PSTATUS[x.status][0].toLowerCase() : v[0], bg: v[1], fg: v[2], bar: v[3] }; };
+const ownerName = (x) => (x.owner.t ? teamName(x.owner.t) || 'A deleted team' : x.ownerName || personName(x.owner.u));
+const initials = (n) => n.split(/[\s,]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+const isMine = (x) => x.owner.u === me() || x.admin === me() || (x.past || []).includes(me()) || (!!x.owner.t && S.myTeams.includes(x.owner.t));
+const linkName = (k) => { const [kind, id] = [k.slice(0, 1), k.slice(2)]; return kind === 'a' ? (S.accounts.find((a) => a.id === id) || { name: 'A hidden account' }).name : (S.servers.find((v) => v.id === id) || { f: id }).f; };
+
 class Base extends React.Component {
-  common() { const n = S.reqs.filter((r) => r.status === 'Waiting').length; return { yes: true, app: S.app, isAdmin: S.role === 'Admin', roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role, userName: S.me.name, waiting: S.role === 'Admin' && n || '', signOut, envNames: S.envNames, aq: this.state && this.state.aq, onAq: (e) => this.setState({ aq: e.target.value }) }; }
+  common() { const n = S.reqs.filter((r) => r.status === 'Waiting').length; return { yes: true, toAnswer: S.asks.filter((x) => x.status === 'wait' && x.canAnswer).length + (S.role === 'Admin' ? S.preqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) || '', app: S.app, isAdmin: S.role === 'Admin', roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role, userName: S.me.name, waiting: S.role === 'Admin' && n || '', signOut, envNames: S.envNames, aq: this.state && this.state.aq, onAq: (e) => this.setState({ aq: e.target.value }) }; }
   catNames() { return uniq(S.servers.flatMap((x) => x.cats).concat(S.accounts.flatMap((a) => a.cats))).sort(); }
   combo(id, all, pick, create, hint, verb = 'Create') {
     const s = this.state, open = s.add === id, q = open ? s.aq.trim().toLowerCase() : '';
@@ -96,8 +116,9 @@ const srvOpt = (x) => ({ id: x.id, name: x.f, sub: x.ip + ', ' + x.env + ', ' + 
 
 // ---------- vault
 class Main extends Base {
-  state = { q: '', env: 'All environments', fc: [], left: 0, pw: '', copied: false, add: null, aq: '', pe: '' };
-  componentWillUnmount() { clearInterval(this.timer); }
+  state = { q: '', env: 'All environments', fc: [], left: 0, pw: '', copied: false, add: null, aq: '', pe: '', apForm: false, apWhy: '', apTime: 1 };
+  componentDidMount() { this.tick = setInterval(() => { if (S.asks.some((x) => x.mine && x.status === 'open' && x.until <= Date.now())) { this.hide(); load(); } }, 5000); }
+  componentWillUnmount() { clearInterval(this.timer); clearInterval(this.tick); }
   hide() { clearInterval(this.timer); this.setState({ left: 0, pw: '' }); }
   async get(how) { try { return (await call('POST', '/api/accounts/' + this.cur.id + '/reveal', { env: this.env, how })).value; } catch (e) { toast(e.message); return null; } }
   async show() { const at = this.cur.id + this.env, pw = await this.get('show'); if (pw === null || at !== this.cur.id + this.env) return; clearInterval(this.timer); this.setState({ left: 30, pw }); this.timer = setInterval(() => { const n = this.state.left - 1; if (n <= 0) this.hide(); else this.setState({ left: n }); }, 1000); }
@@ -114,12 +135,23 @@ class Main extends Base {
     const add = (o, t) => act('POST', '/api/accounts/' + cur.a.id + '/add', o, t), addCat = (c) => add({ category: c }, 'Category added');
     const rows = found.map(({ a, mine, hosts, hit, cats }) => {
       const x = (q && hit) || hosts[0], more = hosts.length - 1, on = !!cur && cur.a.name === a.name;
-      return { name: a.name, restricted: !!a.restricted, host: x ? x.f : 'No server yet', sub: x ? x.ip + (more ? ', plus ' + more + ' more' : '') : '', envText: uniq(mine.map((v) => v.env)).join(', '), catText: cats.join(', '), on, bg: on ? '#e3e9ff' : '#ffffff', pick: () => { S.sel = a.name; go_({ pe: '' }); } };
+      return { name: a.name, restricted: !!a.restricted, host: x ? x.f : 'No server yet', sub: x ? x.ip + (more ? ', plus ' + more + ' more' : '') : '', envText: uniq(mine.map((v) => v.env)).join(', '), catText: cats.join(', '), on, bg: on ? '#e3e9ff' : '#ffffff', pick: () => { S.sel = a.name; go_({ pe: '', apForm: false, apWhy: '' }); } };
     });
     const sel = cur ? { ...cur.a, envs: S.envNames.filter((e) => cur.mine.some((x) => x.env === e)).map((env) => ({ env, hosts: cur.mine.filter((x) => x.env === env) })) } : { cats: [], srv: [], envs: [] };
     const byEnv = sel.pwMode === 'env', pe = byEnv ? (sel.envs.some((e) => e.env === s.pe) ? s.pe : (sel.envs[0] || {}).env) : '';
     this.cur = sel; this.env = byEnv ? pe || '' : ''; const has = !!cur && sel.has.includes(this.env);
+    // an account that needs approval
+    const isAdmin = S.role === 'Admin', must = !!cur && !!sel.approval && !isAdmin, ask = must ? S.asks.find((x) => x.account === sel.id && x.mine) : null, st = ask ? ask.status : '';
+    const opened = st === 'open' && ask.until > Date.now(), locked = must && !opened, max = sel.approval ? sel.approval.max : 0, time = Math.min(s.apTime, max);
+    const ended = st === 'refused' ? ask.byName + ' refused' + (ask.note ? ': ' + ask.note : '.') + ' ' : st === 'ended' ? 'Your last access closed ' + sinceWhen(ask.until) + '. ' : '';
     return {
+      seenBy: !cur || sel.restricted || !(sel.teams || []).length ? null : sel.teams.map(teamName).filter(Boolean), change: isAdmin && sel.seenNote, openNote: opened ? 'Open for you until ' + clock(ask.until) + '.' : '',
+      mustAsk: isAdmin && sel.approval ? 'People must ask before they see this password. Who answers: ' + whoAnswers(sel) + '.' : '', locked, unlocked: !locked,
+      apWhy: s.apWhy, onApWhy: (e) => this.setState({ apWhy: e.target.value }), apTime: time, onApTime: (e) => this.setState({ apTime: +e.target.value }), apTimes: HOURS.filter(([v]) => v <= max).map(([v, t]) => ({ v, t })),
+      ap: locked ? { title: st === 'wait' ? 'Waiting for an answer' : 'Approval needed', text: st === 'wait' ? 'You asked ' + sinceWhen(ask.at) + ' for ' + howLong(ask.hours) + ': ' + ask.why + '. Who answers: ' + whoAnswers(sel) + '.' : ended + 'Someone must agree before you see this password. Who answers: ' + whoAnswers(sel) + '.',
+        sent: st === 'wait', form: st !== 'wait' && s.apForm, start: st !== 'wait' && !s.apForm, ask: () => (readOnly() ? roToast() : this.setState({ apForm: true, apWhy: '' })), stop: () => this.setState({ apForm: false }), cant: !s.apWhy.trim(),
+        send: async () => { if (await act('POST', '/api/asks', { account: sel.id, why: s.apWhy.trim(), hours: time }, 'Request sent')) this.setState({ apForm: false, apWhy: '' }); },
+        cancel: () => act('POST', '/api/asks/' + ask.id + '/cancel', undefined, 'Request cancelled') } : {},
       chars: color(s.pw), q: s.q, onQ: (e) => go_({ q: e.target.value }), clear: () => go_({ q: '', env: all, fc: [] }),
       envs: [all, ...S.envNames].map((name) => ({ name, on: s.env === name, bg: s.env === name ? '#ffffff' : 'transparent', fw: s.env === name ? 600 : 500, pick: () => go_({ env: name }) })),
       fcats: s.fc.map((name) => ({ name, label: 'Stop searching in ' + name, remove: () => go_({ fc: s.fc.filter((c) => c !== name) }) })),
@@ -156,10 +188,10 @@ class Login extends Base {
 
 // ---------- edit account
 class EditAccount extends Base {
-  constructor(p) { super(p); const a = S.accounts.find((x) => x.id === S.editId); this.old = a || null; this.state = { add: null, aq: '', showPw: {}, imp: false, impText: '', del: false, busy: false, pw: a ? {} : { '': genPw() }, key: { do: 'keep', text: '' }, d: a ? { ...a } : { name: '', desc: '', cats: [], restricted: false, pwMode: 'one', has: [], key: '', srv: [] } }; }
+  constructor(p) { super(p); const a = S.accounts.find((x) => x.id === S.editId); this.old = a || null; this.state = { vis: a && a.restricted ? 'adm' : a && (a.teams || []).length ? 'team' : 'all', add: null, aq: '', showPw: {}, imp: false, impText: '', del: false, busy: false, pw: a ? {} : { '': genPw() }, key: { do: 'keep', text: '' }, d: a ? { teams: [], approval: null, ...a } : { name: '', desc: '', cats: [], restricted: false, pwMode: 'one', has: [], key: '', srv: [], teams: [], approval: null } }; }
   async save() {
     const s = this.state, d = s.d; this.setState({ busy: true });
-    const r = await act(this.old ? 'PUT' : 'POST', '/api/accounts' + (this.old ? '/' + this.old.id : ''), { name: d.name.trim(), desc: d.desc, cats: d.cats, restricted: d.restricted, pwMode: d.pwMode, passwords: Object.fromEntries(Object.entries(s.pw).filter(([k, v]) => v && (d.pwMode === 'one') === (k === ''))), key: s.key, srv: d.srv }, 'Account saved');
+    const r = await act(this.old ? 'PUT' : 'POST', '/api/accounts' + (this.old ? '/' + this.old.id : ''), { name: d.name.trim(), desc: d.desc, cats: d.cats, restricted: s.vis === 'adm', teams: s.vis === 'team' ? d.teams.filter(teamName) : [], approval: s.vis === 'adm' || !d.approval ? null : { by: teamName(d.approval.by) ? d.approval.by : '', max: d.approval.max }, pwMode: d.pwMode, passwords: Object.fromEntries(Object.entries(s.pw).filter(([k, v]) => v && (d.pwMode === 'one') === (k === ''))), key: s.key, srv: d.srv }, 'Account saved');
     if (r) { S.sel = d.name.trim(); go('Main'); } else this.setState({ busy: false });
   }
   renderVals() {
@@ -169,7 +201,12 @@ class EditAccount extends Base {
     const pwRow = (k, label) => ({ id: 'pw-' + (k || 'one'), label, val: s.pw[k] || '', ph: d.has.includes(k) ? 'Unchanged' : '', type: s.showPw[k] ? 'text' : 'password', on: (e) => put(k, e.target.value), gen: () => { put(k, genPw()); this.setState({ showPw: { ...s.showPw, [k]: true } }); }, showLabel: s.showPw[k] ? 'Hide' : 'Show', show: () => this.setState({ showPw: { ...s.showPw, [k]: !s.showPw[k] } }) });
     return {
       title: this.old ? 'Edit ' + this.old.name : 'New service account', exists: !!this.old, taken, name: d.name, onName: (e) => up({ name: e.target.value }), desc: d.desc, onDesc: (e) => up({ desc: e.target.value }),
-      visAll: !d.restricted, visAdm: !!d.restricted, setAll: () => up({ restricted: false }), setAdm: () => up({ restricted: true }),
+      visAll: s.vis === 'all', visTeam: s.vis === 'team', visAdm: s.vis === 'adm', setAll: () => this.setState({ vis: 'all' }), setTeam: () => this.setState({ vis: 'team' }), setAdm: () => this.setState({ vis: 'adm' }),
+      teams: d.teams.filter(teamName).map((id) => ({ name: teamName(id), label: 'Remove ' + teamName(id), remove: () => up({ teams: d.teams.filter((x) => x !== id) }) })),
+      ct: this.combo('ct', S.teams.filter((x) => !d.teams.includes(x.id)).map((x) => ({ id: x.id, name: x.name, sub: x.groups.map(gName).join(', ') })), (id) => up({ teams: d.teams.concat(id) })),
+      noTeam: s.vis === 'team' && !d.teams.filter(teamName).length ? (S.teams.length ? 'Add at least one team.' : 'No team yet. Create one in Teams.') : '',
+      canAsk: s.vis !== 'adm', apOn: !!d.approval, onApOn: () => up({ approval: d.approval ? null : { by: '', max: 4 } }), apBy: d.approval && teamName(d.approval.by) ? d.approval.by : '', onApBy: (e) => up({ approval: { ...d.approval, by: e.target.value } }),
+      apMax: d.approval ? d.approval.max : 4, onApMax: (e) => up({ approval: { ...d.approval, max: +e.target.value } }), teamOpts: S.teams, maxOpts: HOURS.map(([v, t]) => ({ v, t })),
       pwOne: !byEnv, pwEnv: byEnv, setOne: () => up({ pwMode: 'one' }), setEnv: () => up({ pwMode: 'env' }),
       pws: byEnv ? envs.map((e) => pwRow(e, 'Password for ' + e)) : [pwRow('', 'Password')], noPws: byEnv && envs.length === 0, keepNote: d.has.length > 0,
       keyText: { new: 'A new key will be created when you save.', import: 'The key you pasted will be saved.', remove: 'The key will be removed when you save.' }[s.key.do] || d.key || 'No key yet', keyLabel: d.key ? 'Replace with a new key' : 'Generate a key', hasKey: !!d.key, genKey: () => this.setState({ key: { do: 'new', text: '' } }), dropKey: () => this.setState({ key: { do: 'remove', text: '' } }),
@@ -178,7 +215,7 @@ class EditAccount extends Base {
       cc: this.combo('cc', uniq(this.catNames().concat(d.cats)).filter((n) => !d.cats.includes(n)).map(catOpt), addCat, addCat),
       cs: this.combo('cs', S.servers.filter((x) => !d.srv.includes(x.id)).map(srvOpt), (id) => up({ srv: d.srv.concat(id) }), null, 'Add new servers in Environments.'),
       envs: envs.map((env) => ({ env, hosts: mine.filter((x) => x.env === env).map((x) => ({ ...x, info: [x.ip, ...x.cats].join(', '), label: 'Remove ' + x.f, remove: () => up({ srv: d.srv.filter((i) => i !== x.id) }) })) })),
-      cantSave: !d.name.trim() || taken || s.busy, save: () => this.save(),
+      cantSave: !d.name.trim() || taken || s.busy || (s.vis === 'team' && !d.teams.filter(teamName).length), save: () => this.save(),
       delLabel: s.del ? 'Click again to delete' : 'Delete account', del: async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/accounts/' + this.old.id, undefined, 'Account deleted')) go('Main'); }
     };
   }
@@ -500,19 +537,31 @@ const elOf = (id) => S.elements.find((e) => e.id === id);
 const usedText = (x) => x.els.map(elOf).filter(Boolean).map((e) => e.name).join(', ') || 'Nothing yet';
 const RNAME = { reserved: 'Reserved', dhcp: 'DHCP', ipam: 'IPAM' };
 function scan(x) { // status lookup for one subnet
-  const c = cidrOf(x.cidr), rec = new Map(x.ips.map((i) => [ip2n(i.ip), i])), rs = x.ranges.filter((r) => isV4(r.from) && isV4(r.to)).map((r) => ({ ...r, a: ip2n(r.from), b: ip2n(r.to) })), gw = isV4(x.gw || '') ? ip2n(x.gw) : -1;
-  const at = (n) => { const i = rec.get(n), r = rs.find((k) => n >= k.a && n <= k.b); if (n === c.lo || n === c.hi) return { t: 'sys', why: n === c.lo ? 'Network address' : 'Broadcast address' }; if (i) return { t: i.owner === me() ? 'mine' : 'taken', i, r }; if (n === gw) return { t: 'sys', why: 'Gateway' }; if (r) return { t: r.type, r }; return { t: 'free' }; };
+  const c = cidrOf(x.cidr), seen = new Map(((x.scan || {}).results || []).map((r) => [ip2n(r.ip), r])), rec = new Map(x.ips.map((i) => [ip2n(i.ip), i])), rs = x.ranges.filter((r) => isV4(r.from) && isV4(r.to)).map((r) => ({ ...r, a: ip2n(r.from), b: ip2n(r.to) })), gw = isV4(x.gw || '') ? ip2n(x.gw) : -1;
+  const at = (n) => { const i = rec.get(n), r = rs.find((k) => n >= k.a && n <= k.b); if (n === c.lo || n === c.hi) return { t: 'sys', why: n === c.lo ? 'Network address' : 'Broadcast address' }; if (i) return { t: i.owner === me() ? 'mine' : 'taken', i, r }; if (n === gw) return { t: 'sys', why: 'Gateway' }; if (r) return { t: r.type, r }; if (seen.has(n)) return { t: 'seen', s: seen.get(n), why: 'in use, found by scan' }; return { t: 'free' }; };
   return { c, at };
 }
-const usage = (x) => { const { c, at } = scan(x), k = { free: 0, mine: 0, taken: 0, reserved: 0, dhcp: 0, ipam: 0, sys: 0 }; for (let n = c.lo; n <= c.hi; n++) k[at(n).t]++; return k; };
+const usage = (x) => { const { c, at } = scan(x), k = { free: 0, mine: 0, taken: 0, seen: 0, reserved: 0, dhcp: 0, ipam: 0, sys: 0 }; for (let n = c.lo; n <= c.hi; n++) k[at(n).t]++; return k; };
 const freeInfo = (x) => { const c = cidrOf(x.cidr), k = usage(x); return { free: k.free + ' of ' + (c.size - 2), pct: Math.round((1 - k.free / (c.size - 2)) * 100) + '%' }; };
-const COL = { free: ['#ffffff', '#c3cbe0', 'Free'], mine: ['#2346e8', '#2346e8', 'Yours'], taken: ['#7d88a8', '#7d88a8', 'Taken'], reserved: ['#ffc680', '#ffc680', 'Reserved'], dhcp: ['#8fd3b4', '#8fd3b4', 'DHCP'], ipam: ['#c3a6f0', '#c3a6f0', 'IPAM'], sys: ['#101a3a', '#101a3a', 'Not usable'] };
+const COL = { free: ['#ffffff', '#c3cbe0', 'Free'], mine: ['#2346e8', '#2346e8', 'Yours'], taken: ['#7d88a8', '#7d88a8', 'Taken'], seen: ['#ffd9b0', '#e07b00', 'In use, found by scan'], reserved: ['#ffc680', '#ffc680', 'Reserved'], dhcp: ['#8fd3b4', '#8fd3b4', 'DHCP'], ipam: ['#c3a6f0', '#c3a6f0', 'IPAM'], sys: ['#101a3a', '#101a3a', 'Not usable'] };
 const recName = (i) => i.fqdn || i.host;
+const portName = (p) => (S.portNames[p] ? p + ' ' + S.portNames[p] : String(p));
+const foundText = (r) => [r.ping ? 'Ping' : '', ...r.ports.map(portName)].filter(Boolean).join(', ') || 'Something';
+const parsePorts = (v) => [...new Set(String(v).split(/[\s,;]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535))];
+const moment_ = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 class Network extends Base {
-  constructor(p) { super(p); this.state = { q: '', view: 'used', blk: 0, typed: '', f: null, rel: false }; const x = this.sub(); if (x && S.netIp) Object.assign(this.state, this.load(x, S.netIp)); else if (!x) S.netIp = ''; }
+  constructor(p) { super(p); this.state = { q: '', view: 'used', blk: 0, typed: '', f: null, rel: false, scPing: true, scOff: {}, scPorts: {}, job: null }; const x = this.sub(); if (x && S.netIp) Object.assign(this.state, this.load(x, S.netIp)); else if (!x) S.netIp = ''; }
   sub() { const x = S.subnets.find((k) => k.id === S.netOpen); return x && rightOn(x) ? x : null; }
+  componentDidMount() { const x = this.sub(); if (x) this.watchScan(x.id, true); }
+  componentWillUnmount() { clearInterval(this.pollT); }
+  async watchScan(id, quiet) {
+    clearInterval(this.pollT); let first = true;
+    const tick = async () => { let j; try { j = await call('GET', '/api/subnets/' + id + '/scan'); } catch (e) { clearInterval(this.pollT); return; }
+      if (j.running) { this.setState({ job: j }); } else { clearInterval(this.pollT); if (!(quiet && first) || this.state.job) { await load(); toast('Scan finished: ' + j.found + ' answered'); } else if (quiet && first) await load(); this.setState({ job: null }); } first = false; return j.running; };
+    if (await tick()) this.pollT = setInterval(tick, 1000);
+  }
   load(x, ip) { const i = x.ips.find((k) => k.ip === ip), c = cidrOf(x.cidr); return { typed: ip, rel: false, blk: Math.floor((ip2n(ip) - c.lo) / 256), f: { fqdn: i ? i.fqdn : '', host: i ? i.host : '', fn: i ? i.fn : '', owner: i ? i.owner : me(), touched: !!i } }; }
-  open(x, ip) { S.netOpen = x.id; S.netIp = ip || ''; this.setState({ q: '', view: 'used', blk: 0, typed: '', f: null, rel: false, ...(ip ? this.load(x, ip) : {}) }); window.scrollTo(0, 0); }
+  open(x, ip) { S.netOpen = x.id; S.netIp = ip || ''; this.watchScan(x.id, true); this.setState({ q: '', view: 'used', blk: 0, typed: '', f: null, rel: false, ...(ip ? this.load(x, ip) : {}) }); window.scrollTo(0, 0); }
   pick(x, ip) { S.netIp = ip; this.setState(this.load(x, ip)); }
   renderVals() {
     const s = this.state, x = this.sub();
@@ -527,15 +576,29 @@ class Network extends Base {
     const blocks = []; for (let b = 0; b * 256 < c.size; b++) blocks.push({ id: String(b), name: n2ip(c.lo + b * 256) + ' to ' + n2ip(Math.min(c.lo + b * 256 + 255, c.hi)) });
     const nexts = []; for (let n = c.lo; n <= c.hi && nexts.length < 20; n++) if (at(n).t === 'free') nexts.push(n2ip(n));
     const recs = x.ips.slice().sort((a, b) => ip2n(a.ip) - ip2n(b.ip)), list = s.view === 'free' ? nexts.map((a) => ({ ip: a })) : recs.filter((i) => s.view === 'used' || i.owner === me());
-    const st = ip ? at(ip2n(ip)) : null, t = st && st.t, exists = !!(st && st.i), canEdit = exists && (t === 'mine' || manage), canTake = t === 'free' || (manage && (t === 'reserved' || (t === 'sys' && st.why === 'Gateway')));
+    const st = ip ? at(ip2n(ip)) : null, t = st && st.t, exists = !!(st && st.i), canEdit = exists && (t === 'mine' || manage), canTake = t === 'free' || t === 'seen' || (manage && (t === 'reserved' || (t === 'sys' && st.why === 'Gateway')));
     const form = !!f && (canEdit || canTake), fq = f ? f.fqdn.trim().toLowerCase() : '', ho = f ? f.host.trim().toLowerCase() : '', fqErr = fq && !isFqdn(fq) ? 'Enter the full name, such as web01.myhomelab.local.' : '', hoErr = ho && (!isName(ho) || ho.includes('.')) ? 'Use letters, digits and hyphens only.' : '';
     const other = fq && x.ips.find((i) => i.fqdn === fq && i.ip !== ip), up = (o) => this.setState({ f: { ...f, ...o }, rel: false }), at_ = '/api/subnets/' + x.id + '/ips';
-    const say = { free: 'Free', mine: 'Yours', sys: st && st.why, dhcp: 'Given out by DHCP. It cannot be taken.', ipam: st && st.r ? 'Handled by IPAM for ' + ((elOf(st.r.el) || {}).name || 'a cluster') + '. It cannot be taken.' : '', reserved: st && st.r ? 'Reserved' + (st.r.note ? ' for ' + st.r.note.toLowerCase() : '') + (manage ? '. You can still use it because you manage this subnet.' : '. It cannot be taken.') : '', taken: st && st.i ? (manage ? 'Taken by ' + short(st.i.owner) : 'Taken by ' + short(st.i.owner) + '. Only they or an admin can change it.') : '' };
+    const say = { seen: st && st.s ? 'In use: ' + foundText(st.s) + '. Nobody took it in ' + S.app + ' yet: taking it records it.' : '', free: 'Free', mine: 'Yours', sys: st && st.why, dhcp: 'Given out by DHCP. It cannot be taken.', ipam: st && st.r ? 'Handled by IPAM for ' + ((elOf(st.r.el) || {}).name || 'a cluster') + '. It cannot be taken.' : '', reserved: st && st.r ? 'Reserved' + (st.r.note ? ' for ' + st.r.note.toLowerCase() : '') + (manage ? '. You can still use it because you manage this subnet.' : '. It cannot be taken.') : '', taken: st && st.i ? (manage ? 'Taken by ' + short(st.i.owner) : 'Taken by ' + short(st.i.owner) + '. Only they or an admin can change it.') : '' };
+    // the scan of this subnet
+    const admin = S.role === 'Admin', sv = x.scan, job = s.job, fams = S.scanFamilies || [];
+    const answered = (sv ? sv.results : []).map((r) => { const i = x.ips.find((v) => v.ip === r.ip), srv = S.servers.find((v) => v.ip.split(/[\s,;]+/).includes(r.ip) || (r.name && v.f === r.name));
+      return { n: ip2n(r.ip), ip: r.ip, name: r.name || 'No DNS name', found: foundText(r), inSb: i ? 'Taken by ' + (i.owner === me() ? 'you' : short(i.owner)) : srv ? 'Server ' + srv.f + ', ' + srv.env : 'Not known', color: i || srv ? '#07452f' : '#6b4100',
+        can: !i && !srv && admin && !!r.name, label: 'Add', al: 'Add ' + r.name + ' to Environments', note: i || srv ? 'Matches' : !r.name && admin ? 'Add it in Environments' : '',
+        go: () => act('POST', '/api/servers', { f: r.name, ip: r.ip, env: (x.envs || [])[0] || S.envNames[0], cats: uniq(fams.filter((f) => r.ports.some((p) => f.ports.includes(p))).map((f) => f.name)) }, r.name + ' added to Environments') }; });
+    const silent = sv ? x.ips.filter((i) => !sv.results.some((r) => r.ip === i.ip)).map((i) => ({ n: ip2n(i.ip), ip: i.ip, name: recName(i) || '', found: 'Nothing answered', inSb: 'Taken by ' + (i.owner === me() ? 'you' : short(i.owner)), color: '#9b1219', can: false, note: 'Check it' })) : [];
+    const results = answered.concat(silent).sort((a, b) => a.n - b.n), running = !!(job && job.running), on = fams.filter((f) => !s.scOff[f.name]);
+    const sc = { canScan: manage, editPorts: manage && admin, showPorts: manage && !admin, ping: s.scPing, onPing: () => this.setState({ scPing: !s.scPing }), running, label: running ? 'Scanning' : 'Scan now', cant: running || (!s.scPing && !on.length),
+      last: running ? 'Scanning…' : sv ? 'Last scan ' + moment_(sv.at) + ' by ' + sv.by + ', in ' + sv.secs + ' s: ' + sv.results.length + ' answered, ' + (sv.total - sv.results.length) + ' silent. A silent address may be behind a firewall.' : 'Never scanned. A scan pings every address and tries the usual ports, to find what is already in use.',
+      families: fams.map((f, n) => ({ fid: 'scf-' + n, name: f.name, on: !s.scOff[f.name], flip: () => this.setState({ scOff: { ...s.scOff, [f.name]: !s.scOff[f.name] } }), ports: s.scPorts[f.name] !== undefined ? s.scPorts[f.name] : f.ports.join(', '), portsLabel: 'Ports for ' + f.name, onPorts: (e) => this.setState({ scPorts: { ...s.scPorts, [f.name]: e.target.value } }), names: f.ports.map(portName).join(' · ') })),
+      samePorts: !Object.keys(s.scPorts).length, savePorts: async () => { if (await act('PUT', '/api/scan-families', { families: fams.map((f) => ({ name: f.name, ports: s.scPorts[f.name] !== undefined ? parsePorts(s.scPorts[f.name]) : f.ports })) }, 'Ports saved')) this.setState({ scPorts: {} }); },
+      go: async () => { if (readOnly()) return roToast(); try { await call('POST', '/api/subnets/' + x.id + '/scan', { ping: s.scPing, families: on.map((f) => f.name) }); toast('Scan started'); this.watchScan(x.id, false); } catch (e) { toast(e.message); } },
+      pct: job && job.total ? Math.round(job.done / job.total * 100) + '%' : '0%', progress: job ? job.done + ' of ' + job.total + ' addresses' : '', noPing: !!(sv && sv.noPing), hasResults: results.length > 0, results, empty: sv && !results.length ? 'Nothing answered in the last scan.' : '' };
     return {
-      listing: false, detail: true, name: x.name, cidr: x.cidr, manage, rights: manage ? (S.role === 'Admin' ? 'As an admin, you can change every address.' : 'You manage this whole subnet.') : 'You can take free addresses and change your own.',
+      sc, listing: false, detail: true, name: x.name, cidr: x.cidr, manage, rights: manage ? (S.role === 'Admin' ? 'As an admin, you can change every address.' : 'You manage this whole subnet.') : 'You can take free addresses and change your own.',
       back: () => { S.netOpen = null; S.netIp = ''; this.setState({ f: null }); }, edit: () => { S.netEdit = x.id; }, editHref: S.role === 'Admin' ? '#SubnetEdit' : '#MySubnet',
       bigNet: c.size > 256, blk: String(s.blk), onBlk: (e) => this.setState({ blk: Number(e.target.value) }), blocks, cells,
-      legend: ['mine', 'taken', 'free', 'reserved', 'dhcp', 'ipam', 'sys'].filter((y) => k[y]).map((y) => ({ bg: COL[y][0], bd: COL[y][1], t: COL[y][2] + ', ' + k[y] })),
+      legend: ['mine', 'taken', 'seen', 'free', 'reserved', 'dhcp', 'ipam', 'sys'].filter((y) => k[y]).map((y) => ({ bg: COL[y][0], bd: COL[y][1], t: COL[y][2] + ', ' + k[y] })),
       views: [['used', 'Taken'], ['mine', 'Yours'], ['free', 'Free']].map(([id, name]) => ({ name, on: s.view === id, bg: s.view === id ? '#ffffff' : 'transparent', fw: s.view === id ? 600 : 500, pick: () => this.setState({ view: id }) })),
       rows: list.map((i) => ({ ip: i.ip, name: i.host ? recName(i) : i.fqdn || '', fn: i.fn || '', owner: i.owner ? (i.owner === me() ? 'You' : short(i.owner)) : 'Free', on: i.ip === ip, bg: i.ip === ip ? '#e3e9ff' : '#ffffff', pick: () => this.pick(x, i.ip) })), hasRows: list.length > 0, noRows: list.length === 0, emptyText: s.view === 'mine' ? 'You have no address here yet.' : s.view === 'free' ? 'This subnet is full.' : 'No address is taken yet.',
       typed: s.typed, onTyped: (e) => { const v = e.target.value.trim(); if (isV4(v) && ip2n(v) >= c.lo && ip2n(v) <= c.hi) this.pick(x, v); else { S.netIp = ''; this.setState({ typed: v, f: null }); } }, typedErr: s.typed && !ip ? (isV4(s.typed) ? 'This address is not in ' + x.cidr + '.' : s.typed.split('.').length === 4 && !/\.$/.test(s.typed) ? 'Not an IP address.' : '') : '',
@@ -555,7 +618,7 @@ class NetAdmin extends Base {
   renderVals() { return { add: () => { S.netEdit = null; }, none: S.subnets.length === 0, rows: S.subnets.map((x) => ({ ...x, ...freeInfo(x), used: usedText(x), who: whoText(x) + (x.who !== 'all' && x.right === 'manage' ? ', full control' : ''), el: 'Edit ' + x.name, ol: 'Addresses in ' + x.name, edit: () => { S.netEdit = x.id; }, open: () => { S.netOpen = x.id; S.netIp = ''; } })) }; }
 }
 class SubnetEdit extends Base {
-  constructor(p) { super(p); const x = S.subnets.find((k) => k.id === S.netEdit), ok = x && rightOn(x) === 'manage'; this.adm = p.page === 'SubnetEdit'; this.old = ok ? x : null; if (!ok && !this.adm) setTimeout(() => go('Network')); allGroups(); this.state = { add: null, aq: '', ekind: 'VMware cluster', del: false, busy: false, d: this.old ? { ...x, ranges: x.ranges.map((r) => ({ ...r })) } : { name: '', cidr: '', gw: '', vlan: '', who: 'all', groups: [], user: '', right: 'take', envs: [], els: [], ranges: [], ips: [] } }; }
+  constructor(p) { super(p); const x = S.subnets.find((k) => k.id === S.netEdit), ok = x && rightOn(x) === 'manage'; this.adm = p.page === 'SubnetEdit'; this.old = ok ? x : null; if (!ok && !this.adm) setTimeout(() => go('Network')); allGroups(); this.state = { scanNow: true, add: null, aq: '', ekind: 'VMware cluster', del: false, busy: false, d: this.old ? { ...x, ranges: x.ranges.map((r) => ({ ...r })) } : { name: '', cidr: '', gw: '', vlan: '', who: 'all', groups: [], user: '', right: 'take', envs: [], els: [], ranges: [], ips: [] } }; }
   renderVals() {
     const s = this.state, d = s.d, c = cidrOf(d.cidr), up = (o) => this.setState((z) => ({ d: { ...z.d, ...o }, del: false })), num = (e) => e.target.value.replace(/\D/g, '').slice(0, 4);
     const inside = (n) => c && n >= c.lo && n <= c.hi, outIps = c ? d.ips.filter((i) => !inside(ip2n(i.ip))).length : 0, lap = c && S.subnets.find((x) => (!this.old || x.id !== this.old.id) && cidrOf(x.cidr).lo <= c.hi && cidrOf(x.cidr).hi >= c.lo);
@@ -578,7 +641,9 @@ class SubnetEdit extends Base {
       ranges: d.ranges.map((r, i) => { const p = span(r), er = rErr(r, i), n = p && !er && r.type !== 'reserved' ? d.ips.filter((z) => ip2n(z.ip) >= p[0] && ip2n(z.ip) <= p[1]).length : 0; return { title: RNAME[r.type] + ' range', rl: 'Remove ' + RNAME[r.type] + ' range ' + (i + 1), fid: 'rf' + i, tid: 'rt' + i, cid: 'rc' + i, nid: 'rn' + i, from: r.from, to: r.to, note: r.note, el: d.els.includes(r.el) ? r.el : '', els: d.els.map(elOf).filter(Boolean), ipam: r.type === 'ipam', reserved: r.type === 'reserved', onFrom: (e) => setR(i, { from: e.target.value }), onTo: (e) => setR(i, { to: e.target.value }), onEl: (e) => setR(i, { el: e.target.value }), onNote: (e) => setR(i, { note: e.target.value }), remove: () => up({ ranges: d.ranges.filter((_, j) => j !== i) }), err: er, warn: n ? n + (n === 1 ? ' address' : ' addresses') + ' already taken in this range.' : r.type === 'ipam' && !d.els.length ? 'Add the cluster under “Used on” first.' : '' }; }),
       addRes: addR('reserved'), addDhcp: addR('dhcp'), addIpam: addR('ipam'),
       cantSave: s.busy || !d.name.trim() || !c || !!cidrErr || !!gwErr || !!whoErr || d.ranges.some((r, i) => todo(r) || rErr(r, i)),
-      save: async () => { if (readOnly()) return roToast(); this.setState({ busy: true }); const { name, gw, vlan, who, groups, user, right, envs, els } = d, r = await act(this.old ? 'PUT' : 'POST', '/api/subnets' + (this.old ? '/' + this.old.id : ''), { name: name.trim(), cidr: c.text, gw: gw.trim(), vlan, who, groups, user: user.trim(), right, envs: envs || [], els, ranges: d.ranges.map((z) => ({ type: z.type, from: z.from.trim(), to: z.to.trim(), note: z.note || '', el: z.el || '' })) }, 'Subnet saved'); if (r) done(); else this.setState({ busy: false }); }, cancel: done,
+      save: async () => { if (readOnly()) return roToast(); this.setState({ busy: true }); const { name, gw, vlan, who, groups, user, right, envs, els } = d, r = await act(this.old ? 'PUT' : 'POST', '/api/subnets' + (this.old ? '/' + this.old.id : ''), { name: name.trim(), cidr: c.text, gw: gw.trim(), vlan, who, groups, user: user.trim(), right, envs: envs || [], els, ranges: d.ranges.map((z) => ({ type: z.type, from: z.from.trim(), to: z.to.trim(), note: z.note || '', el: z.el || '' })) }, 'Subnet saved'); if (!r) return this.setState({ busy: false });
+        if (!this.old && s.scanNow && c.size <= 1024) { try { await call('POST', '/api/subnets/' + r.id + '/scan', { ping: true, families: (S.scanFamilies || []).map((f) => f.name) }); S.netOpen = r.id; S.netIp = ''; toast('Subnet saved. The scan has started.'); go('Network'); return; } catch (e) { toast(e.message); } }
+        done(); }, cancel: done, isNew: !this.old, scanNow: s.scanNow, onScanNow: () => this.setState({ scanNow: !s.scanNow }),
       canDel: this.adm && !!this.old, delLabel: s.del ? (d.ips.length ? 'Click again to delete ' + d.ips.length + (d.ips.length === 1 ? ' address too' : ' addresses too') : 'Click again to delete') : 'Delete subnet', del: () => { if (!s.del) return this.setState({ del: true }); act('DELETE', '/api/subnets/' + this.old.id, undefined, 'Subnet deleted').then((r) => { if (r) go('NetAdmin'); }); }
     };
   }
@@ -769,8 +834,114 @@ class FormRun extends Base {
   }
 }
 
+// ---------- approvals: passwords that need someone's agreement, and requests for projects
+class Approvals extends Base {
+  state = { no: null, why: '' };
+  renderVals() {
+    const s = this.state, admin = S.role === 'Admin', guard = (f) => () => (readOnly() ? roToast() : f());
+    const span = (r) => 'From ' + dateText(fromIso(r.start)) + ' to ' + dateText(fromIso(r.due)) + '.' + (r.links.length ? ' Touches ' + r.links.map(linkName).join(', ') + '.' : '');
+    const refusing = (id, path) => ({ calm: s.no !== id, refusing: s.no === id, fid: 'no-' + id, no: guard(() => this.setState({ no: id, why: '' })), back: () => this.setState({ no: null }), sure: async () => { if (await act('POST', path + '/refuse', { note: s.why.trim() }, 'Request refused')) this.setState({ no: null }); } });
+    const todo = S.asks.filter((x) => x.status === 'wait' && x.canAnswer).map((x) => ({ title: x.whoName + ' asks for ' + x.acc, why: x.why, sub: 'For ' + howLong(x.hours) + '. Asked ' + sinceWhen(x.at) + '.', yl: 'Approve ' + x.whoName + ', ' + x.acc, nl: 'Refuse ' + x.whoName + ', ' + x.acc,
+      yes: guard(() => act('POST', '/api/asks/' + x.id + '/approve', undefined, 'Open until ' + clock(Date.now() + x.hours * 36e5))), ...refusing(x.id, '/api/asks/' + x.id) }))
+      .concat(admin ? S.preqs.filter((r) => r.status === 'wait' && r.who !== me()).map((r) => ({ title: r.whoName + ' asks for a new project: ' + r.title, why: r.why, sub: span(r) + ' Asked ' + sinceWhen(r.at) + '.', yl: 'Approve ' + r.whoName + ', ' + r.title, nl: 'Refuse ' + r.whoName + ', ' + r.title,
+        yes: guard(() => act('POST', '/api/project-requests/' + r.id + '/approve', undefined, 'Project created')), ...refusing(r.id, '/api/project-requests/' + r.id) })) : []);
+    const wait = S.asks.filter((x) => x.status === 'wait' && x.mine).map((x) => { const a = S.accounts.find((v) => v.id === x.account) || {}; return { title: x.acc, why: x.why, sub: 'For ' + howLong(x.hours) + '. Asked ' + sinceWhen(x.at) + '. Who answers: ' + whoAnswers(a) + '.', cancel: guard(() => act('POST', '/api/asks/' + x.id + '/cancel', undefined, 'Request cancelled')) }; })
+      .concat(S.preqs.filter((r) => r.status === 'wait' && r.who === me()).map((r) => ({ title: 'New project: ' + r.title, why: r.why, sub: span(r) + ' Asked ' + sinceWhen(r.at) + '. Who answers: Admins.', cancel: guard(() => act('POST', '/api/project-requests/' + r.id + '/cancel', undefined, 'Request cancelled')) })));
+    const open = S.asks.filter((x) => x.status === 'open' && x.until > Date.now()).map((x) => ({ title: x.mine ? x.acc : x.whoName + ' uses ' + x.acc, why: x.why, sub: 'Until ' + clock(x.until) + '. Approved by ' + x.byName + '.', mine: x.mine && x.seeable, use: () => { S.sel = x.acc; }, cl: 'Close ' + x.acc + ' for ' + x.whoName,
+      close: guard(() => act('POST', '/api/asks/' + x.id + '/close', undefined, 'Access closed')) }));
+    const past = S.asks.filter((x) => !['wait', 'open'].includes(x.status) || (x.status === 'open' && x.until <= Date.now())).map((x) => ({ at: x.at, when: clock(x.at), acc: x.acc, person: x.whoName, why: x.why,
+      res: x.status === 'cancelled' ? 'Cancelled' : x.status === 'refused' ? 'Refused by ' + x.byName + (x.note ? ': ' + x.note : '') : 'Approved by ' + x.byName + ', ' + (x.how || 'it closed by itself') }))
+      .concat(S.preqs.filter((r) => r.status !== 'wait').map((r) => ({ at: r.at, when: clock(r.at), acc: 'New project: ' + r.title, person: r.whoName, why: r.why, res: r.status === 'cancelled' ? 'Cancelled' : r.status === 'refused' ? 'Refused by ' + r.byName + (r.note ? ': ' + r.note : '') : 'Approved by ' + r.byName + ', project created' })))
+      .sort((a, b) => b.at - a.at).slice(0, 30);
+    return { todo, wait, open, past, hasTodo: todo.length > 0, hasWait: wait.length > 0, hasOpen: open.length > 0, hasPast: past.length > 0, nothing: !todo.length && !wait.length && !open.length, why: s.why, onWhy: (e) => this.setState({ why: e.target.value }) };
+  }
+}
+
+// ---------- teams (admins): one or more directory groups
+class Teams extends Base {
+  state = { d: null, del: false, add: null, aq: '', busy: false };
+  componentDidMount() { allGroups(); }
+  renderVals() {
+    const s = this.state, d = s.d, up = (o) => this.setState({ d: { ...d, ...o }, del: false });
+    const taken = d && S.teams.some((x) => x.id !== d.id && x.name.toLowerCase() === d.name.trim().toLowerCase());
+    return {
+      listing: !d, editing: !!d, title: !d ? 'Teams' : d.id ? 'Edit ' + (S.teams.find((x) => x.id === d.id) || d).name : 'New team', subtitle: d ? '' : 'A team sees the accounts you give it. Its people come from your directory, and can sign in as users.',
+      has: S.teams.length > 0, none: !S.teams.length, add: () => this.setState({ d: { id: '', name: '', groups: [] }, del: false, add: null, aq: '' }),
+      rows: S.teams.slice().sort(byName).map((x) => ({ name: x.name, el: 'Edit ' + x.name, groups: x.groups.map(gName).join('\n'), accounts: S.accounts.filter((a) => (a.teams || []).includes(x.id)).map((a) => a.name).join(', ') || 'None yet', edit: () => this.setState({ d: { ...x }, del: false, add: null, aq: '' }) })),
+      name: d ? d.name : '', onName: (e) => up({ name: e.target.value.slice(0, 40) }), taken: taken ? 'Another team already has this name.' : '',
+      groups: d ? d.groups.map((g) => ({ name: gName(g), label: 'Remove group ' + gName(g), remove: () => up({ groups: d.groups.filter((z) => z !== g) }) })) : [],
+      cg: this.combo('cg', groupOpts().filter((g) => !d || !d.groups.includes(g.id)), (id) => up({ groups: d.groups.concat(id) }), null, 'Groups come from the directories in Directories.'),
+      cantSave: !d || !d.name.trim() || taken || !d.groups.length || s.busy, cancel: () => this.setState({ d: null }),
+      save: async () => { this.setState({ busy: true }); const r = await act(d.id ? 'PUT' : 'POST', '/api/teams' + (d.id ? '/' + d.id : ''), { name: d.name.trim(), groups: d.groups }, 'Team saved'); this.setState(r ? { d: null, busy: false } : { busy: false }); },
+      canDel: !!d && !!d.id, delLabel: s.del ? 'Click again to delete' : 'Delete team', del: async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/teams/' + d.id, undefined, 'Team deleted')) this.setState({ d: null }); else this.setState({ del: false }); }
+    };
+  }
+}
+
+// ---------- projects: cards on a timeline, vertical or horizontal
+class Projects extends Base {
+  state = { who: 'all', team: '', status: 'open', open: S.projOpen, form: null, add: null, aq: '', del: false, busy: false };
+  componentDidMount() { S.projOpen = null; }
+  renderVals() {
+    const s = this.state, admin = S.role === 'Admin', view = S.prefs.projects || 'v', guard = (f) => () => (readOnly() ? roToast() : f());
+    const all = S.projects.map((x) => ({ ...x, s0: fromIso(x.start), d0: fromIso(x.due) }));
+    const shown = all.filter((x) => (s.who === 'all' || isMine(x)) && (!s.team || x.owner.t === s.team) && (s.status === 'all' || (s.status === 'open' ? x.status !== 'done' : x.status === s.status)));
+    const openP = (x) => () => this.setState({ open: x.id, add: null, aq: '', del: false });
+    const cardOf = (x) => ({ title: x.title, sub: ownerName(x) + (x.owner.t ? ', team' : ''), ini: initials(ownerName(x)), st: stOf(x), links: x.links.map(linkName), al: x.title + ', ' + ownerName(x) + ', ' + stOf(x).name + ', due ' + dateText(x.d0), open: openP(x) });
+    const byDay = {}; shown.slice().sort((a, b) => a.d0 - b.d0).forEach((x) => { (byDay[x.due] = byDay[x.due] || []).push(x); });
+    const today = isoDay(Date.now());
+    const days = Object.entries(byDay).map(([k, xs]) => ({ label: dateText(xs[0].d0) + (k === today ? ', today' : ''), sub: xs.length + (xs.length === 1 ? ' project' : ' projects'), dot: k === today ? '#2346e8' : k < today ? '#8a94b3' : '#55607f', fill: k === today ? '#2346e8' : '#ffffff', cards: xs.map(cardOf) }));
+    const lo = Math.min(dayN(-3), ...shown.map((x) => x.s0)), hi = Math.max(lo + 14 * DAY, dayN(4), ...shown.map((x) => x.d0 + DAY)), pct = (ms) => ((ms - lo) / (hi - lo) * 100).toFixed(2) + '%';
+    const n = Math.round((hi - lo) / DAY), step = Math.max(1, Math.ceil(n / 7)), ticks = [];
+    for (let i = 0; i < n; i += step) { const ms = lo + i * DAY; ticks.push({ left: pct(ms), label: new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), fg: isoDay(ms) === today ? '#2346e8' : '#55607f', fw: isoDay(ms) === today ? 700 : 400 }); }
+    const bars = shown.slice().sort((a, b) => a.s0 - b.s0 || a.d0 - b.d0).map((x) => ({ ...cardOf(x), sub: ownerName(x) + ', ' + stOf(x).name.toLowerCase(), left: pct(x.s0), width: (((x.d0 + DAY - x.s0) / (hi - lo)) * 100).toFixed(2) + '%', bg: stOf(x).bar }));
+    const mineWait = S.preqs.filter((r) => r.status === 'wait' && r.who === me()).length;
+    const base = { listing: !s.open && !s.form, opened: !!s.open, creating: !!s.form, teamOpts: S.teams.slice().sort(byName), who: s.who, team: s.team, status: s.status,
+      onWho: (e) => this.setState({ who: e.target.value }), onTeam: (e) => this.setState({ team: e.target.value }), onStatus: (e) => this.setState({ status: e.target.value }),
+      subtitle: admin ? 'Everyone sees the projects. Admins create them; people ask for them in Approvals.' : 'Everyone sees the projects. To start one, ask: an admin answers in Approvals.',
+      views: [['v', 'Vertical'], ['h', 'Horizontal']].map(([k, name]) => ({ name, on: view === k, bg: view === k ? '#ffffff' : 'transparent', fw: view === k ? 600 : 500, pick: () => { if (view !== k) { S.prefs = { ...S.prefs, projects: k }; set({}); act('PUT', '/api/me/prefs', { projects: k }); } } })),
+      addLabel: admin ? 'New project' : 'Ask for a project', add: guard(() => this.setState({ form: { title: '', why: '', start: isoDay(dayN(0)), due: isoDay(dayN(7)), links: [] }, add: null, aq: '' })),
+      myWait: mineWait ? 'You asked for ' + (mineWait === 1 ? 'a project' : mineWait + ' projects') + '. An admin answers in Approvals.' : '',
+      vertical: view === 'v' && shown.length > 0, horizontal: view === 'h' && shown.length > 0, days, ticks, bars, todayLeft: dayN(0) >= lo && dayN(0) <= hi ? pct(dayN(0)) : '',
+      none: shown.length ? '' : S.projects.length ? 'No project matches these filters.' : admin ? 'No project yet. Create the first one.' : 'No project yet. Ask for the first one.' };
+    const x = s.open && all.find((v) => v.id === s.open);
+    if (s.open && !x) setTimeout(() => this.setState({ open: null }));
+    let p = {}, cg = {}, giveHelp = '';
+    if (x) {
+      const can = x.canChange, mine = S.persons.find((v) => v.id === me()), dir = mine ? mine.dir : '';
+      const people = S.persons.filter((v) => (dir === 'local' || v.dir === dir) && v.id !== x.owner.u && v.dir !== 'local').map((v) => ({ id: 'u|' + v.id, name: v.name, sub: 'Person, ' + short(v.id) }));
+      const teams = S.teams.filter((v) => v.id !== x.owner.t).map((v) => ({ id: 't|' + v.id, name: v.name, sub: 'Team' + (v.groups.length ? ', ' + v.groups.map(gName).join(', ') : '') }));
+      cg = this.combo('cg', teams.concat(people), async (id) => {
+        if (readOnly()) return roToast(); const [kind, k] = [id.slice(0, 1), id.slice(2)], to = kind === 't' ? 'the team ' + teamName(k) : personName(k), still = !admin && !(kind === 't' ? S.myTeams.includes(k) : k === me());
+        if (await act('POST', '/api/projects/' + x.id + '/give', { to: id }, still ? 'Given to ' + to + '. You still see it, but cannot change it.' : 'Given to ' + to)) this.setState({ add: null });
+      });
+      giveHelp = 'People who signed in at least once, or a team. ' + (admin ? 'As an admin, you can still change it afterwards.' : 'After that, you still see it, but cannot change it.');
+      p = { title: x.title, why: x.why, st: stOf(x), owner: ownerName(x), ownerSub: x.owner.t ? 'Team' : 'Person', ini: initials(ownerName(x)), admin: x.adminName, dates: dateText(x.s0) + ' to ' + dateText(x.d0) + (isLate(x) ? ', late' : ''),
+        can, cant: !can, status: x.status, onStatus: (e) => { if (readOnly()) return roToast(); const v = e.target.value; act('PUT', '/api/projects/' + x.id + '/status', { status: v }, 'Moved to ' + PSTATUS[v][0]); },
+        away: !can && (x.past || []).includes(me()) ? 'You gave this project away. You still see it, but cannot change it.' : !can ? 'Only ' + ownerName(x) + ' and the admins can change this project.' : '',
+        links: x.links.map((k) => ({ name: linkName(k), acc: k.startsWith('a|'), text: !k.startsWith('a|'), go: () => { S.sel = linkName(k); } })), noLinks: !x.links.length,
+        log: x.log.slice().reverse().map((l) => ({ when: clock(l.at), text: l.text })), canDel: admin };
+    }
+    const f = s.form, upf = (o) => this.setState({ form: { ...f, ...o } });
+    let fv = {};
+    if (f) {
+      const st = fromIso(f.start), du = fromIso(f.due), err = isNaN(st) || isNaN(du) ? 'Enter both dates.' : du < st ? 'The due date is before the start.' : '';
+      const opts = S.accounts.map((a) => ({ id: 'a|' + a.id, name: a.name, sub: 'Account' + (a.desc ? ', ' + a.desc : '') })).concat(S.servers.map((v) => ({ id: 's|' + v.id, name: v.f, sub: 'Server, ' + v.env }))).filter((o) => !f.links.includes(o.id));
+      fv = { formTitle: admin ? 'New project' : 'Ask for a project', formHelp: admin ? 'You will be its owner and its admin. You can give it to someone else afterwards.' : 'An admin answers in Approvals. If they agree, the project starts with you as its owner.',
+        fName: f.title, onFName: (e) => upf({ title: e.target.value }), fWhy: f.why, onFWhy: (e) => upf({ why: e.target.value }), fStart: f.start, onFStart: (e) => upf({ start: e.target.value }), fDue: f.due, onFDue: (e) => upf({ due: e.target.value }),
+        fLinks: f.links.map((k) => ({ name: linkName(k), label: 'Remove ' + linkName(k), remove: () => upf({ links: f.links.filter((v) => v !== k) }) })), cl: this.combo('cl', opts, (id) => upf({ links: f.links.concat(id) })),
+        formErr: f.title.trim() && f.why.trim() ? err : '', cantSend: !f.title.trim() || !f.why.trim() || !!err || s.busy, sendLabel: admin ? 'Create project' : 'Send the request', cancel: () => this.setState({ form: null }),
+        send: guard(async () => { this.setState({ busy: true }); const body = { title: f.title.trim(), why: f.why.trim(), start: f.start, due: f.due, links: f.links };
+          const r = await act('POST', admin ? '/api/projects' : '/api/project-requests', body, admin ? 'Project created' : 'Request sent');
+          this.setState(r ? { form: null, busy: false, open: admin ? r.id : null } : { busy: false }); }) };
+    }
+    return { ...base, ...fv, p, cg, giveHelp, back: () => this.setState({ open: null, del: false }), delLabel: s.del ? 'Click again to delete' : 'Delete project',
+      del: guard(async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/projects/' + s.open, undefined, 'Project deleted')) this.setState({ open: null, del: false }); }) };
+  }
+}
+
 // ---------- shell
-const PAGES = { DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
+const PAGES = { Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
 // why a sign-in through a provider such as Authentik did not work
 function cookieMessage() { const m = /(?:^|; )strongbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'strongbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
 class App extends React.Component {

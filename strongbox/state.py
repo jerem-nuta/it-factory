@@ -6,7 +6,7 @@ import zoneinfo
 
 from sqlalchemy import func, select
 
-from . import access, config, db, net
+from . import access, config, db, net, scanner
 from .core import Ctx, general, get_setting, maintenance
 from .tables import (Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, Certificate, CertRequest, Dependency, Directory,
                      Element, GroupRight, IpAddress, Person, PersonalSecret, Server, Subnet,
@@ -136,7 +136,7 @@ def subnets(c: Ctx) -> list[dict]:
         if my:
             out.append({"id": x.id, "name": x.name, "cidr": x.cidr, "gw": x.gw, "vlan": x.vlan, "who": x.who, "groups": x.groups, "user": x.person,
                         "right": x.right, "my": my, "envs": x.envs, "els": [e for e in x.els if e not in unseen],
-                        "ranges": [r | {"el": ""} if r.get("el") in unseen else r for r in x.ranges], "ips": ips.get(x.id, [])})
+                        "ranges": [r | {"el": ""} if r.get("el") in unseen else r for r in x.ranges], "ips": ips.get(x.id, []), "scan": x.scan})
     return out
 
 
@@ -195,6 +195,7 @@ def build(c: Ctx) -> dict:
         "forms": [{"id": x.id, "name": x.name, "model": x.model, "op": x.op, "act": titles.get(x.model, {}).get(x.op, ""), "shared": x.shared, "owner": x.owner, "fields": x.fields}
                   for x in s.scalars(select(ApiForm).order_by(func.lower(ApiForm.name))) if visible(x)],
         **workflows(c),
+        "scanFamilies": get_setting(s, "scan", {"families": scanner.FAMILIES}).get("families") or scanner.FAMILIES, "portNames": scanner.PORT_NAMES,
         "calls": [{"id": x.id, "when": moment(x.at), "form": x.form, "env": x.env, "by": x.by, "account": x.account, "result": x.result, "req": x.req, "resp": x.resp}
                   for x in s.scalars((select(ApiCall) if mine else select(ApiCall).where(ApiCall.by == c.me)).order_by(ApiCall.at.desc()).limit(200))],
     }

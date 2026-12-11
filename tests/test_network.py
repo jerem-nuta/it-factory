@@ -100,3 +100,39 @@ def test_everything_is_recorded(admin, user):
 
 def test_names():
     assert net.is_fqdn("web01.lab.test") and not net.is_fqdn("web01") and not net.is_fqdn("1.2.3.4") and not net.is_name("-a") and not net.is_name("a_b") and not net.is_name("a" * 300)
+
+
+# ---------- scans
+
+def test_a_scan_finds_what_answers_and_never_frees_anything(admin, user, monkeypatch):
+    import time as _t
+    from strongbox import scanner
+
+    async def fake_port(ip, port, gate):
+        return ip.endswith(".5") and port == 5432
+    monkeypatch.setattr(scanner, "_port", fake_port)
+    monkeypatch.setattr(scanner, "ping", lambda ip, timeout=1.0: ip.endswith(".9"))
+
+    async def fake_name(ip):
+        return "pg01.lab.test" if ip.endswith(".5") else ""
+    monkeypatch.setattr(scanner, "_name", fake_name)
+    sid = admin.post("/api/subnets", json={"name": "Lab", "cidr": "10.9.0.0/28", "gw": "", "vlan": "", "who": "all", "groups": [], "user": "", "right": "take",
+                                          "envs": [], "els": [], "ranges": []}).json()["id"]
+    assert user.post(f"/api/subnets/{sid}/scan", json={"ping": True, "families": ["Databases"]}).status_code == 403
+    assert admin.post(f"/api/subnets/{sid}/scan", json={"ping": False, "families": []}).status_code == 400
+    assert admin.post(f"/api/subnets/{sid}/scan", json={"ping": True, "families": ["Databases"]}).status_code == 200
+    for _ in range(50):
+        if not admin.get(f"/api/subnets/{sid}/scan").json()["running"]:
+            break
+        _t.sleep(0.1)
+    sc = next(x for x in admin.state()["subnets"] if x["id"] == sid)["scan"]
+    assert {r["ip"]: (r["ping"], r["ports"], r["name"]) for r in sc["results"]} == {"10.9.0.5": (False, [5432], "pg01.lab.test"), "10.9.0.9": (True, [], "")}
+    assert sc["total"] == 14 and next(x for x in admin.state()["subnets"] if x["id"] == sid)["ips"] == []
+
+
+def test_big_subnets_are_not_scanned_and_ports_are_editable(admin):
+    sid = admin.post("/api/subnets", json={"name": "Big", "cidr": "10.8.0.0/20", "gw": "", "vlan": "", "who": "all", "groups": [], "user": "", "right": "take",
+                                          "envs": [], "els": [], "ranges": []}).json()["id"]
+    assert admin.post(f"/api/subnets/{sid}/scan", json={"ping": True, "families": []}).status_code == 400
+    r = admin.put("/api/scan-families", json={"families": [{"name": "Web apps", "ports": [443, 9443, 70000]}]})
+    assert r.status_code == 200 and r.json()["state"]["scanFamilies"] == [{"name": "Web apps", "ports": [443, 9443]}]

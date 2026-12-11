@@ -1,4 +1,4 @@
-"""teams, approvals and projects
+"""teams, approvals, projects and subnet scans
 
 Revision ID: 0003
 Revises: 0002
@@ -16,6 +16,7 @@ def upgrade() -> None:
     op.add_column('account', sa.Column('teams', JSONB(), nullable=False, server_default=sa.text("'[]'::jsonb")))
     op.add_column('account', sa.Column('approval', JSONB(), nullable=True))
     op.add_column('account', sa.Column('seen_note', sa.String(length=300), nullable=False, server_default=sa.text("''")))
+    op.add_column('subnet', sa.Column('scan', JSONB(), nullable=True))
     op.add_column('person', sa.Column('prefs', JSONB(), nullable=False, server_default=sa.text("'{}'::jsonb")))
     for table, name in (('account', 'teams'), ('account', 'seen_note'), ('person', 'prefs')):
         op.alter_column(table, name, server_default=None)
@@ -89,5 +90,6 @@ def downgrade() -> None:
     for name in ('project_request', 'project_log', 'project', 'access_request', 'team'):
         op.drop_table(name)
     op.drop_column('person', 'prefs')
+    op.drop_column('subnet', 'scan')
     for name in ('seen_note', 'approval', 'teams'):
         op.drop_column('account', name)

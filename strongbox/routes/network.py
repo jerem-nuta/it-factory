@@ -7,8 +7,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import config, net
-from ..core import Ctx, Stop, admin, signed_in
+from .. import config, net, scanner
+from ..core import Ctx, Stop, admin, client_ip, get_setting, put_setting, signed_in
 from ..tables import Element, IpAddress, Subnet, new_id
 
 router = APIRouter(prefix="/api")
@@ -189,3 +189,60 @@ def add_element(body: ElementIn, c: Ctx = Depends(admin)):
     c.s.add(e)
     c.audit("Component added", name, e.kind)
     return c.done(id=e.id)
+
+
+# ---------- scans
+
+class ScanIn(BaseModel):
+    ping: bool = True
+    families: list[str] = Field(default_factory=list, max_length=20)
+
+
+def families(s) -> list[dict]:
+    return get_setting(s, "scan", {"families": scanner.FAMILIES}).get("families") or scanner.FAMILIES
+
+
+@router.post("/subnets/{subnet_id}/scan")
+def scan_subnet(subnet_id: str, body: ScanIn, c: Ctx = Depends(signed_in)):
+    x, right = _subnet(c, subnet_id)
+    if right != "manage":
+        raise Stop(403, "Only admins and the people who manage this subnet can scan it.")
+    size = x.hi - x.lo + 1
+    if size > scanner.MAX_ADDRESSES:
+        raise Stop(400, f"This subnet has {size} addresses. Scans are limited to a /22, 1,024 addresses.")
+    ports = [p for f in families(c.s) if f["name"] in body.families for p in f["ports"]]
+    if not body.ping and not ports:
+        raise Stop(400, "Choose at least one thing to look for.")
+    if not scanner.start(x.id, x.cidr, body.ping, ports, c.me, c.name, client_ip(c.request)):
+        raise Stop(409, "This subnet is already being scanned.")
+    return {"ok": True}
+
+
+@router.get("/subnets/{subnet_id}/scan")
+def scan_progress(subnet_id: str, c: Ctx = Depends(signed_in)):
+    _subnet(c, subnet_id)
+    j = scanner.JOBS.get(subnet_id, {"running": False, "done": 0, "total": 0, "found": 0})
+    return {k: j[k] for k in ("running", "done", "total", "found")}
+
+
+class Family(BaseModel):
+    name: str = Field(min_length=1, max_length=30)
+    ports: list[int] = Field(max_length=60)
+
+
+class FamiliesIn(BaseModel):
+    families: list[Family] = Field(min_length=1, max_length=12)
+
+
+@router.put("/scan-families")
+def save_families(body: FamiliesIn, c: Ctx = Depends(admin)):
+    out = []
+    for f in body.families:
+        ports = sorted({p for p in f.ports if 1 <= p <= 65535})
+        if f.name.strip() and ports:
+            out.append({"name": f.name.strip(), "ports": ports})
+    if not out:
+        raise Stop(400, "Keep at least one family with one port.")
+    put_setting(c.s, "scan", {"families": out})
+    c.audit("Scan ports changed", "", "; ".join(f"{f['name']}: {', '.join(map(str, f['ports']))}" for f in out))
+    return c.done()
