@@ -238,6 +238,36 @@ def _again(t: Table, row: dict, old: crypto.Box, new: crypto.Box) -> dict:
     return out
 
 
+def _opens(box: crypto.Box, check: bytes) -> bool:
+    try:
+        box.unseal(check, "keycheck")
+        return True
+    except crypto.KeyProblem:
+        return False
+
+
+def from_strongbox(engine: Engine, old_key: bytes, new: crypto.Box) -> int:
+    """Make a database of Strongbox 1.0c or older, already restored here, readable by Adminbox: everything encrypted again
+    with the new key, sessions dropped, the former name replaced. Refused when the old key does not open it."""
+    old = crypto.Box(old_key, b"strongbox")
+    with engine.connect() as c:
+        check = c.execute(text("SELECT secret FROM setting WHERE key = 'keycheck'")).scalar()
+    if check is None:
+        raise crypto.KeyProblem("This database holds nothing from Strongbox.")
+    if _opens(new, check):
+        raise crypto.KeyProblem("This database is already readable by Adminbox. Nothing was changed.")
+    try:
+        old.unseal(check, "keycheck")
+    except crypto.KeyProblem:
+        raise crypto.KeyProblem("This key does not open this Strongbox database. Use /etc/strongbox/master.key of the same server.") from None
+    n = change_key(engine, old, new)
+    with engine.begin() as c:
+        for table in ("session", "sso_state", "login_attempt"):
+            c.execute(text(f'DELETE FROM "{table}"'))
+        c.execute(text("""UPDATE setting SET value = jsonb_set(value, '{name}', '"Adminbox"') WHERE key = 'general' AND value->>'name' = 'Strongbox'"""))
+    return n
+
+
 def change_key(engine: Engine, old: crypto.Box, new: crypto.Box) -> int:
     """Encrypt everything again with a new master key: secrets, user names, text and files. All or nothing."""
     n = 0

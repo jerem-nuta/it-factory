@@ -137,7 +137,7 @@ const isMine = (x) => x.owner.u === me() || x.admin === me() || (x.past || []).i
 const linkName = (k) => { const [kind, id] = [k.slice(0, 1), k.slice(2)]; return kind === 'a' ? (S.accounts.find((a) => a.id === id) || { name: 'A hidden account' }).name : (S.servers.find((v) => v.id === id) || { f: id }).f; };
 
 class Base extends React.Component {
-  common() { const n = S.reqs.filter((r) => r.status === 'Waiting').length; return { yes: true, toAnswer: S.asks.filter((x) => x.status === 'wait' && x.canAnswer).length + (S.role === 'Admin' ? S.preqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) + (S.manager ? S.dreqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) || '', app: S.app, isAdmin: S.role === 'Admin', roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role, userName: S.me.name, waiting: S.role === 'Admin' && n || '', signOut, envNames: S.envNames, aq: this.state && this.state.aq, onAq: (e) => this.setState({ aq: e.target.value }) }; }
+  common() { const n = S.reqs.filter((r) => r.status === 'Waiting').length; return { yes: true, toAnswer: S.asks.filter((x) => x.status === 'wait' && x.canAnswer).length + (S.role === 'Admin' ? S.preqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) + (S.manager ? S.dreqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) || '', app: S.app, isAdmin: S.role === 'Admin', roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role, userName: S.me.name, version: S.pub.version ? 'Version ' + S.pub.version : '', waiting: S.role === 'Admin' && n || '', signOut, envNames: S.envNames, aq: this.state && this.state.aq, onAq: (e) => this.setState({ aq: e.target.value }) }; }
   catNames() { return uniq(S.servers.flatMap((x) => x.cats).concat(S.accounts.flatMap((a) => a.cats))).sort(); }
   combo(id, all, pick, create, hint, verb = 'Create') {
     const s = this.state, open = s.add === id, q = open ? s.aq.trim().toLowerCase() : '';
@@ -218,6 +218,7 @@ class Login extends Base {
   renderVals() {
     const s = this.state, ldap = S.pub.dirs.filter(isLdap), sso = S.pub.dirs.filter((d) => !isLdap(d)), m = S.pub.maint || {}, hasForm = s.em ? S.pub.emergency : ldap.length > 0;
     return {
+      version: S.pub.version ? 'Version ' + S.pub.version : '',
       maintMsg: m.on ? (m.mode === 'ro' ? 'Read only. ' : 'Maintenance in progress. ') + m.msg + ' ' + endText(m.until) : '', sso: s.em ? [] : sso.map((d) => ({ name: d.name, url: '/sso/' + d.id + '/start' })), orText: !s.em && sso.length > 0 && ldap.length > 0, hasForm, isEm: s.em,
       chooseDir: !s.em && ldap.length > 1, dirs: ldap, dir: s.dir, onDir: (e) => this.setState({ dir: e.target.value }), user: s.user, onUser: (e) => this.setState({ user: e.target.value }), pass: s.pass, onPass: (e) => this.setState({ pass: e.target.value }), error: s.error, submit: (e) => this.submit(e),
       cant: s.busy || !s.user.trim() || !s.pass, label: s.busy ? 'Signing in' : 'Sign in', nothing: !hasForm && !sso.length && !s.error, msgOnly: !hasForm && !!s.error, canEm: S.pub.emergency && S.pub.dirs.length > 0, toEm: () => this.setState({ em: !s.em, error: '', user: '', pass: '' }), emLabel: s.em ? 'Sign in with your own account' : 'Use the emergency account'
@@ -589,6 +590,26 @@ const foundText = (r) => [r.ping ? 'Ping' : '', ...r.ports.map(portName)].filter
 const parsePorts = (v) => [...new Set(String(v).split(/[\s,;]+/).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535))];
 const moment_ = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 class Network extends Base {
+  // the form that adds an address found by a scan to Environments
+  addServer(x) {
+    const a = this.state.as; if (!a) return { open: false };
+    const up = (o) => this.setState({ as: { ...a, ...o } }), f = a.f.trim().toLowerCase(), dup = S.servers.find((v) => v.f === f);
+    const fErr = f && !isFqdn(f) ? 'Enter the full name, such as nas01.myhomelab.local.' : dup ? f + ' is already in Environments, with ' + dup.ip + '.' : '', close = () => this.setState({ as: null });
+    const save = async () => {
+      if (readOnly()) return roToast(); if (!f || fErr || a.busy) return;
+      const cats = a.cats.length ? a.cats : ['Other'];
+      up({ busy: true });
+      const r = await act('POST', '/api/servers', { f, ip: a.ip, env: a.env, cats }, a.take ? '' : f + ' added to Environments');
+      if (!r) return this.setState((st) => ({ as: st.as && { ...st.as, busy: false } }));
+      if (a.take && await act('PUT', '/api/subnets/' + x.id + '/ips', { ip: a.ip, fqdn: f, host: f.split('.')[0], fn: cats.join(', '), owner: '', was: false }, f + ' added to Environments, and ' + a.ip + ' taken') === null) toast(f + ' was added to Environments, but ' + a.ip + ' could not be taken.');
+      close();
+    };
+    return { open: true, ip: a.ip, f: a.f, onF: (e) => up({ f: e.target.value }), fErr, noDns: a.noDns, env: a.env, envs: S.envNames, onEnv: (e) => up({ env: e.target.value }), found: a.found,
+      cats: a.cats.map((name) => ({ name, label: 'Remove the category ' + name, remove: () => up({ cats: a.cats.filter((c) => c !== name) }) })), catOpts: uniq(this.catNames().concat((S.scanFamilies || []).map((v) => v.name))).sort().filter((c) => !a.cats.includes(c)), onCat: (e) => e.target.value && up({ cats: a.cats.concat(e.target.value) }),
+      guessed: a.cats.length ? 'Guessed from the ports that answered. Change them if needed.' : 'Nothing to guess from: choose at least one, or it is filed under Other.',
+      take: a.take, onTake: () => up({ take: !a.take }), subnet: x.name, cant: !f || !!fErr || !!a.busy, save, cancel: close,
+      outside: (e) => { if (e.target === e.currentTarget) close(); }, key: (e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type === 'text' && f && !fErr) save(); } };
+  }
   constructor(p) { super(p); this.state = { q: '', view: 'used', blk: 0, typed: '', f: null, rel: false, scPing: true, scOff: {}, scPorts: {}, job: null }; const x = this.sub(); if (x && S.netIp) Object.assign(this.state, this.load(x, S.netIp)); else if (!x) S.netIp = ''; }
   sub() { const x = S.subnets.find((k) => k.id === S.netOpen); return x && rightOn(x) ? x : null; }
   componentDidMount() { const x = this.sub(); if (x) this.watchScan(x.id, true); }
@@ -626,8 +647,8 @@ class Network extends Base {
       // the DNS has no name, or another name than the one Adminbox knows
       const dnsNote = !r.name && known ? 'No reverse DNS (PTR) record for this address' : r.name && known && !same ? 'The DNS says ' + r.name : '';
       return { n: ip2n(r.ip), ip: r.ip, name: r.name || known || 'No DNS name', dnsNote, found: foundText(r), inSb: i ? 'Taken by ' + (i.owner === me() ? 'you' : short(i.owner)) : srv ? 'Server ' + srv.f + ', ' + srv.env : 'Not known', color: i || srv ? '#07452f' : '#6b4100',
-        can: !i && !srv && admin && !!r.name, label: 'Add', al: 'Add ' + r.name + ' to Environments', note: !(i || srv) ? (!r.name && admin ? 'Add it in Environments' : '') : same || !known ? 'Matches' : r.name ? 'Check the DNS' : 'Matches by IP',
-        go: () => act('POST', '/api/servers', { f: r.name, ip: r.ip, env: (x.envs || [])[0] || S.envNames[0], cats: uniq(fams.filter((f) => r.ports.some((p) => f.ports.includes(p))).map((f) => f.name)) }, r.name + ' added to Environments') }; });
+        can: !i && !srv && admin, label: 'Add to Environments', al: 'Add ' + r.ip + (r.name ? ', ' + r.name + ',' : '') + ' to Environments', note: !(i || srv) ? '' : same || !known ? 'Matches' : r.name ? 'Check the DNS' : 'Matches by IP',
+        go: () => (readOnly() ? roToast() : this.setState({ as: { ip: r.ip, f: r.name || '', noDns: !r.name, env: (x.envs || []).find((e) => S.envNames.includes(e)) || S.envNames[0], cats: uniq(fams.filter((f) => r.ports.some((p) => f.ports.includes(p))).map((f) => f.name)), take: true, found: foundText(r) } })) }; });
     const silent = sv ? x.ips.filter((i) => !sv.results.some((r) => r.ip === i.ip)).map((i) => ({ n: ip2n(i.ip), ip: i.ip, name: recName(i) || '', found: 'Nothing answered', inSb: 'Taken by ' + (i.owner === me() ? 'you' : short(i.owner)), color: '#9b1219', can: false, note: 'Check it' })) : [];
     const results = answered.concat(silent).sort((a, b) => a.n - b.n), running = !!(job && job.running), on = fams.filter((f) => !s.scOff[f.name]);
     const sc = { canScan: manage, editPorts: manage && admin, showPorts: manage && !admin, ping: s.scPing, onPing: () => this.setState({ scPing: !s.scPing }), running, label: running ? 'Scanning' : 'Scan now', cant: running || (!s.scPing && !on.length),
@@ -637,6 +658,7 @@ class Network extends Base {
       go: async () => { if (readOnly()) return roToast(); try { await call('POST', '/api/subnets/' + x.id + '/scan', { ping: s.scPing, families: on.map((f) => f.name) }); toast('Scan started'); this.watchScan(x.id, false); } catch (e) { toast(e.message); } },
       pct: job && job.total ? Math.round(job.done / job.total * 100) + '%' : '0%', progress: job ? job.done + ' of ' + job.total + ' addresses' : '', noPing: !!(sv && sv.noPing), hasResults: results.length > 0, results, empty: sv && !results.length ? 'Nothing answered in the last scan.' : '' };
     return {
+      as: this.addServer(x),
       sc, listing: false, detail: true, name: x.name, cidr: x.cidr, manage, rights: manage ? (S.role === 'Admin' ? 'As an admin, you can change every address.' : 'You manage this whole subnet.') : 'You can take free addresses and change your own.',
       back: () => { S.netOpen = null; S.netIp = ''; this.setState({ f: null }); }, edit: () => { S.netEdit = x.id; }, editHref: S.role === 'Admin' ? '#SubnetEdit' : '#MySubnet',
       bigNet: c.size > 256, blk: String(s.blk), onBlk: (e) => this.setState({ blk: Number(e.target.value) }), blocks, cells,

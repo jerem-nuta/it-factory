@@ -7,7 +7,7 @@ import zoneinfo
 
 from sqlalchemy import func, select
 
-from . import access, config, db, net, scanner
+from . import __version__, access, config, db, net, scanner
 from .core import Ctx, general, get_setting, maintenance
 from .tables import (AccessRequest, Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
                      DueRequest, Element, GroupRight, IpAddress, Person, PersonalSecret, Project, ProjectFile, ProjectLink, ProjectLog,
@@ -253,6 +253,6 @@ def public(s) -> dict:
     """What the sign-in page needs, before anyone signed in."""
     m = maintenance(s)
     e = get_setting(s, "emergency", {"on": False})
-    return {"app": general(s)["name"], "maint": {"on": m["on"], "mode": m["mode"], "msg": m["msg"], "until": m["until"]},
+    return {"app": general(s)["name"], "version": __version__, "maint": {"on": m["on"], "mode": m["mode"], "msg": m["msg"], "until": m["until"]},
             "dirs": [{"id": d.id, "name": d.name, "type": d.type} for d in s.scalars(select(Directory).where(Directory.on).order_by(Directory.created))],
             "emergency": bool(e.get("on"))}

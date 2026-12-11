@@ -1,6 +1,6 @@
 # Adminbox: deployment, testing and migrations
 
-Version 1.0d, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d).
+Version 1.0e, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d).
 
 | Part | What it does | Time |
 |---|---|---|
@@ -50,7 +50,7 @@ Version 1.0d, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on you
 
 | Tested | Not tested yet |
 |---|---|
-| The application, with 328 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), teams, approvals, projects, critical projects, subnet import and scan. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| The application, with 330 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), teams, approvals, projects, critical projects, subnet import and scan. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
 | Every Docker command of this guide: install, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:18`. My workspace cannot download them, so I used equivalents. PostgreSQL 18 itself: run Part 2 on your server |
 | SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
@@ -498,7 +498,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `328 passed`. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `330 passed`. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 ## Test 2. The installation
 
@@ -640,7 +640,21 @@ sudo bash scripts/check.sh
 sudo docker compose exec app python -m adminbox set-emergency-password
 ```
 
-The old settings (`.env`) use the old names, so they are set aside, and `setup.sh` writes new ones. It also makes a new master key in `/etc/adminbox`: save it as in [step 4](#step-4-create-the-key-and-the-settings). Then continue from [step 6](#step-6-sign-in-for-the-first-time). The address `adminbox.myhomelab.local` needs its DNS record ([step 1.3](#step-1-prepare-the-server)) and its own certificate ([step 8](#step-8-install-your-https-certificate)).
+The old settings (`.env`) use the old names, so they are set aside, and `setup.sh` writes new ones. It also makes a new master key in `/etc/adminbox`: save it as in [step 4](#step-4-create-the-key-and-the-settings).
+
+**2b. Bring your Strongbox data over** (from 1.0e). Adminbox starts empty: this copies everything from Strongbox into it, encrypted again with the new key. Do it before you enter anything in Adminbox, because it replaces all of Adminbox. Strongbox itself is not changed.
+
+```bash
+cd /opt/adminbox
+sudo bash scripts/from-strongbox.sh
+sudo docker compose exec app python -m adminbox set-emergency-password
+```
+
+Type `yes` when it asks. It reads the old database from the volume `strongbox_db18` with a temporary container that has no network, keeps a copy in `backups/from-strongbox-<date>.dump`, and uses the old key `/etc/strongbox/master.key`. To use a backup file instead: `sudo bash scripts/from-strongbox.sh backups/strongbox-2026-12-11-150051.dump`. Everyone signs in again.
+
+Then continue from [step 6](#step-6-sign-in-for-the-first-time). The address `adminbox.myhomelab.local` needs its DNS record ([step 1.3](#step-1-prepare-the-server)) and its own certificate ([step 8](#step-8-install-your-https-certificate)).
+
+**You switched with 1.0d and Adminbox is empty?** 1.0d did not bring the data over. Your data is still in `strongbox_db18`. Update to 1.0e ([Part 3](#part-3-updates)), then do step 2b above.
 
 **3. The names you already made keep working.** Groups and the directory account are only names you choose in **Groups and rights** and **Directories**: `GG-Strongbox-Admins` works as well as `GG-Adminbox-Admins`. The server's key `/root/.ssh/strongbox` also works; to rename it:
 
@@ -657,7 +671,7 @@ sudo systemctl disable --now strongbox-backup.timer
 sudo rm -f /etc/systemd/system/strongbox-backup.service /etc/systemd/system/strongbox-backup.timer
 ```
 
-**5. When Adminbox works,** remove what is left of Strongbox. This deletes its data for good:
+**5. When Adminbox shows your Strongbox data and works,** remove what is left of Strongbox. This deletes its data for good:
 
 ```bash
 sudo docker volume rm strongbox_db18 strongbox_data
@@ -1056,6 +1070,7 @@ sudo docker compose logs --tail 50 app
 
 | Problem | Cause and solution |
 |---|---|
+| After the switch from Strongbox, Adminbox is empty: no subnets, accounts or servers | 1.0d started a new database next to the old one. Nothing is lost: update to 1.0e, then do [step 2b](#from-strongbox-10c-to-adminbox-10d) |
 | `no configuration file provided: not found` | You are in another folder. Run `cd /opt/adminbox` first |
 | Docker does not start | Do the [repair](#docker-does-not-start) below |
 | `git clone` on the server asks for a password | The server has no key, or GitLab does not know it. Do step 2.3 |
@@ -1081,12 +1096,16 @@ sudo docker compose logs --tail 50 app
 | A user does not see an account | It is for **Some teams**, and the user is in none of them. Groups are read at sign-in: they sign out and in again |
 | `Ping is not allowed on this server` after a scan | The container was started without the setting of step 13. Run `sudo docker compose up -d --force-recreate app`. Ports were still tried |
 | `Scans are limited to a /22` | Split the subnet in smaller ones, or scan it from the parts you use |
+| Every address of a scan shows `No DNS name`, with version 1.0d or older | The lookups ran out of time behind the pings on a server with few CPUs. Update to 1.0e, then **Scan now** again |
 | A scan shows `No reverse DNS (PTR) record for this address` | The DNS that the server uses has no reverse record for that address. Add it in the reverse zone: FreeIPA `ipa dnsrecord-add 10.10.10.in-addr.arpa. 100 --ptr-rec=ipa01.myhomelab.local.` (create the zone first with `ipa dnszone-add --name-from-ip=10.10.10.0/24` if needed); Windows `Add-DnsServerResourceRecordPtr -ZoneName 10.10.10.in-addr.arpa -Name 100 -PtrDomainName ipa01.myhomelab.local`. Then **Scan now** again |
 | A scan says `The DNS says …` and `Check the DNS` | The reverse record names another machine than Environments does. Correct the one that is wrong |
 | `git push`: `No configured push destination` | Your folder does not know GitLab, usually after replacing it with a zip. See [Keep the copies in step](#keep-the-copies-in-step) |
 | `git push`: `rejected … (fetch first)` or `non-fast-forward` | GitLab has commits your PC does not have. See [Start a new GitLab project](#start-a-new-gitlab-project) and [Keep the copies in step](#keep-the-copies-in-step) |
 | `You are not allowed to force push code to a protected branch` | Allow force push for a minute, as in [Start a new GitLab project](#start-a-new-gitlab-project) |
 | `ssh` or `git` asks for a password for `git@gitlab…` | GitLab refused the key. See [When GitLab asks for a password](#when-gitlab-asks-for-a-password) |
+| `git status` or `git pull` lists `scripts/*.sh` as changed, and `git diff` shows only `old mode 100755` / `new mode 100644` | Windows cannot keep the "executable" flag. `git config core.filemode false` in your folder. Packages from 1.0e on come with it |
+| `from-strongbox.sh`: `This key does not open this Strongbox database` | Give the key of the same Strongbox: `sudo OLD_KEY=/root/strongbox-master.key bash scripts/from-strongbox.sh` |
+| `from-strongbox.sh`: `already readable by Adminbox` | The data was already brought over. Nothing was changed |
 | `getcwd: cannot access parent directories` | Your shell is in a folder that was deleted. Run `cd /` and start again |
 | `the database cannot connect out` is a PROBLEM in check.sh | Docker is too old to remove the server's address from the internal network. Update Docker, then `sudo docker compose down` and `sudo docker compose up -d` |
 

@@ -2,11 +2,13 @@
 behind a firewall. Ping uses the Linux "ping socket", which needs no special right when net.ipv4.ping_group_range allows it."""
 
 import asyncio
+import contextvars
 import ipaddress
 import socket
 import struct
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import select
 
@@ -75,9 +77,22 @@ async def _port(ip: str, port: int, gate: asyncio.Semaphore) -> bool:
             return False
 
 
+# Pings and DNS lookups block, so each runs in a thread. They have pools of their own: Python's shared pool has
+# only a few threads on a small server, and lookups queued behind 250 pings ran out of time before they started.
+PINGS = ThreadPoolExecutor(64, thread_name_prefix="ping")
+LOOKUPS = ThreadPoolExecutor(32, thread_name_prefix="dns")
+NAME_TIMEOUT = 3.0  # seconds for one reverse lookup, counted from when it starts
+_free = contextvars.ContextVar("free lookup threads")
+
+
 async def _name(ip: str) -> str:
+    """The reverse DNS name of an address, or "". It waits for a free thread first: the time limit counts the lookup only."""
+    free: asyncio.Semaphore = _free.get()
+    await free.acquire()
+    lookup = asyncio.get_running_loop().run_in_executor(LOOKUPS, socket.gethostbyaddr, ip)
+    lookup.add_done_callback(lambda _: free.release())  # the thread is free again only when the lookup really ends
     try:
-        return (await asyncio.wait_for(asyncio.to_thread(socket.gethostbyaddr, ip), 2))[0].lower()
+        return (await asyncio.wait_for(asyncio.shield(lookup), NAME_TIMEOUT))[0].lower()
     except (OSError, asyncio.TimeoutError):
         return ""
 
@@ -91,16 +106,20 @@ async def scan(hosts: list[str], do_ping: bool, ports: list[int], job: dict) -> 
         if do_ping and not no_ping:
             async with threads:
                 try:
-                    alive = await asyncio.to_thread(ping, ip)
+                    alive = await asyncio.get_running_loop().run_in_executor(PINGS, ping, ip)
                 except NoPing:
                     no_ping = True
         found = [p for p, ok in zip(ports, await asyncio.gather(*(_port(ip, p, gate) for p in ports))) if ok]
         job["done"] += 1
         if not alive and not found:
             return None
-        return {"ip": ip, "ping": alive, "ports": found, "name": await _name(ip)}
+        return {"ip": ip, "ping": alive, "ports": found, "name": ""}
 
     out = [r for r in await asyncio.gather(*(one(h) for h in hosts)) if r]
+    # Then the names of what answered, once the pings are done.
+    _free.set(asyncio.Semaphore(LOOKUPS._max_workers))
+    for r, name in zip(out, await asyncio.gather(*(_name(r["ip"]) for r in out))):
+        r["name"] = name
     return out, no_ping
 
 

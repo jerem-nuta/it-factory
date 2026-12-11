@@ -104,6 +104,8 @@ def test_security_headers_and_redirect(anyone):
     r = anyone.get("/")
     assert "script-src 'self'" in r.headers["content-security-policy"] and "unsafe-inline" not in r.headers["content-security-policy"]
     assert r.headers["x-frame-options"] == "DENY" and anyone.get("/api/public").headers["cache-control"] == "no-store"
+    from adminbox import __version__
+    assert anyone.get("/api/public").json()["version"] == __version__  # shown on the sign-in page and in the menu
     web_app.redirect_to["https"] = "8443"
     r = anyone.get("http://adminbox.test:8080/a?b=1", follow_redirects=False)
     assert r.status_code == 308 and r.headers["location"] == "https://adminbox.test:8443/a?b=1"

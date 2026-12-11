@@ -130,6 +130,34 @@ def test_a_scan_finds_what_answers_and_never_frees_anything(admin, user, monkeyp
     assert sc["total"] == 14 and next(x for x in admin.state()["subnets"] if x["id"] == sid)["ips"] == []
 
 
+def test_names_are_found_even_when_many_pings_are_slow(monkeypatch):
+    """On a small server, name lookups once waited behind the pings and ran out of time: every address showed "No DNS name"."""
+    import asyncio
+    import time as _t
+    from concurrent.futures import ThreadPoolExecutor
+    from adminbox import scanner
+
+    async def no_port(ip, port, gate):
+        return False
+    monkeypatch.setattr(scanner, "_port", no_port)
+    monkeypatch.setattr(scanner, "PINGS", ThreadPoolExecutor(6))  # as few threads as Python gives a 2-CPU server
+    monkeypatch.setattr(scanner, "ping", lambda ip, timeout=1.0: _t.sleep(0.2) or True)
+    monkeypatch.setattr(scanner, "NAME_TIMEOUT", 0.5)
+    slow = "10.9.1.7"
+
+    def lookup(ip):
+        _t.sleep(2 if ip == slow else 0.05)  # one name server that hangs on one address
+        return (f"h{ip.split('.')[-1]}.lab.test", [], [ip])
+    monkeypatch.setattr(scanner.socket, "gethostbyaddr", lookup)
+    hosts = [f"10.9.1.{i}" for i in range(1, 61)]
+    t0 = _t.monotonic()
+    out, _ = asyncio.run(scanner.scan(hosts, True, [], {"done": 0}))
+    names = {r["ip"]: r["name"] for r in out}
+    assert len(out) == 60 and names[slow] == ""  # only the one that hangs has no name
+    assert all(names[h] == f"h{h.split('.')[-1]}.lab.test" for h in hosts if h != slow)
+    assert _t.monotonic() - t0 < 6
+
+
 def test_big_subnets_are_not_scanned_and_ports_are_editable(admin):
     sid = admin.post("/api/subnets", json={"name": "Big", "cidr": "10.8.0.0/20", "gw": "", "vlan": "", "who": "all", "groups": [], "user": "", "right": "take",
                                           "envs": [], "els": [], "ranges": []}).json()["id"]

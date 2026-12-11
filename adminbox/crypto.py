@@ -45,12 +45,13 @@ def parse_key(text: str) -> bytes:
 class Box:
     """Encrypts and decrypts with one master key."""
 
-    def __init__(self, key: bytes):
+    def __init__(self, key: bytes, label: bytes = b"adminbox"):
+        # label: b"strongbox" opens what versions 1.0c and older wrote, under their former name
         self._aes = AESGCM(key)
-        self.key_id = hashlib.sha256(b"adminbox key id" + key).digest()[:4]
-        self._mac = hashlib.sha256(b"adminbox tokens" + key).digest()
-        self._siv = AESSIV(hashlib.sha512(b"adminbox names" + key).digest())
-        self._words = hashlib.sha256(b"adminbox search words" + key).digest()
+        self.key_id = hashlib.sha256(label + b" key id" + key).digest()[:4]
+        self._mac = hashlib.sha256(label + b" tokens" + key).digest()
+        self._siv = AESSIV(hashlib.sha512(label + b" names" + key).digest())
+        self._words = hashlib.sha256(label + b" search words" + key).digest()
 
     def seal(self, text: str, place: str) -> bytes:
         nonce = os.urandom(12)

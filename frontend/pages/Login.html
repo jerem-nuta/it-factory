@@ -22,6 +22,6 @@
 <sc-if value="{{ nothing }}"><p style="margin: 0; color: #55607f">No directory is set up yet. An administrator must create the emergency account on the server first.</p></sc-if>
 <sc-if value="{{ msgOnly }}"><p role="alert" style="margin: 0; color: #a3211a; font-size: 15px">{{ error }}</p></sc-if>
 <sc-if value="{{ canEm }}"><button type="button" onClick="{{ toEm }}" style="align-self: flex-start; border: 0; background: transparent; padding: 10px 0; color: #55607f; text-decoration: underline; min-height: 44px">{{ emLabel }}</button></sc-if>
-</div>
+<p style="margin: 16px 0 0; color: #55607f; font-size: 13px">{{ version }}</p></div>
 </main>
 </div>
