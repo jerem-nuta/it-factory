@@ -3,7 +3,7 @@
 import datetime as dt
 import secrets
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, String, Text
 from sqlalchemy.dialects.postgresql import JSONB as Json
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -58,6 +58,7 @@ class Person(Base):
     name: Mapped[str] = mapped_column(String(200), default="")
     dir_id: Mapped[str] = mapped_column(String(32), default="")
     last_seen: Mapped[dt.datetime] = When()
+    prefs: Mapped[dict] = mapped_column(Json, default=dict)  # choices of this person, such as the view of the projects
 
 
 class Session(Base):
@@ -118,6 +119,9 @@ class Account(Base):
     pw_mode: Mapped[str] = mapped_column(String(3), default="one")  # one or env
     public_key: Mapped[str] = mapped_column(Text, default="")
     secret: Mapped[bytes | None] = mapped_column(LargeBinary)  # SSH private key
+    teams: Mapped[list] = mapped_column(Json, default=list)  # team ids that see it; empty: everyone (unless restricted)
+    approval: Mapped[dict | None] = mapped_column(Json)  # {"by": team id or "" for admins, "max": hours}; None: no approval
+    seen_note: Mapped[str] = mapped_column(String(300), default="")  # "X saw this password on ...": until it is changed
 
 
 class AccountPassword(Base):
@@ -288,3 +292,74 @@ CONTENT = [
 ]
 # Not worth moving: people simply sign in again.
 TEMPORARY = [Session, LoginAttempt, SsoState]
+
+
+# ---------- teams and approvals
+
+class Team(Base):
+    """People of one or more directory groups. Being in a team also gives the User right."""
+    __tablename__ = "team"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(40), unique=True)
+    groups: Mapped[list] = mapped_column(Json, default=list)  # "dir_id|group"
+
+
+class AccessRequest(Base):
+    """Someone asks to see the password of an account that needs approval."""
+    __tablename__ = "access_request"
+    id: Mapped[str] = Id()
+    account_id: Mapped[str] = mapped_column(ForeignKey("account.id", ondelete="CASCADE"), index=True)
+    who: Mapped[str] = mapped_column(String(320))
+    why: Mapped[str] = mapped_column(String(200))
+    hours: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(10), default="wait")  # wait, open, refused, cancelled, ended
+    by: Mapped[str] = mapped_column(String(320), default="")
+    note: Mapped[str] = mapped_column(String(200), default="")
+    how: Mapped[str] = mapped_column(String(80), default="")  # how an access ended
+    at: Mapped[dt.datetime] = When()
+    until: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    seen: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# ---------- projects
+
+class Project(Base):
+    __tablename__ = "project"
+    id: Mapped[str] = Id()
+    title: Mapped[str] = mapped_column(String(80))
+    why: Mapped[str] = mapped_column(String(300), default="")
+    owner_user: Mapped[str] = mapped_column(String(320), default="")
+    owner_team: Mapped[str] = mapped_column(String(32), default="")
+    admin: Mapped[str] = mapped_column(String(320))
+    start: Mapped[dt.date] = mapped_column(Date)
+    due: Mapped[dt.date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(5), default="todo")  # todo, doing, wait, done
+    links: Mapped[list] = mapped_column(Json, default=list)  # "a|account id" or "s|server id"
+    past: Mapped[list] = mapped_column(Json, default=list)  # people who gave it away: they still see it
+    created: Mapped[dt.datetime] = When()
+
+
+class ProjectLog(Base):
+    __tablename__ = "project_log"
+    id: Mapped[str] = Id()
+    project_id: Mapped[str] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
+    at: Mapped[dt.datetime] = When()
+    by: Mapped[str] = mapped_column(String(320))
+    text: Mapped[str] = mapped_column(String(300))
+
+
+class ProjectRequest(Base):
+    """Someone who is not an admin asks for a project. An admin answers."""
+    __tablename__ = "project_request"
+    id: Mapped[str] = Id()
+    who: Mapped[str] = mapped_column(String(320))
+    title: Mapped[str] = mapped_column(String(80))
+    why: Mapped[str] = mapped_column(String(300))
+    start: Mapped[dt.date] = mapped_column(Date)
+    due: Mapped[dt.date] = mapped_column(Date)
+    links: Mapped[list] = mapped_column(Json, default=list)
+    status: Mapped[str] = mapped_column(String(10), default="wait")  # wait, approved, refused, cancelled
+    by: Mapped[str] = mapped_column(String(320), default="")
+    note: Mapped[str] = mapped_column(String(200), default="")
+    project_id: Mapped[str] = mapped_column(String(32), default="")
+    at: Mapped[dt.datetime] = When()

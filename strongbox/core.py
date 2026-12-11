@@ -107,6 +107,10 @@ def role_for(s: DbSession, person: str, dir_id: str, groups: list[str]) -> str |
         return None
     names = [g.partition("|")[2] for g in groups if g.startswith(dir_id + "|")]
     rights = set(s.scalars(select(GroupRight.right).where(GroupRight.dir_id == dir_id, func.lower(GroupRight.name).in_([n.lower() for n in names]))))
+    if not rights:
+        from .access import teams_of
+        if teams_of(s, [g for g in groups if g.startswith(dir_id + "|")]):
+            rights = {"User"}  # being in a team also gives the User right
     return "Admin" if "Admin" in rights else "User" if rights else None
 
 

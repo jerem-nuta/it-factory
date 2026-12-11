@@ -7,9 +7,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import config, crypto, net, pki
+from .. import access, config, crypto, net, pki, state
 from ..core import Ctx, Stop, admin, signed_in
-from ..tables import Account, AccountPassword, AccountServer, PersonalSecret, Server, now
+from ..tables import Account, AccountPassword, AccountServer, PersonalSecret, Server, Team, now
 
 router = APIRouter(prefix="/api")
 Category = Field(default_factory=list, max_length=30)
@@ -20,6 +20,11 @@ def clean(names: list[str]) -> list[str]:
 
 
 # ---------- service accounts
+
+class Approval(BaseModel):
+    by: str = Field("", max_length=32)  # a team id, or "" for admins
+    max: int = Field(4, ge=1, le=168)
+
 
 class Key(BaseModel):
     do: str = Field("keep", pattern="^(keep|new|import|remove)$")
@@ -35,11 +40,15 @@ class AccountIn(BaseModel):
     passwords: dict[str, str] = Field(default_factory=dict)  # only those to change; "" is the one for every server
     key: Key = Key()
     srv: list[str] = Field(default_factory=list, max_length=2000)
+    teams: list[str] = Field(default_factory=list, max_length=50)  # who sees it, when not everyone
+    approval: Approval | None = None  # people must ask before they see the password
+
+
 
 
 def _seen(c: Ctx, account_id: str) -> Account:
     a = c.s.get(Account, account_id)
-    if a is None or (a.restricted and not c.is_admin):  # a user cannot even tell that a restricted account exists
+    if a is None or not access.can_see(c, a):  # a user cannot even tell that a hidden account exists
         raise Stop(404, "This account does not exist.")
     return a
 
@@ -47,6 +56,11 @@ def _seen(c: Ctx, account_id: str) -> Account:
 def _save(c: Ctx, a: Account, body: AccountIn, new: bool) -> None:
     s, box = c.s, crypto.box()
     a.name, a.descr, a.cats, a.restricted, a.pw_mode = body.name.strip(), body.desc.strip(), clean(body.cats), body.restricted, body.pwMode
+    known = set(s.scalars(select(Team.id)))
+    a.teams = [] if body.restricted else [x for x in dict.fromkeys(body.teams) if x in known]
+    if body.approval and body.approval.by and body.approval.by not in known:
+        raise Stop(400, "This team does not exist any more. Choose another one.")
+    a.approval = None if body.restricted or body.approval is None else {"by": body.approval.by, "max": body.approval.max}
     if not a.name:
         raise Stop(400, "Enter a name.")
     if new:
@@ -70,6 +84,8 @@ def _save(c: Ctx, a: Account, body: AccountIn, new: bool) -> None:
         else:
             s.add(AccountPassword(account_id=a.id, env=env, secret=sealed))
         changed.append(env or "every server")
+    if changed:
+        a.seen_note = ""  # the password that someone saw is not the one any more
     if body.key.do == "remove":
         a.public_key, a.secret = "", None
     elif body.key.do == "new":
@@ -83,7 +99,7 @@ def _save(c: Ctx, a: Account, body: AccountIn, new: bool) -> None:
             a.public_key, a.secret = pki.check_ssh_public(body.key.text), None
     _link(c, a, body.srv)
     detail = [f"password changed for {', '.join(changed)}" if changed else "", {"new": "new SSH key", "import": "SSH key imported", "remove": "SSH key removed"}.get(body.key.do, ""),
-              "admins only" if a.restricted else ""]
+              "admins only" if a.restricted else "", "seen by some teams" if a.teams else "", "approval needed" if a.approval else ""]
     c.audit("Account created" if new else "Account changed", a.name, ", ".join(x for x in detail if x))
 
 
@@ -136,6 +152,19 @@ def add_to_account(account_id: str, body: Add, c: Ctx = Depends(admin)):
     return c.done()
 
 
+def _allowed(c: Ctx, a: Account) -> None:
+    """An account that needs approval opens only during an access someone else agreed to. The first look is remembered."""
+    if not access.must_ask(c, a):
+        return
+    access.settle(c.s)
+    x = access.open_access(c, a)
+    if x is None:
+        raise Stop(403, "Someone must agree before you see this password. Ask for access first.")
+    if x.seen is None:
+        x.seen = now()
+        a.seen_note = f"{c.name} saw this password on {x.seen.astimezone(state.ZONE):%-d %B %Y}. Change it."
+
+
 class Reveal(BaseModel):
     env: str = Field("", max_length=40)
     how: str = Field("show", pattern="^(show|copy)$")
@@ -144,6 +173,7 @@ class Reveal(BaseModel):
 @router.post("/accounts/{account_id}/reveal")
 def reveal(account_id: str, body: Reveal, c: Ctx = Depends(signed_in)):
     a = _seen(c, account_id)
+    _allowed(c, a)
     row = c.s.get(AccountPassword, (a.id, body.env))
     if row is None:
         raise Stop(404, "This account has no password yet.")
@@ -156,6 +186,7 @@ def reveal(account_id: str, body: Reveal, c: Ctx = Depends(signed_in)):
 @router.post("/accounts/{account_id}/key")
 def private_key(account_id: str, c: Ctx = Depends(signed_in)):
     a = _seen(c, account_id)
+    _allowed(c, a)
     if a.secret is None:
         raise Stop(404, "Strongbox only has the public key of this account.")
     value = crypto.box().unseal(a.secret, f"account key:{a.id}")

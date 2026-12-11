@@ -12,6 +12,9 @@ USERS = {
     "POST /api/requests/{request_id}/key", "GET /api/certs/{cert_id}/files/{part}", "PUT /api/subnets/{subnet_id}", "PUT /api/subnets/{subnet_id}/ips",
     "DELETE /api/subnets/{subnet_id}/ips/{ip}", "GET /api/models/{model_id}", "POST /api/envs", "DELETE /api/envs/{env_id}", "POST /api/forms",
     "PUT /api/forms/{form_id}", "DELETE /api/forms/{form_id}", "POST /api/calls",
+    "POST /api/asks", "POST /api/asks/{ask_id}/approve", "POST /api/asks/{ask_id}/refuse", "POST /api/asks/{ask_id}/cancel", "POST /api/asks/{ask_id}/close",
+    "POST /api/project-requests", "POST /api/project-requests/{request_id}/cancel", "PUT /api/projects/{project_id}/status",
+    "POST /api/projects/{project_id}/give", "PUT /api/me/prefs",
 }
 
 
@@ -33,7 +36,7 @@ def needs(route, what, seen=None):
 
 
 def fill(path):
-    for name in ("account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id"):
+    for name in ("account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id", "team_id", "ask_id", "project_id"):
         path = path.replace("{%s}" % name, "0" * 16)
     return path.replace("{ip}", "10.0.0.1").replace("{part}", "cert")
 

@@ -6,10 +6,11 @@ import zoneinfo
 
 from sqlalchemy import func, select
 
-from . import config, db, net
+from . import access, config, db, net
 from .core import Ctx, general, get_setting, maintenance
 from .tables import (Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, Certificate, CertRequest, Dependency, Directory,
-                     Element, GroupRight, IpAddress, Person, PersonalSecret, Server, Subnet)
+                     Element, GroupRight, IpAddress, Person, PersonalSecret, Server, Subnet,
+                     AccessRequest, Project, ProjectLog, ProjectRequest, Team)
 
 try:
     ZONE: dt.tzinfo = zoneinfo.ZoneInfo(os.environ.get("TZ") or "UTC")
@@ -40,11 +41,51 @@ def accounts(c: Ctx) -> list[dict]:
         keys.setdefault(account_id, []).append(env)
     out = []
     for a in s.scalars(select(Account).order_by(func.lower(Account.name))):
-        if a.restricted and not c.is_admin:
+        if not access.can_see(c, a):
             continue
-        out.append({"id": a.id, "name": a.name, "desc": a.descr, "cats": a.cats, "restricted": a.restricted, "pwMode": a.pw_mode, "has": keys.get(a.id, []),
-                    "key": a.public_key, "hasKey": a.secret is not None, "srv": links.get(a.id, [])})
+        x = {"id": a.id, "name": a.name, "desc": a.descr, "cats": a.cats, "restricted": a.restricted, "pwMode": a.pw_mode, "has": keys.get(a.id, []),
+             "key": a.public_key, "hasKey": a.secret is not None, "srv": links.get(a.id, []), "teams": a.teams, "approval": a.approval}
+        if c.is_admin:
+            x["seenNote"] = a.seen_note
+        out.append(x)
     return out
+
+
+def workflows(c: Ctx) -> dict:
+    """Teams, requests to see a password, projects and requests for projects, as this person may see them."""
+    s, names = c.s, {}
+    nm = lambda p: access.name_of(s, p, names)  # noqa: E731
+    access.settle(s)
+    accs = {a.id: a for a in s.scalars(select(Account))}
+    teams = list(s.scalars(select(Team).order_by(func.lower(Team.name))))
+    asks = []
+    for x in s.scalars(select(AccessRequest).order_by(AccessRequest.at.desc()).limit(500)):
+        a = accs.get(x.account_id)
+        if a is None:
+            continue
+        mine, answer = x.who == c.me, access.can_answer(c, x, a)
+        if not (c.is_admin or mine or answer):
+            continue
+        asks.append({"id": x.id, "account": a.id, "acc": a.name, "who": x.who, "whoName": nm(x.who), "why": x.why, "hours": x.hours, "status": x.status, "by": x.by,
+                     "byName": nm(x.by), "note": x.note, "how": x.how, "at": access.ms(x.at), "until": access.ms(x.until), "mine": mine, "canAnswer": answer,
+                     "seeable": access.can_see(c, a)})
+    seen = lambda k: k.startswith("s|") or (k[2:] in accs and access.can_see(c, accs[k[2:]]))  # noqa: E731
+    projects = []
+    logs: dict[str, list] = {}
+    for g in s.scalars(select(ProjectLog).order_by(ProjectLog.at)):
+        logs.setdefault(g.project_id, []).append({"at": access.ms(g.at), "text": g.text})
+    for p in s.scalars(select(Project).order_by(Project.due, Project.start)):
+        projects.append({"id": p.id, "title": p.title, "why": p.why, "owner": {"t": p.owner_team} if p.owner_team else {"u": p.owner_user},
+                         "ownerName": nm(p.owner_user) if p.owner_user else "",
+                         "admin": p.admin, "adminName": nm(p.admin), "start": p.start.isoformat(), "due": p.due.isoformat(), "status": p.status,
+                         "links": [k for k in p.links if seen(k)], "past": p.past, "log": logs.get(p.id, []), "canChange": bool(access.can_change(c, p))})
+    preqs = [{"id": r.id, "who": r.who, "whoName": nm(r.who), "title": r.title, "why": r.why, "start": r.start.isoformat(), "due": r.due.isoformat(),
+              "links": [k for k in r.links if seen(k)], "status": r.status, "by": r.by, "byName": nm(r.by), "note": r.note, "at": access.ms(r.at)}
+             for r in s.scalars(select(ProjectRequest).order_by(ProjectRequest.at.desc()).limit(300)) if c.is_admin or r.who == c.me]
+    me = s.get(Person, c.me)
+    return {"teams": [{"id": t.id, "name": t.name, "groups": t.groups if c.is_admin else []} for t in teams], "myTeams": sorted(access.my_team_ids(c)),
+            "asks": asks, "projects": projects, "preqs": preqs, "prefs": (me.prefs if me else {}) or {},
+            "persons": [{"id": p.id, "name": p.name or p.id.split("@")[0], "dir": p.dir_id} for p in s.scalars(select(Person).order_by(Person.name))]}
 
 
 def certificate(x: Certificate, who: dict[str, str]) -> dict:
@@ -153,6 +194,7 @@ def build(c: Ctx) -> dict:
                     for x in s.scalars(select(ApiEnvironment).order_by(func.lower(ApiEnvironment.name))) if visible(x)],
         "forms": [{"id": x.id, "name": x.name, "model": x.model, "op": x.op, "act": titles.get(x.model, {}).get(x.op, ""), "shared": x.shared, "owner": x.owner, "fields": x.fields}
                   for x in s.scalars(select(ApiForm).order_by(func.lower(ApiForm.name))) if visible(x)],
+        **workflows(c),
         "calls": [{"id": x.id, "when": moment(x.at), "form": x.form, "env": x.env, "by": x.by, "account": x.account, "result": x.result, "req": x.req, "resp": x.resp}
                   for x in s.scalars((select(ApiCall) if mine else select(ApiCall).where(ApiCall.by == c.me)).order_by(ApiCall.at.desc()).limit(200))],
     }
