@@ -65,9 +65,10 @@ def login(body: Login, request: Request, response: Response):
             if ok and e.get("on") and hmac.compare_digest(bare.encode(), b"emergency"):
                 found = {"id": EMERGENCY, "name": "Emergency account", "groups": []}
         else:
-            s.commit()  # no database transaction stays open while the directory answers
+            conf = open_directory(s, d)
+            s.commit()  # no database connection stays taken while the directory answers
             try:
-                found = directory.sign_in(open_directory(s, d), user, body.password)
+                found = directory.sign_in(conf, user, body.password)
             except directory.DirectoryProblem as e:
                 record(s, user[:60], ip, "Directory not available", where, str(e))
                 s.commit()

@@ -1,4 +1,5 @@
 """The web application."""
+import asyncio
 
 import importlib
 import logging
@@ -10,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError, TimeoutError as PoolTimeout
 
 from . import __version__, config, crypto, db, routes
 from .core import Stop
@@ -32,6 +33,20 @@ redirect_to: dict = {"https": None}
 
 def create() -> FastAPI:
     app = FastAPI(title="Strongbox", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+
+    # A queue at the door. A request takes its database connection in one step and does its work in a second step,
+    # and each step needs a free thread. Without a limit, a crowd of new requests can take every thread while
+    # waiting for connections that are held by requests waiting for a thread, and nothing moves any more.
+    # So only a few requests work at once (fewer than the connections); the others wait here, holding nothing.
+    gates = {"sign-in": asyncio.Semaphore(10), "work": asyncio.Semaphore(20)}
+
+    @app.middleware("http")
+    async def queue(request, call_next):
+        path = request.url.path
+        if not path.startswith(("/api/", "/sso/")) or path == "/api/public":
+            return await call_next(request)
+        async with gates["sign-in" if path == "/api/login" or path.startswith("/sso/") else "work"]:
+            return await call_next(request)
     for part in sorted(pkgutil.iter_modules(routes.__path__), key=lambda m: m.name):
         module = importlib.import_module(f"{routes.__name__}.{part.name}")
         if hasattr(module, "router"):
@@ -73,6 +88,11 @@ def create() -> FastAPI:
     async def conflict(_, e: IntegrityError):
         log.warning("Conflict: %s", e.orig)
         return JSONResponse({"error": "Someone else changed this at the same time. Try again."}, status_code=409)
+
+    @app.exception_handler(PoolTimeout)
+    async def busy(_, e: PoolTimeout):
+        log.warning("Busy: no free database connection")
+        return JSONResponse({"error": "Strongbox is busy. Try again in a moment."}, status_code=503)
 
     @app.exception_handler(DBAPIError)
     async def database_down(_, e: DBAPIError):

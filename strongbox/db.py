@@ -37,7 +37,7 @@ def sqlalchemy_url(dsn: str):
 
 def make_engine(dsn: str, timeout: int = 8) -> Engine:
     engine = create_engine(
-        sqlalchemy_url(dsn), pool_pre_ping=True, pool_size=5, max_overflow=10,
+        sqlalchemy_url(dsn), pool_pre_ping=True, pool_size=20, max_overflow=30, pool_timeout=10,
         connect_args={"connect_timeout": timeout, "application_name": "strongbox", "client_encoding": "utf8"},
     )
 
