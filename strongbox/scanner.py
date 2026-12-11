@@ -109,28 +109,43 @@ def hosts_of(cidr: str) -> list[str]:
     return [str(h) for h in n.hosts()]
 
 
+def _run(subnet_id: str, hosts: list[str], do_ping: bool, ports: list[int], job: dict, who: str, name: str, ip: str) -> None:
+    t0 = time.monotonic()
+    try:
+        results, no_ping = asyncio.run(scan(hosts, do_ping, sorted(set(ports)), job))
+        with db.session() as s:
+            x = s.get(Subnet, subnet_id)
+            if x is not None:
+                x.scan = {"at": now().isoformat(), "by": name, "secs": round(time.monotonic() - t0), "total": len(hosts), "ping": do_ping and not no_ping,
+                          "noPing": do_ping and no_ping, "ports": sorted(set(ports)), "results": results}
+                record(s, who, ip, "Subnet scanned", x.name, f"{len(results)} answered, {len(hosts) - len(results)} silent")
+                s.commit()
+        job["found"] = len(results)
+    finally:
+        job["running"] = False
+
+
 def start(subnet_id: str, cidr: str, do_ping: bool, ports: list[int], who: str, name: str, ip: str) -> bool:
     """Run in the background. False when a scan of this subnet is already running."""
+    return start_many([(subnet_id, cidr)], do_ping, ports, who, name, ip) == 1
+
+
+def start_many(subnets: list[tuple[str, str]], do_ping: bool, ports: list[int], who: str, name: str, ip: str) -> int:
+    """Scan several subnets one after another, in one background thread, so that a CSV import does not flood the network.
+    Subnets already being scanned are left out. Gives the number of scans queued."""
+    todo = []
     with LOCK:
-        if JOBS.get(subnet_id, {}).get("running"):
-            return False
-        hosts = hosts_of(cidr)
-        job = JOBS[subnet_id] = {"running": True, "done": 0, "total": len(hosts), "found": 0}
+        for subnet_id, cidr in subnets:
+            if JOBS.get(subnet_id, {}).get("running"):
+                continue
+            hosts = hosts_of(cidr)
+            job = JOBS[subnet_id] = {"running": True, "done": 0, "total": len(hosts), "found": 0}
+            todo.append((subnet_id, hosts, job))
 
     def run() -> None:
-        t0 = time.monotonic()
-        try:
-            results, no_ping = asyncio.run(scan(hosts, do_ping, sorted(set(ports)), job))
-            with db.session() as s:
-                x = s.get(Subnet, subnet_id)
-                if x is not None:
-                    x.scan = {"at": now().isoformat(), "by": name, "secs": round(time.monotonic() - t0), "total": len(hosts), "ping": do_ping and not no_ping,
-                              "noPing": do_ping and no_ping, "ports": sorted(set(ports)), "results": results}
-                    record(s, who, ip, "Subnet scanned", x.name, f"{len(results)} answered, {len(hosts) - len(results)} silent")
-                    s.commit()
-            job["found"] = len(results)
-        finally:
-            job["running"] = False
+        for subnet_id, hosts, job in todo:
+            _run(subnet_id, hosts, do_ping, ports, job, who, name, ip)
 
-    threading.Thread(target=run, name=f"scan-{subnet_id}", daemon=True).start()
-    return True
+    if todo:
+        threading.Thread(target=run, name=f"scan-{todo[0][0]}", daemon=True).start()
+    return len(todo)

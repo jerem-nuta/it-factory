@@ -136,3 +136,99 @@ def test_big_subnets_are_not_scanned_and_ports_are_editable(admin):
     assert admin.post(f"/api/subnets/{sid}/scan", json={"ping": True, "families": []}).status_code == 400
     r = admin.put("/api/scan-families", json={"families": [{"name": "Web apps", "ports": [443, 9443, 70000]}]})
     assert r.status_code == 200 and r.json()["state"]["scanFamilies"] == [{"name": "Web apps", "ports": [443, 9443]}]
+
+
+# ---------- import subnets from a CSV file
+
+def line(n, name, cidr, gw="", vlan="", envs=(), els=()):
+    return {"line": n, "name": name, "cidr": cidr, "gw": gw, "vlan": vlan, "envs": list(envs), "els": list(els)}
+
+
+def bring(who, lines, expect, **more):
+    return who.post("/api/subnets/import", json={"lines": lines, "expect": expect, "exist": "skip", "kind": "AHV cluster", "scan": False, **more})
+
+
+def test_import_adds_good_lines_and_never_bad_ones(admin):
+    subnet(admin)  # Servers, 10.1.0.0/24
+    lines = [line(2, "Management", "192.168.10.0/24", "192.168.10.1", "10", ["production"], ["ahv-mgmt", "pve-lab"]),
+             line(3, "Kubernetes", "10.20.4.0/22", "10.20.4.1", "24", ["Staging", "Lab"], ["k8s-prod", "AHV-MGMT"]),
+             line(4, "", "10.30.0.0/24"), line(5, "No cidr", ""), line(6, "Wide", "10.0.0.0/8"), line(7, "Middle", "10.40.0.5/24"),
+             line(8, "Gw", "10.41.0.0/24", "10.42.0.1"), line(9, "Gw edge", "10.41.0.0/24", "10.41.0.255"), line(10, "Vlan", "10.43.0.0/24", vlan="5000"),
+             line(11, "Env", "10.44.0.0/24", envs=["Prod"]), line(12, "Laps", "10.1.0.128/25"), line(13, "Twice", "10.20.6.0/24"),
+             line(14, "Long", "10.45.0.0/24", els=["x" * 81])]
+    assert bring(admin, lines, [2, 3, 4]).status_code == 409  # the page and the server must agree on what is imported
+    r = bring(admin, lines, [2, 3])
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 2 and r.json()["updated"] == 0
+    st = r.json()["state"]
+    els = {e["id"]: (e["name"], e["kind"]) for e in st["elements"]}
+    got = {x["cidr"]: (x["name"], x["gw"], x["vlan"], x["envs"], sorted(els[e][0] for e in x["els"]), x["who"], x["right"]) for x in st["subnets"]}
+    assert got["192.168.10.0/24"] == ("Management", "192.168.10.1", "10", ["Production"], ["ahv-mgmt", "pve-lab"], "all", "take")
+    assert got["10.20.4.0/22"] == ("Kubernetes", "10.20.4.1", "24", ["Staging", "Lab"], ["ahv-mgmt", "k8s-prod"], "all", "take")
+    assert len(got) == 3 and sorted(els.values()) == [("ahv-mgmt", "AHV cluster"), ("k8s-prod", "AHV cluster"), ("pve-lab", "AHV cluster")]
+    log = audit()
+    assert sum("Subnet created Management 192.168.10.0/24, from a CSV import, line 2" in a for a in log) == 1
+    assert sum("Subnet created" in a for a in log) == 3 and sum("Component added" in a for a in log) == 3
+
+
+def test_import_reasons_match_the_page():
+    from strongbox.routes.network import ImportLine, check_lines
+    lines = [line(4, "", "10.30.0.0/24"), line(5, "No cidr", ""), line(6, "Wide", "10.0.0.0/8"), line(7, "Middle", "10.40.0.5/24"),
+             line(8, "Gw", "10.41.0.0/24", "10.42.0.1"), line(10, "Vlan", "10.43.0.0/24", vlan="0"), line(11, "Env", "10.44.0.0/24", envs=["Prod"]),
+             line(12, "A", "10.46.0.0/23"), line(13, "B", "10.46.1.0/24")]
+    assert [r["err"] for r in check_lines([ImportLine(**x) for x in lines], [])] == [
+        "The name is empty.", "The cidr is empty.", "Not a CIDR from /16 to /30.", "This subnet starts at 10.40.0.0/24.", "The gateway is not an address inside the subnet.",
+        "The VLAN must be from 1 to 4094.", "Unknown environment Prod. Use Production, Staging or Lab.", "", "Overlaps line 12 of the file."]
+
+
+def test_import_leaves_or_updates_the_same_subnet(admin, user):
+    i = subnet(admin)
+    assert take(user, i, "10.1.0.50").status_code == 200
+    same = [line(2, "Renamed", "10.1.0.0/24", "10.1.0.254", "20", ["Lab"], ["k8s"]), line(3, "New", "10.2.0.0/24")]
+    r = bring(admin, same, [3])
+    assert r.status_code == 200 and r.json()["added"] == 1 and r.json()["updated"] == 0
+    assert next(x for x in r.json()["state"]["subnets"] if x["id"] == i)["name"] == "Servers"
+    r = bring(admin, same, [2], exist="upd")  # line 3 now overlaps the subnet it created
+    assert r.status_code == 409
+    r = bring(admin, same[:1], [2], exist="upd")
+    assert r.status_code == 200 and r.json()["updated"] == 1
+    x = next(x for x in r.json()["state"]["subnets"] if x["id"] == i)
+    assert (x["name"], x["gw"], x["vlan"], x["envs"], len(x["els"])) == ("Renamed", "10.1.0.254", "20", ["Lab"], 1)
+    assert len(x["ranges"]) == 2 and [p["ip"] for p in x["ips"]] == ["10.1.0.50"]
+    assert any("Subnet changed Renamed 10.1.0.0/24, from a CSV import, line 2" in a for a in audit())
+
+
+def test_import_keeps_the_cluster_of_an_ipam_range(admin):
+    e = admin.post("/api/elements", json={"name": "ahv-prod", "kind": "AHV cluster"}).json()["id"]
+    i = subnet(admin, els=[e], ranges=[{"type": "ipam", "from": "10.1.0.100", "to": "10.1.0.120", "el": e}])
+    r = bring(admin, [line(2, "Servers", "10.1.0.0/24", els=["k8s"])], [2], exist="upd")
+    assert r.status_code == 200
+    x = next(x for x in r.json()["state"]["subnets"] if x["id"] == i)
+    assert e in x["els"] and len(x["els"]) == 2
+
+
+def test_only_admins_import_and_lines_are_limited(admin, user):
+    assert bring(user, [line(2, "A", "10.3.0.0/24")], [2]).status_code == 403
+    assert bring(admin, [line(n, "A", f"10.{n // 256}.{n % 256}.0/24") for n in range(2, 503)], []).status_code == 400  # too many lines
+    assert bring(admin, [line(2, "A", "10.3.0.0/24", "", "", [], ["a"] * 51)], [2]).status_code == 400
+    assert bring(admin, [line(2, "", "10.3.0.0/24")], []).status_code == 400  # nothing to import
+    assert admin.state()["subnets"] == []
+
+
+def test_import_scans_new_subnets_up_to_a_22_one_after_another(admin, monkeypatch):
+    from strongbox import scanner
+    queued = []
+    monkeypatch.setattr(scanner, "start_many", lambda subnets, *a: queued.extend(c for _, c in subnets) or len(subnets))
+    r = bring(admin, [line(2, "Small", "10.5.0.0/24"), line(3, "Edge", "10.6.0.0/22"), line(4, "Big", "10.7.0.0/21")], [2, 3, 4], scan=True)
+    assert r.status_code == 200 and r.json()["scans"] == 2 and queued == ["10.5.0.0/24", "10.6.0.0/22"]
+
+
+def test_import_refuses_a_cidr_held_by_two_subnets(admin):
+    subnet(admin)
+    subnet(admin, name="Servers bis")  # the form allows it, after a warning
+    r = bring(admin, [line(2, "Servers", "10.1.0.0/24", vlan="30")], [], exist="upd")
+    assert r.status_code == 400 and {x["vlan"] for x in admin.state()["subnets"]} == {"10"}
+    from strongbox.routes.network import ImportLine, check_lines
+    from strongbox.tables import Subnet
+    two = [Subnet(name=n, cidr="10.1.0.0/24", lo=167837696, hi=167837951) for n in ("A", "B")]
+    assert check_lines([ImportLine(**line(2, "X", "10.1.0.0/24"))], two)[0]["err"] == "2 subnets in Strongbox have this CIDR. Change them by hand."

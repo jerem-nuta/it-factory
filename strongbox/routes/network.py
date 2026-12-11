@@ -4,7 +4,7 @@ import re
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
 from .. import config, net, scanner
@@ -189,6 +189,118 @@ def add_element(body: ElementIn, c: Ctx = Depends(admin)):
     c.s.add(e)
     c.audit("Component added", name, e.kind)
     return c.done(id=e.id)
+
+
+# ---------- import subnets from a CSV file. The browser reads the file and shows each line; here every line is checked again.
+
+IMPORT_MAX = 500
+
+
+class ImportLine(BaseModel):
+    line: int = Field(ge=1)
+    name: str = Field("", max_length=400)
+    cidr: str = Field("", max_length=100)
+    gw: str = Field("", max_length=100)
+    vlan: str = Field("", max_length=100)
+    envs: list[str] = Field(default_factory=list, max_length=20)
+    els: list[str] = Field(default_factory=list, max_length=50)
+
+
+class ImportIn(BaseModel):
+    lines: list[ImportLine] = Field(min_length=1, max_length=IMPORT_MAX)
+    exist: str = Field("skip", pattern="^(skip|upd)$")
+    kind: str = Field("Other", max_length=40)
+    scan: bool = False
+    expect: list[int] = Field(default_factory=list, max_length=IMPORT_MAX)  # the lines the page said it would import
+
+
+def check_lines(lines: list[ImportLine], subnets: list[Subnet]) -> list[dict]:
+    """The same rules as the page, in the same order. Each line gets err, or the Subnet with the same CIDR, or nothing when it is new."""
+    by_cidr, earlier, out = {}, [], []
+    for x in subnets:
+        by_cidr.setdefault(x.cidr, []).append(x)
+    for r in lines:
+        name, gw, vlan = r.name.strip()[:40], r.gw.strip(), r.vlan.strip()
+        envs = list(dict.fromkeys(next((k for k in config.ENVIRONMENTS if k.lower() == e.strip().lower()), e.strip()) for e in r.envs if e.strip()))
+        els = list(dict.fromkeys(e.strip() for e in r.els if e.strip()))
+        err, n, same = "", None, None
+        if not name:
+            err = "The name is empty."
+        elif not r.cidr.strip():
+            err = "The cidr is empty."
+        else:
+            try:
+                n = net.cidr(r.cidr)
+            except net.Refused as e:
+                err = "Not a CIDR from /16 to /30." if "Enter" in str(e) else str(e)
+        if not err:
+            lo, hi = int(n.network_address), int(n.broadcast_address)
+            if gw and (not net.is_v4(gw) or not lo < net.num(gw) < hi):
+                err = "The gateway is not an address inside the subnet."
+            elif vlan and not (vlan.isdigit() and 1 <= int(vlan) <= 4094):
+                err = "The VLAN must be from 1 to 4094."
+            elif bad := next((e for e in envs if e not in config.ENVIRONMENTS), None):
+                err = f"Unknown environment {bad}. Use {', '.join(config.ENVIRONMENTS[:-1])} or {config.ENVIRONMENTS[-1]}."
+            elif long := next((e for e in els if len(e) > 80), None):
+                err = f"The cluster name {long[:20]}… is longer than 80 characters."
+        if not err:
+            same = by_cidr.get(str(n), [None])[0]
+            lap = None if same else next((x for x in subnets if x.lo <= hi and x.hi >= lo), None)
+            twice = next((t for t in earlier if t[0] <= hi and t[1] >= lo), None)
+            if len(by_cidr.get(str(n), [])) > 1:
+                err = f"{len(by_cidr[str(n)])} subnets in Strongbox have this CIDR. Change them by hand."
+            elif lap:
+                err = f"Overlaps {lap.name}, {lap.cidr}. Add it by hand if the two networks are separate."
+            elif twice:
+                err = f"Overlaps line {twice[2]} of the file."
+            else:
+                earlier.append((lo, hi, r.line))
+        out.append({"line": r.line, "name": name, "net": n, "gw": gw, "vlan": vlan, "envs": envs, "els": els, "err": err, "same": None if err else same})
+    return out
+
+
+@router.post("/subnets/import")
+def import_subnets(body: ImportIn, c: Ctx = Depends(admin)):
+    c.s.execute(text("SELECT pg_advisory_xact_lock(7340301)"))  # one import at a time
+    checked = check_lines(body.lines, list(c.s.scalars(select(Subnet))))
+    go = [r for r in checked if not r["err"] and (r["same"] is None or body.exist == "upd")]
+    if sorted(r["line"] for r in go) != sorted(body.expect):
+        raise Stop(409, "Something changed in Strongbox since you chose the file. Choose it again to see the lines as they are now.")
+    if not go:
+        raise Stop(400, "Nothing to import.")
+    kind = body.kind if body.kind in KINDS else "Other"
+    known = {e.name.lower(): e for e in c.s.scalars(select(Element))}
+
+    def element(name: str) -> str:
+        e = known.get(name.lower())
+        if e is None:
+            e = known[name.lower()] = Element(id=new_id(), name=name, kind=kind)
+            c.s.add(e)
+            c.audit("Component added", name, f"{kind}, from a CSV import")
+        return e.id
+
+    added, updated = [], 0
+    for r in go:
+        n, els = r["net"], [element(e) for e in r["els"]]
+        x = r["same"]
+        if x is None:
+            x = Subnet(id=new_id(), cidr=str(n), lo=int(n.network_address), hi=int(n.broadcast_address), who="all", right="take", groups=[], person="", ranges=[])
+            c.s.add(x)
+            added.append(x)
+        else:
+            els += [g["el"] for g in x.ranges if g["type"] == "ipam" and g["el"] not in els]  # ranges stay, and so do the clusters of IPAM ranges
+            updated += 1
+        x.name, x.gw, x.vlan, x.envs, x.els = r["name"], r["gw"], r["vlan"], r["envs"], list(dict.fromkeys(els))
+        c.audit("Subnet created" if r["same"] is None else "Subnet changed", x.name, f"{x.cidr}, from a CSV import, line {r['line']}")
+    try:
+        c.s.commit()
+    except IntegrityError:
+        raise Stop(409, "Someone added a component with the same name at the same time. Try again.") from None
+    scans = 0
+    if body.scan:
+        ports = [p for f in families(c.s) for p in f["ports"]]
+        scans = scanner.start_many([(x.id, x.cidr) for x in added if x.hi - x.lo + 1 <= scanner.MAX_ADDRESSES], True, ports, c.me, c.name, client_ip(c.request))
+    return c.done(added=len(added), updated=updated, scans=scans)
 
 
 # ---------- scans

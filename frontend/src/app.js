@@ -7,8 +7,8 @@ import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from
 import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES } from './map.js';
 const h = React.createElement;
-const RED = ['Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
-const TITLES = { Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects' };
+const RED = ['SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
+const TITLES = { Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
 
 // ---------- what this browser knows
 const NOBODY = () => ({
@@ -648,6 +648,76 @@ class SubnetEdit extends Base {
     };
   }
 }
+// ---------- import subnets from a CSV file. The page reads the file and shows each line; the server checks every line again.
+const SAMPLE_CSV = 'name,cidr,gateway,vlan,environments,clusters\nManagement,192.168.10.0/24,192.168.10.1,10,Production,ahv-mgmt|pve-lab\nKubernetes prod,10.20.4.0/22,10.20.4.1,24,Production,k8s-prod\nKubernetes dev,10.20.8.0/24,10.20.8.1,28,Staging|Lab,k8s-dev\nStorage,10.40.0.0/24,10.40.0.1,40,Production,ahv-prod\nBackup,10.50.0.0/24,10.50.0.1,50,Production,backup-cluster\nDMZ web,172.16.10.0/24,172.16.10.254,110,Production,\n';
+const CSV_COLS = { name: ['name', 'subnet name'], cidr: ['cidr', 'subnet', 'network'], gw: ['gateway', 'gw'], vlan: ['vlan', 'vlan id'], envs: ['environments', 'environment', 'env'], els: ['clusters', 'cluster', 'used on'] };
+const ENVS = ['Production', 'Staging', 'Lab'];
+// Reads quoted cells, commas or semicolons (whichever the first line uses more), and remembers the line of each row.
+function parseCsv(text) {
+  text = text.replace(/^﻿/, '');
+  const first = text.split(/\r?\n/, 1)[0], sep = first.split(';').length > first.split(',').length ? ';' : ',';
+  const rows = []; let cells = [], cell = '', q = false, line = 1, start = 1;
+  const end = () => { cells.push(cell); if (cells.some((c) => c.trim())) rows.push({ cells, line: start }); cells = []; cell = ''; };
+  for (let i = 0; i < text.length; i++) { const ch = text.charAt(i);
+    if (q) { if (ch === '"') { if (text.charAt(i + 1) === '"') { cell += '"'; i++; } else q = false; } else { if (ch === '\n') line++; cell += ch; } }
+    else if (ch === '"') q = true; else if (ch === sep) { cells.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text.charAt(i + 1) === '\n') i++; end(); line++; start = line; }
+    else cell += ch; }
+  if (cell || cells.length) end();
+  return { sep, rows };
+}
+function checkCsv(parsed) {
+  const names = parsed.rows[0].cells.map((h) => h.trim().toLowerCase()), at = {};
+  Object.entries(CSV_COLS).forEach(([k, al]) => { const i = names.findIndex((n) => al.includes(n)); if (i >= 0) at[k] = i; });
+  if (at.cidr === undefined || at.name === undefined) return { err: 'The first line must name the columns, with at least name and cidr. Download the sample to see one.' };
+  const extra = names.filter((n, i) => n && !Object.values(at).includes(i)), body = parsed.rows.slice(1), taken = [];
+  const rows = body.slice(0, 500).map(({ cells, line }) => {
+    const v = (key) => (at[key] === undefined ? '' : (cells[at[key]] || '').trim()), list = (key) => uniq(v(key).split('|').map((x) => x.trim()).filter(Boolean));
+    const name = v('name').slice(0, 40), c = cidrOf(v('cidr')), gw = v('gw'), vlan = v('vlan'), els = list('els'), envs = uniq(list('envs').map((e) => ENVS.find((k) => k.toLowerCase() === e.toLowerCase()) || e));
+    let err = !name ? 'The name is empty.' : !v('cidr') ? 'The cidr is empty.' : !c ? 'Not a CIDR from /16 to /30.' : !c.ok ? 'This subnet starts at ' + c.text + '.' : gw && (!isV4(gw) || ip2n(gw) <= c.lo || ip2n(gw) >= c.hi) ? 'The gateway is not an address inside the subnet.' : vlan && !(/^\d+$/.test(vlan) && +vlan >= 1 && +vlan <= 4094) ? 'The VLAN must be from 1 to 4094.' : '';
+    const badEnv = envs.find((e) => !ENVS.includes(e)), long = els.find((e) => e.length > 80); if (!err && badEnv) err = 'Unknown environment ' + badEnv + '. Use Production, Staging or Lab.'; else if (!err && long) err = 'The cluster name ' + long.slice(0, 20) + '… is longer than 80 characters.';
+    const same = !err ? S.subnets.find((x) => x.cidr === c.text) : null, lap = !err && !same ? S.subnets.find((x) => { const o = cidrOf(x.cidr); return o.lo <= c.hi && o.hi >= c.lo; }) : null, twice = !err ? taken.find((o) => o.lo <= c.hi && o.hi >= c.lo) : null;
+    const dup = !err ? S.subnets.filter((x) => x.cidr === c.text).length : 0;
+    if (dup > 1) err = dup + ' subnets in ' + S.app + ' have this CIDR. Change them by hand.'; else if (lap) err = 'Overlaps ' + lap.name + ', ' + lap.cidr + '. Add it by hand if the two networks are separate.'; else if (twice) err = 'Overlaps line ' + twice.line + ' of the file.';
+    if (!err) taken.push({ lo: c.lo, hi: c.hi, line });
+    return { line, name, cidr: v('cidr'), c, gw, vlan, envs, els, newEls: els.filter((n) => !S.elements.some((e) => e.name.toLowerCase() === n.toLowerCase())), err, same: err ? null : same };
+  });
+  return { rows, extra, more: Math.max(0, body.length - 500) };
+}
+class SubnetImport extends Base {
+  state = { file: '', text: '', sep: ',', res: null, err: '', exist: 'skip', kind: 'AHV cluster', scan: true, busy: false };
+  load(name, text) {
+    if (text.length > 1048576) return this.setState({ file: '', text: '', res: null, err: 'This file is larger than 1 MB.' });
+    const p = parseCsv(text); if (!p.rows.length) return this.setState({ file: name, text: '', res: null, err: 'This file is empty.' });
+    const r = checkCsv(p); if (r.err) return this.setState({ file: name, text: '', res: null, err: r.err }); if (!r.rows.length) return this.setState({ file: name, text: '', res: null, err: 'This file has no subnet under its first line.' });
+    this.setState({ file: name, text, sep: p.sep, res: r, err: '' });
+  }
+  renderVals() {
+    // checked again at each render, against what Strongbox holds now
+    const s = this.state, res = s.text ? checkCsv(parseCsv(s.text)) : null, rows = res ? res.rows : [], good = rows.filter((r) => !r.err), nNew = good.filter((r) => !r.same).length, nSame = good.length - nNew, nUpd = s.exist === 'upd' ? nSame : 0, nErr = rows.length - good.length, total = nNew + nUpd;
+    return {
+      pick: async () => { const f = await pickFile('.csv,.txt'); if (!f) return; if (f.size > 1048576) return this.setState({ file: '', text: '', res: null, err: 'This file is larger than 1 MB.' }); this.load(f.name, await f.text()); },
+      useSample: () => this.load('strongbox-subnets-sample.csv', SAMPLE_CSV), getSample: () => download('strongbox-subnets-sample.csv', new Blob([SAMPLE_CSV], { type: 'text/csv' })),
+      fileLine: res ? s.file + ': ' + rows.length + (rows.length === 1 ? ' line' : ' lines') + ', separated by ' + (s.sep === ';' ? 'semicolons' : 'commas') + '.' + (res.extra.length ? ' Ignored: ' + res.extra.join(', ') + '.' : '') + (res.more ? ' Only the first 500 lines are read.' : '') : '',
+      fileErr: s.err ? (s.file ? s.file + ': ' : '') + s.err : '', hasRows: rows.length > 0,
+      summary: [nNew + ' new', nSame ? nSame + ' already in ' + S.app : '', nErr ? nErr + (nErr === 1 ? ' with an error' : ' with errors') : ''].filter(Boolean).join(', ') + '.' + (nErr ? ' Lines with an error are not imported: fix them in the file and choose it again.' : ''),
+      rows: rows.map((r) => ({ line: r.line, name: r.name || 'No name', cidr: r.cidr || 'No cidr', gw: r.gw || 'No gateway', vlan: r.vlan ? 'VLAN ' + r.vlan : 'No VLAN', envs: r.envs.join(', ') || 'None', els: r.els.join(', ') || 'Nothing', newEls: !r.err && r.newEls.length ? 'Added to ' + S.app + ': ' + r.newEls.join(', ') : '',
+        result: r.err ? 'Error' : r.same ? (s.exist === 'upd' ? 'Updated' : 'Left as it is') : 'New', color: r.err ? '#9b1219' : r.same ? '#6b4100' : '#07452f', why: r.err || (r.same ? 'Already in ' + S.app + ' as ' + r.same.name : '') })),
+      skip: s.exist === 'skip', upd: s.exist === 'upd', onSkip: () => this.setState({ exist: 'skip' }), onUpd: () => this.setState({ exist: 'upd' }),
+      kind: s.kind, onKind: (e) => this.setState({ kind: e.target.value }), scan: s.scan, onScan: () => this.setState({ scan: !s.scan }),
+      goLabel: s.busy ? 'Importing…' : total ? 'Import ' + total + (total === 1 ? ' subnet' : ' subnets') : 'Nothing to import', cant: !total || s.busy, cancel: () => go('NetAdmin'),
+      go: async () => {
+        if (readOnly()) return roToast();
+        const send = good.filter((r) => !r.same || s.exist === 'upd');
+        this.setState({ busy: true });
+        const d = await act('POST', '/api/subnets/import', { lines: rows.map((r) => ({ line: r.line, name: r.name, cidr: r.cidr, gw: r.gw, vlan: r.vlan, envs: r.envs, els: r.els })), expect: send.map((r) => r.line), exist: s.exist, kind: s.kind, scan: s.scan });
+        this.setState({ busy: false }); if (!d) return;
+        toast(d.added + (d.added === 1 ? ' subnet added' : ' subnets added') + (d.updated ? ', ' + d.updated + ' updated' : '') + (d.scans ? '. ' + (d.scans === 1 ? 'The scan has' : d.scans + ' scans have') + ' started, one after another.' : '.'));
+        go('NetAdmin');
+      }
+    };
+  }
+}
 // ---------- dependency map
 const compText = (c) => [c.name, c.kind, c.env, c.desc, ...c.fqdns, ...c.ips].join(' ').toLowerCase();
 const needText = (c) => c.deps.map((d) => S.elements.find((e) => e.id === d.id)).filter(Boolean).map((e) => e.name).join(', ');
@@ -947,7 +1017,7 @@ class Projects extends Base {
 }
 
 // ---------- shell
-const PAGES = { Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
+const PAGES = { SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
 // why a sign-in through a provider such as Authentik did not work
 function cookieMessage() { const m = /(?:^|; )strongbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'strongbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
 class App extends React.Component {
