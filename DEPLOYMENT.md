@@ -1,6 +1,6 @@
 # Strongbox: deployment, testing and migrations
 
-Version 1.0b, the first release, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. Install it fresh: nothing is carried over from earlier test versions.
+Version 1.0c, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Already on 1.0b? Go to [Install a new version](#install-a-new-version) instead.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -48,7 +48,7 @@ Version 1.0b, the first release, for Rocky Linux 10, Docker and PostgreSQL 18, w
 
 | Tested | Not tested yet |
 |---|---|
-| The application, with 316 automated tests and checks in a real browser for sign-in, vault, map, teams, approvals, projects, critical projects, subnet import and scan. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| The application, with 328 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), teams, approvals, projects, critical projects, subnet import and scan. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
 | Every Docker command of this guide: install, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:18`. My workspace cannot download them, so I used equivalents. PostgreSQL 18 itself: run Part 2 on your server |
 | SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
@@ -157,11 +157,11 @@ You see a line with `name=selinux`, then `Hello from Docker!`, then three addres
 
 Is your address different? Use yours instead, here and in 2.2.
 
-**2.2 Send the code.** Unzip `strongbox-1.0b.zip` on your PC and open `strongbox.code-workspace` with Visual Studio Code. The folder is already a Git repository with version 1.0b in it. In **Terminal, New Terminal**:
+**2.2 Send the code.** Unzip `strongbox-1.0c.zip` on your PC and open `strongbox.code-workspace` with Visual Studio Code. The folder is already a Git repository with versions 1.0b and 1.0c in it. In **Terminal, New Terminal**:
 
 ```bash
 git remote add origin git@gitlab.myhomelab.local:jerem/strongbox.git
-git push -u origin main v1.0b
+git push -u origin main v1.0b v1.0c
 ```
 
 | If it says | Then |
@@ -394,7 +394,15 @@ Start from the bottom, because a component must exist before another one can dep
 
 The clusters and applications you entered in Network are already in the list. Edit them to complete them.
 
-**Check:** open **Dependency map** and click your network. Everything that depends on it turns red.
+**A Nutanix cluster, its CVMs and its nodes**, in this order:
+
+1. **The switches**, type `Switch`, each one depending on your network.
+2. **The cluster**, type `AHV cluster`, with nothing else for now.
+3. **Each node**, type `Node`. In **Part of**, choose the cluster. In **Network**, **Add a vswitch** for each one (`vs0`, `vs1`), with its bond and bond mode, and for each NIC the switch and the port, such as `Ethernet1/4`.
+4. **Each CVM**, type `CVM`, part of the cluster, that depends on its node (**Stops without it**).
+5. **Edit the cluster.** In **Redundancy**, **Add a group**, add its three CVMs, and choose **It needs at least 2**.
+
+**Check:** open **Dependency map** and click your network. Everything that depends on it turns red. The nodes and CVMs of a cluster are one box: double-click it to see them. Click one switch: the nodes with a NIC on each switch are only **Limited**.
 
 ## Step 12. Teams, approvals and projects (optional)
 
@@ -437,7 +445,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `316 passed`. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `328 passed`. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 ## Test 2. The installation
 
@@ -478,6 +486,8 @@ You need two accounts: yours, in `GG-Strongbox-Admins`, and a test one in `GG-St
 | 23 | Admin: **Network**, a subnet with servers, **Scan now** | The servers that answer are listed, with the ports that answered |
 | 24 | User: **Ask for a project** with an objective, a Lucidchart link and a PDF. Admin: approve it | The project has the objective, the link (shown as Lucidchart) and the PDF |
 | 25 | Manager: open the project, **Mark as critical**. User (its owner): **Ask to change the due date**. Another manager: approve it in **Approvals** | The new due date, and in the history who asked and which manager approved. An admin who is not a manager has no **Mark as critical** |
+| 26 | Admin: a cluster that needs 2 of its 3 CVMs, as in Step 11. On the **Dependency map**, unfold it, click one node, then Shift+click a second node | One node: the cluster is **Limited**. Two nodes: the cluster **Stops**, and what runs on it |
+| 27 | User: on the map, Ctrl+click a component. Then select a component, **Focus**, and open **Open this view in a new tab** in a private window | Its page opens in a new tab. The private window asks to sign in, then shows the same focused view |
 
 ## Test 4. API forms
 
@@ -529,7 +539,7 @@ A backup that was never restored is only a hope.
 
 ## Install a new version
 
-Version 1.0b comes as one complete folder (`.zip`), installed fresh. The next versions will come as two files: the complete folder, and the update (`.bundle`) for the folder you already have. For a version named 1.0c, for example:
+Each version comes as two files: the complete folder (`.zip`), and the update (`.bundle`) for the folder you already have. Version 1.0c updates 1.0b.
 
 **1. On your PC.** Leave the update in your Downloads folder. In the `strongbox` folder, these two lines put it in and send it to GitLab:
 
@@ -667,8 +677,8 @@ sudo bash scripts/check.sh
 Both need Helm, an ingress controller, and the image in a registry that Kubernetes can reach. The image comes from [Option B](#option-b-the-image-comes-from-a-registry), or from the Docker server:
 
 ```bash
-sudo docker tag strongbox:local registry.myhomelab.local/jerem/strongbox:1.0b
-sudo docker push registry.myhomelab.local/jerem/strongbox:1.0b
+sudo docker tag strongbox:local registry.myhomelab.local/jerem/strongbox:1.0c
+sudo docker push registry.myhomelab.local/jerem/strongbox:1.0c
 ```
 
 **1. Create the secrets.** `master.key` is the file of your Docker server, copied for a moment to the machine where `kubectl` runs.
@@ -763,10 +773,10 @@ Instead of building on the server, GitLab or GitHub builds the image at each pus
 |---|---|---|
 | File used | `.gitlab-ci.yml` | `.github/workflows/ci.yml` |
 | Needs | The container registry turned on, and a runner of type `docker` with `privileged = true` | Nothing |
-| Image | `registry.myhomelab.local/jerem/strongbox:1.0b` | `ghcr.io/your-name/strongbox:1.0b` |
+| Image | `registry.myhomelab.local/jerem/strongbox:1.0c` | `ghcr.io/your-name/strongbox:1.0c` |
 | Password for the server | Settings, Repository, Deploy tokens, with `read_registry` | A personal token with `read:packages` |
 
-1. Push the tag `v1.0b`. The pipeline tests the code, then makes the image `1.0b`.
+1. Push the tag `v1.0c`. The pipeline tests the code, then makes the image `1.0c`.
 2. On the server, if the registry's certificate comes from your PKI:
    ```bash
    sudo mkdir -p /etc/docker/certs.d/registry.myhomelab.local

@@ -8,6 +8,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 
 | Version | What is new |
 |---|---|
+| 1.0c | Dependency map for large labs: focus on one component, filter by type, addresses that open in a new tab or as a bookmark. Clusters with their CVMs and nodes, folded into one box; a cluster needs N of its CVMs. Each node's network: vswitches, bonds, NICs and the switch port of each NIC. Several failures at once with Shift+click |
 | 1.0b | First release, on PostgreSQL 18. Vault of service accounts, passwords and SSH keys; certificates; network addresses with subnet scan and import from a CSV file; dependency map; API forms; teams and approvals; projects with objective, links and files, dates written MM/DD/YYYY, and critical projects whose due date only managers change. User names, the text that names people, and documents are encrypted in the database |
 
 ## What is where

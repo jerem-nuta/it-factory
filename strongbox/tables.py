@@ -203,6 +203,13 @@ class Element(Base):
     ips: Mapped[list] = mapped_column(Json, default=list)
     restricted: Mapped[bool] = mapped_column(Boolean, default=False)  # admins only
     everything: Mapped[str] = mapped_column(String(5), default="")  # stop or limit: every other component needs it, such as DNS
+    # the component it belongs to, such as a node in its cluster: on the map, the parts of one component fold into one box
+    # No foreign key: backups and copies load components in any order. Deleting a component clears it here.
+    part: Mapped[str | None] = mapped_column(String(32))
+    # what it needs some of, not all: [{"ids": [...], "need": 2, "k": "stop"}], such as a cluster and its CVMs
+    groups: Mapped[list] = mapped_column(Json, default=list)
+    # its network, such as a node: [{"name": "vs0", "use", "bond", "mode", "stop": true, "nics": [{"nic": "eth0", "sw": switch id, "port": "Ethernet1/1"}]}]
+    net: Mapped[list] = mapped_column(Json, default=list)
 
 
 class Dependency(Base):

@@ -23,8 +23,10 @@ def links(who):
 
 
 def change(admin, i, **more):
-    e = next(x for x in admin.state()["elements"] if x["id"] == i)
-    body = {k: e[k] for k in ("name", "kind", "desc", "env", "fqdns", "ips", "restricted", "all")} | {"needs": e["deps"]} | more
+    every = admin.state()["elements"]
+    e = next(x for x in every if x["id"] == i)
+    more = {"used": [{"id": o["id"], "k": d["k"]} for o in every for d in o["deps"] if d.get("id") == i]} | more  # as the page sends it: both sides
+    body = {k: e[k] for k in ("name", "kind", "desc", "env", "fqdns", "ips", "restricted", "all", "part", "net")} | {"needs": [d for d in e["deps"] if "id" in d], "groups": [d for d in e["deps"] if "ids" in d]} | more
     return admin.put(f"/api/components/{i}", json=body)
 
 
@@ -33,7 +35,7 @@ def test_everyone_sees_the_map_with_its_addresses(admin, user):
     add(admin, "Cluster", [net], kind="AHV cluster", desc="Production", env="Production", all="limit")
     for who in (admin, user):
         p = parts(who)
-        assert p["Core network"] | {"id": ""} == {"id": "", "name": "Core network", "kind": "Network", "desc": "", "env": "", "fqdns": ["sw01.lab.test"], "ips": ["10.0.0.2", "fd00::1"], "restricted": False, "all": "", "deps": []}
+        assert p["Core network"] | {"id": ""} == {"id": "", "name": "Core network", "kind": "Network", "desc": "", "env": "", "fqdns": ["sw01.lab.test"], "ips": ["10.0.0.2", "fd00::1"], "restricted": False, "all": "", "part": "", "net": [], "deps": []}
         assert p["Cluster"]["desc"] == "Production" and p["Cluster"]["env"] == "Production" and p["Cluster"]["all"] == "limit"
         assert links(who) == {"Core network": {}, "Cluster": {"Core network": "stop"}}
 

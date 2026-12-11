@@ -1,6 +1,10 @@
 // The dependency map: its rules, its layout and its drawing.
-// A component is { id, name, kind, fqdns, ips, desc, env, restricted, all, deps: [{ id, k }] }.
-//   deps: what it needs. k = 'stop' (it stops without it) or 'limit' (it still works, with limits).
+// A component is { id, name, kind, fqdns, ips, desc, env, restricted, all, part, deps, net }.
+//   deps: what it needs. { id, k }: k = 'stop' (it stops without it) or 'limit' (it still works, with limits).
+//         { ids, need, k }: a group. It needs at least `need` of them, like a cluster and its CVMs.
+//   part: '' or the id of the component it belongs to, like a node in a cluster. Its box folds into one with the others.
+//   net:  its network, like a node: [{ name: 'vs0', use, bond, mode, stop, nics: [{ nic: 'eth0', sw: switch id, port: 'Ethernet1/1' }] }].
+//         A vswitch works while one of its NICs reaches a working switch. stop: the component stops without it, else works with limits.
 //   all: '' or 'stop' or 'limit'. Not empty when every other component depends on it, such as DNS.
 import React from 'react';
 import { layout as dagre, Graph } from '@dagrejs/dagre';
@@ -19,7 +23,17 @@ function below(links, ids) {
 // All the links, as { a, b, k, all }: a needs b.
 export function linksOf(list) {
   const ids = new Set(list.map((c) => c.id)), own = [], extra = [];
-  list.forEach((c) => (c.deps || []).forEach((d) => { if (ids.has(d.id) && d.id !== c.id) own.push({ a: c.id, b: d.id, k: d.k === 'limit' ? 'limit' : 'stop' }); }));
+  list.forEach((c) => {
+    (c.deps || []).forEach((d, i) => {
+      if (d.ids) { const m = [...new Set(d.ids)].filter((x) => ids.has(x) && x !== c.id); m.forEach((b) => own.push({ a: c.id, b, k: d.k === 'limit' ? 'limit' : 'stop', g: c.id + '#' + i, need: Math.max(1, Math.min(d.need || 1, m.length)), size: m.length })); }
+      else if (ids.has(d.id) && d.id !== c.id) own.push({ a: c.id, b: d.id, k: d.k === 'limit' ? 'limit' : 'stop' });
+    });
+    // a vswitch needs one of the switches its NICs go to
+    (c.net || []).forEach((v) => {
+      const sw = [...new Set(v.nics.map((n) => n.sw))].filter((x) => ids.has(x) && x !== c.id);
+      sw.forEach((b) => own.push({ a: c.id, b, k: v.stop ? 'stop' : 'limit', g: c.id + '@' + v.name, need: 1, size: sw.length, vs: v.name, via: v.nics.filter((n) => n.sw === b).map((n) => n.nic + ' to ' + (n.port || 'a port')) }));
+    });
+  });
   const has = new Set(own.map((l) => l.a + ' ' + l.b));
   // What everything depends on. Not what it needs itself: the network does not need the DNS that runs on it.
   list.filter((c) => c.all).forEach((s) => {
@@ -29,13 +43,38 @@ export function linksOf(list) {
   return own.concat(extra);
 }
 
-// What happens if one fails. Stop: what needs it, directly or through others. Limit: what works with limits without one of those.
-export function impact(links, id) {
-  const stop = new Set([id]), limit = new Set(); let n;
-  do { n = stop.size; links.forEach((l) => { if (l.k === 'stop' && stop.has(l.b)) stop.add(l.a); }); } while (stop.size > n);
-  links.forEach((l) => { if (l.k === 'limit' && stop.has(l.b) && !stop.has(l.a)) limit.add(l.a); });
-  stop.delete(id);
+// What happens if these fail (one id or several). Stop: what needs them, directly or through others.
+// A group stops its component when fewer than `need` of its members are left. Limit: what still works, but with less.
+export function impact(links, which) {
+  const ids = [].concat(which), stop = new Set(ids), limit = new Set(), groups = new Map(); let n;
+  links.forEach((l) => { if (!l.g) return; let g = groups.get(l.g); if (!g) groups.set(l.g, (g = { a: l.a, need: l.need, k: l.k, m: new Set() })); g.m.add(l.b); });
+  const short = (g) => [...g.m].filter((x) => !stop.has(x)).length < g.need;
+  do {
+    n = stop.size;
+    links.forEach((l) => { if (!l.g && l.k === 'stop' && stop.has(l.b)) stop.add(l.a); });
+    groups.forEach((g) => { if (g.k === 'stop' && !stop.has(g.a) && short(g)) stop.add(g.a); });
+  } while (stop.size > n);
+  links.forEach((l) => { if (!l.g && l.k === 'limit' && stop.has(l.b) && !stop.has(l.a)) limit.add(l.a); });
+  groups.forEach((g) => { if (!stop.has(g.a) && [...g.m].some((x) => stop.has(x))) limit.add(g.a); });
+  ids.forEach((i) => { stop.delete(i); limit.delete(i); });
   return { stop, limit };
+}
+
+// What is around one component, up to lv levels each way (0 = no limit). Shared links (like DNS) are left out.
+export function around(links, id, lv) {
+  const own = links.filter((l) => !l.all), keep = new Set([id]);
+  [['a', 'b'], ['b', 'a']].forEach(([from, to]) => {
+    let edge = [id], n = 0; const seen = new Set([id]);
+    while (edge.length && (!lv || n < lv)) { n++; const next = []; own.forEach((l) => { if (edge.includes(l[from]) && !seen.has(l[to])) { seen.add(l[to]); next.push(l[to]); keep.add(l[to]); } }); edge = next; }
+  });
+  return keep;
+}
+
+// For each shown component, how many of its direct neighbours are not shown.
+export function hiddenNear(links, shown) {
+  const out = new Map();
+  links.filter((l) => !l.all).forEach((l) => { if (shown.has(l.a) && !shown.has(l.b)) out.set(l.a, (out.get(l.a) || 0) + 1); if (shown.has(l.b) && !shown.has(l.a)) out.set(l.b, (out.get(l.b) || 0) + 1); });
+  return out;
 }
 
 // Groups of components that need each other: none of them can start first.
@@ -115,6 +154,7 @@ function place(rows, ways) {
 
 // Positions of the boxes, and the shape of each line.
 export function layout(list, links) {
+  const twice = new Set(); links = links.filter((l) => { const key = l.a + ' ' + l.b; if (twice.has(key)) return false; twice.add(key); return true; });
   const shared = list.filter((c) => c.all), main = list.filter((c) => !c.all), inMain = new Set(main.map((c) => c.id));
   const own = links.filter((l) => !l.all), lines = own.filter((l) => inMain.has(l.a) && inMain.has(l.b));
   const at = new Map(), out = []; let w = 0, hh = 0;
@@ -217,8 +257,8 @@ const SHAPES = {
   app: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M6.5 6.5h.01M9.5 6.5h.01"/>',
   box: '<rect x="4" y="4" width="16" height="16" rx="3"/>'
 };
-const KINDS = [[/switch|network|router|vlan|fabric/, 'net'], [/firewall|security/, 'shield'], [/kubernetes|k8s|nkp|openshift|rancher/, 'cube'], [/central/, 'hub'], [/dns|internet/, 'globe'], [/directory|ldap|identity|sso|sign-in/, 'group'], [/database|sql|postgres/, 'db'], [/storage|object|nas\b|nfs|backup|files/, 'disk'], [/node|server|host|machine/, 'server'], [/cluster|hypervisor|ahv|vmware|vsphere|proxmox/, 'layers'], [/app|service|registry/, 'app']];
-export const TYPES = ['Network', 'Firewall', 'Nodes', 'Server', 'AHV cluster', 'VMware cluster', 'Proxmox cluster', 'Kubernetes', 'Prism Central', 'Nutanix Central', 'DNS service', 'Directory', 'Database service', 'Storage', 'Object storage', 'Backup', 'Application', 'Other'];
+const KINDS = [[/switch|network|router|vlan|fabric/, 'net'], [/firewall|security/, 'shield'], [/kubernetes|k8s|nkp|openshift|rancher/, 'cube'], [/\bcvm|controller vm/, 'app'], [/central/, 'hub'], [/dns|internet/, 'globe'], [/directory|ldap|identity|sso|sign-in/, 'group'], [/database|sql|postgres/, 'db'], [/storage|object|nas\b|nfs|backup|files/, 'disk'], [/node|server|host|machine/, 'server'], [/cluster|hypervisor|ahv|vmware|vsphere|proxmox/, 'layers'], [/app|service|registry/, 'app']];
+export const TYPES = ['Network', 'Switch', 'Firewall', 'Node', 'CVM', 'Nodes', 'Server', 'AHV cluster', 'VMware cluster', 'Proxmox cluster', 'Kubernetes', 'Prism Central', 'Nutanix Central', 'DNS service', 'Directory', 'Database service', 'Storage', 'Object storage', 'Backup', 'Application', 'Other'];
 export function icon(kind, size = 20) {
   const k = (kind || '').toLowerCase(), hit = KINDS.find(([re]) => re.test(k));
   return h('svg', { 'aria-hidden': true, width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', style: { flex: 'none', display: 'block' }, dangerouslySetInnerHTML: { __html: SHAPES[hit ? hit[1] : 'box'] } });
@@ -234,6 +274,10 @@ const sample = (dash) => h('svg', { 'aria-hidden': true, width: 34, height: 10, 
 
 // Properties: list, links, sel, onSel(id or null), onOpen(id), match (ids found by the search, or null), q, onQ.
 // plain: only a picture, where a click opens the page of a component.
+// allLinks: the links of the whole map, for the impact when only a part is shown. hidden: Map id -> neighbours not shown.
+// onFocus(id): show only it and what is around it. tabHref(id): the address of its page, to open in a new tab.
+// also: more ids that fail with sel (Shift+click adds or removes one, with onAlso(ids)). impactOf(ids): the impact to show, else worked out here.
+// actions(id): more buttons for the selected one, as [label, act]. onDouble(id): double-click, else onOpen. A component may have a note, shown after its type.
 export class MapView extends React.Component {
   state = { z: 0, w: 0, hh: 0, full: false };
   box = React.createRef(); pane = React.createRef(); uid = 'map' + Math.random().toString(36).slice(2, 8);
@@ -273,32 +317,33 @@ export class MapView extends React.Component {
   pull = (e) => { const d = this.drag; if (!d) return; const el = this.pane.current, dx = e.clientX - d.x, dy = e.clientY - d.y; if (Math.abs(dx) + Math.abs(dy) > 4) d.moved = true; el.scrollLeft = d.l - dx; el.scrollTop = d.t - dy; };
   drop = () => { const d = this.drag; this.drag = null; if (d && !d.moved && this.props.sel) this.props.onSel(null); };
   render() {
-    const { list, links, sel, onSel, onOpen, match, q, onQ, plain } = this.props, { full } = this.state, L = this.plan(), z = this.state.z || this.wide(L);
-    const cur = plain ? null : list.find((c) => c.id === sel), hit = cur ? impact(links, sel) : null, needs = new Set(cur ? links.filter((l) => l.a === sel).map((l) => l.b) : []);
-    const toneOf = (l) => (!cur ? 'none' : l.a === sel ? 'need' : l.k === 'stop' && hit.stop.has(l.a) && (l.b === sel || hit.stop.has(l.b)) ? 'stop' : l.k === 'limit' && hit.limit.has(l.a) && (l.b === sel || hit.stop.has(l.b)) ? 'limit' : 'none');
-    const lines = L.lines.map((l) => ({ ...l, tone: toneOf(l) })).filter((l) => !l.quiet || l.a === sel || l.b === sel).sort((x, y) => (x.tone === 'none' ? 0 : 1) - (y.tone === 'none' ? 0 : 1));
+    const { list, links, sel, onSel, onOpen, match, q, onQ, plain, allLinks, hidden, onFocus, tabHref, onAlso, impactOf, actions, onDouble } = this.props, also = (this.props.also || []).filter((x) => x !== sel && list.some((c) => c.id === x)), { full } = this.state, L = this.plan(), z = this.state.z || this.wide(L);
+    const cur = plain ? null : list.find((c) => c.id === sel), sels = cur ? [sel, ...also] : [], picked = new Set(sels), hit = cur ? (impactOf ? impactOf(sels) : impact(allLinks || links, sels)) : null, needs = new Set(cur ? links.filter((l) => l.a === sel).map((l) => l.b) : []), nStop = hit ? hit.nStop ?? hit.stop.size : 0, nLimit = hit ? hit.nLimit ?? hit.limit.size : 0;
+    const down = (x) => picked.has(x) || hit.stop.has(x), toneOf = (l) => (!cur ? 'none' : l.a === sel && !also.length ? 'need' : hit.stop.has(l.a) && down(l.b) ? 'stop' : hit.limit.has(l.a) && down(l.b) ? 'limit' : 'none');
+    const lines = L.lines.map((l) => ({ ...l, tone: toneOf(l) })).filter((l) => !l.quiet || picked.has(l.a) || picked.has(l.b)).sort((x, y) => (x.tone === 'none' ? 0 : 1) - (y.tone === 'none' ? 0 : 1));
     const scrolls = full || z > this.wide(L) + 0.001;
     const strip = plain ? null : h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 16px', minHeight: 48 } },
       full && h('input', { type: 'search', 'aria-label': 'Find a component', placeholder: 'Find a component', value: q, onChange: onQ, style: { flex: '0 1 240px', minWidth: 0, minHeight: 44, padding: '0 14px', font: 'inherit', color: INK, background: '#eef1f8', border: '1px solid transparent', borderRadius: 12, boxSizing: 'border-box' } }),
       h('div', { style: { flex: '1 1 420px', minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 16px' } },
         h('div', { role: 'status', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 10px', color: cur ? INK : MUT } }, cur
-          ? h(React.Fragment, null, h('span', null, 'If ', h('strong', { style: { fontWeight: 650 } }, cur.name), ' fails:'), hit.stop.size > 0 && chip('stop', hit.stop.size + (hit.stop.size === 1 ? ' stops' : ' stop')), hit.limit.size > 0 && chip('limit', hit.limit.size + (hit.limit.size === 1 ? ' works with limits' : ' work with limits')), !hit.stop.size && !hit.limit.size && 'nothing else is affected.')
+          ? h(React.Fragment, null, h('span', null, 'If ', ...sels.map((id, i) => h(React.Fragment, { key: id }, i ? (i === sels.length - 1 ? ' and ' : ', ') : '', h('strong', { style: { fontWeight: 650 } }, list.find((c) => c.id === id).name))), sels.length > 1 || cur.many ? ' fail:' : ' fails:'), nStop > 0 && chip('stop', nStop + (nStop === 1 ? ' stops' : ' stop')), nLimit > 0 && chip('limit', nLimit + (nLimit === 1 ? ' works with limits' : ' work with limits')), !nStop && !nLimit && 'nothing else is affected.', onAlso && h('span', { style: { fontSize: 14, color: MUT } }, 'Shift+click adds another failure.'))
           : 'Click a component to see what stops if it fails.'),
-        cur ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } }, h('button', { type: 'button', style: { ...BTN, border: 0, background: BLUE, color: '#ffffff' }, onClick: () => onOpen(sel) }, 'Open its page'), h('button', { type: 'button', style: BTN, onClick: () => onSel(null) }, 'Clear'))
+        cur ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } }, onFocus && h('button', { type: 'button', style: { ...BTN, border: 0, background: BLUE, color: '#ffffff' }, onClick: () => onFocus(sel) }, 'Focus'), ...(actions ? actions(sel) : []).map(([label, act]) => h('button', { key: label, type: 'button', style: BTN, onClick: act }, label)), h('button', { type: 'button', style: onFocus ? BTN : { ...BTN, border: 0, background: BLUE, color: '#ffffff' }, onClick: () => onOpen(sel) }, 'Open its page'), tabHref && h('a', { href: tabHref(sel), target: '_blank', rel: 'noopener', style: BTN }, 'Open in a new tab'), h('button', { type: 'button', style: BTN, onClick: () => { onSel(null); if (onAlso) onAlso([]); } }, 'Clear'))
           : h(React.Fragment, null, h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 15 } }, sample(false), 'Stops without it'), h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 15 } }, sample(true), 'Works with limits'))),
       h('div', { role: 'group', 'aria-label': 'Zoom', style: { display: 'flex', gap: 6 } },
         h('button', { type: 'button', style: BTN, 'aria-label': 'Zoom out', onClick: () => this.zoom(z / 1.2) }, '−'), h('button', { type: 'button', style: BTN, 'aria-label': 'Zoom in', onClick: () => this.zoom(z * 1.2) }, '+'),
-        h('button', { type: 'button', style: BTN, onClick: () => this.setState({ z: full ? 0 : Math.min(1, this.state.w / L.w, (window.innerHeight - 180) / L.h) }) }, 'Fit'), h('button', { type: 'button', style: BTN, onClick: this.toggle }, full ? 'Exit full screen' : 'Full screen')));
+        h('button', { type: 'button', style: BTN, onClick: () => this.setState({ z: full ? 0 : Math.min(1, this.state.w / L.w, Math.max(300, window.innerHeight - Math.max(0, this.pane.current.getBoundingClientRect().top) - 16) / L.h) }) }, 'Fit'), h('button', { type: 'button', style: BTN, onClick: this.toggle }, full ? 'Exit full screen' : 'Full screen')));
     const marker = (t) => h('marker', { key: t, id: this.uid + t, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 9, markerHeight: 9, markerUnits: 'userSpaceOnUse', orient: 'auto' }, h('path', { d: 'M1 1.2L9 5L1 8.8z', fill: TONE[t] }));
     const card = (c) => {
-      const p = L.at.get(c.id), me = c.id === sel, k = !cur ? '' : hit.stop.has(c.id) ? 'stop' : hit.limit.has(c.id) ? 'limit' : '', lost = (match && !match.has(c.id)) || (cur && !me && !k && !needs.has(c.id));
+      const p = L.at.get(c.id), me = picked.has(c.id), k = !cur || me ? '' : hit.stop.has(c.id) ? 'stop' : hit.limit.has(c.id) ? 'limit' : '', lost = (match && !match.has(c.id)) || (cur && !me && !k && !needs.has(c.id));
       const ips = c.ips || [], fq = c.fqdns || [], more = (a) => (a.length > 1 ? ' +' + (a.length - 1) : '');
       const row = (a) => h('span', { style: { display: 'flex', gap: 6, font: '500 11.5px/1.4 ' + MONO, color: k ? INK : MUT } }, h('span', { style: cut }, a[0]), more(a) && h('span', { style: { flex: 'none' } }, more(a)));
       return h('button', { key: c.id, 'data-c': c.id, type: 'button', 'aria-pressed': plain ? undefined : me, 'aria-current': plain && me ? 'true' : undefined, title: [c.name + ', ' + c.kind, ...fq, ...ips].join('\n'),
-        'aria-label': c.name + ', ' + c.kind + (k === 'stop' ? ', stops' : k === 'limit' ? ', works with limits' : ''), onClick: () => (plain ? onOpen(c.id) : onSel(me ? null : c.id)), onDoubleClick: plain ? undefined : () => onOpen(c.id),
-        style: { position: 'absolute', left: p.x - BW / 2, top: p.y - BH / 2, width: BW, height: BH, boxSizing: 'border-box', padding: me || k ? '5px 11px' : '6px 12px', textAlign: 'left', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 5, color: INK, borderRadius: 14, opacity: lost ? 0.42 : 1, border: (me || k ? '2px ' : '1px ') + 'solid ' + (me ? BLUE : k ? TONE[k] : match && match.has(c.id) ? BLUE : needs.has(c.id) ? BLUE : '#c3cbe0'), background: me ? '#e3e9ff' : k === 'stop' ? '#fdeceb' : k === 'limit' ? '#fff4d6' : '#ffffff' } },
-        h('span', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } }, h('span', { style: { flex: 'none', width: 30, height: 30, borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center', background: k ? '#ffffff' : '#e3e9ff', color: k ? TONE[k] : BLUE } }, icon(c.kind, 18)), h('span', { style: { minWidth: 0, flex: 1, lineHeight: 1.25 } }, h('span', { style: { display: 'block', fontWeight: 600, fontSize: 15, ...cut } }, c.name), h('span', { style: { display: 'block', fontSize: 13, color: k ? INK : MUT, ...cut } }, c.kind))),
+        'aria-label': c.name + ', ' + c.kind + (k === 'stop' ? ', stops' : k === 'limit' ? ', works with limits' : '') + (hidden && hidden.get(c.id) ? ', ' + hidden.get(c.id) + ' more not shown' : ''), onClick: (e) => (tabHref && (e.ctrlKey || e.metaKey) ? window.open(tabHref(c.id), '_blank', 'noopener') : plain ? onOpen(c.id) : e.shiftKey && onAlso && cur && c.id !== sel ? onAlso(also.includes(c.id) ? also.filter((x) => x !== c.id) : also.concat(c.id)) : onSel(c.id === sel && !also.length ? null : c.id)), onMouseDown: (e) => { if (tabHref && e.button === 1) e.preventDefault(); }, onAuxClick: (e) => { if (tabHref && e.button === 1) { e.preventDefault(); window.open(tabHref(c.id), '_blank', 'noopener'); } }, onDoubleClick: plain ? undefined : () => (onDouble || onOpen)(c.id),
+        style: { position: 'absolute', left: p.x - BW / 2, top: p.y - BH / 2, width: BW, height: BH, boxSizing: 'border-box', padding: me || k ? '5px 11px' : '6px 12px', textAlign: 'left', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 5, color: INK, borderRadius: 14, opacity: lost ? 0.42 : 1, border: (me || k ? '2px ' : '1px ') + 'solid ' + (me ? BLUE : k ? TONE[k] : match && match.has(c.id) ? BLUE : needs.has(c.id) ? BLUE : '#c3cbe0'), background: me ? '#e3e9ff' : k === 'stop' ? '#fdeceb' : k === 'limit' ? '#fff4d6' : '#ffffff', boxShadow: c.fold ? '5px 5px 0 -1px #ffffff, 5px 5px 0 0 #c3cbe0, 10px 10px 0 -1px #ffffff, 10px 10px 0 0 #c3cbe0' : undefined } },
+        h('span', { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 } }, h('span', { style: { flex: 'none', width: 30, height: 30, borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'center', background: k ? '#ffffff' : '#e3e9ff', color: k ? TONE[k] : BLUE } }, icon(c.kind, 18)), h('span', { style: { minWidth: 0, flex: 1, lineHeight: 1.25 } }, h('span', { style: { display: 'block', fontWeight: 600, fontSize: 15, ...cut } }, c.name), h('span', { style: { display: 'block', fontSize: 13, color: k ? INK : MUT, ...cut } }, c.kind + (c.note ? ' · ' + c.note : '')))),
         (fq.length > 0 || ips.length > 0) && h('span', { style: { display: 'block', minWidth: 0 } }, fq.length > 0 && row(fq), ips.length > 0 && row(ips)),
+        hidden && hidden.get(c.id) > 0 && h('span', { title: hidden.get(c.id) + ' linked components are not shown. Focus on it to see them.', style: { position: 'absolute', bottom: -11, right: 12, padding: '1px 9px', borderRadius: 7, fontWeight: 600, fontSize: 12.5, lineHeight: 1.5, background: '#101a3a', color: '#ffffff' } }, '+' + hidden.get(c.id) + ' more'),
         k && h('span', { style: { position: 'absolute', top: -11, right: 12, padding: '1px 9px', borderRadius: 7, fontWeight: 600, fontSize: 12.5, lineHeight: 1.5, background: TONE[k], color: k === 'stop' ? '#ffffff' : '#2a1a00' } }, k === 'stop' ? 'Stops' : 'Limited'));
     };
     return h('div', { ref: this.box, className: 'mapbox', style: full ? { position: 'fixed', inset: 0, zIndex: 9, display: 'flex', flexDirection: 'column', gap: 10, padding: 12, background: '#ffffff', color: INK, font: "400 16px/1.5 'Onest', 'Segoe UI', sans-serif" } : { display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 } }, strip,

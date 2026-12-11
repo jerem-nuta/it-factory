@@ -114,8 +114,8 @@ def hidden(c: Ctx) -> set[str]:
     return set() if c.is_admin else set(c.s.scalars(select(Element.id).where(Element.restricted)))
 
 
-def needs(start: str, links: dict[str, dict[str, str]], unseen: set[str]) -> dict[str, str]:
-    """What a component needs. A hidden one is replaced by what it needs itself, so that the map stays true without naming it."""
+def walk(start: str, links: dict[str, dict[str, str]], unseen: set[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """What a component needs, and the hidden ones it reaches through, with how strongly."""
     found: dict[str, str] = {}
     passed: dict[str, str] = {}
     todo = [(start, "stop")]
@@ -129,16 +129,37 @@ def needs(start: str, links: dict[str, dict[str, str]], unseen: set[str]) -> dic
                     todo.append((other, k))
             elif other != start and found.get(other) != "stop":
                 found[other] = k
-    return found
+    return found, passed
+
+
+def needs(start: str, links: dict[str, dict[str, str]], unseen: set[str]) -> dict[str, str]:
+    """What a component needs. A hidden one is replaced by what it needs itself, so that the map stays true without naming it."""
+    return walk(start, links, unseen)[0]
+
+
+def groups_of(e: Element) -> list[dict]:
+    """Its groups, and its network as groups: a vswitch needs one of the switches its NICs go to."""
+    return [dict(g) for g in e.groups] + [{"ids": list(dict.fromkeys(n["sw"] for n in v["nics"])), "need": 1, "k": "stop" if v["stop"] else "limit"} for v in e.net if v["nics"]]
 
 
 def components(c: Ctx) -> list[dict]:
     unseen, links = hidden(c), {}
     for d in c.s.scalars(select(Dependency).order_by(Dependency.kind.desc(), Dependency.needs_id)):
         links.setdefault(d.element_id, {})[d.needs_id] = d.kind
-    return [{"id": e.id, "name": e.name, "kind": e.kind, "desc": e.descr, "env": e.env, "fqdns": e.fqdns, "ips": e.ips, "restricted": e.restricted, "all": e.everything,
-             "deps": [{"id": i, "k": k} for i, k in needs(e.id, links, unseen).items()]}
-            for e in c.s.scalars(select(Element).order_by(func.lower(Element.name))) if e.id not in unseen]
+    every = list(c.s.scalars(select(Element).order_by(func.lower(Element.name))))
+    by = {e.id: e for e in every}
+    out = []
+    for e in every:
+        if e.id in unseen:
+            continue
+        found, passed = walk(e.id, links, unseen)
+        # A hidden one's groups and network pass to what needs it: they still decide whether it works.
+        groups = [dict(g) for g in e.groups] + [{**g, "k": g["k"] if k == "stop" else "limit"} for h, k in passed.items() for g in groups_of(by[h])]
+        groups = [{**g, "ids": ids, "need": min(g["need"], len(ids))} for g in groups if (ids := [i for i in g["ids"] if i not in unseen and i != e.id])]
+        net = [{**v, "nics": [n for n in v["nics"] if n["sw"] not in unseen]} for v in e.net]
+        out.append({"id": e.id, "name": e.name, "kind": e.kind, "desc": e.descr, "env": e.env, "fqdns": e.fqdns, "ips": e.ips, "restricted": e.restricted, "all": e.everything,
+                    "part": "" if not e.part or e.part in unseen else e.part, "net": net, "deps": [{"id": i, "k": k} for i, k in found.items()] + groups})
+    return out
 
 
 def subnets(c: Ctx) -> list[dict]:

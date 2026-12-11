@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import * as T from './templates.js';
 import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from './models.js';
 import { workbook } from './xlsx.js';
-import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES } from './map.js';
+import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear } from './map.js';
 const h = React.createElement;
 const RED = ['SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
 const TITLES = { Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
@@ -13,12 +13,16 @@ const TITLES = { Main: 'Vault', Environments: 'Environments', Certificates: 'Cer
 // ---------- what this browser knows
 const NOBODY = () => ({
   ready: false, closed: null, role: '', me: { id: '', name: '' }, toast: '', servers: [], accounts: [], secrets: [], certs: [], reqs: [], elements: [], subnets: [], dirs: [], map: {}, people: [], models: [], apiEnvs: [], forms: [], calls: [], envNames: [], maint: { on: false }, web: {}, db: {}, prevDb: null, totals: {}, emergency: {}, teams: [], myTeams: [], asks: [], projects: [], preqs: [], dreqs: [], manager: false, prefs: {}, persons: [],
-  scanFamilies: [], portNames: {}, ops: {}, projOpen: null, sel: '', srvSel: '', editId: null, curDir: '', netOpen: null, netIp: '', netEdit: null, formId: null, apiTab: 'forms', mapView: 'map', mapSel: null, compId: null, compEdit: null, compBack: 'CompAdmin' // where this person is in the pages
+  scanFamilies: [], portNames: {}, ops: {}, projOpen: null, sel: '', srvSel: '', editId: null, curDir: '', netOpen: null, netIp: '', netEdit: null, formId: null, apiTab: 'forms', mapView: 'map', mapSel: null, mapAlso: [], unfold: [], mapQ: '', mapOnly: [], focus: null, compId: null, compEdit: null, compBack: 'CompAdmin' // where this person is in the pages
 });
 let S = { ...NOBODY(), app: 'Strongbox', pub: { dirs: [], maint: {}, emergency: false }, started: false, loginMsg: '' }, root = null, toastTimer;
 const set = (o) => { Object.assign(S, o); root && root.forceUpdate(); };
 const toast = (t) => { set({ toast: t }); clearTimeout(toastTimer); toastTimer = setTimeout(() => set({ toast: '' }), Math.max(3500, t.length * 70)); };
 const go = (p) => { location.hash = p; };
+// Addresses that name what they show, so they work in a new tab, as a bookmark or sent to someone.
+const compHref = (id) => '#CompPage/' + encodeURIComponent(id);
+const mapHref = (id, lv) => '#DepMap/' + encodeURIComponent(id) + (lv && lv !== '1' ? '/' + lv : '');
+const tabHref = (h_) => location.href.split('#')[0] + h_;
 const me = () => S.me.id;
 const uniq = (a) => [...new Set(a)];
 // people are known as login@directory; the directory is only shown when there are several
@@ -44,6 +48,9 @@ async function act(method, path, body, ok) { try { const d = await call(method, 
 async function load() { try { const d = await call('GET', '/api/state'); set({ ...d, ready: true, closed: null }); return true; } catch (e) { return false; } }
 function signedOut() { const { app, pub, started } = S; Object.keys(S).forEach((k) => delete S[k]); Object.assign(S, NOBODY(), { app, pub, started, loginMsg: '' }); go('Login'); set({}); }
 async function signOut(e) { if (e) e.preventDefault(); try { await call('POST', '/api/logout'); } catch (x) {} await look(); signedOut(); }
+// The page asked for before signing in, such as a link to a component: kept for this tab, even through a sign-in provider.
+const keepAfter = (h_) => { try { if (h_ && !/^(Login|Main|Code)?$/.test(h_)) sessionStorage.setItem('strongbox-after', h_); } catch (e) {} };
+const takeAfter = () => { try { const h_ = sessionStorage.getItem('strongbox-after') || ''; sessionStorage.removeItem('strongbox-after'); return h_; } catch (e) { return ''; } };
 async function look() { try { S.pub = await call('GET', '/api/public'); S.app = S.pub.app; } catch (e) { S.loginMsg = e.message; } }
 // the groups of each directory, read once from the server
 const GROUPS = {};
@@ -205,7 +212,7 @@ class Login extends Base {
   constructor(p) { super(p); const l = S.pub.dirs.filter(isLdap); this.state = { dir: l.length ? l[0].id : 'local', em: !l.length && !S.pub.dirs.length, user: '', pass: '', error: S.loginMsg, busy: false }; S.loginMsg = ''; }
   async submit(e) {
     e.preventDefault(); const s = this.state; if (s.busy) return; this.setState({ busy: true, error: '' });
-    try { await call('POST', '/api/login', { dir: s.em ? 'local' : s.dir, user: s.em && !s.user.trim() ? 'emergency' : s.user.trim(), password: s.pass }); await load(); go('Main'); }
+    try { await call('POST', '/api/login', { dir: s.em ? 'local' : s.dir, user: s.em && !s.user.trim() ? 'emergency' : s.user.trim(), password: s.pass }); await load(); const to = takeAfter() || 'Main'; if (location.hash === '#' + to) root.move(); else go(to); }
     catch (x) { this.setState({ busy: false, pass: '', error: x.message }); }
   }
   renderVals() {
@@ -752,32 +759,87 @@ class SubnetImport extends Base {
 }
 // ---------- dependency map
 const compText = (c) => [c.name, c.kind, c.env, c.desc, ...c.fqdns, ...c.ips].join(' ').toLowerCase();
-const needText = (c) => c.deps.map((d) => S.elements.find((e) => e.id === d.id)).filter(Boolean).map((e) => e.name).join(', ');
+const nameOf = (id) => (S.elements.find((e) => e.id === id) || {}).name;
+const needText = (c) => c.deps.filter((d) => d.id && nameOf(d.id)).map((d) => nameOf(d.id)).concat(c.deps.filter((d) => d.ids).map((d) => d.need + ' of ' + d.ids.map(nameOf).filter(Boolean).join(', '))).join('; ');
 const byName = (a, b) => a.name.localeCompare(b.name);
-const openComp = (id) => () => { set({ compId: id }); window.scrollTo(0, 0); };
+// The link itself goes to the page: changing the state here would change the link under the click.
+const openComp = () => () => {};
 class DepMap extends Base {
-  state = { q: '' };
   renderVals() {
-    const list = S.elements, links = linksOf(list), q = this.state.q.trim().toLowerCase(), found = list.filter((c) => !q || compText(c).includes(q)), by = new Map(list.map((c) => [c.id, c])), name = (id) => by.get(id).name, view = S.mapView, onQ = (e) => this.setState({ q: e.target.value });
-    const { steps, loops, notes } = startOrder(list, links), say = (ids) => ids.map(name).sort((a, b) => a.localeCompare(b)).join(', ');
+    const list = S.elements, links = linksOf(list), by = new Map(list.map((c) => [c.id, c])), name = (id) => by.get(id).name, view = S.mapView;
+    // What is shown: the focus first, then the types picked, then the search only marks
+    const f = S.focus && by.has(S.focus.id) ? S.focus : null, near = f ? around(links, f.id, f.lv === 'all' ? 0 : +f.lv) : null;
+    const kinds = [...new Set(list.map((c) => c.kind))].sort((a, b) => ((TYPES.indexOf(a) + 1 || 99) - (TYPES.indexOf(b) + 1 || 99)) || a.localeCompare(b)), only = S.mapOnly.filter((k) => kinds.includes(k));
+    const shown = list.filter((c) => (!near || near.has(c.id)) && (!only.length || only.includes(c.kind) || (f && c.id === f.id))), ids = new Set(shown.map((c) => c.id)), part = shown.length < list.length;
+    const q = S.mapQ.trim().toLowerCase(), found = shown.filter((c) => !q || compText(c).includes(q)), onQ = (e) => set({ mapQ: e.target.value });
+    const { steps, loops, notes } = startOrder(list, links), say = (x) => x.map(name).sort((a, b) => a.localeCompare(b)).join(', ');
+    const pool = near ? list.filter((c) => near.has(c.id)) : list, count = (k) => pool.filter((c) => c.kind === k).length;
+    const shared = f ? list.filter((c) => c.all && !near.has(c.id) && c.id !== f.id) : [], fc = f && by.get(f.id);
+    const focus = (id) => go(mapHref(id.startsWith('fold:') ? id.slice(5) : id, f ? f.lv : '1'));
+    // Folding: the nodes and CVMs of a cluster show as one box until it is unfolded
+    const partsOf = new Map(); list.forEach((c) => { if (c.part && by.has(c.part) && c.part !== c.id) partsOf.set(c.part, (partsOf.get(c.part) || []).concat(c.id)); });
+    const foldOf = new Map(); partsOf.forEach((m, cl) => { if (!S.unfold.includes(cl)) m.forEach((x) => foldOf.set(x, 'fold:' + cl)); });
+    const disp = (x) => foldOf.get(x) || x, real = (x) => (x.startsWith('fold:') ? partsOf.get(x.slice(5)) : [x]);
+    const plural = (k) => (/s$/.test(k) ? k : k + 's'), noteOf = (c) => (c.deps || []).filter((d) => d.ids && d.ids.length).map((d) => Math.min(d.need, d.ids.length) + ' of ' + d.ids.length + (by.has(d.ids[0]) ? ' ' + plural(by.get(d.ids[0]).kind) : '')).join(', ');
+    const boxes = []; shown.forEach((c) => {
+      const fid = foldOf.get(c.id); if (!fid) return boxes.push(noteOf(c) ? { ...c, note: noteOf(c) } : c);
+      if (boxes.some((b) => b.id === fid)) return;
+      const m = partsOf.get(c.part).filter((x) => ids.has(x)).map((x) => by.get(x)), kinds = [...new Set(m.map((x) => x.kind))];
+      boxes.push({ restricted: false, all: '', deps: [], desc: '', id: fid, fold: c.part, many: true, name: by.get(c.part).name + ' nodes', kind: kinds.map((k) => m.filter((x) => x.kind === k).length + ' ' + plural(k).toLowerCase().replace('cvms', 'CVMs')).join(', '), env: by.get(c.part).env, fqdns: m.flatMap((x) => x.fqdns), ips: m.flatMap((x) => x.ips) });
+    });
+    const dl = new Map(); links.forEach((l) => { const a = disp(l.a), b = disp(l.b); if (a === b || !ids.has(l.a) || !ids.has(l.b)) return; const key = a + ' ' + b, was = dl.get(key); if (!was || (was.k === 'limit' && l.k === 'stop')) dl.set(key, { a, b, k: l.k, all: l.all }); });
+    const hiddenReal = hiddenNear(links, ids), hid = new Map(); hiddenReal.forEach((n, x) => hid.set(disp(x), (hid.get(disp(x)) || 0) + n));
+    const impactOf = (sels) => {
+      const r = impact(links, sels.flatMap(real)), gone = (x) => r.stop.has(x) || sels.flatMap(real).includes(x), stop = new Set(), limit = new Set();
+      boxes.forEach((b) => { const m = real(b.id); if (sels.includes(b.id)) return; if (m.every(gone)) stop.add(b.id); else if (m.some((x) => gone(x) || r.limit.has(x))) limit.add(b.id); });
+      return { stop, limit, nStop: r.stop.size, nLimit: r.limit.size };
+    };
+    const selD = S.mapSel && ids.has(S.mapSel) ? disp(S.mapSel) : S.mapSel && S.mapSel.startsWith('fold:') && boxes.some((b) => b.id === S.mapSel) ? S.mapSel : null;
+    const fold = (cl, open) => set({ unfold: open ? S.unfold.concat(cl) : S.unfold.filter((x) => x !== cl), mapSel: open ? S.mapSel : 'fold:' + cl, mapAlso: [] });
+    const actions = (id) => { const c = by.get(id), cl = id.startsWith('fold:') ? id.slice(5) : c && partsOf.has(id) ? id : c && c.part && partsOf.has(c.part) ? c.part : null; if (!cl) return []; const open = S.unfold.includes(cl); return [[open ? 'Fold ' + by.get(cl).name : id.startsWith('fold:') ? 'Unfold' : 'Unfold ' + by.get(cl).name, () => fold(cl, !open)]]; };
     return {
-      add: () => { S.compEdit = null; S.compBack = 'DepMap'; }, q: this.state.q, onQ, views: [['map', 'Map'], ['list', 'List'], ['order', 'Start order']].map(([id, n]) => ({ name: n, on: view === id, bg: view === id ? '#ffffff' : 'transparent', fw: view === id ? 600 : 500, pick: () => set({ mapView: id }) })),
-      empty: !list.length, none: !!q && !found.length && list.length > 0, vMap: view === 'map' && list.length > 0, vList: view === 'list' && found.length > 0, vOrder: view === 'order' && list.length > 0,
-      mapView: h(MapView, { list, links, sel: by.has(S.mapSel) ? S.mapSel : null, match: q ? new Set(found.map((c) => c.id)) : null, q: this.state.q, onQ, onSel: (id) => set({ mapSel: id }), onOpen: (id) => { S.compId = id; go('CompPage'); } }),
-      rows: found.slice().sort(byName).map((c) => ({ name: c.name, kind: c.kind, icon: icon(c.kind), fq: c.fqdns.join('\n'), ip: c.ips.join('\n'), needs: say(links.filter((l) => l.a === c.id && !l.all).map((l) => l.b)), used: c.all ? 'Everything' : say(links.filter((l) => l.b === c.id).map((l) => l.a)), open: openComp(c.id) })),
-      steps: steps.map((ids, i) => ({ n: i + 1, items: ids.map((id) => by.get(id)).sort(byName).map((c) => ({ name: c.name, icon: icon(c.kind), sub: c.ips[0] || c.fqdns[0] || c.kind, open: openComp(c.id) })) })),
+      add: () => { S.compEdit = null; S.compBack = 'DepMap'; }, q: S.mapQ, onQ, views: [['map', 'Map'], ['list', 'List'], ['order', 'Start order']].map(([id, n]) => ({ name: n, on: view === id, bg: view === id ? '#ffffff' : 'transparent', fw: view === id ? 600 : 500, pick: () => set({ mapView: id }) })),
+      empty: !list.length, none: !!q && !found.length && shown.length > 0, vMap: view === 'map' && shown.length > 0, vList: view === 'list' && found.length > 0, vOrder: view === 'order' && list.length > 0,
+      notOrder: view !== 'order' && list.length > 0,
+      // focus
+      isFocus: !!f, fName: fc ? fc.name : '', fKind: fc ? fc.kind : '', levels: [['1', '1 level'], ['2', '2 levels'], ['all', 'Everything linked']].map(([v, n]) => ({ name: n, on: !!f && f.lv === v, bg: f && f.lv === v ? '#ffffff' : 'transparent', fw: f && f.lv === v ? 600 : 500, pick: () => go(mapHref(f.id, v)) })),
+      fTab: f ? tabHref(mapHref(f.id, f.lv)) : '', fPage: f ? compHref(f.id) : '', fShared: shared.length ? 'It also uses what everything uses: ' + say(shared.map((c) => c.id)) + '.' : '',
+      // types
+      types: [{ name: 'All types', n: pool.length, on: !only.length, pick: () => set({ mapOnly: [] }) }].concat(kinds.filter((k) => count(k) > 0 || only.includes(k)).map((k) => ({ name: k, n: count(k), on: only.includes(k), pick: () => set({ mapOnly: only.includes(k) ? only.filter((x) => x !== k) : only.concat(k) }) }))).map((t) => ({ ...t, bg: t.on ? '#101a3a' : '#ffffff', fg: t.on ? '#ffffff' : '#101a3a', label: t.name + ', ' + t.n })),
+      showing: part ? 'Showing ' + shown.length + ' of ' + list.length + ' components.' : list.length + ' components.', isPart: part, showAll: () => { set({ mapOnly: [] }); if (f) go('DepMap'); },
+      mapView: h(MapView, { key: (f ? f.id + f.lv : 'all') + only.join(), list: boxes, links: [...dl.values()], impactOf, hidden: hid, sel: selD, also: S.mapAlso.map(disp), onAlso: (x) => set({ mapAlso: x }), actions, onDouble: (id) => (id.startsWith('fold:') ? fold(id.slice(5), true) : go(compHref(id))), match: q ? new Set(found.map((c) => disp(c.id))) : null, q: S.mapQ, onQ, onSel: (id) => set({ mapSel: id, mapAlso: [] }), onFocus: focus, tabHref: (id) => tabHref(id.startsWith('fold:') ? mapHref(id.slice(5)) : compHref(id)),  onOpen: (id) => go(compHref(id.startsWith('fold:') ? id.slice(5) : id)) }),
+      rows: found.slice().sort(byName).map((c) => ({ name: c.name, kind: c.kind, icon: icon(c.kind), fq: c.fqdns.join('\n'), ip: c.ips.join('\n'), needs: say(links.filter((l) => l.a === c.id && !l.all).map((l) => l.b)), used: c.all ? 'Everything' : say(links.filter((l) => l.b === c.id).map((l) => l.a)), open: openComp(c.id), href: compHref(c.id) })),
+      steps: steps.map((x, i) => ({ n: i + 1, items: x.map((id) => by.get(id)).sort(byName).map((c) => ({ name: c.name, icon: icon(c.kind), sub: c.ips[0] || c.fqdns[0] || c.kind, open: openComp(c.id), href: compHref(c.id) })) })),
       hasLoops: loops.length > 0, loops: loops.map((g) => g.map(name).join(' and ')), hasNotes: notes.length > 0, notes: notes.map((l) => name(l.a) + ' starts before ' + name(l.b) + ', so it works with limits at first.'), print: () => window.print()
     };
   }
+}
+// The cluster, network and switch parts of a component page
+const plainNum = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+function netOf(c, list, by) {
+  const ref = (id) => ({ name: by.get(id).name, href: compHref(id), open: () => {} }), say = (n) => ['None', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'][n] || String(n);
+  const groups = (c.deps || []).filter((d) => d.ids && d.ids.some((x) => by.has(x))).map((d) => {
+    const m = d.ids.filter((x) => by.has(x)), need = Math.min(d.need, m.length), spare = m.length - need, bad = d.k === 'stop' ? 'stops' : 'works with limits';
+    return { text: 'Keeps working while at least ' + need + ' of these ' + m.length + ' work.', what: spare ? say(spare) + ' down: works with limits. ' + say(spare + 1) + ' down: ' + bad + '.' : 'Any one down: ' + bad + '.', members: m.map(ref) };
+  });
+  const parts = list.filter((x) => x.part === c.id).sort(byName).map((x) => ({ ...ref(x.id), kind: x.kind })), host = c.part && by.has(c.part) ? ref(c.part) : null;
+  const vs = (c.net || []).map((v) => {
+    const sw = [...new Set(v.nics.map((n) => n.sw))].filter((x) => by.has(x)), one = v.nics.length === 1;
+    return { name: v.name + (v.use ? ', ' + v.use : ''), bond: v.mode === 'No bond' || !v.bond ? v.mode || 'No bond' : v.bond + ', ' + v.mode, without: v.stop ? 'It stops without it' : 'It works with limits without it',
+      nics: v.nics.map((n) => ({ nic: n.nic, sw: by.has(n.sw) ? by.get(n.sw).name : 'Unknown switch', href: by.has(n.sw) ? compHref(n.sw) : '#DepMap', open: () => {}, port: n.port || 'Port not set' })),
+      risk: !sw.length ? 'No NIC yet.' : one ? 'One NIC: if ' + by.get(sw[0]).name + ', its port or the cable fails, this vswitch is down.' : sw.length === 1 ? 'All its NICs go to ' + by.get(sw[0]).name + ': that switch is a single point of failure.' : 'It survives the loss of one switch.', ok: sw.length > 1 && !one, bg: sw.length > 1 && !one ? '#e2f4e8' : '#ffe2a3', fg: sw.length > 1 && !one ? '#0f4d27' : '#4a2f00' };
+  });
+  const plugged = list.flatMap((x) => (x.net || []).flatMap((v) => v.nics.filter((n) => n.sw === c.id).map((n) => ({ port: n.port || 'Port not set', name: x.name, href: compHref(x.id), open: () => {}, how: n.nic + ', ' + v.name + (v.mode && v.mode !== 'No bond' ? ', ' + v.mode : '') })))).sort((a, b) => plainNum(a.port, b.port));
+  return { hasGroups: groups.length > 0, groups, hasParts: parts.length > 0, parts, partsTitle: 'Made of ' + parts.length, hasHost: !!host, host: host || {}, hasVs: vs.length > 0, vs, hasPlugged: plugged.length > 0, plugged, pluggedTitle: 'Plugged into it, ' + plugged.length + (plugged.length === 1 ? ' port' : ' ports') };
 }
 class CompPage extends Base {
   state = {};
   constructor(p) { super(p); if (!S.elements.some((c) => c.id === S.compId)) setTimeout(() => go('DepMap')); }
   renderVals() {
     const list = S.elements, c = list.find((x) => x.id === S.compId); if (!c) return { has: false };
-    const links = linksOf(list), by = new Map(list.map((x) => [x.id, x])), hit = impact(links, c.id), refs = (ids) => [...ids].map((id) => by.get(id)).sort(byName).map((x) => ({ name: x.name, open: openComp(x.id) }));
+    const links = linksOf(list), by = new Map(list.map((x) => [x.id, x])), hit = impact(links, c.id), refs = (ids) => [...ids].map((id) => by.get(id)).sort(byName).map((x) => ({ name: x.name, open: openComp(x.id), href: compHref(x.id) }));
     const own = links.filter((l) => !l.all), near = new Set([c.id]); own.forEach((l) => { if (l.a === c.id) near.add(l.b); if (l.b === c.id) near.add(l.a); });
-    const mine = links.filter((l) => l.a === c.id), host = (u) => { try { return new URL(u).hostname; } catch (e) { return ''; } };
+    const mine = links.filter((l) => l.a === c.id && !l.vs), host = (u) => { try { return new URL(u).hostname; } catch (e) { return ''; } };
     const where = (ip) => { const x = isV4(ip) && S.subnets.find((k) => ip2n(ip) >= cidrOf(k.cidr).lo && ip2n(ip) <= cidrOf(k.cidr).hi); return x ? 'IP address, in ' + x.name + (x.vlan ? ', VLAN ' + x.vlan : '') : 'IP address'; };
     const servers = S.servers.filter((x) => c.fqdns.includes(x.f) || split(x.ip).some((i) => c.ips.includes(i))).map((x) => x.id);
     const also = S.accounts.filter((a) => a.srv.some((id) => servers.includes(id))).map((a) => ({ t: 'Service account', v: a.name, href: '#Main', open: () => { S.sel = a.name; } }))
@@ -785,10 +847,11 @@ class CompPage extends Base {
       .concat(S.subnets.filter((x) => x.els.includes(c.id)).map((x) => ({ t: 'Subnet, ' + x.cidr + (x.vlan ? ', VLAN ' + x.vlan : ''), v: x.name, href: '#Network', open: () => { S.netOpen = x.id; S.netIp = ''; } })))
       .concat(S.apiEnvs.filter((e) => c.fqdns.includes(host(e.url)) || c.ips.includes(host(e.url))).map((e) => ({ t: 'API forms can act on it', v: e.name, href: '#ApiForms', open: () => { S.apiTab = 'forms'; } })));
     return {
-      has: true, name: c.name, icon: icon(c.kind, 28), sub: [c.kind, c.env, c.restricted ? 'admins only' : ''].filter(Boolean).join(', '), desc: c.desc, see: () => { S.mapSel = c.id; S.mapView = 'map'; }, edit: () => { S.compEdit = c.id; S.compBack = 'CompPage'; },
-      hasAround: near.size > 1, around: h(MapView, { key: c.id, plain: true, list: list.filter((x) => near.has(x.id)).map((x) => ({ ...x, all: '' })), links: own.filter((l) => l.a === c.id || l.b === c.id), sel: c.id, onSel: () => {}, onOpen: (id) => openComp(id)() }),
-      hasNeeds: mine.length > 0, noNeeds: !mine.length, needs: mine.map((l) => ({ name: by.get(l.b).name, kind: by.get(l.b).kind + (l.all ? ', everything depends on it' : ''), how: l.k === 'stop' ? 'Stops without it' : 'Works with limits', open: openComp(l.b) })),
+      has: true, name: c.name, icon: icon(c.kind, 28), sub: [c.kind, c.env, c.restricted ? 'admins only' : ''].filter(Boolean).join(', '), desc: c.desc, see: () => {}, seeHref: mapHref(c.id), edit: () => { S.compEdit = c.id; S.compBack = 'CompPage'; },
+      hasAround: near.size > 1, around: h(MapView, { key: c.id, plain: true, list: list.filter((x) => near.has(x.id)).map((x) => ({ ...x, all: '' })), links: own.filter((l) => l.a === c.id || l.b === c.id), sel: c.id, onSel: () => {}, onOpen: (id) => go(compHref(id)) }),
+      hasNeeds: mine.length > 0, noNeeds: !mine.length && !(c.net || []).length, needs: mine.map((l) => ({ name: by.get(l.b).name, kind: by.get(l.b).kind + (l.all ? ', everything depends on it' : ''), how: l.g && l.size > l.need ? 'Works with limits without it, needs ' + l.need + ' of ' + l.size : l.k === 'stop' ? 'Stops without it' : 'Works with limits', open: openComp(l.b), href: compHref(l.b) })),
       stops: refs(hit.stop), limits: refs(hit.limit), hasStops: hit.stop.size > 0, hasLimits: hit.limit.size > 0, safe: !hit.stop.size && !hit.limit.size,
+      ...netOf(c, list, by),
       addrs: c.fqdns.map((v) => ({ v, t: 'FQDN', cl: 'Copy ' + v, copy: () => copyText(v, 'FQDN') })).concat(c.ips.map((v) => ({ v, t: where(v), cl: 'Copy ' + v, copy: () => copyText(v, 'IP address') }))), hasAddrs: c.fqdns.length + c.ips.length > 0, noAddrs: c.fqdns.length + c.ips.length === 0, hasAlso: also.length > 0, also
     };
   }
@@ -800,18 +863,47 @@ class CompAdmin extends Base {
     return {
       add: edit(null), many: S.elements.length > 8, q: this.state.q, onQ: (e) => this.setState({ q: e.target.value }), hasLoops: loops.length > 0, loops: loops.map((g) => g.map((id) => S.elements.find((c) => c.id === id).name).join(' and ')),
       none: !found.length, noneText: q ? 'Nothing matches this search.' : 'No component yet. Add the first one, such as your network.',
-      rows: found.slice().sort(byName).map((c) => ({ name: c.name, kind: c.kind, icon: icon(c.kind), fq: c.fqdns.join('\n'), ip: c.ips.join('\n'), needs: needText(c) || 'Nothing', who: c.restricted ? 'Admins only' : 'Everyone', el: 'Edit ' + c.name, ol: 'Open ' + c.name, edit: edit(c.id), open: openComp(c.id) }))
+      rows: found.slice().sort(byName).map((c) => ({ name: c.name, kind: c.kind, icon: icon(c.kind), fq: c.fqdns.join('\n'), ip: c.ips.join('\n'), needs: needText(c) || 'Nothing', who: c.restricted ? 'Admins only' : 'Everyone', el: 'Edit ' + c.name, ol: 'Open ' + c.name, edit: edit(c.id), open: openComp(c.id), href: compHref(c.id) }))
     };
   }
 }
 class CompEdit extends Base {
+  groups() { return this.state.groups.filter((g) => g.ids.length).map((g) => ({ ids: g.ids, need: Math.max(1, Math.min(g.need, g.ids.length)), k: g.k })); }
+  net() { return this.state.d.net.map((v) => ({ ...v, name: v.name.trim(), nics: v.nics.filter((n) => n.sw) })); }
+  // Redundancy groups, what it is part of, and its network
+  extra(others) {
+    const s = this.state, d = s.d, nm = (id) => (S.elements.find((x) => x.id === id) || {}).name || 'Unknown';
+    const setG = (i, o) => this.setState((z) => ({ groups: z.groups.map((g, j) => (j === i ? { ...g, ...o } : g)), del: false }));
+    const setNet = (f) => this.setState((z) => ({ d: { ...z.d, net: f(z.d.net) }, del: false })), setV = (i, o) => setNet((n) => n.map((v, j) => (j === i ? { ...v, ...o } : v))), setN = (i, k, o) => setNet((n) => n.map((v, j) => (j === i ? { ...v, nics: v.nics.map((x, m) => (m === k ? { ...x, ...o } : x)) } : v)));
+    const switches = others.filter((x) => /switch|network|router|fabric/i.test(x.kind)).sort(byName);
+    return {
+      partOpts: others.filter((x) => !x.part).sort(byName).map((x) => ({ id: x.id, name: x.name + ', ' + x.kind })), part: d.part, onPart: (e) => this.setState((z) => ({ d: { ...z.d, part: e.target.value }, del: false })),
+      groups: s.groups.map((g, i) => ({
+        hid: 'g' + i, title: 'Group ' + (i + 1), need: String(Math.min(g.need, Math.max(1, g.ids.length))), needs: Array.from({ length: Math.max(1, g.ids.length) }, (_, n) => String(n + 1)), onNeed: (e) => setG(i, { need: +e.target.value }), size: 'of these ' + g.ids.length,
+        members: g.ids.map((id) => ({ name: nm(id), label: 'Remove ' + nm(id) + ' from group ' + (i + 1), remove: () => setG(i, { ids: g.ids.filter((x) => x !== id) }) })), hasMembers: g.ids.length > 0,
+        adds: others.filter((x) => !g.ids.includes(x.id)).sort(byName).map((x) => ({ id: x.id, name: x.name + ', ' + x.kind })), onAdd: (e) => e.target.value && setG(i, { ids: g.ids.concat(e.target.value) }),
+        k: g.k, onK: (e) => setG(i, { k: e.target.value }), say: g.ids.length ? (g.ids.length - Math.min(g.need, g.ids.length) ? 'With ' + (g.ids.length - Math.min(g.need, g.ids.length)) + ' down it works with limits. With more down it ' + (g.k === 'stop' ? 'stops.' : 'still works, with limits.') : 'With any one down it ' + (g.k === 'stop' ? 'stops.' : 'works with limits.')) : 'Add the members, such as the CVMs of a cluster.',
+        rl: 'Remove group ' + (i + 1), remove: () => this.setState((z) => ({ groups: z.groups.filter((_, j) => j !== i) }))
+      })),
+      addGroup: () => this.setState((z) => ({ groups: z.groups.concat({ ids: [], need: 1, k: 'stop' }) })),
+      vs: d.net.map((v, i) => {
+        const sw = [...new Set(v.nics.map((n) => n.sw).filter(Boolean))];
+        return { hid: 'v' + i, name: v.name, onName: (e) => setV(i, { name: e.target.value.slice(0, 30) }), use: v.use, onUse: (e) => setV(i, { use: e.target.value.slice(0, 60) }), bond: v.bond, onBond: (e) => setV(i, { bond: e.target.value.slice(0, 30) }), mode: v.mode, onMode: (e) => setV(i, { mode: e.target.value }), k: v.stop ? 'stop' : 'limit', onK: (e) => setV(i, { stop: e.target.value === 'stop' }),
+          nics: v.nics.map((n, k) => ({ hid: 'v' + i + 'n' + k, nic: n.nic, onNic: (e) => setN(i, k, { nic: e.target.value.slice(0, 20) }), sw: n.sw, onSw: (e) => setN(i, k, { sw: e.target.value }), port: n.port, onPort: (e) => setN(i, k, { port: e.target.value.slice(0, 30) }), nl: 'NIC ' + (k + 1) + ' of ' + (v.name || 'this vswitch'), rl: 'Remove NIC ' + (k + 1) + ' of ' + (v.name || 'this vswitch'), remove: () => setV(i, { nics: v.nics.filter((_, m) => m !== k) }) })),
+          switches: switches.map((x) => ({ id: x.id, name: x.name })), addNic: () => setV(i, { nics: v.nics.concat({ nic: 'eth' + v.nics.length, sw: '', port: '' }) }), rl: 'Remove vswitch ' + (v.name || i + 1), remove: () => setNet((n) => n.filter((_, j) => j !== i)),
+          risk: !sw.length ? 'Choose the switch of each NIC.' : v.nics.length === 1 ? 'One NIC: this vswitch is down if ' + nm(sw[0]) + ' or its port fails.' : sw.length === 1 ? 'All NICs go to ' + nm(sw[0]) + ': that switch is a single point of failure.' : 'It survives the loss of one switch.', bg: sw.length > 1 && v.nics.length > 1 ? '#e2f4e8' : '#ffe2a3', fg: sw.length > 1 && v.nics.length > 1 ? '#0f4d27' : '#4a2f00' };
+      }),
+      noSwitch: !switches.length ? 'Add your switches as components first, with the type Switch.' : '',
+      addVs: () => setNet((n) => n.concat({ name: 'vs' + n.length, use: '', bond: 'br' + n.length + '-up', mode: 'Active-backup', stop: !n.length, nics: [{ nic: 'eth' + 2 * n.length, sw: '', port: '' }, { nic: 'eth' + (2 * n.length + 1), sw: '', port: '' }] }))
+    };
+  }
   constructor(p) {
     super(p); const c = S.elements.find((x) => x.id === S.compEdit); this.old = c || null; this.id = c ? c.id : 'new component';
-    const uses = (x) => x.deps.find((d) => d.id === this.id), needs = Object.fromEntries((c ? c.deps : []).map((d) => [d.id, d.k])), used = Object.fromEntries(S.elements.filter((x) => c && uses(x)).map((x) => [x.id, uses(x).k]));
-    this.first = { needs: { ...needs }, used: { ...used } }; this.state = { d: c ? { ...c } : { name: '', kind: '', desc: '', env: '', fqdns: [], ips: [], restricted: false, all: '', deps: [] }, needs, used, tab: 'needs', lq: '', add: null, aq: '', fqErr: '', ipErr: '', del: false, busy: false };
+    const uses = (x) => x.deps.find((d) => d.id === this.id), needs = Object.fromEntries((c ? c.deps : []).filter((d) => d.id).map((d) => [d.id, d.k])), used = Object.fromEntries(S.elements.filter((x) => c && uses(x)).map((x) => [x.id, uses(x).k]));
+    this.first = { needs: { ...needs }, used: { ...used } }; this.state = { d: c ? { ...c, net: (c.net || []).map((v) => ({ ...v, nics: v.nics.map((n) => ({ ...n })) })), part: c.part || '' } : { name: '', kind: '', desc: '', env: '', fqdns: [], ips: [], restricted: false, all: '', deps: [], net: [], part: '' }, groups: c ? c.deps.filter((d) => d.ids).map((d) => ({ ...d, ids: [...d.ids] })) : [], needs, used, tab: 'needs', lq: '', add: null, aq: '', fqErr: '', ipErr: '', del: false, busy: false };
   }
   // every component as it would be once saved
-  draft() { const s = this.state, mine = { ...s.d, id: this.id, deps: Object.entries(s.needs).map(([id, k]) => ({ id, k })) }, rest = S.elements.filter((x) => x.id !== this.id).map((x) => ({ ...x, deps: x.deps.filter((d) => d.id !== this.id).concat(s.used[x.id] ? { id: this.id, k: s.used[x.id] } : []) })); return rest.concat(mine); }
+  draft() { const s = this.state, mine = { ...s.d, id: this.id, deps: Object.entries(s.needs).map(([id, k]) => ({ id, k })).concat(this.groups()), net: this.net() }, rest = S.elements.filter((x) => x.id !== this.id).map((x) => ({ ...x, deps: x.deps.filter((d) => d.id !== this.id).concat(s.used[x.id] ? { id: this.id, k: s.used[x.id] } : []) })); return rest.concat(mine); }
   renderVals() {
     const s = this.state, d = s.d, up = (o) => this.setState((z) => ({ d: { ...z.d, ...o }, del: false })), draft = this.draft(), links = linksOf(draft), side = s.tab, put = (o) => this.setState((z) => ({ [side]: { ...z[side], ...o }, del: false })), off = (id) => this.setState((z) => { const n = { ...z[side] }; delete n[id]; return { [side]: n, del: false }; });
     const all = (id) => (side === 'needs' ? links.find((l) => l.all && l.a === this.id && l.b === id) : links.find((l) => l.all && l.b === this.id && l.a === id)), others = S.elements.filter((x) => x.id !== this.id), lq = s.lq.trim().toLowerCase();
@@ -832,8 +924,9 @@ class CompEdit extends Base {
       tabs: [['needs', 'It depends on'], ['used', 'It is used by']].map(([id, n]) => ({ name: n + (count(id) ? ', ' + count(id) : ''), on: side === id, bg: side === id ? '#ffffff' : 'transparent', fw: side === id ? 600 : 500, pick: () => this.setState({ tab: id, lq: '' }) })), tabHelp: side === 'needs' ? 'Tick what it needs to work.' : 'Tick what needs it to work.', many: others.length > 8, lq: s.lq, onLq: (e) => this.setState({ lq: e.target.value }), links: rows, noLinks: others.length ? (rows.length ? '' : 'Nothing matches.') : 'Add other components first.',
       loop: loop ? loop.map(label).join(' and ') + ' need each other, so none of them can start first. Choose “Works with limits” for one of them if that is true.' : '',
       isAll: !!d.all, onAll: () => up({ all: d.all ? '' : 'limit' }), aStop: d.all === 'stop', aLimit: d.all === 'limit', setAStop: () => up({ all: 'stop' }), setALimit: () => up({ all: 'limit' }),
+      ...this.extra(others),
       cantSave: !d.name.trim() || taken || s.busy, cancel: done,
-      save: async () => { this.setState({ busy: true }); const list = (k) => Object.entries(s[k]).map(([id, v]) => ({ id, k: v })), r = await act(this.old ? 'PUT' : 'POST', '/api/components' + (this.old ? '/' + this.id : ''), { name: d.name.trim(), kind: d.kind.trim(), desc: d.desc.trim(), env: d.env, fqdns: d.fqdns, ips: d.ips, restricted: d.restricted, all: d.all, needs: list('needs'), used: list('used') }, 'Component saved'); if (!r) return this.setState({ busy: false }); S.compId = r.id; if (S.compBack === 'DepMap') S.mapSel = r.id; done(); },
+      save: async () => { this.setState({ busy: true }); const list = (k) => Object.entries(s[k]).map(([id, v]) => ({ id, k: v })), r = await act(this.old ? 'PUT' : 'POST', '/api/components' + (this.old ? '/' + this.id : ''), { name: d.name.trim(), kind: d.kind.trim(), desc: d.desc.trim(), env: d.env, fqdns: d.fqdns, ips: d.ips, restricted: d.restricted, all: d.all, needs: list('needs'), used: list('used'), part: d.part, groups: this.groups(), net: this.net() }, 'Component saved'); if (!r) return this.setState({ busy: false }); S.compId = r.id; if (S.compBack === 'DepMap') S.mapSel = r.id; done(); },
       canDel: !!this.old, delErr: '', delLabel: s.del ? 'Click again to delete' + (count('used') ? ', ' + count('used') + (count('used') === 1 ? ' component uses it' : ' components use it') : '') : 'Delete component',
       del: async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/components/' + this.id, undefined, 'Component deleted')) { S.mapSel = null; done(); } else this.setState({ del: false }); }
     };
@@ -1103,9 +1196,14 @@ const PAGES = { SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, Comp
 function cookieMessage() { const m = /(?:^|; )strongbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'strongbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
 class App extends React.Component {
   state = { page: 'Login', n: 0 };
-  read() { const p = location.hash.slice(1); return !S.ready ? 'Login' : !PAGES[p] || p === 'Login' || (S.role === 'User' && RED.includes(p)) ? 'Main' : p; }
+  read() {
+    const [p, a, b] = location.hash.slice(1).split('/').map((x) => { try { return decodeURIComponent(x); } catch (e) { return ''; } });
+    if (p === 'CompPage' && a) S.compId = a;
+    if (p === 'DepMap') { S.focus = a ? { id: a, lv: ['1', '2', 'all'].includes(b) ? b : '1' } : null; if (a) { const c = S.elements.find((x) => x.id === a); S.mapView = 'map'; S.mapSel = a; S.mapAlso = []; if (c && c.part && !S.unfold.includes(c.part)) S.unfold = S.unfold.concat(c.part); } }
+    return !S.ready ? 'Login' : !PAGES[p] || p === 'Login' || (S.role === 'User' && RED.includes(p)) ? 'Main' : p;
+  }
   async componentDidMount() {
-    root = this; await look(); if (!(await load()) && !S.closed) S.loginMsg = cookieMessage(); S.started = true; this.move();
+    root = this; await look(); const wanted = location.hash.slice(1); if (!(await load())) { keepAfter(wanted); if (!S.closed) S.loginMsg = cookieMessage(); } else { const after = takeAfter(); if (after && /^(Main)?$/.test(wanted)) location.hash = after; } S.started = true; this.move();
     window.addEventListener('hashchange', () => { if (S.ready && !S.closed) load(); this.move(); });
     // a menu entry always opens the first view of its page, even when that page is already open
     document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('nav a[href^="#"]'); if (!a) return; if (a.getAttribute('href') === '#Network') { S.netOpen = null; S.netIp = ''; } if (a.getAttribute('href') === location.hash) this.move(); });

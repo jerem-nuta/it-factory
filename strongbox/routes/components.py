@@ -18,6 +18,32 @@ class Link(BaseModel):
     k: str = Field(pattern="^(stop|limit)$")  # without it: stops, or works with limits
 
 
+class GroupIn(BaseModel):
+    """It needs at least `need` of these, such as 2 of the 3 CVMs of a cluster. With fewer left, it stops or works with limits."""
+    ids: list[str] = Field(default_factory=list, max_length=200)
+    need: int = Field(1, ge=1, le=200)
+    k: str = Field("stop", pattern="^(stop|limit)$")
+
+
+MODES = ("Active-backup", "LACP (802.3ad)", "Balance-SLB", "Balance-TCP", "No bond")
+
+
+class NicIn(BaseModel):
+    nic: str = Field("", max_length=20)
+    sw: str = Field("", max_length=32)  # the switch it is plugged into
+    port: str = Field("", max_length=30)
+
+
+class VswitchIn(BaseModel):
+    """A vswitch works while one of its NICs reaches a working switch. stop: the component stops without it, else it works with limits."""
+    name: str = Field("", max_length=30)
+    use: str = Field("", max_length=60)
+    bond: str = Field("", max_length=30)
+    mode: str = "Active-backup"
+    stop: bool = True
+    nics: list[NicIn] = Field(default_factory=list, max_length=16)
+
+
 class ComponentIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     kind: str = Field("", max_length=40)
@@ -29,6 +55,9 @@ class ComponentIn(BaseModel):
     all: str = Field("", pattern="^(|stop|limit)$")  # every other component needs it
     needs: list[Link] = Field(default_factory=list, max_length=500)
     used: list[Link] = Field(default_factory=list, max_length=500)
+    part: str = Field("", max_length=32)  # the component it belongs to
+    groups: list[GroupIn] = Field(default_factory=list, max_length=20)
+    net: list[VswitchIn] = Field(default_factory=list, max_length=16)
 
 
 def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
@@ -54,6 +83,49 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
     x.env = body.env if body.env in config.ENVIRONMENTS else ""
     x.fqdns, x.ips = list(dict.fromkeys(fqdns)), list(dict.fromkeys(ips))
     x.restricted, x.everything = body.restricted, body.all
+    _parts(c, x, body)
+
+
+def _parts(c: Ctx, x: Element, body: ComponentIn) -> None:
+    """What it belongs to, the groups it needs some of, and its network. Only components that exist, never itself."""
+    rows = {i: (n, p) for i, n, p in c.s.execute(select(Element.id, Element.name, Element.part).where(Element.id != x.id))}
+    part = body.part.strip() or None
+    if part and part not in rows:
+        raise Stop(400, "The component it is part of does not exist any more.")
+    if part and rows[part][1]:
+        raise Stop(400, f"{rows[part][0]} is itself part of another component. Choose the one above it.")
+    if part and any(p == x.id for _, p in rows.values()):
+        raise Stop(400, "Other components are part of this one, so it cannot be part of another.")
+    x.part = part
+    groups = []
+    for g in body.groups:
+        ids = [i for i in dict.fromkeys(g.ids) if i in rows]
+        if ids:
+            groups.append({"ids": ids, "need": min(g.need, len(ids)), "k": g.k})
+    x.groups = groups
+    net = []
+    for v in body.net:
+        if v.mode not in MODES:
+            raise Stop(400, f"Unknown bond mode: {v.mode[:30]}")
+        nics = [{"nic": n.nic.strip(), "sw": n.sw, "port": n.port.strip()} for n in v.nics if n.sw in rows]
+        net.append({"name": v.name.strip() or f"vs{len(net)}", "use": v.use.strip(), "bond": v.bond.strip(), "mode": v.mode, "stop": v.stop, "nics": nics})
+    if len({v["name"] for v in net}) < len(net):
+        raise Stop(400, "Two vswitches have the same name.")
+    x.net = net
+
+
+def _words(c: Ctx, x: Element) -> str:
+    """Part, groups and network in words, for the Activity page."""
+    names = dict(c.s.execute(select(Element.id, Element.name)).all())
+    out = []
+    if x.part:
+        out.append(f"Part of: {names.get(x.part, '?')}.")
+    for g in x.groups:
+        out.append(f"Needs {g['need']} of: {', '.join(names.get(i, '?') for i in g['ids'])}" + (" (limits)." if g["k"] == "limit" else "."))
+    for v in x.net:
+        legs = ", ".join(f"{n['nic'] or 'NIC'} to {names.get(n['sw'], '?')} {n['port']}".strip() for n in v["nics"]) or "no NIC"
+        out.append(f"{v['name']}, {v['mode']}: {legs}.")
+    return (" " + " ".join(out)) if out else ""
 
 
 def _link(c: Ctx, x: Element, body: ComponentIn) -> str:
@@ -74,7 +146,7 @@ def add_component(body: ComponentIn, c: Ctx = Depends(admin)):
     _fill(c, x, body)
     c.s.add(x)
     c.s.flush()
-    c.audit("Component added", x.name, _link(c, x, body))
+    c.audit("Component added", x.name, _link(c, x, body) + _words(c, x))
     return c.done(id=x.id)
 
 
@@ -89,7 +161,7 @@ def _component(c: Ctx, component_id: str) -> Element:
 def change_component(component_id: str, body: ComponentIn, c: Ctx = Depends(admin)):
     x = _component(c, component_id)
     _fill(c, x, body)
-    c.audit("Component changed", x.name, _link(c, x, body))
+    c.audit("Component changed", x.name, _link(c, x, body) + _words(c, x))
     return c.done(id=x.id)
 
 
@@ -101,6 +173,13 @@ def delete_component(component_id: str, c: Ctx = Depends(admin)):
             raise Stop(409, f"{n.name} has an IPAM range for it. Remove that range first, in Network.")
         if x.id in n.els:
             n.els = [e for e in n.els if e != x.id]
+    for o in c.s.scalars(select(Element).where(Element.id != x.id)):  # its parts, and its place in groups and networks, go too
+        if o.part == x.id:
+            o.part = None
+        if any(x.id in g["ids"] for g in o.groups):
+            o.groups = [{**g, "ids": ids, "need": min(g["need"], len(ids))} for g in o.groups if (ids := [i for i in g["ids"] if i != x.id])]
+        if any(n["sw"] == x.id for v in o.net for n in v["nics"]):
+            o.net = [{**v, "nics": [n for n in v["nics"] if n["sw"] != x.id]} for v in o.net]
     c.audit("Component deleted", x.name, x.kind)
     c.s.delete(x)
     return c.done()
