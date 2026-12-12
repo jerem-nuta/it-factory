@@ -1,7 +1,7 @@
 # GitLab: tests every change, then builds the image and puts it in the registry of this project.
 # The second part needs a runner of type "docker" with: privileged = true.
 
-stages: [test, image]
+stages: [test, image, scan]
 
 test:
   stage: test
@@ -38,3 +38,31 @@ image:
     - docker build --pull -t "$CI_REGISTRY_IMAGE:$TAG" -t "$CI_REGISTRY_IMAGE:latest" .
     - docker push "$CI_REGISTRY_IMAGE:$TAG"
     - docker push "$CI_REGISTRY_IMAGE:latest"
+
+# 1.2: known flaws in the Python and npm packages and in the image, and the list of everything inside (SBOM, CycloneDX).
+# Trivy needs its database of flaws: set TRIVY_DB_REPOSITORY to your Harbor copy of ghcr.io/aquasecurity/trivy-db when the
+# runner has no Internet, and TRIVY_IMAGE to your copy of the image. A critical flaw stops the pipeline; the others are listed.
+scan:
+  stage: scan
+  image:
+    name: ${TRIVY_IMAGE}
+    entrypoint: [""]
+  variables:
+    TRIVY_IMAGE: aquasec/trivy:0.65.0
+    TRIVY_NO_PROGRESS: "true"
+    TRIVY_CACHE_DIR: .trivy
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - TAG="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"; TAG="${TAG#v}"
+    - export TRIVY_USERNAME="$CI_REGISTRY_USER" TRIVY_PASSWORD="$CI_REGISTRY_PASSWORD"
+    - trivy fs --scanners vuln --severity HIGH,CRITICAL requirements.txt frontend/package-lock.json
+    - trivy fs --scanners vuln --severity CRITICAL --exit-code 1 requirements.txt frontend/package-lock.json
+    - trivy image --severity HIGH,CRITICAL "$CI_REGISTRY_IMAGE:$TAG"
+    - trivy image --format cyclonedx --output adminbox-$TAG-sbom.json "$CI_REGISTRY_IMAGE:$TAG"
+  cache:
+    paths: [.trivy/]
+  artifacts:
+    paths: [adminbox-*-sbom.json]
+    expire_in: 1 year

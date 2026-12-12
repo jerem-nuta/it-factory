@@ -2,13 +2,14 @@
 // The server decides everything: what is hidden here is refused there too.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import qrcode from 'qrcode-generator';
 import * as T from './templates.js';
 import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from './models.js';
 import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS } from './map.js';
 const h = React.createElement;
-const RED = ['ClusterNew', 'Categories', 'Types', 'Updates', 'SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
-const TITLES = { ClusterNew: 'New cluster', Categories: 'Categories', Types: 'Component types', Updates: 'Updates', Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
+const RED = ['Monitoring', 'ClusterNew', 'Categories', 'Types', 'Updates', 'SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
+const TITLES = { Monitoring: 'Logs and monitoring', MyCode: 'Phone code', Code: 'Sign in', ClusterNew: 'New cluster', Categories: 'Categories', Types: 'Component types', Updates: 'Updates', Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
 
 // ---------- what this browser knows
 const NOBODY = () => ({
@@ -193,7 +194,7 @@ class CatMenu extends React.Component {
   }
 }
 class Base extends React.Component {
-  common() { const n = S.reqs.filter((r) => r.status === 'Waiting').length; return { yes: true, toAnswer: S.asks.filter((x) => x.status === 'wait' && x.canAnswer).length + (S.role === 'Admin' ? S.preqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) + (S.manager ? S.dreqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) || '', app: S.app, isAdmin: S.role === 'Admin', roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role, userName: S.me.name, version: S.pub.version ? 'Version ' + S.pub.version : '', waiting: S.role === 'Admin' && n || '', signOut, envNames: S.envNames, aq: this.state && this.state.aq, onAq: (e) => this.setState({ aq: e.target.value }) }; }
+  common() { const n = S.reqs.filter((r) => r.status === 'Waiting').length; return { yes: true, toAnswer: S.asks.filter((x) => x.status === 'wait' && x.canAnswer).length + (S.role === 'Admin' ? S.preqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) + (S.manager ? S.dreqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) || '', app: S.app, isAdmin: S.role === 'Admin', codeMenu: !!S.code && S.code.rule !== 'no' && S.code.here, roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role, userName: S.me.name, version: S.pub.version ? 'Version ' + S.pub.version : '', waiting: S.role === 'Admin' && n || '', signOut, envNames: S.envNames, aq: this.state && this.state.aq, onAq: (e) => this.setState({ aq: e.target.value }) }; }
   catNames() { return CFG.cat.all(); }
   combo(id, all, pick, create, hint, verb = 'Create') {
     const s = this.state, open = s.add === id, q = open ? s.aq.trim().toLowerCase() : '';
@@ -268,7 +269,11 @@ class Login extends Base {
   constructor(p) { super(p); const l = S.pub.dirs.filter(isLdap); this.state = { dir: l.length ? l[0].id : 'local', em: !l.length && !S.pub.dirs.length, user: '', pass: '', error: S.loginMsg, busy: false }; S.loginMsg = ''; }
   async submit(e) {
     e.preventDefault(); const s = this.state; if (s.busy) return; this.setState({ busy: true, error: '' });
-    try { await call('POST', '/api/login', { dir: s.em ? 'local' : s.dir, user: s.em && !s.user.trim() ? 'emergency' : s.user.trim(), password: s.pass }); await load(); const to = takeAfter() || 'Main'; if (location.hash === '#' + to) root.move(); else go(to); }
+    try {
+      const d = await call('POST', '/api/login', { dir: s.em ? 'local' : s.dir, user: s.em && !s.user.trim() ? 'emergency' : s.user.trim(), password: s.pass });
+      if (d.code) { S.pending = d; S.codeSetup = null; this.setState({ busy: false, pass: '' }); if (location.hash === '#Code') root.move(); else go('Code'); return; }
+      await load(); const to = takeAfter() || 'Main'; if (location.hash === '#' + to) root.move(); else go(to);
+    }
     catch (x) { this.setState({ busy: false, pass: '', error: x.message }); }
   }
   renderVals() {
@@ -350,7 +355,7 @@ class Environments extends Base {
       ca: this.combo('ca', A.filter((a) => !curAcc.includes(a.name)).map((a) => ({ id: a.name, name: a.name, sub: a.restricted ? 'Admins only' : a.desc })), link, null, 'Add new accounts in the vault.'),
       rows: found.map((x) => { const on = !editing && (x.id === cur.id || (curUp && curUp.id === x.id)), ps = partsOf(x), hit = !match(x) && ps.find(match), pa = uniq(ps.flatMap(acc)); return { ...x, catText: x.cats.join(', '), accText: (acc(x).join(', ') || 'None') + (pa.length ? '; on its parts: ' + pa.join(', ') : ''), on, bg: on ? '#e3e9ff' : '#ffffff', partsText: ps.length ? kinds(ps) : '', hit: hit ? 'Found in ' + hit.f : '', pick: () => pickSrv(hit ? hit.id : x.id) }; }),
       partOf: curUp ? { f: curUp.f, open: () => pickSrv(curUp.id) } : null,
-      kindLine: curComp ? curComp.kind + (curUp ? ' of ' + ((S.elements.find((e) => e.id === curComp.part) || {}).name || curUp.f) : curParts.length ? ', made of ' + kinds(curParts) : '') : '',
+      ...(() => { const ways = curComp ? wayButtons(curComp) : []; return { hasWays: ways.length > 0, ways }; })(), kindLine: curComp ? curComp.kind + (curUp ? ' of ' + ((S.elements.find((e) => e.id === curComp.part) || {}).name || curUp.f) : curParts.length ? ', made of ' + kinds(curParts) : '') : '',
       hasParts: curParts.length > 0, partsTitle: 'Its ' + (curParts.length ? kinds(curParts) : ''), partsHelp: 'Open one to see or link the accounts that work on it.',
       parts: curParts.map((y) => { const n = acc(y).length; return { f: y.f, sub: [(compOfF(y.f) || {}).kind || 'Server', y.ip, n ? nOf(n, 'account', 'accounts') : 'No account'].join(' · '), open: () => pickSrv(y.id) }; }),
       noRows: found.length === 0, cur, hasCur: editing || !!sel, linked: linked.map((a) => ({ ...a, open: () => { S.sel = a.name; } })), noAcc: linked.length === 0, editing, viewing: !editing, formTitle: isNew ? 'New server' : 'Edit server',
@@ -561,9 +566,11 @@ class Export extends Base {
   }
 }
 class General extends Base {
-  state = { name: S.app, w: { mode: S.web.mode, http: S.web.http, https: S.web.https, cert: S.web.cert, certFile: null, keyFile: null }, pfxPass: '', note: '', busy: false };
+  state = { sec: { mfa: (S.rules || {}).mfa || 'no', idle: String((S.rules || {}).idle || 15), pause: String((S.rules || {}).pause || 30) }, name: S.app, w: { mode: S.web.mode, http: S.web.http, https: S.web.https, cert: S.web.cert, certFile: null, keyFile: null }, pfxPass: '', note: '', busy: false };
   async save() {
     const s = this.state, w = s.w; this.setState({ busy: true, note: '' });
+    const ru = S.rules || {}, sec = { mfa: s.sec.mfa, idle: +s.sec.idle, pause: +s.sec.pause };
+    if (sec.mfa !== ru.mfa || sec.idle !== ru.idle || sec.pause !== ru.pause) { if (!(await act('PUT', '/api/signin-rules', sec))) return this.setState({ busy: false }); }
     const r = await act('POST', '/api/general', form({ name: s.name.trim(), mode: w.mode, http: w.http, https: w.https, cert: w.cert, password: s.pfxPass, cert_file: w.cert === 'own' ? w.certFile : null, key_file: w.cert === 'own' ? w.keyFile : null }), 'Settings saved');
     this.setState(r ? { busy: false, name: S.app, pfxPass: '', w: { ...w, certFile: null, keyFile: null }, note: 'Settings saved. A new certificate, or a change between HTTP and HTTPS, applies within a few seconds.' } : { busy: false });
   }
@@ -573,7 +580,9 @@ class General extends Base {
     const portErr = bad(w.http) || bad(w.https) ? 'Use a port from 1 to 65535.' : w.http === w.https ? 'HTTP and HTTPS need different ports.' : '';
     const url = https ? 'https://' + host + (w.https === '443' ? '' : ':' + w.https) : 'http://' + host + (w.http === '80' ? '' : ':' + w.http);
     const fn = w.certFile ? w.certFile.name : '', pfx = /\.(pfx|p12)$/i.test(fn), own = w.cert === 'own', kept = own && S.web.cert === 'own' && !w.certFile, certOk = !own || kept || (w.certFile && (pfx || w.keyFile)), moved = !portErr && S.web.platform === 'docker' && (w.http !== S.web.envHttp || w.https !== S.web.envHttps);
+    const rule = (k) => (e) => this.setState({ sec: { ...s.sec, [k]: e.target.value }, note: 'Changes not saved yet' });
     return {
+      ...s.sec, onMfa: rule('mfa'), onIdle: rule('idle'), onPause: rule('pause'),
       name: s.name, onName: (e) => this.setState({ name: e.target.value.slice(0, 24), note: 'Changes not saved yet' }), renamed: s.name !== 'Adminbox', resetName: () => this.setState({ name: 'Adminbox', note: 'Changes not saved yet' }),
       https, http: !https, setHttps: () => up({ mode: 'https' }), setHttp: () => up({ mode: 'http' }), httpPort: w.http, httpsPort: w.https, onHttpPort: (e) => up({ http: num(e) }), onHttpsPort: (e) => up({ https: num(e) }),
       portErr, address: portErr ? 'Fix the ports first' : url, redirect: portErr ? '' : S.web.behind ? 'HTTPS is handled in front of ' + S.app + ', for example by the Kubernetes ingress.' : https ? 'Anyone using http on port ' + w.http + ' is sent there.' : '',
@@ -684,6 +693,56 @@ class Network extends Base {
       take: a.take, onTake: () => up({ take: !a.take }), subnet: x.name, cant: !f || !!fErr || !!a.busy, save, cancel: close,
       outside: (e) => { if (e.target === e.currentTarget) close(); }, key: (e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type === 'text' && f && !fErr) save(); } };
   }
+  makeCluster(x, rows) {
+    const s = this.state, m = s.mk, can = S.role === 'Admin' && rows.length > 0;
+    if (!m) return { can, on: false, label: 'Make a cluster from this scan', hint: 'Pick its virtual IP, its nodes and their CVMs among what answered.', toggle: () => this.setState({ mk: { plat: 'nutanix', q: '', pick: {} } }) };
+    const MP = PLATS.find((p) => p.id === m.plat), K = !!MP.k8s, up = (o) => this.setState({ mk: { ...m, ...o } });
+    const onComp = new Map(); S.elements.forEach((e) => e.ips.forEach((ip) => onComp.set(ip, e.name)));
+    const usedRows = rows.filter((r) => onComp.has(r.ip)), free = rows.filter((r) => !onComp.has(r.ip));
+    const oobRole = MP.roles.find((r) => /IPMI|iDRAC|iLO|BMC/.test(r));
+    const opts = [{ v: '', t: 'Not in it' }].concat(MP.clRoles.concat(MP.extra).map((r) => ({ v: 'cl:' + r, t: r })), K ? [{ v: 'n:cp', t: 'Control-plane node' }, { v: 'n:w', t: 'Worker' }] : [{ v: 'n', t: MP.node }], oobRole ? [{ v: 'o', t: oobRole + ' of a ' + lowKind(MP.word) }] : [], MP.ctl ? [{ v: 'c', t: MP.ctl.word }] : []);
+    // the filter: a name, or addresses written 192.168.1.110-130 or 192.168.1.110-192.168.1.130
+    const q = m.q.trim().toLowerCase(), rg = /^(\d+\.\d+\.\d+)\.(\d+)\s*-\s*((?:\d+\.\d+\.\d+\.)?)(\d+)$/.exec(q);
+    const span = rg ? [ip2n(rg[1] + '.' + rg[2]), ip2n((rg[3] || rg[1] + '.') + rg[4])] : null;
+    const inQ = (r) => (m.showUsed || !onComp.has(r.ip)) && (!q ? true : span ? r.n >= span[0] && r.n <= span[1] : (r.ip + ' ' + r.name).toLowerCase().includes(q));
+    const nameOf = new Map(rows.map((r) => [r.ip, r.name === 'No DNS name' ? '' : r.name])), short = (ip) => (nameOf.get(ip) || '').split('.')[0].toLowerCase();
+    const picked = Object.entries(m.pick).filter(([ip, v]) => v && !onComp.has(ip)).sort((a, b) => ip2n(a[0]) - ip2n(b[0]));
+    const cl = picked.filter(([, v]) => v.startsWith('cl:')), cps = picked.filter(([, v]) => v === 'n:cp'), ws = picked.filter(([, v]) => v === 'n:w' || (!K && v === 'n')), cvms = picked.filter(([, v]) => v === 'c'), oobs = picked.filter(([, v]) => v === 'o');
+    const nodes = K ? cps.concat(ws) : ws, prefix = (names) => { if (!names.length) return ''; let p = names[0]; names.forEach((n) => { while (p && !n.startsWith(p)) p = p.slice(0, -1); }); return p.replace(/[-.]+[a-z]*$/, '').replace(/-+$/, ''); };
+    // the cluster is named after its own name in the DNS (a virtual IP, a cluster name), else after what its nodes share; a vCenter or a SCAN is not the cluster
+    const own = !['vmware', 'oracle'].includes(MP.id) && cl.find(([, v]) => v === 'cl:' + MP.clRoles[0]), base = (own && short(own[0])) || prefix(nodes.map(([ip]) => short(ip)).filter(Boolean)) || '';
+    const say = [cl.map(([ip, v]) => v.slice(3) + ' ' + ip).join(', '), K ? (cps.length ? nOf(cps.length, 'control-plane node', 'control-plane nodes') : '') : '', nodes.length && !K ? nOf(nodes.length, lowKind(MP.node), lowKind(MP.node) + 's') : '', K && ws.length ? nOf(ws.length, 'worker', 'workers') : '', MP.ctl && cvms.length ? nOf(cvms.length, MP.ctl.word, MP.ctl.word + 's') : '', oobs.length ? nOf(oobs.length, oobRole + ' address', oobRole + ' addresses') : ''].filter(Boolean);
+    const problem = MP.ctl && cvms.length && cvms.length !== nodes.length ? nOf(nodes.length, 'node', 'nodes') + ' and ' + nOf(cvms.length, MP.ctl.word, MP.ctl.word + 's') + ': each node has one ' + MP.ctl.word + '. New cluster keeps one per node.' : K && cps.length && ![1, 3, 5].includes(cps.length) ? 'Kubernetes needs 1, 3 or 5 control-plane nodes: you picked ' + cps.length + '.' : '';
+    const guess = () => {
+      // the cluster's own name is the shortest one the others start with, such as ahv-dr for ahv-dr-n1 and ahv-dr-cvm1; out-of-band cards (IPMI, iLO) are left out
+      const oob = /(^|-)(ipmi|ilo|idrac|bmc|oob)\d*($|-)/, shown = rows.filter(inQ).filter((r) => nameOf.get(r.ip) && !onComp.has(r.ip)), names = shown.map((r) => short(r.ip)).filter((x) => !oob.test(x)), pick = { ...m.pick }; let n = 0;
+      const own = names.filter((x) => names.some((o) => o !== x && o.startsWith(x + '-'))).sort((a, b) => a.length - b.length)[0];
+      shown.forEach((r) => { const sh = short(r.ip);
+        const v = oob.test(sh) ? (oobRole ? 'o' : '') : MP.ctl && /cvm/.test(sh) ? 'c' : sh === own ? 'cl:' + MP.clRoles[0] : m.plat === 'vmware' && /vcenter|vcsa/.test(sh) ? 'cl:vCenter'
+          : K ? (/(^|-)(cp|master|control|m)\d*$/.test(sh) ? 'n:cp' : 'n:w') : 'n';
+        if (pick[r.ip] !== v) n++; pick[r.ip] = v; });
+      up({ pick }); toast(n ? nOf(shown.length, 'address', 'addresses') + ' sorted from their names. Check each one.' : 'Nothing to change.');
+    };
+    const open = () => {
+      const MPn = MP.roles[0], left = oobs.map(([ip]) => ip), mine = (ip) => { const sh = short(ip), k = sh ? left.findIndex((o) => short(o).startsWith(sh + '-')) : -1; return k >= 0 ? left.splice(k, 1)[0] : ''; };
+      const named = nodes.map(([ip]) => mine(ip)), oobOf = named.map((o) => o || left.shift() || '');
+      const node = (list) => Object.fromEntries(list.map(([ip], i) => [i, { ...(short(ip) ? { name: short(ip) } : {}), ips: { [MPn]: ip, ...(oobRole && oobOf[i] ? { [oobRole]: oobOf[i] } : {}) } }]));
+      const roles = cl.map(([ip, v]) => ({ role: v.slice(3), v: ip })), clRows = MP.clRoles.map((role) => roles.find((r) => r.role === role) || { role, v: '' }).concat(roles.filter((r) => !MP.clRoles.includes(r.role)));
+      const dom = ([...cl, ...nodes, ...cvms].map(([ip]) => (nameOf.get(ip) || '').split('.').slice(1).join('.')).find(Boolean)) || defDomain();
+      S.clusterDraft = { plat: MP.id, name: base, dom, env: (x.envs || []).find((e) => S.envNames.includes(e)) || S.envNames[0], nodes: node(nodes), ctls: MP.ctl ? Object.fromEntries(cvms.slice(0, nodes.length).map(([ip], i) => [i, { ...(short(ip) ? { name: short(ip) } : {}), ips: { [MP.ctl.roles[0]]: ip } }])) : {},
+        ...(K ? { cp: String(cps.length), w: String(ws.length) } : { n: String(nodes.length) }), cl: clRows, need: null, wNeed: null, vss: firstNet(MP.id, freePort(swPair().filter(Boolean), nodes.length, new Set())), step: 2,
+        imp: { text: 'Filled from the scan of ' + x.name + ': ' + say.join(', ') + '. Complete the other addresses and the network of each node, then create.', ignored: [], notes: problem ? [problem] : [] } };
+      location.hash = 'ClusterNew';
+    };
+    return { can, on: true, label: 'Stop making a cluster', hint: '', toggle: () => this.setState({ mk: null }), cancel: () => this.setState({ mk: null }),
+      plat: m.plat, plats: PLATS.map((p) => ({ v: p.id, t: p.label })), onPlat: (e) => up({ plat: e.target.value, pick: {} }), q: m.q, onQ: (e) => up({ q: e.target.value }), inQ, opts,
+      shown: (() => { const n = rows.filter(inQ).length, base_ = m.showUsed ? rows.length : free.length; return (q ? n + ' of ' + base_ + ' addresses shown. ' : 'Clusters often share a subnet: type a name or a range to see only one. ') + (usedRows.length && !m.showUsed ? nOf(usedRows.length, 'address', 'addresses') + ' already on a component ' + (usedRows.length === 1 ? 'is' : 'are') + ' not shown.' : ''); })(),
+      hasUsed: usedRows.length > 0, showUsed: !!m.showUsed, onShowUsed: () => up({ showUsed: !m.showUsed }), usedLabel: 'Show the ' + nOf(usedRows.length, 'address', 'addresses') + ' already on a component',
+      help: 'For each address, choose what it is in the cluster: one of its own addresses (' + MP.clRoles.join(', ') + '), ' + (K ? 'a control-plane node or a worker' : (/^[aeiou]/i.test(MP.node) ? 'an ' : 'a ') + lowKind(MP.node)) + (MP.ctl ? ', or a ' + MP.ctl.word : '') + '.',
+      guess, clear: () => up({ pick: {} }), none: !picked.length, summary: picked.length ? (base ? base + ': ' : '') + say.join(', ') : 'Nothing picked yet.', problem, cant: !nodes.length, open,
+      row: (r) => (onComp.has(r.ip) ? { mk: '', mkOff: true, onMk: () => {}, mkAl: r.ip + ' is already on ' + onComp.get(r.ip), mkBg: '#eef1f8', inSb: 'On ' + onComp.get(r.ip), color: '#55607f', can: false, note: '' }
+        : { mk: m.pick[r.ip] || '', mkOff: false, onMk: (e) => up({ pick: { ...m.pick, [r.ip]: e.target.value } }), mkAl: 'What ' + r.ip + ' is in the cluster', mkBg: m.pick[r.ip] ? '#e3e9ff' : '#ffffff' }) };
+  }
   constructor(p) { super(p); this.state = { q: '', view: 'used', blk: 0, typed: '', f: null, rel: false, scPing: true, scOff: {}, scPorts: {}, job: null }; const x = this.sub(); if (x && S.netIp) Object.assign(this.state, this.load(x, S.netIp)); else if (!x) S.netIp = ''; }
   sub() { const x = S.subnets.find((k) => k.id === S.netOpen); return x && rightOn(x) ? x : null; }
   componentDidMount() { const x = this.sub(); if (x) this.watchScan(x.id, true); }
@@ -724,15 +783,16 @@ class Network extends Base {
         can: !i && !srv && admin, label: 'Add to Environments', al: 'Add ' + r.ip + (r.name ? ', ' + r.name + ',' : '') + ' to Environments', note: !(i || srv) ? '' : same || !known ? 'Matches' : r.name ? 'Check the DNS' : 'Matches by IP',
         go: () => (readOnly() ? roToast() : this.setState({ as: { ip: r.ip, f: r.name || '', noDns: !r.name, env: (x.envs || []).find((e) => S.envNames.includes(e)) || S.envNames[0], cats: uniq(fams.filter((f) => r.ports.some((p) => f.ports.includes(p))).map((f) => f.name)), take: true, found: foundText(r) } })) }; });
     const silent = sv ? x.ips.filter((i) => !sv.results.some((r) => r.ip === i.ip)).map((i) => ({ n: ip2n(i.ip), ip: i.ip, name: recName(i) || '', found: 'Nothing answered', inSb: 'Taken by ' + (i.owner === me() ? 'you' : short(i.owner)), color: '#9b1219', can: false, note: 'Check it' })) : [];
-    const results = answered.concat(silent).sort((a, b) => a.n - b.n), running = !!(job && job.running), on = fams.filter((f) => !s.scOff[f.name]);
+    const all_ = answered.concat(silent).sort((a, b) => a.n - b.n), running = !!(job && job.running), on = fams.filter((f) => !s.scOff[f.name]);
+    const mk = this.makeCluster(x, all_), results = mk.on ? all_.filter(mk.inQ).map((r) => ({ ...r, ...mk.row(r) })) : all_;
     const sc = { canScan: manage, editPorts: manage && admin, showPorts: manage && !admin, ping: s.scPing, onPing: () => this.setState({ scPing: !s.scPing }), running, label: running ? 'Scanning' : 'Scan now', cant: running || (!s.scPing && !on.length),
       last: running ? 'Scanning…' : sv ? 'Last scan ' + moment_(sv.at) + ' by ' + sv.by + ', in ' + sv.secs + ' s: ' + sv.results.length + ' answered, ' + (sv.total - sv.results.length) + ' silent. A silent address may be behind a firewall.' : 'Never scanned. A scan pings every address and tries the usual ports, to find what is already in use.',
       families: fams.map((f, n) => ({ fid: 'scf-' + n, name: f.name, on: !s.scOff[f.name], flip: () => this.setState({ scOff: { ...s.scOff, [f.name]: !s.scOff[f.name] } }), ports: s.scPorts[f.name] !== undefined ? s.scPorts[f.name] : f.ports.join(', '), portsLabel: 'Ports for ' + f.name, onPorts: (e) => this.setState({ scPorts: { ...s.scPorts, [f.name]: e.target.value } }), names: f.ports.map(portName).join(' · ') })),
-      samePorts: !Object.keys(s.scPorts).length, savePorts: async () => { if (await act('PUT', '/api/scan-families', { families: fams.map((f) => ({ name: f.name, ports: s.scPorts[f.name] !== undefined ? parsePorts(s.scPorts[f.name]) : f.ports })) }, 'Ports saved')) this.setState({ scPorts: {} }); },
+      samePorts: !Object.keys(s.scPorts).length, savePorts: async () => { if (await act('PUT', '/api/scan-families', { families: fams.map((f) => ({ name: f.name, ports: s.scPorts[f.name] !== undefined ? parsePorts(s.scPorts[f.name]) : f.ports })) }, 'Ports saved')) this.setState({ scPorts: {}, mk: null }); },
       go: async () => { if (readOnly()) return roToast(); try { await call('POST', '/api/subnets/' + x.id + '/scan', { ping: s.scPing, families: on.map((f) => f.name) }); toast('Scan started'); this.watchScan(x.id, false); } catch (e) { toast(e.message); } },
       pct: job && job.total ? Math.round(job.done / job.total * 100) + '%' : '0%', progress: job ? job.done + ' of ' + job.total + ' addresses' : '', noPing: !!(sv && sv.noPing), hasResults: results.length > 0, results, empty: sv && !results.length ? 'Nothing answered in the last scan.' : '' };
     return {
-      as: this.addServer(x),
+      as: this.addServer(x), mk,
       sc, listing: false, detail: true, name: x.name, cidr: x.cidr, manage, rights: manage ? (S.role === 'Admin' ? 'As an admin, you can change every address.' : 'You manage this whole subnet.') : 'You can take free addresses and change your own.',
       back: () => { S.netOpen = null; S.netIp = ''; this.setState({ f: null }); }, edit: () => { S.netEdit = x.id; }, editHref: S.role === 'Admin' ? '#SubnetEdit' : '#MySubnet',
       bigNet: c.size > 256, blk: String(s.blk), onBlk: (e) => this.setState({ blk: Number(e.target.value) }), blocks, cells,
@@ -931,6 +991,51 @@ function netOf(c, list, by) {
   const plugged = list.flatMap((x) => (x.net || []).flatMap((v) => v.nics.filter((n) => n.sw === c.id).map((n) => ({ port: n.port || 'Port not set', name: x.name, href: compHref(x.id), open: () => {}, how: n.nic + ', ' + v.name + (v.mode && v.mode !== 'No bond' ? ', ' + v.mode : '') })))).sort((a, b) => plainNum(a.port, b.port));
   return { hasGroups: groups.length > 0, groups, hasParts: parts.length > 0, parts, partsTitle: 'Made of ' + parts.length, hasHost: !!host, host: host || {}, hasVs: vs.length > 0, vs, hasPlugged: plugged.length > 0, plugged, pluggedTitle: 'Plugged into it, ' + plugged.length + (plugged.length === 1 ? ' port' : ' ports') };
 }
+// ---------- ways in (1.2): how to open a component
+const WAYS = { web: ['Web page', 443, 'Path', '/ui'], ssh: ['SSH', 22, 'User', 'root'], rdp: ['RDP', 3389, 'User', 'MYHOMELAB\\admin'], vnc: ['VNC', 5900, '', ''], telnet: ['Telnet', 23, '', ''], other: ['Other link', '', '', ''] };
+const WAY_KINDS = Object.entries(WAYS).map(([v, w]) => ({ v, t: w[0] }));
+// what the usual open ports of a scan are
+const PORT_WAYS = { 443: ['web', ''], 8443: ['web', ''], 80: ['web', ''], 8080: ['web', ''], 9440: ['web', 'Prism'], 8006: ['web', 'Proxmox'], 5480: ['web', 'Appliance'], 22: ['ssh', ''], 3389: ['rdp', ''], 5900: ['vnc', ''], 5901: ['vnc', ''], 23: ['telnet', ''] };
+const wayPort = (w) => (w.port === '' || w.port == null ? WAYS[w.kind][1] : +w.port);
+const bracket = (h_) => (h_.includes(':') ? '[' + h_ + ']' : h_);
+function wayLink(w) {
+  const host = bracket((w.host || '').trim()), port = wayPort(w), x = (w.extra || '').trim();
+  if (w.kind === 'other') return /^[a-z][a-z0-9+.-]*:\/\//i.test((w.url || '').trim()) ? w.url.trim() : '';
+  if (!host) return '';
+  if (w.kind === 'web') return (port === 80 || port === 8080 ? 'http' : 'https') + '://' + host + ([80, 443].includes(port) ? '' : ':' + port) + (x ? (x.startsWith('/') ? x : '/' + x) : '/');
+  if (w.kind === 'ssh') return 'ssh://' + (x ? encodeURIComponent(x) + '@' : '') + host + (port === 22 ? '' : ':' + port);
+  if (w.kind === 'vnc') return 'vnc://' + host + ':' + port;
+  if (w.kind === 'telnet') return 'telnet://' + host + (port === 23 ? '' : ':' + port);
+  return 'rdp://full%20address=s:' + host + ':' + port;
+}
+function wayCmd(w) {
+  const host = bracket((w.host || '').trim()), port = wayPort(w), x = (w.extra || '').trim();
+  if (!host || w.kind === 'web' || w.kind === 'other') return '';
+  if (w.kind === 'ssh') return 'ssh ' + (port === 22 ? '' : '-p ' + port + ' ') + (x ? x + '@' : '') + host;
+  if (w.kind === 'rdp') return 'mstsc /v:' + host + (port === 3389 ? '' : ':' + port);
+  if (w.kind === 'vnc') return 'vncviewer ' + host + '::' + port;
+  return 'telnet ' + host + (port === 23 ? '' : ' ' + port);
+}
+const wayName = (w) => (w.label || '').trim() || WAYS[w.kind][0];
+// the buttons of a component: a link that opens the program, and the command to copy. RDP is a small .rdp file, which every Remote Desktop opens.
+const wayButtons = (c) => (c.access || []).filter((w) => wayLink(w)).map((w) => {
+  const href = wayLink(w), cmd = wayCmd(w), name = wayName(w), web = w.kind === 'web' || (w.kind === 'other' && /^https?:/i.test(href));
+  const rdp = w.kind === 'rdp' ? 'full address:s:' + bracket(w.host.trim()) + ':' + wayPort(w) + '\r\n' + ((w.extra || '').trim() ? 'username:s:' + w.extra.trim() + '\r\n' : '') + 'prompt for credentials:i:1\r\n' : '';
+  return { name, sub: w.kind === 'web' || w.kind === 'other' ? href.replace(/^https?:\/\//, '') : cmd, href, target: web ? '_blank' : '_self', al: 'Open ' + c.name + ' with ' + name + (web ? ', in a new tab' : ''),
+    go: rdp ? (e) => { e.preventDefault(); download(((w.host || '').trim().split('.')[0] || c.name).replace(/[^A-Za-z0-9._-]+/g, '-') + '.rdp', rdp); } : () => {}, cmd, copy: () => copyText(cmd, 'Command'), cl: 'Copy the command ' + cmd };
+});
+// what the last scans found open on its addresses, and is not a way in yet
+const foundWays = (c) => {
+  const out = [], have = (w) => (c.access || []).some((a) => a.kind === w.kind && (a.host || '').trim() === w.host && wayPort(a) === wayPort(w));
+  c.ips.forEach((ip) => S.subnets.forEach((x) => ((x.scan || {}).results || []).filter((r) => r.ip === ip).forEach((r) => r.ports.forEach((port) => { const m = PORT_WAYS[port]; if (!m) return;
+    const w = { kind: m[0], label: m[1] ? m[1] : '', host: c.fqdns[0] || ip, port: String(port), extra: m[0] === 'ssh' ? '' : '', url: '' };
+    if (WAYS[m[0]][1] === port) w.port = ''; if (!have(w) && !out.some((o) => o.kind === w.kind && wayPort(o) === wayPort(w))) out.push(w); }))));
+  return out;
+};
+
+// what the server keeps: a port is a number, or none for the usual one
+const toAccess = (list) => (list || []).map((w) => ({ kind: w.kind, label: (w.label || '').trim(), host: (w.host || '').trim(), port: w.port === '' || w.port == null ? null : +w.port, extra: (w.extra || '').trim(), url: (w.url || '').trim() }));
+
 class CompPage extends Base {
   state = {};
   constructor(p) { super(p); if (!S.elements.some((c) => c.id === S.compId)) setTimeout(() => go('DepMap')); }
@@ -945,8 +1050,11 @@ class CompPage extends Base {
       .concat(S.certs.filter((k) => k.kind !== 'CA' && [k.name, ...k.aliases].some((n) => c.fqdns.includes(n))).map((k) => ({ t: 'Certificate, expires ' + k.exp, v: k.name, href: '#Certificates', open: () => {} })))
       .concat(S.subnets.filter((x) => x.els.includes(c.id)).map((x) => ({ t: 'Subnet, ' + x.cidr + (x.vlan ? ', VLAN ' + x.vlan : ''), v: x.name, href: '#Network', open: () => { S.netOpen = x.id; S.netIp = ''; } })))
       .concat(S.apiEnvs.filter((e) => c.fqdns.includes(host(e.url)) || c.ips.includes(host(e.url))).map((e) => ({ t: 'API forms can act on it', v: e.name, href: '#ApiForms', open: () => { S.apiTab = 'forms'; } })));
+    const ways = wayButtons(c), found = S.role === 'Admin' ? foundWays(c) : [], portList = found.map((w) => wayName(w) + (w.port ? ' (' + w.port + ')' : '')).join(', ');
+    const wayVals = { hasWays: ways.length > 0, ways, waysHint: !ways.length && found.length ? 'The last scan found ' + portList + ' open.' : '', canAddFound: found.length > 0, addFoundLabel: found.length === 1 ? 'Add it as a way in' : 'Add them as ways in',
+      addFound: () => act('PUT', '/api/components/' + c.id + '/access', { access: toAccess((c.access || []).concat(found)) }, nOf(found.length, 'way in', 'ways in') + ' added to ' + c.name) };
     return {
-      has: true, name: c.name, icon: icon(c.kind, 28), sub: [c.kind, c.env, c.restricted ? 'admins only' : ''].filter(Boolean).join(', '), desc: c.desc, see: () => {}, seeHref: mapHref(c.id), edit: () => { S.compEdit = c.id; S.compBack = 'CompPage'; },
+      ...wayVals, has: true, name: c.name, icon: icon(c.kind, 28), sub: [c.kind, c.env, c.restricted ? 'admins only' : ''].filter(Boolean).join(', '), desc: c.desc, see: () => {}, seeHref: mapHref(c.id), edit: () => { S.compEdit = c.id; S.compBack = 'CompPage'; },
       hasAround: near.size > 1, around: h(MapView, { key: c.id, plain: true, list: list.filter((x) => near.has(x.id)).map((x) => ({ ...x, all: '' })), links: own.filter((l) => l.a === c.id || l.b === c.id), sel: c.id, onSel: () => {}, onOpen: (id) => go(compHref(id)) }),
       hasNeeds: mine.length > 0, noNeeds: !mine.length && !(c.net || []).length, needs: mine.map((l) => ({ name: by.get(l.b).name, kind: by.get(l.b).kind + (l.all ? ', everything depends on it' : ''), how: l.g && l.size > l.need ? 'Works with limits without it, needs ' + l.need + ' of ' + l.size : l.k === 'stop' ? 'Stops without it' : 'Works with limits', open: openComp(l.b), href: compHref(l.b) })),
       stops: refs(hit.stop), limits: refs(hit.limit), hasStops: hit.stop.size > 0, hasLimits: hit.limit.size > 0, safe: !hit.stop.size && !hit.limit.size,
@@ -970,6 +1078,26 @@ class CompAdmin extends Base {
   }
 }
 class CompEdit extends Base {
+  // Ways in: web page, SSH, RDP, VNC, Telnet, or any other link
+  ways() {
+    const d = this.state.d, list = d.access || [], setW = (f) => this.setState((z) => ({ d: { ...z.d, access: f(z.d.access || []) }, del: false }));
+    const at = (i, o) => setW((l) => l.map((w, j) => (j === i ? { ...w, ...o } : w))), hosts = uniq((d.fqdns || []).concat(d.ips || []));
+    const found = foundWays({ ...d, access: list, ips: d.ips || [], fqdns: d.fqdns || [] });
+    return {
+      kinds: WAY_KINDS, hosts,
+      ways: list.map((w, i) => { const link = wayLink(w), cmd = wayCmd(w), bad = w.port !== '' && w.port != null && !(+w.port >= 1 && +w.port <= 65535);
+        return { hid: 'way' + i, gl: 'Way in ' + (i + 1) + ', ' + wayName(w), kind: w.kind, onKind: (e) => at(i, { kind: e.target.value, port: '', extra: '' }), label: w.label || '', labelPh: WAYS[w.kind][0], onLabel: (e) => at(i, { label: e.target.value.slice(0, 40) }),
+          isUrl: w.kind === 'other', notUrl: w.kind !== 'other', url: w.url || '', onUrl: (e) => at(i, { url: e.target.value.trim().slice(0, 300) }),
+          host: w.host || '', onHost: (e) => at(i, { host: e.target.value.trim() }), port: w.port === '' || w.port == null ? '' : String(w.port), onPort: (e) => at(i, { port: e.target.value.replace(/\D/g, '').slice(0, 5) }),
+          extraLabel: WAYS[w.kind][2] || 'Nothing else', extra: w.extra || '', extraPh: WAYS[w.kind][3] || '', onExtra: (e) => at(i, { extra: e.target.value.slice(0, 120) }),
+          preview: bad ? 'The port is from 1 to 65535.' : link ? (cmd ? cmd : link) : w.kind === 'other' ? 'A link that starts with its kind, such as spice:// or https://.' : 'Give the address to open.', fg: link && !bad ? '#2a1210' : '#9b1219',
+          del: () => setW((l) => l.filter((_, j) => j !== i)), delAl: 'Remove the way in ' + wayName(w) };
+      }),
+      addWay: () => { setW((l) => l.concat({ kind: list.length ? 'ssh' : 'web', label: '', host: hosts[0] || '', port: '', extra: '', url: '' })); setTimeout(() => { const f = document.getElementById('way' + list.length + '-k'); if (f) f.focus(); }); },
+      found: found.length > 0, foundText: 'The last scan found these open on its addresses:', foundWays: found.map((w) => ({ name: wayName(w) + (w.port ? ' ' + w.port : ''), add: () => setW((l) => l.concat(w)) })),
+      waysBad: list.some((w) => !wayLink(w) || (w.port !== '' && w.port != null && !(+w.port >= 1 && +w.port <= 65535)))
+    };
+  }
   groups() { return this.state.groups.filter((g) => g.ids.length).map((g) => ({ ids: g.ids, need: Math.max(1, Math.min(g.need, g.ids.length)), k: g.k })); }
   net() { return this.state.d.net.map((v) => ({ ...v, name: v.name.trim(), nics: v.nics.filter((n) => n.sw) })); }
   // Redundancy groups, what it is part of, and its network
@@ -1026,9 +1154,9 @@ class CompEdit extends Base {
       tabs: [['needs', 'It depends on'], ['used', 'It is used by']].map(([id, n]) => ({ name: n + (count(id) ? ', ' + count(id) : ''), on: side === id, bg: side === id ? '#ffffff' : 'transparent', fw: side === id ? 600 : 500, pick: () => this.setState({ tab: id, lq: '' }) })), tabHelp: side === 'needs' ? 'Tick what it needs to work.' : 'Tick what needs it to work.', many: others.length > 8, lq: s.lq, onLq: (e) => this.setState({ lq: e.target.value }), links: rows, noLinks: others.length ? (rows.length ? '' : 'Nothing matches.') : 'Add other components first.',
       loop: loop ? loop.map(label).join(' and ') + ' need each other, so none of them can start first. Choose “Works with limits” for one of them if that is true.' : '',
       isAll: !!d.all, onAll: () => up({ all: d.all ? '' : 'limit' }), aStop: d.all === 'stop', aLimit: d.all === 'limit', setAStop: () => up({ all: 'stop' }), setALimit: () => up({ all: 'limit' }),
-      ...this.extra(others),
-      cantSave: !d.name.trim() || taken || s.busy, cancel: done,
-      save: async () => { this.setState({ busy: true }); const list = (k) => Object.entries(s[k]).map(([id, v]) => ({ id, k: v })), r = await act(this.old ? 'PUT' : 'POST', '/api/components' + (this.old ? '/' + this.id : ''), { name: d.name.trim(), kind: d.kind.trim(), desc: d.desc.trim(), env: d.env, fqdns: d.fqdns, ips: d.ips, restricted: d.restricted, all: d.all, needs: list('needs'), used: list('used'), part: d.part, groups: this.groups(), net: this.net() }, 'Component saved'); if (!r) return this.setState({ busy: false }); S.compId = r.id; if (S.compBack === 'DepMap') S.mapSel = r.id; done(); },
+      ...this.extra(others), ...this.ways(),
+      cantSave: !d.name.trim() || taken || s.busy || this.ways().waysBad, cancel: done,
+      save: async () => { this.setState({ busy: true }); const list = (k) => Object.entries(s[k]).map(([id, v]) => ({ id, k: v })), r = await act(this.old ? 'PUT' : 'POST', '/api/components' + (this.old ? '/' + this.id : ''), { access: toAccess(d.access), name: d.name.trim(), kind: d.kind.trim(), desc: d.desc.trim(), env: d.env, fqdns: d.fqdns, ips: d.ips, restricted: d.restricted, all: d.all, needs: list('needs'), used: list('used'), part: d.part, groups: this.groups(), net: this.net() }, 'Component saved'); if (!r) return this.setState({ busy: false }); S.compId = r.id; if (S.compBack === 'DepMap') S.mapSel = r.id; done(); },
       canDel: !!this.old, delErr: '', delLabel: s.del ? 'Click again to delete' + (count('used') ? ', ' + count('used') + (count('used') === 1 ? ' component uses it' : ' components use it') : '') : 'Delete component',
       del: async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/components/' + this.id, undefined, 'Component deleted')) { S.mapSel = null; done(); } else this.setState({ del: false }); }
     };
@@ -1198,8 +1326,17 @@ const usedPorts = () => { const m = new Map(); S.elements.forEach((e) => (e.net 
 // the first Ethernet1/N where N to N+count-1 are free on every switch given
 const freePort = (sws, count, also) => { const u = usedPorts(); for (let k = 1; k < 200; k++) { let free = true; for (const sw of sws) for (let i = 0; i < count; i++) if (u.has(sw + '|Ethernet1/' + (k + i)) || also.has(sw + '|Ethernet1/' + (k + i))) free = false; if (free) return 'Ethernet1/' + k; } return ''; };
 const formPorts = (vss, n) => { const o = new Set(); vss.forEach((v) => v.nics.forEach((k) => { for (let i = 0; i < n; i++) if (k.port) o.add(k.sw + '|' + portAt(k.port, i)); })); return o; };
+const USUAL_WAYS = {
+  nutanix: { cl: [['web', 'Prism Element', '9440', '']], node: [['ssh', '', '', 'root']], ctl: [['ssh', '', '', 'nutanix']], oob: [['web', 'IPMI', '', '']] },
+  vmware: { vc: [['web', 'vCenter', '', '/ui']], node: [['web', 'Host client', '', '/ui'], ['ssh', '', '', 'root']], oob: [['web', 'iDRAC / iLO', '', '']] },
+  microsoft: { node: [['rdp', '', '', '']], oob: [['web', 'BMC', '', '']] },
+  oracle: { node: [['ssh', '', '', 'oracle']] },
+  k8s: { node: [['ssh', '', '', '']] },
+  other: { node: [['web', 'Proxmox', '8006', ''], ['ssh', '', '', 'root']] }
+};
 class ClusterNew extends Base {
-  state = { step: 1, plat: 'nutanix', name: '', dom: defDomain(), env: S.envNames[0], n: 3, nodes: {}, ctls: {}, vss: firstNet('nutanix', freePort(swPair().filter(Boolean), 3, new Set())), busy: false, cl: null, need: null, deps: Object.fromEntries(S.elements.filter((e) => e.kind === 'Network').slice(0, 1).map((e) => [e.id, true])), take: true, dist: 'kubeadm', cp: '3', w: '3', runOn: null, lbFrom: '', lbTo: '', cni: 'Calico', pods: '10.244.0.0/16', svc: '10.96.0.0/12', wNeed: null, envOn: true, envPick: { cl: true, nodes: true, ctls: true, ws: true }, envCats: null, catOpen: false, err: '', shown: {} };
+  constructor(p) { super(p); if (S.clusterDraft) { const d = S.clusterDraft; S.clusterDraft = null; this.state = { ...this.state, ...d, shown: this.mark(64) }; } }
+  state = { step: 1, plat: 'nutanix', name: '', dom: defDomain(), env: S.envNames[0], n: 3, nodes: {}, ctls: {}, vss: firstNet('nutanix', freePort(swPair().filter(Boolean), 3, new Set())), busy: false, cl: null, need: null, deps: Object.fromEntries(S.elements.filter((e) => e.kind === 'Network').slice(0, 1).map((e) => [e.id, true])), take: true, waysOn: true, dist: 'kubeadm', cp: '3', w: '3', runOn: null, lbFrom: '', lbTo: '', cni: 'Calico', pods: '10.244.0.0/16', svc: '10.96.0.0/12', wNeed: null, envOn: true, envPick: { cl: true, nodes: true, ctls: true, ws: true }, envCats: null, catOpen: false, err: '', shown: {} };
   renderVals() {
     const s0 = this.state, P_ = PLATS.find((x) => x.id === s0.plat), s = { ...s0, envCats: s0.envCats || [P_.k8s ? 'Kubernetes' : 'Virtualization'] }, K = !!P_.k8s, cpN = K ? +s.cp : 0, wN = K ? Math.max(0, Math.min(50, Math.floor(+s.w) || 0)) : 0, n = K ? cpN + wN : Math.max(1, Math.min(32, +s.n || 1)), base = s.name.trim() || 'cluster', dom = s.dom.trim().replace(/^\./, ''), fq = (x) => (x ? x + (dom ? '.' + dom : '') : '');
     const up = (o) => this.setState({ ...o, err: '' });
@@ -1221,7 +1358,9 @@ class ClusterNew extends Base {
       const x = subOf(ip); if (!x) return ''; const c = cidrOf(x.cidr);
       if (ip2n(ip) === c.lo || ip2n(ip) === c.hi) return (ip2n(ip) === c.lo ? 'Network' : 'Broadcast') + ' address of ' + x.name;
       if (x.gw === ip) return 'Gateway of ' + x.name;
-      const t = x.ips.find((k) => k.ip === ip); if (t) return 'Taken in ' + x.name + ' by ' + (t.host || t.owner);
+      // an address taken for the same name (found by a scan, or written before) is taken over by the new component
+      const t = x.ips.find((k) => k.ip === ip); if (t && !all.some((a) => a.v.trim() === ip && (t.host === a.who || t.fqdn === fq(a.who)))) return 'Taken in ' + x.name + ' by ' + (t.host || t.owner);
+      if (t) return '';
       const r = (x.ranges || []).find((g) => isV4(g.from) && isV4(g.to) && ip2n(ip) >= ip2n(g.from) && ip2n(ip) <= ip2n(g.to)); return r ? 'In ' + rangeName(r, x) : '';
     };
     const lb = { a: s.lbFrom.trim(), b: s.lbTo.trim() }, inLb = (ip) => K && isV4(lb.a) && isV4(lb.b) && isV4(ip) && ip2n(ip) >= ip2n(lb.a) && ip2n(ip) <= ip2n(lb.b);
@@ -1299,6 +1438,16 @@ class ClusterNew extends Base {
     const envCl = { name: base, f: fq(base), ip: clIp }, envParts = envGroups.filter((g) => s.envPick[g.k]).flatMap((g) => g.list).filter((x) => x.f && x.ip);
     const envAll = s.envOn && envCl.ip ? [envCl].concat(envParts) : [];
     const envNew = envAll.filter((x) => !inEnv(x.f)), envOld = envAll.filter((x) => inEnv(x.f));
+    const UW = USUAL_WAYS[P_.id] || {}, oobRole = P_.roles.find((r) => /IPMI|iDRAC|iLO|BMC/.test(r));
+    const mkWays = (list, host) => (host ? (list || []).map(([kind, label, port, extra]) => ({ kind, label, host, port, extra, url: '' })) : []);
+    const vcIp = (clIps.find((c) => c.role === 'vCenter' && c.v) || {}).v;
+    const usual = !s.waysOn ? { cl: [], node: () => [], ctl: () => [] } : {
+      cl: P_.id === 'vmware' ? mkWays(UW.vc, vcIp) : mkWays(UW.cl, dom ? fq(base) : clIp),
+      node: (r) => mkWays(UW.node, dom ? r.fqdn : r.cells[0].v).concat(oobRole ? mkWays(UW.oob, (r.cells[P_.roles.indexOf(oobRole)] || {}).v) : []),
+      ctl: (r) => mkWays(UW.ctl, dom ? r.fqdn : r.cells[0].v) };
+    const wayText = (w) => wayName(w) + ' ' + (wayCmd(w) || wayLink(w));
+    const usualText = [usual.cl.length ? usual.cl.map(wayName).join(', ') + ' on the cluster' : '', (UW.node || []).length ? (UW.node || []).map(([k, l, , x]) => (l || WAYS[k][0]) + (x && k === 'ssh' ? ' ' + x : '')).join(' and ') + ' on each ' + P_.word : '',
+      (UW.ctl || []).length && P_.ctl ? (UW.ctl || []).map(([k, l, , x]) => (l || WAYS[k][0]) + (x ? ' ' + x : '')).join(', ') + ' on each ' + P_.ctl.word : '', oobRole && UW.oob ? 'the ' + oobRole + ' page of each ' + P_.word + ' that has one' : ''].filter(Boolean).join(', ');
     const review = [
       { title: 'The cluster', items: [base + ' (' + P_.cl + (K ? ', ' + DISTS.find((d) => d.id === s.dist).t : '') + '), ' + s.env + (dom ? ', ' + fq(base) : '')].concat(clIps.filter((c) => c.v).map((c) => c.role + ': ' + c.v),
         K && lb.a ? ['Load balancer pool: ' + lb.a + ' to ' + lb.b] : [], K ? ['Pods: ' + s.pods.trim() + ' (' + s.cni + '), services: ' + s.svc.trim()] : [], K && wN ? ['Its workers: it needs at least ' + wNeedN + ' of ' + wN] : [], ['It needs at least ' + needN + ' of its ' + gN + ' ' + gWord + 's', 'It depends on: ' + (deps.filter((e) => s.deps[e.id]).map((e) => e.name).join(', ') || 'nothing else')]) },
@@ -1306,16 +1455,17 @@ class ClusterNew extends Base {
     ].concat(P_.ctl ? [{ title: nOf(n, P_.ctl.word, P_.ctl.word + 's'), items: ctlRows.map((r, i) => r.name + ': ' + ipText(r, P_.ctl.roles) + '. Runs on ' + nodeRows[i].name) }] : [],
       s.take ? [{ title: 'Addresses taken in Network', items: inSub.length || lbSub ? inSub.map((a) => a.ip + ' in ' + subOf(a.ip).name + ', for ' + a.who + ' (' + a.role + ')').concat(lbSub ? [lb.a + ' to ' + lb.b + ' in ' + lbSub.name + ', the load balancer pool of ' + base] : []) : ['None of these addresses is in one of your subnets.'] }] : [],
       outSub.length ? [{ title: 'Not in a subnet: only written on the components', items: outSub.map((a) => a.ip + ', ' + a.who + ' (' + a.role + ')') }] : [],
+      s.waysOn ? [{ title: 'Ways in', items: [].concat(usual.cl.map((w) => base + ': ' + wayText(w)), nodeRows.flatMap((r) => usual.node(r).map((w) => r.name + ': ' + wayText(w))), ctlRows.flatMap((r) => usual.ctl(r).map((w) => r.name + ': ' + wayText(w)))) }] : [],
       envAll.length ? [{ title: 'Added in Environments', items: envNew.map((x, k) => (x === envCl ? 'One row: ' : 'Listed under it: ') + x.f + ', ' + x.ip + (x === envCl ? ', ' + s.env + (s.envCats.length ? ', ' + s.envCats.join(', ') : '') : '')).concat(envOld.map((x) => x.f + ' is already there: kept as it is, and listed under it')) }] : []);
     const create = async () => {
       if (allIssues.length || s.busy) return;
       const pairs = (r, roles) => r.cells.map((cell, k) => ({ role: roles[k], ip: cell.v }));
       const body = {
         platform: P_.id, name: base, kind: P_.cl, domain: dom, env: s.env, desc: (K ? DISTS.find((d) => d.id === s.dist).t : P_.label) + ' cluster of ' + nOf(n, P_.word, P_.word + 's'),
-        ips: clIps.filter((cell) => cell.v).map((cell) => ({ role: cell.role.trim(), ip: cell.v })),
-        nodes: nodeRows.map((r, i) => ({ name: r.name, kind: kindOf(i), ips: pairs(r, P_.roles),
+        access: toAccess(usual.cl), ips: clIps.filter((cell) => cell.v).map((cell) => ({ role: cell.role.trim(), ip: cell.v })),
+        nodes: nodeRows.map((r, i) => ({ name: r.name, kind: kindOf(i), ips: pairs(r, P_.roles), access: toAccess(usual.node(r)),
           net: onHost ? [] : vss.map((v, j) => ({ name: v.name.trim(), use: useOf(v, j), bond: v.mode === 'No bond' ? '' : NW.bond(v.name.trim()), mode: v.mode, stop: v.stop, nics: v.nics.filter((k) => k.sw).map((k) => ({ nic: k.nic.trim(), sw: k.sw, port: portAt(k.port, i) })) })) })),
-        ctls: ctlRows.map((r, i) => ({ name: r.name, kind: P_.ctl.type, on: i, ips: pairs(r, P_.ctl.roles) })),
+        ctls: ctlRows.map((r, i) => ({ name: r.name, kind: P_.ctl.type, on: i, ips: pairs(r, P_.ctl.roles), access: toAccess(usual.ctl(r)) })),
         cp: K ? cpN : 0, need: needN, wneed: Math.max(1, wNeedN), deps: deps.filter((e) => s.deps[e.id]).map((e) => e.id), runs_on: onHost ? onHost.id : '',
         pool: K && lb.a ? { from: lb.a, to: lb.b } : null, nets: K ? [{ role: 'Pod network', cidr: s.pods.trim() }, { role: 'Service network', cidr: s.svc.trim() }] : [],
         meta: K ? { dist: s.dist, cni: s.cni } : {}, take: s.take, servers: envNew.map((x) => x.name), cats: s.envCats
@@ -1361,7 +1511,7 @@ class ClusterNew extends Base {
       roleOpts: P_.clRoles.concat(P_.extra).filter((r) => !clIps.some((c) => c.role === r)), onAddRole: (e) => { const v = e.target.value; e.target.value = ''; if (!v) return; up({ cl: clIps.concat({ role: v === '__own' ? '' : v, v: '' }) }); },
       need: String(needN), onNeed: (e) => up({ need: e.target.value }), needOpts: Array.from({ length: gN }, (_, i) => ({ v: String(i + 1), t: 'It needs at least ' + (i + 1) + ' of its ' + gN + ' ' + gWord + (gN === 1 ? '' : 's') + (i + 1 === P_.need(gN) ? ' (usual)' : '') })), needHelp: P_.needHelp,
       deps: deps.map((e) => ({ name: e.name + ' (' + e.kind + ')', on: !!s.deps[e.id], flip: () => up({ deps: { ...s.deps, [e.id]: !s.deps[e.id] } }) })),
-      take: s.take, onTake: () => up({ take: !s.take }),
+      take: s.take, onTake: () => up({ take: !s.take }), waysOn: s.waysOn, onWaysOn: () => up({ waysOn: !s.waysOn }), waysHelp: usualText ? 'The usual ones: ' + usualText + '. Change or add others later, in Edit.' : 'This platform has no usual ones.',
       envOn: s.envOn, onEnvOn: () => up({ envOn: !s.envOn, catOpen: false }),
       envCl: envCl.f + (envCl.ip ? ' (' + envCl.ip + ')' : ''),
       envWhat: envGroups.map((g) => ({ label: g.label + ', listed when you select the cluster', sub: g.list.map((x) => x.f + (x.ip ? ' (' + x.ip + ')' : '')).join(', '), on: !!s.envPick[g.k], flip: () => up({ envPick: { ...s.envPick, [g.k]: !s.envPick[g.k] } }) })),
@@ -1374,7 +1524,7 @@ class ClusterNew extends Base {
       tplLabel: 'Download the template for ' + P_.label, getTpl: () => download('adminbox-cluster-' + P_.id + '.csv', clusterCsv(P_.id)),
       upload: async () => { const f = await pickFile('.csv,.txt'); if (f) this.loadCsv(f.name, await f.text()); },
       imp: !!s.imp, impErr: s.imp && s.imp.err ? 'Could not read ' + s.imp.file + '. ' + s.imp.err : '', impOk: !!(s.imp && !s.imp.err),
-      impText: s.imp && !s.imp.err ? 'Filled from ' + s.imp.file + ': ' + nOf(s.imp.used, 'line', 'lines') + ' used' + (s.imp.ignored.length ? ', ' + nOf(s.imp.ignored.length, 'line', 'lines') + ' ignored.' : '.') + ' Check every step, then create.' : '',
+      impText: s.imp && s.imp.text ? s.imp.text : s.imp && !s.imp.err ? 'Filled from ' + s.imp.file + ': ' + nOf(s.imp.used, 'line', 'lines') + ' used' + (s.imp.ignored.length ? ', ' + nOf(s.imp.ignored.length, 'line', 'lines') + ' ignored.' : '.') + ' Check every step, then create.' : '',
       impList: s.imp && !s.imp.err ? s.imp.ignored.concat(s.imp.notes) : [], impClose: () => this.setState({ imp: null }),
       create, cantCreate: allIssues.length > 0 || s.busy, createLabel: 'Create ' + base + ' and its ' + nOf(n + (P_.ctl ? ctlRows.length : 0), 'part', 'parts')
     };
@@ -1724,7 +1874,129 @@ class Updates extends Base {
     };
   }
 }
-const PAGES = { ClusterNew, Updates, Categories: NameList, Types: NameList, SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
+// ---------- phone code (1.2): the second step of the sign-in, and the page of each person
+function QR(text) {
+  const q = qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += 'M' + c + ' ' + r + 'h1v1h-1z';
+  return h('svg', { viewBox: '0 0 ' + n + ' ' + n, width: '100%', role: 'img', 'aria-label': 'Picture to scan with your phone', shapeRendering: 'crispEdges', style: { display: 'block' } }, h('path', { d, fill: '#000000' }));
+}
+const recFile = (codes) => download(S.app + '-recovery-codes.txt', S.app + ' recovery codes for ' + (S.me.id || '') + '\nEach one works once, instead of a phone code.\n\n' + codes.join('\n') + '\n');
+class Code extends Base {
+  constructor(p) {
+    super(p); const pd = S.pending || {}, mine = S.codeSetup || null;
+    this.mine = !!mine; this.first = this.mine || pd.code === 'setup'; this.key = (mine || pd).key || ''; this.uri = (mine || pd).uri || '';
+    this.state = { code: '', rec: false, codes: S.newCodes || null, bad: '', busy: false }; // the page opens again once signed in: the codes wait in S
+  }
+  after() { if (this.mine) return go('MyCode'); const to = takeAfter() || 'Main'; if (location.hash === '#' + to) root.move(); else go(to); }
+  async enter() {
+    const s = this.state, short = s.rec ? s.code.replace('-', '').length !== 8 : s.code.length !== 6;
+    if (s.busy || short) return; this.setState({ busy: true, bad: '' });
+    try {
+      if (this.mine) { const d = await call('POST', '/api/code/confirm', { code: s.code }); S.codeSetup = null; if (d.state) set(d.state); return this.setState({ codes: d.codes, busy: false }); }
+      const d = await call('POST', '/api/login/code', { code: s.code, recovery: s.rec });
+      S.pending = null; if (d.codes && d.codes.length) S.newCodes = d.codes;
+      await load();
+      if (!S.newCodes) this.after();
+    } catch (x) {
+      if (/password again|Try again in/.test(x.message)) { S.pending = null; S.loginMsg = x.message; go('Login'); return set({}); }
+      this.setState({ busy: false, code: '', bad: x.message });
+    }
+  }
+  renderVals() {
+    const s = this.state, short = s.rec ? s.code.replace('-', '').length !== 8 : s.code.length !== 6;
+    return {
+      asking: !s.codes, codes: s.codes, dlCodes: () => recFile(s.codes), savedCodes: () => { S.newCodes = null; this.after(); },
+      first: this.first, next: !this.first, qr: this.first && !s.codes && this.uri ? QR(this.uri) : null, key: (this.key.match(/.{1,4}/g) || []).join(' '),
+      code: s.code, codeLabel: s.rec ? 'Recovery code' : 'Code', im: s.rec ? 'text' : 'numeric', ac: s.rec ? 'off' : 'one-time-code',
+      onCode: (e) => this.setState({ code: s.rec ? e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 9) : e.target.value.replace(/\D/g, '').slice(0, 6), bad: '' }),
+      onKey: (e) => { if (e.key === 'Enter') this.enter(); }, short: short || s.busy, bad: s.bad, enter: () => this.enter(), btn: s.busy ? 'Checking' : this.mine ? 'Turn on' : 'Sign in',
+      toggleRec: () => this.setState({ rec: !s.rec, code: '', bad: '' }), recLabel: s.rec ? 'Use the phone code instead' : 'Use a recovery code instead',
+      help: this.first ? 'Any of these apps reads the picture: Microsoft Authenticator (choose "Other account"), Okta Verify (choose "Other"), Google Authenticator, FreeOTP or KeePassXC. The phone never talks to ' + S.app + '.' : 'Lost your phone? Use a recovery code, or ask an admin to reset your phone code.'
+    };
+  }
+}
+class MyCode extends Base {
+  state = { codes: null, off: false, busy: false };
+  async setup(e) { e.preventDefault(); const d = await act('POST', '/api/code/start'); if (d) { S.codeSetup = d; go('Code'); } }
+  renderVals() {
+    const s = this.state, c = S.code || {}, on = !!c.on, rules = { no: 'Not used in ' + S.app + ' at the moment.', choose: 'Each person chooses.', admin: 'Required for admins, your choice for the others.', all: 'Required for everyone.' };
+    return {
+      on, off: !on && c.rule !== 'no' && c.here, stText: on ? 'On' : 'Off', stBg: on ? '#d8f3e6' : '#eef1f8', stFg: on ? '#07452f' : '#101a3a', left: c.left + ' of 10', rule: c.here ? rules[c.rule] : 'You sign in through a provider: it asks for its own second step.',
+      setup: (e) => this.setup(e),
+      newCodes: async () => { const d = await act('POST', '/api/code/recovery', undefined, 'New recovery codes made. The old ones no longer work.'); if (d) this.setState({ codes: d.codes }); },
+      canOff: !c.must, must: c.must ? 'The admins require it for ' + (c.rule === 'all' ? 'everyone' : 'admins') + ', so it stays on.' : '',
+      offLabel: s.off ? 'Click again to turn off' : 'Turn off',
+      turnOff: async () => { if (!s.off) return this.setState({ off: true }); if (await act('DELETE', '/api/code', undefined, 'Phone code turned off')) this.setState({ off: false, codes: null }); },
+      codes: s.codes, dlCodes: () => recFile(s.codes), savedCodes: () => this.setState({ codes: null })
+    };
+  }
+}
+
+// ---------- logs and monitoring (1.2)
+const FACS = ['local0', 'local1', 'local2', 'local3', 'local4', 'local5', 'local6', 'local7', 'auth', 'authpriv', 'daemon', 'user'];
+const FAC_N = { user: 1, daemon: 3, auth: 4, authpriv: 10, local0: 16, local1: 17, local2: 18, local3: 19, local4: 20, local5: 21, local6: 22, local7: 23 };
+const PROTOS = [['tls', 'TLS (encrypted)', '6514'], ['tcp', 'TCP', '514'], ['udp', 'UDP', '514']];
+const PROTO_HELP = { tls: 'Encrypted. The server certificate is checked against the public CAs and the CAs that ' + 'Adminbox trusts (Certificates).', tcp: 'Not encrypted. No line is lost when the server is slow.', udp: 'Not encrypted, and lines can be lost. Only for an old server that knows nothing else.' };
+const inside = (x) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost$)/i.test(x) || /\.(local|lan|internal|home\.arpa)$/i.test(x);
+const okHost = (x) => /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(x) || /^\d{1,3}(\.\d{1,3}){3}$/.test(x);
+const isoLocal = (d) => { const o = -d.getTimezoneOffset(), p = (n, w = 2) => String(Math.abs(n)).padStart(w, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + '.' + p(d.getMilliseconds(), 3) + (o >= 0 ? '+' : '-') + p(Math.floor(Math.abs(o) / 60)) + ':' + p(Math.abs(o) % 60); };
+const agoText = (iso) => { if (!iso) return 'Never'; const m = Math.round((Date.now() - new Date(iso).getTime()) / 6e4); return m < 1 ? 'Just now' : m < 60 ? m + ' minute' + (m > 1 ? 's' : '') + ' ago' : m < 1440 ? Math.round(m / 60) + ' hour' + (Math.round(m / 60) > 1 ? 's' : '') + ' ago' : new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }); };
+const syForm = (y) => ({ on: !!y.on, host: y.host || '', port: String(y.port || 6514), proto: y.proto || 'tls', fac: y.fac || 'local0', what: y.what || 'all', cc: !!y.cc, cert: y.cert || '', key: '', keyName: y.cc && y.hasKey ? 'kept' : '', certName: y.cert ? 'kept' : '' });
+class Monitoring extends Base {
+  state = { d: null, period: 'day', sy: null, test: null, note: '', show: '', sure: '', busy: false };
+  componentDidMount() { this.read(); }
+  async read(period = this.state.period) { try { const d = await call('GET', '/api/monitor?period=' + period); if (!this.gone) this.setState((z) => ({ d, period, sy: z.sy && z.note === 'Changes not saved yet' ? z.sy : syForm(d.syslog) })); } catch (e) { toast(e.message); } }
+  componentWillUnmount() { this.gone = true; }
+  body() { const y = this.state.sy; return { on: y.on, host: y.host.trim().toLowerCase(), port: +y.port || 0, proto: y.proto, fac: y.fac, what: y.what, cc: y.cc && y.proto === 'tls', cert: y.cc ? y.cert : '', key: y.key }; }
+  renderVals() {
+    const s = this.state, d = s.d, y = s.sy || syForm({}), host = S.web.host || location.hostname, up = (o) => this.setState({ sy: { ...y, ...o }, test: null, note: 'Changes not saved yet' });
+    const proto = PROTOS.find((p) => p[0] === y.proto), port = +y.port, hn = y.host.trim().toLowerCase(), day = s.period === 'day';
+    const syErr = !y.on ? '' : hn && !okHost(hn) ? 'Enter a server name or address, such as siem.example.com.' : !/^\d+$/.test(y.port) || port < 1 || port > 65535 ? 'Use a port from 1 to 65535.' : y.proto === 'tls' && y.cc && (!y.cert || (!y.key && y.keyName !== 'kept')) ? 'Add the client certificate and its key.' : '';
+    const si = d ? d.signins : { bars: [], people: [], paused: [], ok: 0, refused: 0, now: 0, emergency: 0 }, top = Math.max(1, ...si.bars.map((b) => b.ok + b.no));
+    const when = (b) => { const t = new Date(b.at); return day ? String(t.getHours()).padStart(2, '0') + ':00' : t.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); };
+    const label = (b) => when(b) + ': ' + b.ok + ' signed in, ' + b.no + ' refused';
+    const st = d && d.syslog.status, saved = d && JSON.stringify(syForm(d.syslog)) === JSON.stringify({ ...y, key: '' }) && !y.key;
+    const tile = (label, n, bg, fg) => ({ label, n, bg, fg });
+    return {
+      title: 'Logs and monitoring', subtitle: 'Who signs in, and the activity sent to your syslog server or SIEM and to Prometheus and Grafana.',
+      periods: [['day', 'Last 24 hours'], ['week', 'Last 7 days']].map(([k, name]) => ({ name, on: s.period === k, bg: s.period === k ? '#ffffff' : 'transparent', fw: s.period === k ? 700 : 500, pick: () => this.read(k) })),
+      tiles: [tile('Signed in', si.ok, '#e8edff', '#10237a'), tile('Refused', si.refused, si.refused ? '#fde8e6' : '#e6f6ee', si.refused ? '#7a0f15' : '#07452f'), tile('Signed in now', si.now, '#e8edff', '#10237a'),
+        tile('Paused names', si.paused.length, si.paused.length ? '#fff4d6' : '#e6f6ee', si.paused.length ? '#4a2f00' : '#07452f'), tile('Emergency sign-ins', si.emergency, si.emergency ? '#fde8e6' : '#e6f6ee', si.emergency ? '#7a0f15' : '#07452f')],
+      bars: si.bars.map((b) => ({ ok: (b.ok / top) * 100, bad: (b.no / top) * 100, r: b.no ? '0' : '3px 3px 0 0', tip: label(b) })),
+      barsLabel: 'Sign-ins ' + (day ? 'per hour, last 24 hours' : 'per day, last 7 days') + '. ' + si.bars.map(label).join('. '),
+      axisFrom: si.bars.length ? when(si.bars[0]) : '', axisTo: day ? 'Now' : 'Today',
+      locked: si.paused.map((p) => p.name + ' must wait ' + p.minutes + ' more minute' + (p.minutes > 1 ? 's' : '') + ', after too many wrong passwords or codes.').join(' '),
+      who: si.people.map((x) => ({ name: x.name, login: x.id, when: agoText(x.last), ip: x.ip || '', how: x.way, code: x.code === 'provider' ? 'At the provider' : x.code === 'on' ? 'On' : 'Off', bad: x.refused,
+        now: x.sessions ? 'Signed in' + (x.sessions > 1 ? ' (' + x.sessions + ')' : '') : 'No', nowBg: x.sessions ? '#d8f3e6' : '#f3f4f7', nowFg: x.sessions ? '#07452f' : '#55607f',
+        canReset: x.code === 'on', resetText: s.sure === x.id ? 'Click again' : 'Reset', resetLabel: (s.sure === x.id ? 'Click again to reset the phone code of ' : 'Reset the phone code of ') + x.name,
+        reset: async () => { if (s.sure !== x.id) return this.setState({ sure: x.id }); this.setState({ sure: '' }); if (await act('POST', '/api/code/reset', { person: x.id }, 'Phone code of ' + x.name + ' reset. A new one is set up at the next sign-in, when one is required.')) this.read(); } })),
+      // syslog
+      syOn: y.on, onSyOn: () => up({ on: !y.on }), syHost: y.host, onSyHost: (e) => up({ host: e.target.value.replace(/\s/g, '').slice(0, 253) }), syPort: y.port, onSyPort: (e) => up({ port: e.target.value.replace(/\D/g, '').slice(0, 5) }),
+      protos: PROTOS.map(([k, name, def]) => ({ id: 'sy-' + k, name, on: y.proto === k, pick: () => up({ proto: k, port: y.port === proto[2] || !y.port ? def : y.port }) })), protoHelp: PROTO_HELP[y.proto], isTls: y.proto === 'tls',
+      plainOut: y.proto !== 'tls' && hn && okHost(hn) && !inside(hn) ? hn + ' looks outside your network. With ' + y.proto.toUpperCase() + ', the activity would cross it in clear text, names and addresses included: choose TLS.' : '',
+      syCc: y.cc, onSyCc: () => up({ cc: !y.cc }),
+      onSyCert: async (e) => { const f = e.target.files[0]; up({ cert: f ? (await f.text()).slice(0, 20000) : '', certName: f ? f.name : '' }); },
+      onSyKey: async (e) => { const f = e.target.files[0]; up({ key: f ? (await f.text()).slice(0, 20000) : '', keyName: f ? f.name : '' }); },
+      facs: FACS, syFac: y.fac, onSyFac: (e) => up({ fac: e.target.value }), syWhat: y.what, onSyWhat: (e) => up({ what: e.target.value }),
+      syExample: '<' + (FAC_N[y.fac] * 8 + 5) + '>1 ' + isoLocal(new Date()) + ' ' + host + ' adminbox - signin [adminbox@32473 who="' + (S.me.id || 'someone') + '" ip="10.0.10.25" action="Signed in" target="' + ((S.dirs[0] || {}).name || 'myhomelab.local') + '" detail="' + S.role + '"] Signed in: ' + ((S.dirs[0] || {}).name || 'myhomelab.local') + ' by ' + (S.me.id || 'someone') + ' from 10.0.10.25',
+      syErr, syBad: !!syErr || !hn || s.busy, syCant: !!syErr || (y.on && !hn) || saved || s.busy, syNote: s.note, syOffSave: !y.on && d && d.syslog.on,
+      sySave: async () => { this.setState({ busy: true }); const r = await act('PUT', '/api/syslog', this.body(), y.on ? 'Syslog on: ' + hn + ':' + y.port : 'Syslog off'); this.setState({ busy: false, note: r ? 'Saved' : s.note }); if (r) { this.setState({ sy: null, note: 'Saved' }); this.read(); } },
+      syTry: async () => { this.setState({ busy: true, test: null }); try { const r = await call('POST', '/api/syslog/test', this.body()); this.setState({ busy: false, test: { t: r.message, bg: r.ok ? '#d8f3e6' : '#fde8e6', fg: r.ok ? '#07452f' : '#7a0f15' } }); } catch (e) { this.setState({ busy: false, test: { t: e.message, bg: '#fde8e6', fg: '#7a0f15' } }); } },
+      syTest: s.test && s.test.t, syTestBg: s.test && s.test.bg, syTestFg: s.test && s.test.fg,
+      syStatus: d && d.syslog.on && saved && st ? 'Sent since ' + S.app + ' started: ' + st.sent.toLocaleString('en-GB') + ' line' + (st.sent === 1 ? '' : 's') + '. Waiting: ' + st.waiting + '. Dropped: ' + st.dropped + '.' + (st.up === false ? ' Last problem: ' + st.problem : st.up ? ' The server answers.' : '') : '',
+      // prometheus and grafana
+      moOn: !!(d && d.monitor.on), onMoOn: async () => { if (!d) return; const on = !d.monitor.on; this.setState({ d: { ...d, monitor: { ...d.monitor, on } } }); await act('PUT', '/api/monitor', { on }, on ? 'Numbers published at /metrics' : 'Numbers no longer published'); this.read(); },
+      moUrl: d ? d.monitor.url : '', moTokenState: d && d.monitor.made ? 'Made on ' + new Date(d.monitor.made + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '. Only Prometheus should have it.' : 'None yet: Prometheus cannot read the numbers until you make one.',
+      moShow: !!s.show, moToken: s.show, moHide: () => this.setState({ show: '' }), moCopy: () => copyText(s.show, 'Token'),
+      moNewLabel: d && d.monitor.made ? 'Replace the token' : 'Make a token',
+      moNew: async () => { const r = await act('POST', '/api/monitor/token', undefined, d.monitor.made ? 'New token made. The old one no longer works.' : ''); if (r) { this.setState({ show: r.token }); this.read(); } },
+      dlDash: async () => { try { const j = await call('GET', '/api/monitor/dashboard.json'); download('adminbox-grafana-dashboard.json', new Blob([JSON.stringify(j, null, 2)], { type: 'application/json' })); } catch (e) { toast(e.message); } },
+      dlProm: () => saveFrom('GET', '/api/monitor/prometheus.yml'),
+      moWhat: ['Sign-ins: worked, refused (wrong password, wrong code, paused, no right), per hour', 'Who is signed in now, and how many sessions', 'The last sign-in of each person: when, from which address, and how', 'Paused names, and every use of the emergency account', 'Phone codes: the rule, and how many people have one', 'Syslog: reached or not, lines sent, waiting and dropped', 'What people do, per hour, and the version of ' + S.app]
+    };
+  }
+}
+const PAGES = { Monitoring, MyCode, Code, ClusterNew, Updates, Categories: NameList, Types: NameList, SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
 // why a sign-in through a provider such as Authentik did not work
 function cookieMessage() { const m = /(?:^|; )adminbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'adminbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
 class App extends React.Component {
@@ -1733,7 +2005,7 @@ class App extends React.Component {
     const [p, a, b] = location.hash.slice(1).split('/').map((x) => { try { return decodeURIComponent(x); } catch (e) { return ''; } });
     if (p === 'CompPage' && a) S.compId = a;
     if (p === 'DepMap') { S.focus = a ? { id: a, lv: ['1', '2', 'all'].includes(b) ? b : '1' } : null; if (a) { const c = S.elements.find((x) => x.id === a); S.mapView = 'map'; S.mapSel = a; S.mapAlso = []; if (c && c.part && !S.unfold.includes(c.part)) S.unfold = S.unfold.concat(c.part); } }
-    return !S.ready ? 'Login' : !PAGES[p] || p === 'Login' || (S.role === 'User' && RED.includes(p)) ? 'Main' : p;
+    return !S.ready ? (p === 'Code' && S.pending ? 'Code' : 'Login') : !PAGES[p] || p === 'Login' || (S.role === 'User' && RED.includes(p)) ? 'Main' : p;
   }
   async componentDidMount() {
     root = this; await look(); const wanted = location.hash.slice(1); if (!(await load())) { keepAfter(wanted); if (!S.closed) S.loginMsg = cookieMessage(); } else { const after = takeAfter(); if (after && /^(Main)?$/.test(wanted)) location.hash = after; } S.started = true; this.move();
@@ -1745,7 +2017,7 @@ class App extends React.Component {
   move() { const page = this.read(); this.setState({ page, n: this.state.n + 1 }); window.scrollTo(0, 0); }
   render() {
     if (!S.started) return h('div', { className: 'wait' }, 'Opening');
-    const p = !S.ready ? 'Login' : this.state.page === 'Login' ? 'Main' : this.state.page, m = S.maint, admin = S.role === 'Admin';
+    const p = !S.ready ? (this.state.page === 'Code' && S.pending ? 'Code' : 'Login') : this.state.page === 'Login' ? 'Main' : this.state.page, m = S.maint, admin = S.role === 'Admin';
     document.title = TITLES[S.closed ? 'Closed' : p] + ', ' + S.app;
     return h(React.Fragment, null,
       S.ready && !S.closed && m.on && h('div', { className: 'maint', role: 'status' }, h('span', null, h('strong', null, admin ? 'Maintenance is on. ' : 'Read only. '), admin ? (m.mode === 'closed' ? 'Users see the maintenance page.' : 'Users can look but not change anything.') : m.msg + ' ' + endText(m.until)),

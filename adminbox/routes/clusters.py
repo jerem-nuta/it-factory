@@ -15,7 +15,7 @@ from .. import config, net
 from ..core import Ctx, Stop, admin, put_setting
 from ..tables import Dependency, Element, IpAddress, Server, Subnet, new_id
 from . import names as name_lists
-from .components import MODES, VswitchIn
+from .components import MODES, VswitchIn, WayIn, ways
 
 router = APIRouter(prefix="/api")
 MAX_POOL = 1024
@@ -33,6 +33,7 @@ class MemberIn(BaseModel):
     ips: list[RoleIp] = Field(default_factory=list, max_length=12)
     net: list[VswitchIn] = Field(default_factory=list, max_length=8)  # a node: its virtual switches, bridges or bonds, ports already counted for this node
     on: int = -1  # a controller: the node it runs on, by its place in the list
+    access: list[WayIn] = Field(default_factory=list, max_length=12)
 
 
 class PoolIn(BaseModel):
@@ -60,6 +61,7 @@ class ClusterIn(BaseModel):
     need: int = Field(1, ge=1, le=64)  # of the control plane, the controllers, or the nodes
     wneed: int = Field(1, ge=1, le=64)  # of the workers
     deps: list[str] = Field(default_factory=list, max_length=50)  # what the cluster needs
+    access: list[WayIn] = Field(default_factory=list, max_length=12)  # ways into the cluster, such as Prism on its VIP
     runs_on: str = Field("", max_length=32)  # Kubernetes: the cluster its nodes run on
     pool: PoolIn | None = None
     nets: list[NetIn] = Field(default_factory=list, max_length=4)
@@ -97,8 +99,9 @@ class Place:
             return f"the {(r.get('note') or 'address pool').lower()} of {self.names.get(r.get('el'), x.name)}"
         return f"a reserved range of {x.name}" + (f" ({r['note']})" if r.get("note") else "")
 
-    def clash(self, ip: str) -> str:
-        """Why this address cannot be given to a new component, or an empty text."""
+    def clash(self, ip: str, name: str = "") -> str:
+        """Why this address cannot be given to a new component, or an empty text. An address taken for the same name
+        (found by a subnet scan, or written in the subnet before) is simply taken over by the new component."""
         if ip in self.on_component:
             return f"already on {self.on_component[ip]}"
         x = self.subnet_of(ip)
@@ -111,7 +114,8 @@ class Place:
             return f"the gateway of {x.name}"
         if (x.id, ip) in self.taken:
             t = self.taken[(x.id, ip)]
-            return f"taken in {x.name} by {t.host or t.owner}"
+            same = name.strip().lower() and name.strip().lower() in (t.host.lower(), t.fqdn.lower().partition(".")[0])
+            return "" if same else f"taken in {x.name} by {t.host or t.owner}"
         r = next((r for r in x.ranges if net.is_v4(r["from"]) and net.is_v4(r["to"]) and net.num(r["from"]) <= n <= net.num(r["to"])), None)
         return f"in {self.range_name(r, x)}" if r else ""
 
@@ -160,7 +164,7 @@ def _check(c: Ctx, body: ClusterIn, p: Place) -> dict:
     for who, role, ip in every_ip:
         if count[ip] > 1:
             raise Stop(400, f"{ip} is used twice.")
-        why = p.clash(ip)
+        why = p.clash(ip, who)
         if why:
             raise Stop(409, f"{who}, {role}: {ip} is {why}.")
         if pool and pool[2] <= net.num(ip) <= pool[3]:
@@ -251,7 +255,8 @@ def _check(c: Ctx, body: ClusterIn, p: Place) -> dict:
     servers = [n.strip().lower() for n in dict.fromkeys(body.servers)]
     if any(n not in made for n in servers):
         raise Stop(400, "Only the cluster and its parts can be added in Environments here.")
-    return {"fq": fq, "pool": pool, "pool_subnet": pool_subnet, "nets": nets, "deps": deps, "servers": servers, "k8s": k8s}
+    every_way = [ways(body.access, body.name.strip())] + [ways(m.access, m.name.strip()) for m in body.nodes + body.ctls]
+    return {"ways": every_way, "fq": fq, "pool": pool, "pool_subnet": pool_subnet, "nets": nets, "deps": deps, "servers": servers, "k8s": k8s}
 
 
 @router.post("/clusters")
@@ -263,7 +268,8 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
     cl = Element(id=new_id(), name=body.name.strip().lower(), kind=" ".join(body.kind.split()), descr=body.desc.strip()[:300], env=env,
                  fqdns=[fq(body.name.strip().lower())] if "." in fq("x") else [], ips=[r.ip.strip() for r in body.ips if r.ip.strip()], roles=roles(body.ips),
                  nets=ok["nets"], meta={k: v[:40] for k, v in body.meta.items() if k in ("platform", "dist", "cni")} | ({"platform": body.platform[:20]} if body.platform else {}),
-                 ranges=[{"role": "Load balancer pool", "from": ok["pool"][0], "to": ok["pool"][1]}] if ok["pool"] else [], groups=[], net=[])
+                 ranges=[{"role": "Load balancer pool", "from": ok["pool"][0], "to": ok["pool"][1]}] if ok["pool"] else [], groups=[], net=[],
+                 access=ok["ways"][0])
     c.s.add(cl)
     nodes, ctls = [], []
     for m in body.nodes:
@@ -271,13 +277,14 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
                     ips=[r.ip.strip() for r in m.ips if r.ip.strip()], roles=roles(m.ips), part=cl.id, groups=[], ranges=[], nets=[], meta={},
                     descr=f"{m.kind.strip()} {len(nodes) + 1} of {cl.name}"[:300],
                     net=[{"name": v.name.strip(), "use": v.use.strip(), "bond": v.bond.strip(), "mode": v.mode, "stop": v.stop,
-                          "nics": [{"nic": k.nic.strip(), "sw": k.sw, "port": k.port.strip()} for k in v.nics if k.sw]} for v in m.net])
+                          "nics": [{"nic": k.nic.strip(), "sw": k.sw, "port": k.port.strip()} for k in v.nics if k.sw]} for v in m.net],
+                    access=ok["ways"][1 + len(nodes)])
         nodes.append(x)
     for m in body.ctls:
         host = nodes[m.on]
         ctls.append(Element(id=new_id(), name=m.name.strip().lower(), kind=" ".join(m.kind.split()), env=env, fqdns=[fq(m.name.strip().lower())] if "." in fq("x") else [],
                             ips=[r.ip.strip() for r in m.ips if r.ip.strip()], roles=roles(m.ips), part=cl.id, groups=[], ranges=[], nets=[], meta={}, net=[],
-                            descr=f"Controller of {host.name}"[:300]))
+                            descr=f"Controller of {host.name}"[:300], access=ok["ways"][1 + len(body.nodes) + len(ctls)]))
     c.s.add_all(nodes + ctls)
     c.s.flush()
     # what needs what: each controller its node, each Kubernetes node the cluster it runs on, the cluster its members and its dependencies
@@ -299,7 +306,7 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
                 ip = r.ip.strip()
                 sub = ip and p.subnet_of(ip)
                 if sub:
-                    c.s.add(IpAddress(subnet_id=sub.id, ip=ip, host=x.name[:63], fqdn=(x.fqdns or [""])[0], fn=f"{r.role.strip()}, {cl.name}"[:60], owner=c.me))
+                    c.s.merge(IpAddress(subnet_id=sub.id, ip=ip, host=x.name[:63], fqdn=(x.fqdns or [""])[0], fn=f"{r.role.strip()}, {cl.name}"[:60], owner=c.me))
                     if cl.id not in sub.els:
                         sub.els = [*sub.els, cl.id]
                     taken += 1

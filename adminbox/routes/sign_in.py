@@ -12,15 +12,17 @@ from fastapi.responses import PlainTextResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete
 
-from .. import config, crypto, db, directory, sso, state, web
-from ..core import (EMERGENCY, Ctx, Stop, check_caller, client_ip, failed, find_session, get_setting, put_setting, record, role_for, signed_in, start_session,
-                    succeeded, wait_before)
-from ..tables import Directory, SsoState, now
+from .. import config, crypto, db, directory, sso, state, totp, web
+from ..core import (EMERGENCY, Ctx, Stop, check_caller, client_ip, count, failed, find_session, general, get_setting, put_setting, record, role_for, rules,
+                    signed_in, start_session, succeeded, wait_before)
+from ..tables import Directory, PendingSignIn, PersonCode, SsoState, now
 
 router = APIRouter()
 hasher = PasswordHasher()
 WRONG = "Wrong user name or password."
 NO_RIGHT = "Your account is not in a group that may use this application. Ask an admin."
+WAYS = {directory.AD: "ad", directory.LDAP: "ldap", sso.SAML: "saml", sso.OIDC: "oidc"}
+PENDING, PENDING_COOKIE, CODE_TRIES = dt.timedelta(minutes=5), "adminbox_pending", 5
 
 
 def open_directory(s, d: Directory, password: str | None = None, conf: dict | None = None) -> directory.Directory:
@@ -52,8 +54,11 @@ def login(body: Login, request: Request, response: Response):
         where = d.name if d else "emergency account"
         bare = user.lower().rpartition("\\")[2].removesuffix("@" + (d.name.lower() if d else "local"))
         name = f"{body.dir}|{bare}"
+        way, typed = (WAYS[d.type], f"{bare}@{d.name.lower()}") if d else ("emergency", EMERGENCY)
         wait = wait_before(s, name, ip)
         if wait:
+            count(s, typed, way, "paused", ip)
+            s.commit()
             raise Stop(429, f"Too many wrong passwords. Try again in {wait} minute{'s' if wait > 1 else ''}.")
         found = None
         if d is None:
@@ -71,24 +76,131 @@ def login(body: Login, request: Request, response: Response):
                 found = directory.sign_in(conf, user, body.password)
             except directory.DirectoryProblem as e:
                 record(s, user[:60], ip, "Directory not available", where, str(e))
+                count(s, typed, way, "directory_down", ip)
                 s.commit()
                 raise Stop(503, f"{d.name} cannot be reached at the moment. Try again later, or ask an admin.") from None
         if found is None:
             failed(s, name, ip)
-            record(s, user[:60], ip, "Sign-in refused", where, "Wrong user name or password")
+            record(s, typed, ip, "Sign-in refused", where, "Wrong user name or password")
+            count(s, typed, way, "wrong_password", ip)
             s.commit()
             raise Stop(401, WRONG)
-        succeeded(s, name)
         groups = [f"{body.dir}|{g}" for g in found["groups"]]
         role = role_for(s, found["id"], body.dir, groups)
         if role is None:
+            succeeded(s, name)
             record(s, found["id"], ip, "Sign-in refused", where, "In no group that has a right here")
+            count(s, found["id"], way, "no_right", ip)
             s.commit()
             raise Stop(403, NO_RIGHT)
+        need = code_needed(s, found["id"], role, way)
+        if need:
+            # The password was right; the name stays counted until the code is right too.
+            token = secrets.token_urlsafe(32)
+            s.execute(delete(PendingSignIn).where(PendingSignIn.created < now() - PENDING))
+            p = PendingSignIn(token=crypto.box().token_hash(token), person=found["id"], name=found["name"][:200], attempt=name, dir_id=body.dir, groups=groups, way=way)
+            out = {"code": need}
+            if need == "setup":
+                secret = totp.new_secret()
+                p.secret = crypto.box().seal(secret, "pending_sign_in.secret")
+                out |= {"key": secret, "uri": totp.uri(secret, found["id"], general(s)["name"])}
+            s.add(p)
+            s.commit()
+            response.set_cookie(PENDING_COOKIE, token, max_age=int(PENDING.total_seconds()), httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/api/login")
+            return out
+        succeeded(s, name)
         start_session(s, response, request, found["id"], found["name"], body.dir, groups)
         record(s, found["id"], ip, "Emergency sign-in" if d is None else "Signed in", where, role)
+        count(s, found["id"], way, "ok", ip)
         s.commit()
         return {"role": role}
+
+
+def code_needed(s, person: str, role: str, way: str) -> str:
+    """"ask" for the phone code, "setup" to make one now, or "" for none.
+    Never for the emergency account (it must work when all else fails), nor after Authentik or another provider: it asks its own."""
+    rule = rules(s)["mfa"]
+    if way not in ("ad", "ldap") or rule == "no":
+        return ""
+    mine = s.get(PersonCode, person)
+    if mine is not None and mine.on:
+        return "ask"
+    return "setup" if rule == "all" or (rule == "admin" and role == "Admin") else ""
+
+
+class CodeIn(BaseModel):
+    code: str = Field(min_length=1, max_length=20)
+    recovery: bool = False
+
+
+@router.post("/api/login/code")
+def login_code(body: CodeIn, request: Request, response: Response):
+    """Second step: the phone code, or a recovery code. When the code was set up during this sign-in, the answer
+    holds the recovery codes, shown once."""
+    check_caller(request)
+    ip, token = client_ip(request), request.cookies.get(PENDING_COOKIE, "")
+    box = crypto.box()
+    with db.session() as s:
+        p = s.get(PendingSignIn, box.token_hash(token)) if token else None
+        if p is None or now() - p.created > PENDING:
+            raise Stop(401, "This sign-in took too long. Enter your password again.", again=True)
+        d = s.get(Directory, p.dir_id)
+        where = d.name if d else p.dir_id
+        wait = wait_before(s, p.attempt, ip)
+        if wait:
+            s.delete(p)
+            count(s, p.person, p.way, "paused", ip)
+            s.commit()
+            raise Stop(429, f"Too many wrong codes. Try again in {wait} minute{'s' if wait > 1 else ''}.", again=True)
+        role = role_for(s, p.person, p.dir_id, p.groups)
+        if role is None:
+            s.delete(p)
+            s.commit()
+            raise Stop(403, NO_RIGHT, again=True)
+        mine, codes, how = s.get(PersonCode, p.person), [], "phone code"
+        if p.secret:  # set up now
+            secret = box.unseal(p.secret, "pending_sign_in.secret")
+            step = totp.check(secret, body.code)
+            if step is not None:
+                codes = totp.recovery_codes()
+                if mine is None:
+                    mine = PersonCode(person=p.person)
+                    s.add(mine)
+                mine.secret, mine.next, mine.on, mine.last_step, mine.changed = box.seal(secret, f"person_code:{p.person}"), None, True, step, now()
+                mine.recovery = [box.token_hash(totp.clean(c)) for c in codes]
+                record(s, p.person, ip, "Phone code turned on", where, "At sign-in")
+        elif mine is None or not mine.on:
+            s.delete(p)
+            s.commit()
+            raise Stop(401, "Enter your password again.", again=True)
+        elif body.recovery:
+            hashed = box.token_hash(totp.clean(body.code))
+            step = 0 if hashed in mine.recovery else None
+            if step is not None:
+                mine.recovery = [x for x in mine.recovery if x != hashed]
+                how = f"recovery code, {len(mine.recovery)} left"
+        else:
+            step = totp.check(box.unseal(mine.secret, f"person_code:{p.person}"), body.code, mine.last_step)
+            if step is not None:
+                mine.last_step = step
+        if step is None:
+            p.tries += 1
+            failed(s, p.attempt, ip)
+            record(s, p.person, ip, "Sign-in refused", where, "Wrong recovery code" if body.recovery else "Wrong phone code")
+            count(s, p.person, p.way, "wrong_code", ip)
+            last = p.tries >= CODE_TRIES
+            if last:
+                s.delete(p)
+            s.commit()
+            raise Stop(401, "Too many wrong codes. Enter your password again." if last else "Wrong code. Check the time on your phone, and try the next code.", again=last)
+        succeeded(s, p.attempt)
+        s.delete(p)
+        start_session(s, response, request, p.person, p.name, p.dir_id, p.groups)
+        record(s, p.person, ip, "Signed in", where, f"{role}, {how}")
+        count(s, p.person, p.way, "ok", ip)
+        s.commit()
+    response.delete_cookie(PENDING_COOKIE, path="/api/login")
+    return {"role": role, "codes": codes}
 
 
 @router.post("/api/logout")
@@ -166,6 +278,7 @@ def _finish(request: Request, dir_id: str, state_id: str, check) -> RedirectResp
             found = check(s, d, data)
         except sso.SsoProblem as e:
             record(s, "", ip, "Sign-in refused", d.name, str(e))
+            count(s, f"?@{d.name.lower()}", WAYS[d.type], "wrong_password", ip)
             s.commit()
             return _back(request, str(e))
         login = found["login"].strip().lower()
@@ -181,11 +294,13 @@ def _finish(request: Request, dir_id: str, state_id: str, check) -> RedirectResp
         role = role_for(s, person, dir_id, groups)
         if role is None:
             record(s, person, ip, "Sign-in refused", d.name, "In no group that has a right here. Groups sent: " + ", ".join(names))
+            count(s, person, WAYS[d.type], "no_right", ip)
             s.commit()
             return _back(request, NO_RIGHT)
         out = RedirectResponse("/#Main", status_code=303)
         start_session(s, out, request, person, found["name"], dir_id, groups)
         record(s, person, ip, "Signed in", d.name, role)
+        count(s, person, WAYS[d.type], "ok", ip)
         s.commit()
     out.delete_cookie("adminbox_sso", path="/sso")
     return out

@@ -5,7 +5,7 @@ from conftest import APP
 from fastapi.routing import APIRoute
 from adminbox import core
 
-OPEN = {"GET /api/public", "POST /api/login", "POST /api/logout"}
+OPEN = {"GET /api/public", "POST /api/login", "POST /api/login/code", "POST /api/logout"}
 USERS = {
     "GET /api/state", "PUT /api/emergency", "POST /api/accounts/{account_id}/reveal", "POST /api/accounts/{account_id}/key", "POST /api/secrets",
     "POST /api/secrets/{secret_id}/reveal", "DELETE /api/secrets/{secret_id}", "POST /api/requests", "POST /api/requests/{request_id}/csr",
@@ -19,6 +19,7 @@ USERS = {
     "GET /api/projects/{project_id}/files/{file_id}", "DELETE /api/projects/{project_id}/files/{file_id}",
     "PUT /api/projects/{project_id}/objective", "PUT /api/projects/{project_id}/dates", "POST /api/projects/{project_id}/due-requests",
     "POST /api/due-requests/{request_id}/cancel", "POST /api/project-requests/{request_id}/files", "GET /api/project-requests/{request_id}/files/{file_id}",
+    "POST /api/code/start", "POST /api/code/confirm", "POST /api/code/recovery", "DELETE /api/code",
 }
 MANAGERS = {  # people in a group with the Manager right, whether they are admins or users
     "PUT /api/projects/{project_id}/critical", "PUT /api/projects/{project_id}/firm", "POST /api/due-requests/{request_id}/approve",

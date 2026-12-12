@@ -1,2 +1,3 @@
 -r requirements.txt
 pytest==9.2.0
+prometheus_client==0.26.0  # tests only: /metrics is read as Prometheus reads it

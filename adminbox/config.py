@@ -36,7 +36,9 @@ HTTPS_PORT = os.environ.get("HTTPS_PORT", "443").strip() or "443"
 BUILTIN_DB = os.environ.get("ADMINBOX_BUILTIN_DB", "db").strip()  # name of the database that comes with Adminbox
 PLATFORM = os.environ.get("ADMINBOX_PLATFORM", "other").strip().lower()
 
-SESSION_IDLE_MINUTES = int(os.environ.get("ADMINBOX_SESSION_IDLE_MINUTES", "30"))
+# Defaults of Administration, General settings, Sign-in. 15 minutes and 30 minutes are what PCI DSS asks.
+SESSION_IDLE_MINUTES = int(os.environ.get("ADMINBOX_SESSION_IDLE_MINUTES", "15"))
+PAUSE_MINUTES = int(os.environ.get("ADMINBOX_PAUSE_MINUTES", "30"))
 SESSION_MAX_HOURS = int(os.environ.get("ADMINBOX_SESSION_MAX_HOURS", "10"))
 
 COOKIE = "adminbox_session"

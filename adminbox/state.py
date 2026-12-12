@@ -8,8 +8,9 @@ import zoneinfo
 from sqlalchemy import func, select
 
 from . import __version__, access, config, db, net, scanner
-from .core import Ctx, general, get_setting, maintenance
+from .core import Ctx, general, get_setting, maintenance, rules
 from .routes import names as name_lists
+from .routes.codes import my_code
 from .tables import (AccessRequest, Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
                      DueRequest, Element, GroupRight, IpAddress, Person, PersonalSecret, Project, ProjectFile, ProjectLink, ProjectLog,
                      ProjectRequest, ProjectRequestFile, Server, Subnet, Team)
@@ -160,7 +161,7 @@ def components(c: Ctx) -> list[dict]:
         net = [{**v, "nics": [n for n in v["nics"] if n["sw"] not in unseen]} for v in e.net]
         out.append({"id": e.id, "name": e.name, "kind": e.kind, "desc": e.descr, "env": e.env, "fqdns": e.fqdns, "ips": e.ips, "restricted": e.restricted, "all": e.everything,
                     "part": "" if not e.part or e.part in unseen else e.part, "net": net, "deps": [{"id": i, "k": k} for i, k in found.items()] + groups,
-                    "roles": e.roles or {}, "ranges": e.ranges or [], "nets": e.nets or [], "meta": e.meta or {}})
+                    "roles": e.roles or {}, "ranges": e.ranges or [], "nets": e.nets or [], "meta": e.meta or {}, "access": e.access or []})
     return out
 
 
@@ -211,6 +212,8 @@ def build(c: Ctx) -> dict:
     titles = {m.id: m.titles for m in models}
     out = {
         "me": {"id": c.me, "name": c.name, "emergency": c.row.dir_id == "local"},
+        "code": my_code(c),
+        "rules": rules(s),
         "role": c.role, "app": g["name"], "envNames": config.ENVIRONMENTS,
         "maint": maintenance(s),
         "servers": [{"id": x.id, "f": x.f, "ip": x.ip, "env": x.env, "cats": x.cats} for x in s.scalars(select(Server).order_by(Server.f))],

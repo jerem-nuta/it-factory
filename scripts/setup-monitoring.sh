@@ -1,0 +1,64 @@
+#!/bin/bash
+# Logs and monitoring (1.2): Prometheus and Grafana next to Adminbox, on Docker. Run as root in /opt/adminbox, once Adminbox runs:
+#   bash scripts/setup-monitoring.sh
+# It asks for the token made in Administration, Logs and monitoring. Run it again to give a new token: the rest is kept.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[ -f .env ] || { echo "Run scripts/setup.sh first."; exit 1; }
+set -a; . ./.env; set +a
+DIR=${MONITORING_DIR:-/etc/adminbox/monitoring}
+HOST=$ADMINBOX_HOST
+PORT=${HTTPS_PORT:-443}
+install -d -m 755 "$DIR"
+
+echo "In Adminbox, Administration, Logs and monitoring: tick \"Publish the numbers for Prometheus\", then click \"Make a token\"."
+read -rsp "Paste the token here, then press Enter: " TOKEN; echo
+[[ "$TOKEN" =~ ^abx_[A-Za-z0-9_-]{30,}$ ]] || { echo "This is not a token of Adminbox: it starts with abx_."; exit 1; }
+printf '%s' "$TOKEN" > "$DIR/adminbox.token"
+chown 65534:65534 "$DIR/adminbox.token"; chmod 400 "$DIR/adminbox.token"
+
+# Prometheus trusts the last certificate that Adminbox sends: the CA of its chain, or itself when it is self-signed.
+openssl s_client -connect "127.0.0.1:$PORT" -servername "$HOST" -showcerts </dev/null 2>/dev/null \
+  | awk '/-----BEGIN CERTIFICATE-----/{c=""} {c=c $0 "\n"} /-----END CERTIFICATE-----/{last=c} END{printf "%s", last}' > "$DIR/adminbox-ca.pem"
+grep -q "BEGIN CERTIFICATE" "$DIR/adminbox-ca.pem" || { echo "Adminbox did not answer on port $PORT: start it first."; exit 1; }
+chmod 644 "$DIR/adminbox-ca.pem"
+
+cat > "$DIR/prometheus.yml" <<EOF
+# Made by scripts/setup-monitoring.sh. Prometheus reads Adminbox every 30 seconds, over HTTPS, on the network "monitoring".
+global:
+  scrape_interval: 30s
+scrape_configs:
+  - job_name: adminbox
+    scheme: https
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/adminbox.token
+    tls_config:
+      ca_file: /etc/prometheus/adminbox-ca.pem
+      server_name: $HOST
+    static_configs:
+      - targets: ['app:8443']
+EOF
+chmod 644 "$DIR/prometheus.yml"
+
+# Grafana: HTTPS with a self-signed certificate (put one from your CA in grafana.crt and grafana.key later), and its admin password.
+if [ ! -f "$DIR/grafana.key" ]; then
+  openssl req -x509 -newkey rsa:3072 -nodes -days 825 -subj "/CN=$HOST" -addext "subjectAltName=DNS:$HOST" \
+    -keyout "$DIR/grafana.key" -out "$DIR/grafana.crt" 2>/dev/null
+fi
+[ -f "$DIR/grafana-admin.txt" ] || (umask 077; openssl rand -base64 30 | tr -d '/+=\n' > "$DIR/grafana-admin.txt")
+chown 472:0 "$DIR/grafana.key" "$DIR/grafana.crt" "$DIR/grafana-admin.txt"
+chmod 400 "$DIR/grafana.key" "$DIR/grafana-admin.txt"; chmod 444 "$DIR/grafana.crt"
+
+# The profile "monitoring" in .env, next to the others
+if grep -q '^COMPOSE_PROFILES=' .env; then
+  grep -q '^COMPOSE_PROFILES=.*monitoring' .env || sed -i -E 's/^COMPOSE_PROFILES=(.+)$/COMPOSE_PROFILES=\1,monitoring/; s/^COMPOSE_PROFILES=$/COMPOSE_PROFILES=monitoring/' .env
+else
+  echo "COMPOSE_PROFILES=monitoring" >> .env
+fi
+docker compose up -d
+docker compose restart prometheus >/dev/null
+echo
+echo "Grafana: https://$HOST:${GRAFANA_PORT:-3000}  (dashboard Adminbox, in the folder Adminbox)"
+echo "User: admin. Password: in $DIR/grafana-admin.txt"

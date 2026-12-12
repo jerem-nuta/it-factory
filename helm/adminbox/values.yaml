@@ -43,3 +43,12 @@ persistence:
 resources:
   requests: { cpu: 100m, memory: 256Mi }
   limits: { memory: 768Mi }
+
+# Logs and monitoring (1.2). Turn on "Publish the numbers for Prometheus" and make a token in Administration,
+# Logs and monitoring, then keep the token in a secret (DEPLOYMENT.md, Step 17). Syslog is set in the page itself.
+monitoring:
+  grafanaDashboard: false   # true: a ConfigMap that the Grafana of kube-prometheus-stack loads by itself
+  serviceMonitor:
+    enabled: false          # true: Prometheus (kube-prometheus-stack) reads /metrics every 30 seconds
+    tokenSecret: adminbox-metrics-token
+    labels: {}              # what your Prometheus selects, for example {release: kube-prometheus-stack}

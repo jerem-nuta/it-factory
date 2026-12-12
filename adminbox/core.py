@@ -1,19 +1,22 @@
 """Who is asking, what they may do, and the record of everything they did."""
 
 import datetime as dt
+import math
 import secrets
 import threading
 from urllib.parse import urlsplit
 
 from fastapi import Depends, Request, Response
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, event, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session as DbSession
 
 from . import config, crypto, db
-from .tables import Audit, Directory, GroupRight, LoginAttempt, Person, Session, Setting, now
+from .tables import Audit, Directory, GroupRight, LoginAttempt, Person, Session, Setting, SignInCount, now
 
 EMERGENCY = "emergency@local"
-MAX_FAILURES, WINDOW = 5, dt.timedelta(minutes=15)  # wrong passwords for one name, before a pause
+MAX_FAILURES, WINDOW = 5, dt.timedelta(minutes=15)  # this many wrong passwords or codes for one name within WINDOW: a pause
+LONGEST_PAUSE = dt.timedelta(minutes=60)
 MAX_FAILURES_IP = 40
 MAINT_TEXT = "We are doing some maintenance. Please come back later."
 
@@ -58,6 +61,15 @@ def secret_setting(s: DbSession, key: str) -> str:
 
 def general(s: DbSession) -> dict:
     return get_setting(s, "general", {"name": config.DEFAULT_NAME, "mode": "https", "http": config.HTTP_PORT, "https": config.HTTPS_PORT, "cert": "self"})
+
+
+MFA_RULES = {"no": "Nobody", "choose": "Each person chooses", "admin": "Admins", "all": "Everyone"}
+
+
+def rules(s: DbSession) -> dict:
+    """Administration, General settings, Sign-in: who needs a phone code, minutes of no activity before signing out,
+    minutes to wait after too many wrong passwords."""
+    return get_setting(s, "signin", {"mfa": "no", "idle": config.SESSION_IDLE_MINUTES, "pause": config.PAUSE_MINUTES})
 
 
 def maintenance(s: DbSession) -> dict:
@@ -107,6 +119,26 @@ class Ctx:
 def record(s: DbSession, who: str, ip: str, action: str, target: str = "", detail: str = "") -> None:
     who, target, detail = who[:320], target[:400], detail[:4000]
     s.add(Audit(who=who, ip=ip, action=action, target=target, detail=detail, words=crypto.box().words(who, action, target, detail, ip)))
+    s.info.setdefault("syslog", []).append((now(), who, ip, action, target, detail))  # sent once saved: see _sent below
+
+
+@event.listens_for(DbSession, "after_commit")
+def _sent(s: DbSession) -> None:
+    lines = s.info.pop("syslog", None)
+    if lines:
+        from . import syslog
+        syslog.sender.add(lines)
+
+
+@event.listens_for(DbSession, "after_rollback")
+def _not_sent(s: DbSession) -> None:
+    s.info.pop("syslog", None)
+
+
+def count(s: DbSession, person: str, way: str, result: str, ip: str) -> None:
+    """One more sign-in in the numbers of Logs and monitoring and Prometheus."""
+    q = insert(SignInCount).values(person=person[:320], way=way, result=result, n=1, last=now(), ip=ip)
+    s.execute(q.on_conflict_do_update(index_elements=["person", "way", "result"], set_={"n": SignInCount.n + 1, "last": q.excluded.last, "ip": q.excluded.ip}))
 
 
 def role_for(s: DbSession, person: str, dir_id: str, groups: list[str]) -> str | None:
@@ -145,7 +177,7 @@ def find_session(s: DbSession, request: Request) -> Session | None:
     row = s.get(Session, crypto.box().token_hash(token))
     if row is None:
         return None
-    if now() - row.used > dt.timedelta(minutes=config.SESSION_IDLE_MINUTES) or now() - row.created > dt.timedelta(hours=config.SESSION_MAX_HOURS):
+    if now() - row.used > dt.timedelta(minutes=int(rules(s)["idle"])) or now() - row.created > dt.timedelta(hours=config.SESSION_MAX_HOURS):
         s.delete(row)
         s.commit()
         return None
@@ -193,20 +225,47 @@ def admin(c: Ctx = Depends(signed_in)) -> Ctx:
     return c
 
 
-# ---------- wrong passwords
+# ---------- wrong passwords and wrong codes
+
+def _until(times: list[dt.datetime], most: int, pause: dt.timedelta) -> dt.datetime | None:
+    """End of the pause that started with the last time "most" failures fell within WINDOW."""
+    end = None
+    for i in range(most - 1, len(times)):
+        if times[i] - times[i - most + 1] <= WINDOW:
+            end = times[i] + pause
+    return end
+
 
 def wait_before(s: DbSession, name: str, ip: str) -> int:
-    """Minutes to wait before another try, or 0. Keeps people's accounts from being locked in the directory."""
-    since = now() - WINDOW
+    """Minutes to wait before another try, or 0. Keeps people's accounts from being locked in the directory.
+    The pause lasts the whole time set in Sign-in (30 minutes by default) after the failure that started it."""
+    pause = dt.timedelta(minutes=int(rules(s)["pause"]))
+    since = now() - WINDOW - pause
     for key, most in ((f"name:{name}", MAX_FAILURES), (f"ip:{ip}", MAX_FAILURES_IP)):
         times = s.scalars(select(LoginAttempt.at).where(LoginAttempt.key == key, LoginAttempt.at > since).order_by(LoginAttempt.at)).all()
-        if len(times) >= most:
-            return max(1, round((times[-most] + WINDOW - now()).total_seconds() / 60))
+        end = _until(list(times), most, pause)
+        if end and end > now():
+            return max(1, math.ceil((end - now()).total_seconds() / 60))
     return 0
 
 
+def paused_names(s: DbSession) -> list[tuple[str, int]]:
+    """Names waiting now, with the minutes left: for Logs and monitoring."""
+    pause = dt.timedelta(minutes=int(rules(s)["pause"]))
+    seen: dict[str, list] = {}
+    for key, at in s.execute(select(LoginAttempt.key, LoginAttempt.at).where(LoginAttempt.at > now() - WINDOW - pause).order_by(LoginAttempt.at)):
+        if key.startswith("name:"):
+            seen.setdefault(key[5:], []).append(at)
+    out = []
+    for name, times in seen.items():
+        end = _until(times, MAX_FAILURES, pause)
+        if end and end > now():
+            out.append((name, max(1, math.ceil((end - now()).total_seconds() / 60))))
+    return sorted(out)
+
+
 def failed(s: DbSession, name: str, ip: str) -> None:
-    s.execute(delete(LoginAttempt).where(LoginAttempt.at < now() - WINDOW))
+    s.execute(delete(LoginAttempt).where(LoginAttempt.at < now() - WINDOW - LONGEST_PAUSE))
     s.add_all([LoginAttempt(key=f"name:{name}"), LoginAttempt(key=f"ip:{ip}")])
 
 

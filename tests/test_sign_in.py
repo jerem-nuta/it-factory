@@ -97,7 +97,7 @@ def test_emergency_account_is_recorded(anyone):
 def test_every_attempt_is_recorded(anyone):
     anyone.login("bob", "nope"), anyone.login("nina"), anyone.login("bob")
     text = "\n".join(audit())
-    assert "bob Sign-in refused" in text and "nina@lab.test Sign-in refused" in text and "bob@lab.test Signed in" in text and "nope" not in text
+    assert "bob@lab.test Sign-in refused" in text and "nina@lab.test Sign-in refused" in text and "bob@lab.test Signed in" in text and "nope" not in text
 
 
 def test_security_headers_and_redirect(anyone):
@@ -126,5 +126,5 @@ def test_maintenance(user, admin):
 def test_expired_attempts_are_forgotten(anyone):
     for _ in range(5):
         anyone.login("bob", "nope")
-    sql("UPDATE login_attempt SET at = at - :d", d=dt.timedelta(minutes=16))
+    sql("UPDATE login_attempt SET at = at - :d", d=dt.timedelta(minutes=31))  # the pause lasts 30 minutes since 1.2
     assert anyone.login("bob").status_code == 200

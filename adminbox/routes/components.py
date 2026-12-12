@@ -44,6 +44,41 @@ class VswitchIn(BaseModel):
     nics: list[NicIn] = Field(default_factory=list, max_length=16)
 
 
+WAY_KINDS = ("web", "ssh", "rdp", "vnc", "telnet", "other")
+BAD_SCHEMES = ("javascript", "data", "vbscript", "file", "blob", "about")
+
+
+class WayIn(BaseModel):
+    """A way into a component: a web page, SSH, RDP, VNC, Telnet, or any other link (spice://, a console...)."""
+    kind: str = Field(pattern="^(web|ssh|rdp|vnc|telnet|other)$")
+    label: str = Field("", max_length=40)
+    host: str = Field("", max_length=253)
+    port: int | None = Field(None, ge=1, le=65535)
+    extra: str = Field("", max_length=120)  # the path of a web page, the user of SSH or RDP
+    url: str = Field("", max_length=300)
+
+
+def ways(rows: list[WayIn], what: str) -> list[dict]:
+    """The ways in, checked: a link that opens a program, never a script."""
+    out = []
+    for i, w in enumerate(rows, 1):
+        label, extra = " ".join(w.label.split()), w.extra.strip()
+        if any(ch in extra + label for ch in '"<>`\r\n\t'):
+            raise Stop(400, f"{what}, way in {i}: remove the quotes and angle brackets.")
+        if w.kind == "other":
+            url = w.url.strip()
+            scheme = url.partition("://")[0].lower()
+            if "://" not in url or not scheme or not scheme.replace("+", "").replace("-", "").replace(".", "").isalnum() or scheme in BAD_SCHEMES or any(ch in url for ch in '"<> `'):
+                raise Stop(400, f"{what}, way in {i}: give a link that starts with its kind, such as spice:// or https://.")
+            out.append({"kind": "other", "label": label, "url": url})
+            continue
+        host = w.host.strip().lower().strip("[]")
+        if not (net.is_ip(host) or net.is_fqdn(host) or (host.replace("-", "").isalnum() and len(host) <= 63)):
+            raise Stop(400, f"{what}, way in {i}: {host[:60] or 'the address'} is not a name or an address.")
+        out.append({"kind": w.kind, "label": label, "host": host, "port": w.port, "extra": extra})
+    return out
+
+
 class ComponentIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     kind: str = Field("", max_length=40)
@@ -58,6 +93,7 @@ class ComponentIn(BaseModel):
     part: str = Field("", max_length=32)  # the component it belongs to
     groups: list[GroupIn] = Field(default_factory=list, max_length=20)
     net: list[VswitchIn] = Field(default_factory=list, max_length=16)
+    access: list[WayIn] = Field(default_factory=list, max_length=12)
 
 
 def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
@@ -84,6 +120,7 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
     x.fqdns, x.ips = list(dict.fromkeys(fqdns)), list(dict.fromkeys(ips))
     x.roles = {ip: role for ip, role in (x.roles or {}).items() if ip in x.ips}  # what each address is for (New cluster): kept while the address stays
     x.restricted, x.everything = body.restricted, body.all
+    x.access = ways(body.access, name)
     _parts(c, x, body)
 
 
@@ -164,6 +201,19 @@ def change_component(component_id: str, body: ComponentIn, c: Ctx = Depends(admi
     _fill(c, x, body)
     c.audit("Component changed", x.name, _link(c, x, body) + _words(c, x))
     return c.done(id=x.id)
+
+
+class AccessIn(BaseModel):
+    access: list[WayIn] = Field(default_factory=list, max_length=12)
+
+
+@router.put("/components/{component_id}/access")
+def change_access(component_id: str, body: AccessIn, c: Ctx = Depends(admin)):
+    """Only the ways in, such as the ports that a scan found, from the component page."""
+    x = _component(c, component_id)
+    x.access = ways(body.access, x.name)
+    c.audit("Component changed", x.name, "Ways in: " + (", ".join(w.get("label") or w["kind"] for w in x.access) or "none"))
+    return c.done()
 
 
 @router.delete("/components/{component_id}")

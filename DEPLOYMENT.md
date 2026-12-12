@@ -1,6 +1,6 @@
 # Adminbox: deployment, testing and migrations
 
-Version 1.1, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser). New in 1.1: [New cluster](#step-15-new-cluster-optional).
+Version 1.2, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser). New in 1.1: [New cluster](#step-15-new-cluster-optional). New in 1.2: [Phone codes](#step-16-phone-codes-mfa-optional), [Logs and monitoring](#step-17-logs-and-monitoring-optional) (syslog, Prometheus and Grafana), ways into each component, and New cluster from a subnet scan.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -47,15 +47,19 @@ Version 1.1, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your
 | Updates | From 1.0f, installed from **Administration, Updates** by a small updater service on the server, and only when signed by your own key, which never leaves your PC. A backup is made first, and an update that fails its checks goes back by itself. `git pull` keeps working. | Updates without a terminal, and nobody else can put code on your server, not even through Adminbox. | [Install updates from the browser](#install-updates-from-the-browser) |
 | Clusters | From 1.1, **Administration, Components, New cluster** creates a cluster, its nodes and their controllers in one go: Nutanix AHV, VMware vSphere, Microsoft Hyper-V, Oracle RAC, Kubernetes, or any other. Each address says what it is for. Addresses in a subnet are taken there; a Kubernetes load balancer pool becomes an IPAM range of the cluster. Environments shows one row per cluster, with its parts under it. A CSV file per platform fills the form. | One form instead of a dozen, and a map that is right from the start. | [Step 15](#step-15-new-cluster-optional) |
 | Subnet scan | Ping and the usual ports of each family, inside the subnet only, at most a /22. It never frees or overwrites an address. | Find what is already in use. | Admins change the ports on the subnet page |
-| Wrong passwords | Five, then a 15 minute pause. | Stops guessing. If Active Directory locks accounts after more than five, Adminbox always pauses first. | |
+| Wrong passwords | Five within 15 minutes, then a 30 minute pause (1.2). Wrong phone codes count the same way. | Stops guessing; 30 minutes is what PCI DSS asks. If Active Directory locks accounts after more than five, Adminbox always pauses first. | **General settings, Sign-in** |
+| Sign out | After 15 minutes without activity (1.2), and after 10 hours in any case. | What PCI DSS asks. | **General settings, Sign-in** |
+| Phone codes (MFA) | Off after the update. **General settings, Sign-in**: Nobody, Each person chooses, Admins, or Everyone. Codes of an authenticator app (TOTP): no Internet, no SMS, no other server. Never for the emergency account; sign-ins through Authentik or another provider use its own MFA. | Optional, as you asked. | [Step 16](#step-16-phone-codes-mfa-optional) |
+| Syslog | Off. When on: TLS on port 6514 by default, the server certificate checked. Lines wait in memory (up to 10,000) when the server cannot be reached. | Your syslog server may be outside the lab: nothing crosses in clear text unless you choose it. | [Step 17](#step-17-logs-and-monitoring-optional) |
+| Prometheus and Grafana | Off. When on: `/metrics` answers only with a token, shown once. Prometheus and Grafana are optional containers next to Adminbox, Grafana over HTTPS only, with no call home. | Numbers and sign-ins in Grafana, without opening the database. | [Step 17](#step-17-logs-and-monitoring-optional) |
 
 ## What is tested, and what is not
 
 | Tested | Not tested yet |
 |---|---|
-| The application, with 391 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, component types and categories, teams, approvals, projects, critical projects, subnet import and scan. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| The application, with 423 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, phone codes (set up, recovery codes, wrong codes, reset), Logs and monitoring (syslog to a real listener, /metrics with its token, Grafana and Prometheus files), ways in, New cluster from a scan, component types and categories, teams, approvals, projects, critical projects, subnet import and scan. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
 | Every Docker command of this guide: install, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:18`. My workspace cannot download them, so I used equivalents. PostgreSQL 18 itself: run Part 2 on your server |
-| SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux. The updater building and restarting real containers |
+| SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux. The updater building and restarting real containers. The Prometheus and Grafana containers of `scripts/setup-monitoring.sh` and the Helm ServiceMonitor: their files were checked, not run. A real phone app: codes were computed as the apps do (RFC 6238 test values) |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
 | The Kubernetes files, checked against the official Kubernetes description | A real Kubernetes cluster |
 
@@ -543,6 +547,93 @@ The form opens on **Check and create**, filled. A line it cannot use is listed w
 
 **Check:** the cluster's page lists its addresses with what each is for. In **Environments**, the cluster is one row, such as `3 nodes, 3 CVMs`; select it, then a node: **Part of ahv-dr…** goes back. Searching a node's address finds the cluster.
 
+## Step 16. Phone codes (MFA) (optional)
+
+**Where:** your browser, as an admin: **Administration, General settings, Sign-in**. From 1.2.
+
+**Phone code (MFA)** has four choices. **Nobody** is the default: nothing changes until you choose another.
+
+| Choice | What happens |
+|---|---|
+| Nobody | No code is asked, even of people who set one up. |
+| Each person chooses | Anyone can turn it on for themselves: **Phone code**, under their name in the menu. |
+| Admins | Admins must have one: they set it up at their next sign-in. Users may turn it on. |
+| Everyone | Everyone sets one up at their next sign-in. |
+
+**What people need:** any authenticator app. On a phone: Microsoft Authenticator (**+**, **Other account**), Okta Verify (**+**, **Other**), Google Authenticator, FreeOTP or Aegis. Without a phone: KeePassXC or Bitwarden on the PC. The app reads the picture on the screen and computes the 6 digits by itself: it never talks to Adminbox, and Adminbox needs no Internet. When a code is set up, Adminbox shows 10 **recovery codes**, once: each works one time instead of a code.
+
+**What the server needs:** the right time, within 30 seconds. On Rocky Linux:
+
+```bash
+sudo timedatectl set-ntp true
+timedatectl | grep -i synchronized
+```
+
+**Expected:** `System clock synchronized: yes`. To take the time from the domain controllers, add `server adds01.emeagso2026.local iburst` and `server adds02.emeagso2026.local iburst` to `/etc/chrony.conf`, then `sudo systemctl restart chronyd`.
+
+**Lost phone:** the person uses a recovery code, or an admin opens **Administration, Logs and monitoring** and presses **Reset** next to the person's phone code. They set up a new one at their next sign-in when one is required.
+
+**Not asked:** the emergency account (it must work when all else fails; each use is shown in red in Logs and monitoring, and sent to syslog), and sign-ins through Authentik or another provider: the provider asks for its own second step.
+
+## Step 17. Logs and monitoring (optional)
+
+**Where:** your browser, as an admin: **Administration, Logs and monitoring**. From 1.2. The page shows the sign-ins of the last 24 hours or 7 days, the last sign-in of each person (when, from which address, how), who is signed in now, and the names paused after wrong passwords.
+
+### Syslog
+
+1. Tick **Send the activity to a syslog server**, type the server and the port. Keep **TLS (encrypted)** on port 6514 when the server is outside your network: with UDP or TCP, names and addresses cross in clear text, and the page says so.
+2. Its certificate must be signed by a public CA, or by a CA in **Certificates** (your SUBCA2026 chain). If the server asks for a client certificate, tick **The server asks for a client certificate** and give the certificate and its key, as PEM.
+3. **Facility** (`local0` by default) and **What to send**: everything in Activity, or the sign-ins only.
+4. **Send a test message**, then look for `Adminbox test message` on the server. Then **Save**.
+
+Each line is RFC 5424, such as:
+
+```
+<133>1 2026-12-12T21:04:03.665+01:00 adminbox.myhomelab.local adminbox - signin [adminbox@32473 who="jerem@myhomelab.local" ip="10.0.10.25" action="Signed in" target="myhomelab.local" detail="Admin, phone code"] Signed in: myhomelab.local by jerem@myhomelab.local from 10.0.10.25
+```
+
+A wrong password is a warning (severity 4), an emergency sign-in an alert (1), the rest a notice (5).
+
+### Prometheus and Grafana, on Docker
+
+1. In **Logs and monitoring**, tick **Publish the numbers for Prometheus**, then **Make a token**. Copy it: it is shown only once.
+2. On the server, as root, in `/opt/adminbox`:
+
+```bash
+cd /opt/adminbox
+sudo bash scripts/setup-monitoring.sh
+```
+
+It asks for the token, writes the settings in `/etc/adminbox/monitoring`, adds `monitoring` to `COMPOSE_PROFILES` in `.env`, and starts Prometheus and Grafana. Prometheus is only on the internal network `adminbox_monitoring` and reads Adminbox over HTTPS. Grafana answers on port 3000, over HTTPS, with a self-signed certificate at first (put one from your CA in `/etc/adminbox/monitoring/grafana.crt` and `grafana.key`).
+
+3. Open `https://adminbox.myhomelab.local:3000`, user `admin`, password:
+
+```bash
+sudo cat /etc/adminbox/monitoring/grafana-admin.txt
+```
+
+The dashboard **Adminbox** is in the folder **Adminbox**. The images come from Docker Hub by default: to take them from your Harbor, set `PROMETHEUS_IMAGE` and `GRAFANA_IMAGE` in `.env`.
+
+**Your own Prometheus and Grafana:** **Prometheus settings** and **Grafana dashboard** on the page give the scrape settings and the dashboard to import (**Dashboards, New, Import**).
+
+### Prometheus and Grafana, on Kubernetes
+
+With kube-prometheus-stack, after **Make a token**:
+
+```bash
+read -rsp "Token: " TOKEN; echo
+kubectl -n adminbox create secret generic adminbox-metrics-token --from-literal=token="$TOKEN"
+helm upgrade adminbox helm/adminbox -n adminbox --reuse-values --set monitoring.serviceMonitor.enabled=true --set monitoring.grafanaDashboard=true --set-string monitoring.serviceMonitor.labels.release=kube-prometheus-stack
+```
+
+**Check:** in Grafana, the dashboard **Adminbox**, with **Signed in** above 0 after your own sign-in.
+
+## Step 18. Ways in, and New cluster from a scan (optional)
+
+**Ways in:** in **Components**, **Edit** a component, **Ways in**: its web page, SSH, RDP, VNC, Telnet, or any other link (`spice://`…). Everyone who sees the component gets the buttons, on its page and in **Environments**: a web page opens in a new tab, SSH opens your SSH program with the command to copy, RDP downloads a small `.rdp` file. When the last scan found such ports open, the page offers **Add them as ways in**. No password is kept in a way in.
+
+**New cluster from a scan:** in **Network**, open the subnet, then **Make a cluster from this scan**. Choose the platform, type a name or a range in **Show only** (clusters often share a subnet), then **Guess from the names** and check each row: virtual IP, node, CVM, IPMI… Addresses already on a component are not shown. **Open in New cluster** fills the form. An address taken in the subnet for the same name (by a scan, for example) is taken over by the new node.
+
 Deployment is finished. Go to Part 2.
 
 ---
@@ -559,7 +650,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `391 passed`. If the test container cannot reach the Debian mirror to install Git, you see `383 passed, 8 skipped`: the 8 tests of the updater need Git. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `423 passed`. If the test container cannot reach the Debian mirror to install Git, you see `415 passed, 8 skipped`: the 8 tests of the updater need Git. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 ## Test 2. The installation
 
@@ -604,11 +695,17 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 | 27 | User: on the map, Ctrl+click a component. Then select a component, **Focus**, and open **Open this view in a new tab** in a private window | Its page opens in a new tab. The private window asks to sign in, then shows the same focused view |
 | 28 | Admin: **Administration, Component types**, rename `Switch` to `Leaf switch` | Every switch says `Leaf switch`, in **Components** and on the map |
 | 29 | Admin: **Administration, Categories**, **Add the usual ones**. In **Environments**, add a category to a server | A menu of main categories; pointing at one shows its categories |
-| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `adminbox-1.1-update.bundle` | `It is not an Adminbox update`, and nothing changes |
+| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `adminbox-1.2-update.bundle` | `It is not an Adminbox update`, and nothing changes |
 | 31 | Admin: **Administration, Components, New cluster**, Nutanix AHV, 3 nodes, as in [Step 15](#step-15-new-cluster-optional). On the Nodes step, type an address of the DHCP range | Red: `In the DHCP range of …`, and **Next** says what to fix |
 | 32 | Admin: finish and **Create** | The cluster's page, each address with what it is for. In **Network**, the addresses are taken, such as `Cluster virtual IP, ahv-dr` |
 | 33 | User: **Environments** | One row for the cluster, `3 nodes, 3 CVMs`. Select it: its nodes and CVMs are listed. There is no **New cluster** for a user |
 | 34 | Admin: **New cluster**, Kubernetes, **Download the template for Kubernetes**, then **Upload a CSV file** with it | The form opens on **Check and create**, filled, with no line ignored |
+| 35 | Admin: **General settings, Sign-in**, **Phone code (MFA)**: **Admins**, **Save settings**. Sign out, sign in | **Set up your phone code** with a picture. After the 6 digits, 10 recovery codes, once |
+| 36 | Sign out, sign in, **Use a recovery code instead** | Signed in. **Phone code** under your name says `9 of 10` |
+| 37 | User: sign in | No code asked. **Phone code** lets the user turn it on and off |
+| 38 | Admin: **Logs and monitoring**, syslog to your server, **Send a test message** | `Test message delivered to …` and the line on the server |
+| 39 | Admin: **Publish the numbers for Prometheus**, **Make a token**, then on the server `read -rsp "Token: " TOKEN; curl -sk -H "Authorization: Bearer $TOKEN" https://adminbox.myhomelab.local/metrics \| head` | Lines starting with `adminbox_`. Without the token: `401` |
+| 40 | Admin: **Network**, a scanned subnet, **Make a cluster from this scan** | The rows to sort, **Open in New cluster** fills the form |
 
 ## Test 4. API forms
 
@@ -664,11 +761,11 @@ There are two ways. **From the browser**, once the updater is set up ([below](#i
 
 Each version comes as two files: the complete folder (`.zip`), and the update (`.bundle`) for the folder you already have. **Use the bundle, not the zip:** replacing your folder with a new zip loses the address of your GitLab ([Keep the copies in step](#keep-the-copies-in-step)).
 
-**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.1, for example:
+**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.2, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.1-update.bundle" main
-git push origin main v1.1
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.2-update.bundle" main
+git push origin main v1.2
 ```
 
 **2. On the server,** make a backup, then install:
@@ -718,17 +815,17 @@ sudo bash scripts/check.sh
 
 ### Each new version
 
-**1. On your PC,** pull the bundle as usual, sign it, and keep GitLab in step. For version 1.1, for example:
+**1. On your PC,** pull the bundle as usual, sign it, and keep GitLab in step. For version 1.2, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.1-update.bundle" main
-bash scripts/sign-update.sh 1.1
-git push origin main v1.1 release-1.1
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.2-update.bundle" main
+bash scripts/sign-update.sh 1.2
+git push origin main v1.2 release-1.2
 ```
 
-The second line writes `adminbox-1.1-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
+The second line writes `adminbox-1.2-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
 
-**2. In Adminbox:** **Administration, Updates**, **Update file**, choose `adminbox-1.1-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
+**2. In Adminbox:** **Administration, Updates**, **Update file**, choose `adminbox-1.2-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
 
 | Check | Refused when |
 |---|---|
@@ -737,11 +834,11 @@ The second line writes `adminbox-1.1-signed.bundle` in your Downloads folder. Th
 | Signed by an allowed key | It is not signed, or by a key that is not in `/etc/adminbox/update-signers` |
 | Version | The signed tag and the code inside say different versions |
 
-When all four pass, the page shows what is new. Press **Install 1.1**. The updater makes a backup, moves the code to the signed version, builds it, restarts Adminbox and runs `check.sh`. The page follows each step, and goes on by itself while Adminbox restarts. Then press **Open the new version**.
+When all four pass, the page shows what is new. Press **Install 1.2**. The updater makes a backup, moves the code to the signed version, builds it, restarts Adminbox and runs `check.sh`. The page follows each step, and goes on by itself while Adminbox restarts. Then press **Open the new version**.
 
 **If the new version fails its checks,** the updater goes back by itself: the code of before, and the backup made just before. The page says so. Nothing is lost.
 
-**Go back later:** **Installed versions**, **Go back to 1.0f**, and click a second time. It restores the backup made just before the update: **everything changed in Adminbox since then is lost**. A backup of the moment is made first, in case.
+**Go back later:** **Installed versions**, **Go back to 1.1**, and click a second time. It restores the backup made just before the update: **everything changed in Adminbox since then is lost**. A backup of the moment is made first, in case.
 
 **On the server,** the folder follows: `sudo git -C /opt/adminbox log --oneline -1` shows the new version. Versions installed with `git pull` appear as **With git pull** on the page. To remove the updater: `sudo bash scripts/install-updater.sh --remove`. On Kubernetes, the page is not used: update with `helm upgrade` ([Migration 3](#migration-3-to-kubernetes)).
 
@@ -1087,7 +1184,7 @@ It only reads one project. This is [step 2.3](#step-2-put-the-code-on-gitlab-or-
 
 It signs the updates you install from the browser ([Install updates from the browser](#install-updates-from-the-browser)). It is an SSH key too, but a separate one: `~/.ssh/adminbox-release`, made by `bash scripts/sign-update.sh --new-key`. It is never sent to GitLab or to the server; the server only holds its public part, in `/etc/adminbox/update-signers`.
 
-- **What it signs:** a tag `release-1.1` on the version `v1.1`. `sign-update.sh` makes the tag, then the file to upload. Push the tag to GitLab with the version, as in the commands above.
+- **What it signs:** a tag `release-1.2` on the version `v1.2`. `sign-update.sh` makes the tag, then the file to upload. Push the tag to GitLab with the version, as in the commands above.
 - **A new key,** if the old one is lost or someone else may have it: `mv ~/.ssh/adminbox-release ~/.ssh/adminbox-release.old`, then `bash scripts/sign-update.sh --new-key` and `--server-line`, and paste the line on the server. The old key no longer works from that moment.
 - **Several people:** each makes their own key, and each line goes in `/etc/adminbox/update-signers`, one per line (`sudo tee -a` instead of `sudo tee`).
 

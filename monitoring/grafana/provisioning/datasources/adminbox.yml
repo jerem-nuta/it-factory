@@ -1,0 +1,10 @@
+# Grafana of scripts/setup-monitoring.sh: Prometheus on the internal network "monitoring" of docker-compose.yml.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false

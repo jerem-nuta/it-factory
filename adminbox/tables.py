@@ -216,6 +216,7 @@ class Element(Base):
     ranges: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))
     nets: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))
     meta: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
+    access: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))  # ways in: web page, SSH, RDP...
 
 
 class Dependency(Base):
@@ -439,3 +440,47 @@ class DueRequest(Base):
 
 # Teams, approvals and projects, in the copies and backups too.
 CONTENT += [Team, AccessRequest, Project, ProjectLog, ProjectRequest, ProjectLink, ProjectFile, ProjectRequestFile, DueRequest]
+
+
+# ---------- 1.2: phone codes and sign-in numbers
+
+class PersonCode(Base):
+    """The phone code (TOTP, RFC 6238) of a person. "next" holds a new one being set up, until its first code is right."""
+    __tablename__ = "person_code"
+    person: Mapped[str] = mapped_column(Name(), primary_key=True)
+    secret: Mapped[bytes | None] = mapped_column(LargeBinary)
+    next: Mapped[bytes | None] = mapped_column(LargeBinary)
+    on: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_step: Mapped[int] = mapped_column(BigInteger, default=0)  # a code works only once
+    recovery: Mapped[list] = mapped_column(Json, default=list)  # keyed hashes of the recovery codes not used yet
+    changed: Mapped[dt.datetime] = When()
+
+
+class PendingSignIn(Base):
+    """A right password waiting for its phone code: five minutes and five tries at most."""
+    __tablename__ = "pending_sign_in"
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)  # only a hash of the cookie
+    person: Mapped[str] = mapped_column(Name())
+    name: Mapped[str] = mapped_column(Sealed("pending_sign_in.name"), default="")
+    attempt: Mapped[str] = mapped_column(Name())  # what wrong codes count against, as for wrong passwords
+    dir_id: Mapped[str] = mapped_column(String(32))
+    groups: Mapped[list] = mapped_column(Json, default=list)
+    way: Mapped[str] = mapped_column(String(16))
+    secret: Mapped[bytes | None] = mapped_column(LargeBinary)  # set when the phone code is set up during this sign-in
+    tries: Mapped[int] = mapped_column(Integer, default=0)
+    created: Mapped[dt.datetime] = When()
+
+
+class SignInCount(Base):
+    """Sign-ins by person, way and result, for Logs and monitoring and Prometheus. Kept when Activity is cleaned."""
+    __tablename__ = "sign_in_count"
+    person: Mapped[str] = mapped_column(Name(), primary_key=True)
+    way: Mapped[str] = mapped_column(String(16), primary_key=True)
+    result: Mapped[str] = mapped_column(String(20), primary_key=True)
+    n: Mapped[int] = mapped_column(BigInteger, default=0)
+    last: Mapped[dt.datetime] = When()
+    ip: Mapped[str] = mapped_column(String(64), default="")
+
+
+CONTENT += [PersonCode, SignInCount]
+TEMPORARY += [PendingSignIn]

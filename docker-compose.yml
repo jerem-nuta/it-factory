@@ -28,6 +28,7 @@ services:
     networks:
       - default    # browsers, Active Directory, subnet scans, API forms
       - database   # its own database, and nothing else
+      - monitoring # Prometheus reads /metrics there (only with COMPOSE_PROFILES=monitoring)
     volumes:
       - ${MASTER_KEY_FILE:-/etc/adminbox/master.key}:/run/secrets/master.key:ro,z
       - data:/data
@@ -72,6 +73,61 @@ services:
       - no-new-privileges:true
     logging: *logging
 
+  # Logs and monitoring (1.2): Prometheus and Grafana, only while COMPOSE_PROFILES has "monitoring" (scripts/setup-monitoring.sh).
+  # Prometheus is only on the internal network "monitoring": it reads Adminbox over HTTPS, and nothing else reaches it.
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.5.0}
+    profiles: [monitoring]
+    restart: unless-stopped
+    networks: [monitoring]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-90d}"]
+    volumes:
+      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/prometheus.yml:/etc/prometheus/prometheus.yml:ro,z
+      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/adminbox.token:/etc/prometheus/adminbox.token:ro,z
+      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/adminbox-ca.pem:/etc/prometheus/adminbox-ca.pem:ro,z
+      - prometheus:/prometheus
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+  # Grafana over HTTPS only, with no call home and no sign-up.
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana-oss:12.0.0}
+    profiles: [monitoring]
+    restart: unless-stopped
+    depends_on: [prometheus]
+    networks: [default, monitoring]
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_SERVER_PROTOCOL: https
+      GF_SERVER_CERT_FILE: /etc/grafana/tls/grafana.crt
+      GF_SERVER_CERT_KEY: /etc/grafana/tls/grafana.key
+      GF_SERVER_DOMAIN: ${ADMINBOX_HOST:-localhost}
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /etc/grafana/admin-password
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      TZ: ${TZ:-Europe/Paris}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro,z
+      - ./adminbox/monitoring/grafana-dashboard.json:/var/lib/grafana/dashboards/adminbox.json:ro,z
+      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/grafana.crt:/etc/grafana/tls/grafana.crt:ro,z
+      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/grafana.key:/etc/grafana/tls/grafana.key:ro,z
+      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/grafana-admin.txt:/etc/grafana/admin-password:ro,z
+      - grafana:/var/lib/grafana
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
 networks:
   default:
   # Internal: Docker gives it no way out. Containers on it reach each other, and nothing else: not the LAN, not the Internet.
@@ -81,6 +137,12 @@ networks:
       # The server itself has no address on it either, so the database cannot reach what runs on the server.
       com.docker.network.bridge.inhibit_ipv4: "true"
 
+  # Internal too: Prometheus, Grafana and Adminbox only.
+  monitoring:
+    internal: true
+
 volumes:
   data:
   db18:
+  prometheus:
+  grafana:

@@ -45,7 +45,7 @@ def create() -> FastAPI:
         path = request.url.path
         if not path.startswith(("/api/", "/sso/")) or path == "/api/public":
             return await call_next(request)
-        async with gates["sign-in" if path == "/api/login" or path.startswith("/sso/") else "work"]:
+        async with gates["sign-in" if path.startswith(("/api/login", "/sso/")) else "work"]:
             return await call_next(request)
     for part in sorted(pkgutil.iter_modules(routes.__path__), key=lambda m: m.name):
         module = importlib.import_module(f"{routes.__name__}.{part.name}")

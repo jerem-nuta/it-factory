@@ -8,6 +8,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 
 | Version | What is new |
 |---|---|
+| 1.2 | Phone codes (MFA, TOTP), optional: in General settings, Sign-in, nobody, each person, admins or everyone; any authenticator app (Microsoft Authenticator, Okta Verify, Google Authenticator, KeePassXC…), no Internet needed, 10 recovery codes, never for the emergency account. Sign out after 15 minutes without activity and a 30-minute pause after five wrong passwords or codes, both set in Sign-in. Administration, Logs and monitoring: sign-ins of the last 24 hours or 7 days, the last sign-in of each person (when, from where, how), who is signed in now, paused names; the activity sent to a syslog server or SIEM (RFC 5424 over TLS, TCP or UDP, with a test message and a queue when it cannot be reached); `/metrics` for Prometheus with a token, a Grafana dashboard, and Prometheus and Grafana next to Adminbox (`scripts/setup-monitoring.sh`) or in Kubernetes (ServiceMonitor). Ways into each component (web page, SSH, RDP, VNC, Telnet, any link), added from what a scan found. New cluster from a subnet scan, which takes over addresses scanned for the same name. The Helm chart uses the image of its own version. CI lists known flaws and makes an SBOM. |
 | 1.1 | New cluster, in Administration, Components: a cluster, its nodes and their controllers in one form, for Nutanix AHV (with its CVMs), VMware vSphere, Microsoft Hyper-V, Oracle RAC, Kubernetes (control plane and workers, load balancer pool, pod and service networks) and others. Each address says what it is for, and is taken in its subnet. The form checks addresses, ranges, switch ports and names as you type, and the server checks them again. A CSV template per platform fills the whole form. Environments shows one row per cluster, with its nodes and controllers listed when you select it |
 | 1.0f | Updates from the browser: Administration, Updates checks a file you signed on your PC (scripts/sign-update.sh), and a small updater service on the server installs it after a backup, or goes back. Component types and server categories sit under main types and main categories, with a two-level menu; admins add, rename and join them, and choose an icon for each type. A name corrected on an address in Network is also corrected on its server in Environments, and the other way round. New directory groups show up without reloading the page |
 | 1.0e | Brings the data of Strongbox 1.0c into Adminbox (`scripts/from-strongbox.sh`): 1.0d started empty. Subnet scans find DNS names again on small servers: name lookups no longer wait behind the pings and run out of time. "Add to Environments" in a scan opens a form. The version is shown on the sign-in page and under your name in the menu |
@@ -20,7 +21,9 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 | Folder | Content |
 |---|---|
 | `adminbox/` | The application: Python, FastAPI, PostgreSQL |
-| `adminbox/routes/` | One file for each part: sign-in, vault, certificates, network, components, clusters (New cluster), API forms, settings, updates |
+| `adminbox/routes/` | One file for each part: sign-in, phone codes, vault, certificates, network, components, clusters (New cluster), API forms, settings, Logs and monitoring, updates |
+| `adminbox/monitoring/` | The Grafana dashboard, also given by Logs and monitoring and by the Helm chart |
+| `monitoring/` | Grafana settings for `scripts/setup-monitoring.sh`: Prometheus as data source, the dashboard in the folder Adminbox |
 | `adminbox/migrations/versions/` | The changes of the database tables, applied in order when Adminbox starts |
 | `adminbox/static/` | The finished interface, made from `frontend/`. It is kept here so that installing needs no Node |
 | `frontend/` | The source of the interface: `pages/` for what people see, `src/app.js` for what it does |
@@ -39,7 +42,9 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 - Activity is searched through keyed fingerprints of each word, kept in an index; part of a word is found by reading and decrypting the newest 200,000 records.
 - Host names, IP addresses, subnets and component names stay readable: they are network data, not people.
 - Rights are checked by the server at every request. A restricted account does not exist for a user, even when searching.
-- Every sign-in, every password shown or copied, and every change is recorded in Administration, Activity.
+- Every sign-in, every password shown or copied, and every change is recorded in Administration, Activity, and can be sent as it happens to a syslog server or SIEM, over TLS.
+- A phone code (TOTP) can be asked after the password: its secret and the recovery codes are encrypted or kept only as keyed hashes; a code works once. Wrong codes count as wrong passwords.
+- `/metrics` answers only with a token, kept as a keyed hash. Names nobody uses are counted together, so a guessed name never appears in Prometheus.
 - API calls always use the person's own directory account. Its password is never stored.
 - The container runs as an ordinary user, with no privilege and a read-only file system. It cannot change its own code: updates from the browser are installed by a separate service on the server, and only when signed by a key that never leaves your PC.
 - The database publishes no port, and is alone with Adminbox on an internal network: it cannot connect to anything, not even the server.
