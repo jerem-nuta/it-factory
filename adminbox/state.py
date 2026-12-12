@@ -159,7 +159,8 @@ def components(c: Ctx) -> list[dict]:
         groups = [{**g, "ids": ids, "need": min(g["need"], len(ids))} for g in groups if (ids := [i for i in g["ids"] if i not in unseen and i != e.id])]
         net = [{**v, "nics": [n for n in v["nics"] if n["sw"] not in unseen]} for v in e.net]
         out.append({"id": e.id, "name": e.name, "kind": e.kind, "desc": e.descr, "env": e.env, "fqdns": e.fqdns, "ips": e.ips, "restricted": e.restricted, "all": e.everything,
-                    "part": "" if not e.part or e.part in unseen else e.part, "net": net, "deps": [{"id": i, "k": k} for i, k in found.items()] + groups})
+                    "part": "" if not e.part or e.part in unseen else e.part, "net": net, "deps": [{"id": i, "k": k} for i, k in found.items()] + groups,
+                    "roles": e.roles or {}, "ranges": e.ranges or [], "nets": e.nets or [], "meta": e.meta or {}})
     return out
 
 

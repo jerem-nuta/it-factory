@@ -1,6 +1,6 @@
 # Adminbox: deployment, testing and migrations
 
-Version 1.0f, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser).
+Version 1.1, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser). New in 1.1: [New cluster](#step-15-new-cluster-optional).
 
 | Part | What it does | Time |
 |---|---|---|
@@ -45,6 +45,7 @@ Version 1.0f, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on you
 | Projects | Admins create them; users ask for them in **Approvals**. Each project has an owner (a person or a team) and an admin. | Track work next to the accounts and servers it touches. | |
 | Categories and types | Server and account categories, and component types, sit under main names (Infrastructure, Data…; Network, Compute…). Admins manage them in **Administration, Categories** and **Component types**; renaming one renames it everywhere it is used. | Short menus, even with many names. | [Step 11](#step-11-draw-the-dependency-map-optional), [step 14](#step-14-categories-optional) |
 | Updates | From 1.0f, installed from **Administration, Updates** by a small updater service on the server, and only when signed by your own key, which never leaves your PC. A backup is made first, and an update that fails its checks goes back by itself. `git pull` keeps working. | Updates without a terminal, and nobody else can put code on your server, not even through Adminbox. | [Install updates from the browser](#install-updates-from-the-browser) |
+| Clusters | From 1.1, **Administration, Components, New cluster** creates a cluster, its nodes and their controllers in one go: Nutanix AHV, VMware vSphere, Microsoft Hyper-V, Oracle RAC, Kubernetes, or any other. Each address says what it is for. Addresses in a subnet are taken there; a Kubernetes load balancer pool becomes an IPAM range of the cluster. Environments shows one row per cluster, with its parts under it. A CSV file per platform fills the form. | One form instead of a dozen, and a map that is right from the start. | [Step 15](#step-15-new-cluster-optional) |
 | Subnet scan | Ping and the usual ports of each family, inside the subnet only, at most a /22. It never frees or overwrites an address. | Find what is already in use. | Admins change the ports on the subnet page |
 | Wrong passwords | Five, then a 15 minute pause. | Stops guessing. If Active Directory locks accounts after more than five, Adminbox always pauses first. | |
 
@@ -52,7 +53,7 @@ Version 1.0f, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on you
 
 | Tested | Not tested yet |
 |---|---|
-| The application, with 357 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), component types and categories, teams, approvals, projects, critical projects, subnet import and scan. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| The application, with 391 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, component types and categories, teams, approvals, projects, critical projects, subnet import and scan. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
 | Every Docker command of this guide: install, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:18`. My workspace cannot download them, so I used equivalents. PostgreSQL 18 itself: run Part 2 on your server |
 | SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux. The updater building and restarting real containers |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
@@ -449,7 +450,7 @@ Start from the bottom, because a component must exist before another one can dep
 
 The clusters and applications you entered in Network are already in the list. Edit them to complete them.
 
-**A Nutanix cluster, its CVMs and its nodes**, in this order:
+**A Nutanix cluster, its CVMs and its nodes.** Faster: **New cluster** does all of this in one form ([Step 15](#step-15-new-cluster-optional)). By hand, in this order:
 
 1. **The switches**, type `Switch`, each one depending on your network.
 2. **The cluster**, type `AHV cluster`, with nothing else for now.
@@ -500,6 +501,48 @@ Categories sort the servers in Environments and the accounts in the Vault. Each 
 
 **Check:** in **Environments**, add a category to a server with the menu. Rename that category in **Administration, Categories**: the server shows the new name.
 
+## Step 15. New cluster (optional)
+
+**Where:** your browser, as an admin: **Administration, Components, New cluster**. From 1.1.
+
+Create the switches, the network and DNS first ([Step 11](#step-11-draw-the-dependency-map-optional)), and the subnets in **Network**: the form uses them.
+
+1. **Platform and name.** Choose the platform, then the name of the cluster, the domain and the environment. The nodes are named from the cluster: `ahv-dr-n1`, `ahv-dr-cvm1`… For Kubernetes, choose the distribution, 1, 3 or 5 control-plane nodes, and the number of workers (0: the control plane runs the workloads too, like minikube).
+2. **Nodes.** One row per node, one column per address. Type the first address of a column, then **Fill down**: one more for each row. Below, the network of each node: virtual switches (AHV, vSphere, Hyper-V), bridges (Proxmox) or bonds (Oracle, Kubernetes on bare metal), each with its NICs, the switch and the port of the first node. The ports of the other nodes follow. For Kubernetes, **The nodes run on** chooses the cluster their VMs run on instead.
+3. **CVMs** (Nutanix only). One per node, with its CVM and backplane addresses.
+4. **Cluster.** Its own addresses (virtual IP, data services IP, vCenter, SCAN, API server VIP, ingress…), and **Add an address for** to add others. The redundancy: how many CVMs, nodes or control-plane nodes it needs. What it depends on. For Kubernetes, the load balancer pool, the network plugin, and the pod and service networks.
+5. **Check and create.** Everything that will be created, and the addresses taken in each subnet. Press **Create**.
+
+| Platform | Each node | Its controller | The cluster |
+|---|---|---|---|
+| Nutanix AHV | AHV host, IPMI | CVM, backplane | Cluster virtual IP, data services IP; needs N − 1 of its CVMs |
+| VMware vSphere | Management, vMotion, vSAN, iDRAC / iLO | | vCenter |
+| Microsoft Hyper-V | Management, storage 1 and 2 (SMB), BMC | | Cluster name (CNO); needs a majority |
+| Oracle RAC | Public, node VIP, private interconnect | | SCAN 1, 2 and 3 |
+| Kubernetes | Node IP | | API server VIP, ingress (public IP), load balancer pool, pod and service networks; the control plane needs a majority (etcd) |
+| Other (Proxmox…) | Management | | Cluster virtual IP |
+
+**What the form refuses,** in red as you type, and again on the server when you press **Create**: an address used twice, already on a component, taken in a subnet, the network, broadcast or gateway address, in a DHCP or reserved range, or in the pool of another cluster; a switch port already used; a name already used; a pod or service network that overlaps a subnet. Nothing is created unless everything is right.
+
+**What it creates:** the cluster and its nodes and controllers, as components, with their parts, the redundancy and what needs what. The addresses in a subnet are taken there, each saying what it is for, such as `Cluster virtual IP, ahv-dr`. The pool becomes an IPAM range of the cluster. With **Add the cluster in Environments**, the cluster gets one row in **Environments**, with the category you chose, and its nodes and controllers are listed when you select it, to link the accounts that work on each.
+
+**From a CSV file:** in step 1, **Download the template for** your platform, change the names and addresses in Excel, then **Upload a CSV file**. Four columns, `item, name, for, value`, commas or semicolons; one line per setting, address, virtual switch (or bridge, or bond) and NIC:
+
+```
+item,name,for,value
+setting,platform,,Nutanix AHV
+setting,domain,,myhomelab.local
+cluster,ahv-dr,Cluster virtual IP,192.168.1.110
+node,ahv-dr-n1,AHV host,192.168.1.111
+cvm,ahv-dr-cvm1,CVM,192.168.1.114
+virtual switch,vs0,Management and CVM,Active-backup
+nic,vs0,eth0,sw-leaf-a Ethernet1/30
+```
+
+The form opens on **Check and create**, filled. A line it cannot use is listed with its number and the reason; nothing is created before you press **Create**.
+
+**Check:** the cluster's page lists its addresses with what each is for. In **Environments**, the cluster is one row, such as `3 nodes, 3 CVMs`; select it, then a node: **Part of ahv-dr…** goes back. Searching a node's address finds the cluster.
+
 Deployment is finished. Go to Part 2.
 
 ---
@@ -516,7 +559,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `357 passed`. If the test container cannot reach the Debian mirror to install Git, you see `349 passed, 8 skipped`: the 8 tests of the updater need Git. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `391 passed`. If the test container cannot reach the Debian mirror to install Git, you see `383 passed, 8 skipped`: the 8 tests of the updater need Git. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 ## Test 2. The installation
 
@@ -561,7 +604,11 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 | 27 | User: on the map, Ctrl+click a component. Then select a component, **Focus**, and open **Open this view in a new tab** in a private window | Its page opens in a new tab. The private window asks to sign in, then shows the same focused view |
 | 28 | Admin: **Administration, Component types**, rename `Switch` to `Leaf switch` | Every switch says `Leaf switch`, in **Components** and on the map |
 | 29 | Admin: **Administration, Categories**, **Add the usual ones**. In **Environments**, add a category to a server | A menu of main categories; pointing at one shows its categories |
-| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `adminbox-1.0f-update.bundle` | `It is not an Adminbox update`, and nothing changes |
+| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `adminbox-1.1-update.bundle` | `It is not an Adminbox update`, and nothing changes |
+| 31 | Admin: **Administration, Components, New cluster**, Nutanix AHV, 3 nodes, as in [Step 15](#step-15-new-cluster-optional). On the Nodes step, type an address of the DHCP range | Red: `In the DHCP range of …`, and **Next** says what to fix |
+| 32 | Admin: finish and **Create** | The cluster's page, each address with what it is for. In **Network**, the addresses are taken, such as `Cluster virtual IP, ahv-dr` |
+| 33 | User: **Environments** | One row for the cluster, `3 nodes, 3 CVMs`. Select it: its nodes and CVMs are listed. There is no **New cluster** for a user |
+| 34 | Admin: **New cluster**, Kubernetes, **Download the template for Kubernetes**, then **Upload a CSV file** with it | The form opens on **Check and create**, filled, with no line ignored |
 
 ## Test 4. API forms
 
@@ -617,11 +664,11 @@ There are two ways. **From the browser**, once the updater is set up ([below](#i
 
 Each version comes as two files: the complete folder (`.zip`), and the update (`.bundle`) for the folder you already have. **Use the bundle, not the zip:** replacing your folder with a new zip loses the address of your GitLab ([Keep the copies in step](#keep-the-copies-in-step)).
 
-**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.0f, for example:
+**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.1, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.0f-update.bundle" main
-git push origin main v1.0f
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.1-update.bundle" main
+git push origin main v1.1
 ```
 
 **2. On the server,** make a backup, then install:
@@ -671,17 +718,17 @@ sudo bash scripts/check.sh
 
 ### Each new version
 
-**1. On your PC,** pull the bundle as usual, sign it, and keep GitLab in step. For version 1.0g, for example:
+**1. On your PC,** pull the bundle as usual, sign it, and keep GitLab in step. For version 1.1, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.0g-update.bundle" main
-bash scripts/sign-update.sh 1.0g
-git push origin main v1.0g release-1.0g
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.1-update.bundle" main
+bash scripts/sign-update.sh 1.1
+git push origin main v1.1 release-1.1
 ```
 
-The second line writes `adminbox-1.0g-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
+The second line writes `adminbox-1.1-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
 
-**2. In Adminbox:** **Administration, Updates**, **Update file**, choose `adminbox-1.0g-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
+**2. In Adminbox:** **Administration, Updates**, **Update file**, choose `adminbox-1.1-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
 
 | Check | Refused when |
 |---|---|
@@ -690,7 +737,7 @@ The second line writes `adminbox-1.0g-signed.bundle` in your Downloads folder. T
 | Signed by an allowed key | It is not signed, or by a key that is not in `/etc/adminbox/update-signers` |
 | Version | The signed tag and the code inside say different versions |
 
-When all four pass, the page shows what is new. Press **Install 1.0g**. The updater makes a backup, moves the code to the signed version, builds it, restarts Adminbox and runs `check.sh`. The page follows each step, and goes on by itself while Adminbox restarts. Then press **Open the new version**.
+When all four pass, the page shows what is new. Press **Install 1.1**. The updater makes a backup, moves the code to the signed version, builds it, restarts Adminbox and runs `check.sh`. The page follows each step, and goes on by itself while Adminbox restarts. Then press **Open the new version**.
 
 **If the new version fails its checks,** the updater goes back by itself: the code of before, and the backup made just before. The page says so. Nothing is lost.
 
@@ -1040,7 +1087,7 @@ It only reads one project. This is [step 2.3](#step-2-put-the-code-on-gitlab-or-
 
 It signs the updates you install from the browser ([Install updates from the browser](#install-updates-from-the-browser)). It is an SSH key too, but a separate one: `~/.ssh/adminbox-release`, made by `bash scripts/sign-update.sh --new-key`. It is never sent to GitLab or to the server; the server only holds its public part, in `/etc/adminbox/update-signers`.
 
-- **What it signs:** a tag `release-1.0g` on the version `v1.0g`. `sign-update.sh` makes the tag, then the file to upload. Push the tag to GitLab with the version, as in the commands above.
+- **What it signs:** a tag `release-1.1` on the version `v1.1`. `sign-update.sh` makes the tag, then the file to upload. Push the tag to GitLab with the version, as in the commands above.
 - **A new key,** if the old one is lost or someone else may have it: `mv ~/.ssh/adminbox-release ~/.ssh/adminbox-release.old`, then `bash scripts/sign-update.sh --new-key` and `--server-line`, and paste the line on the server. The old key no longer works from that moment.
 - **Several people:** each makes their own key, and each line goes in `/etc/adminbox/update-signers`, one per line (`sudo tee -a` instead of `sudo tee`).
 
@@ -1206,7 +1253,7 @@ sudo docker compose logs --tail 50 app
 | Updates: `It does not continue from the version in use` | The code on the server was changed by hand. Put it back on GitLab's version, as in [Keep the copies in step](#keep-the-copies-in-step) |
 | Updates: the page waits and nothing happens | The updater is not running. `sudo systemctl status adminbox-updater.path`, then `sudo journalctl -u adminbox-updater -n 50 --no-pager` |
 | Updates: the new version failed, and going back failed too | Adminbox may be down. Put back the version that worked and the backup the page named: `cd /opt/adminbox`, `sudo git reset --hard v1.0f`, `sudo docker compose up -d --build`, `sudo bash scripts/restore.sh backups/THE-FILE-THE-PAGE-NAMED.dump`, `sudo bash scripts/check.sh` |
-| `sign-update.sh`: `Your folder has no version 1.0g` | Pull its bundle into your folder first |
+| `sign-update.sh`: `Your folder has no version 1.1` | Pull its bundle into your folder first |
 | `sign-update.sh`: `error: Load key … incorrect passphrase` | The passphrase of your signing key. If it is lost, make a new key ([Your signing key](#your-signing-key)) |
 | `the database cannot connect out` is a PROBLEM in check.sh | Docker is too old to remove the server's address from the internal network. Update Docker, then `sudo docker compose down` and `sudo docker compose up -d` |
 

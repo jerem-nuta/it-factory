@@ -3,7 +3,7 @@
 import datetime as dt
 import secrets
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB as Json
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -210,6 +210,12 @@ class Element(Base):
     groups: Mapped[list] = mapped_column(Json, default=list)
     # its network, such as a node: [{"name": "vs0", "use", "bond", "mode", "stop": true, "nics": [{"nic": "eth0", "sw": switch id, "port": "Ethernet1/1"}]}]
     net: Mapped[list] = mapped_column(Json, default=list)
+    # 1.1: what each of its addresses is for, {"10.0.0.5": "API server VIP"}; address ranges it owns, [{"role", "from", "to"}];
+    # networks used inside it that are not in Network, [{"role": "Pod network", "cidr"}]; and how it was made, {"platform", "dist", "cni"}
+    roles: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
+    ranges: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))
+    nets: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))
+    meta: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
 
 
 class Dependency(Base):

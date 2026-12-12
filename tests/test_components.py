@@ -35,7 +35,8 @@ def test_everyone_sees_the_map_with_its_addresses(admin, user):
     add(admin, "Cluster", [net], kind="AHV cluster", desc="Production", env="Production", all="limit")
     for who in (admin, user):
         p = parts(who)
-        assert p["Core network"] | {"id": ""} == {"id": "", "name": "Core network", "kind": "Network", "desc": "", "env": "", "fqdns": ["sw01.lab.test"], "ips": ["10.0.0.2", "fd00::1"], "restricted": False, "all": "", "part": "", "net": [], "deps": []}
+        assert p["Core network"] | {"id": ""} == {"id": "", "name": "Core network", "kind": "Network", "desc": "", "env": "", "fqdns": ["sw01.lab.test"], "ips": ["10.0.0.2", "fd00::1"], "restricted": False, "all": "", "part": "", "net": [], "deps": [],
+                                                   "roles": {}, "ranges": [], "nets": [], "meta": {}}
         assert p["Cluster"]["desc"] == "Production" and p["Cluster"]["env"] == "Production" and p["Cluster"]["all"] == "limit"
         assert links(who) == {"Core network": {}, "Cluster": {"Core network": "stop"}}
 

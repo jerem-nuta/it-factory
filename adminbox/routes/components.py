@@ -82,6 +82,7 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
     x.name, x.kind, x.descr = name, body.kind.strip() or "Other", body.desc.strip()
     x.env = body.env if body.env in config.ENVIRONMENTS else ""
     x.fqdns, x.ips = list(dict.fromkeys(fqdns)), list(dict.fromkeys(ips))
+    x.roles = {ip: role for ip, role in (x.roles or {}).items() if ip in x.ips}  # what each address is for (New cluster): kept while the address stays
     x.restricted, x.everything = body.restricted, body.all
     _parts(c, x, body)
 

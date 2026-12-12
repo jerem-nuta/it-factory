@@ -8,6 +8,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 
 | Version | What is new |
 |---|---|
+| 1.1 | New cluster, in Administration, Components: a cluster, its nodes and their controllers in one form, for Nutanix AHV (with its CVMs), VMware vSphere, Microsoft Hyper-V, Oracle RAC, Kubernetes (control plane and workers, load balancer pool, pod and service networks) and others. Each address says what it is for, and is taken in its subnet. The form checks addresses, ranges, switch ports and names as you type, and the server checks them again. A CSV template per platform fills the whole form. Environments shows one row per cluster, with its nodes and controllers listed when you select it |
 | 1.0f | Updates from the browser: Administration, Updates checks a file you signed on your PC (scripts/sign-update.sh), and a small updater service on the server installs it after a backup, or goes back. Component types and server categories sit under main types and main categories, with a two-level menu; admins add, rename and join them, and choose an icon for each type. A name corrected on an address in Network is also corrected on its server in Environments, and the other way round. New directory groups show up without reloading the page |
 | 1.0e | Brings the data of Strongbox 1.0c into Adminbox (`scripts/from-strongbox.sh`): 1.0d started empty. Subnet scans find DNS names again on small servers: name lookups no longer wait behind the pings and run out of time. "Add to Environments" in a scan opens a form. The version is shown on the sign-in page and under your name in the menu |
 | 1.0d | Strongbox is now called Adminbox: application, commands, folders, database and images (see DEPLOYMENT.md to switch). The database is alone with Adminbox on an internal Docker network and cannot connect out; on Kubernetes, a NetworkPolicy blocks its outgoing traffic. Subnet scans show the name Adminbox knows when the DNS has none, and say when the DNS disagrees. The guide explains Git: SSH keys, new projects, keeping copies in step, deleting |
@@ -19,7 +20,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 | Folder | Content |
 |---|---|
 | `adminbox/` | The application: Python, FastAPI, PostgreSQL |
-| `adminbox/routes/` | One file for each part: sign-in, vault, certificates, network, components, API forms, settings |
+| `adminbox/routes/` | One file for each part: sign-in, vault, certificates, network, components, clusters (New cluster), API forms, settings, updates |
 | `adminbox/migrations/versions/` | The changes of the database tables, applied in order when Adminbox starts |
 | `adminbox/static/` | The finished interface, made from `frontend/`. It is kept here so that installing needs no Node |
 | `frontend/` | The source of the interface: `pages/` for what people see, `src/app.js` for what it does |
