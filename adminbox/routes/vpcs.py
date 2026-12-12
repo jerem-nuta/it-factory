@@ -1,0 +1,332 @@
+"""Administration, VPCs and overlay: VPCs of Nutanix Flow Virtual Networking and Tier-1 gateways of VMware NSX,
+each an address space of its own; the external networks they reach the outside through; and the underlay
+(TEP pool, MTU, top-of-rack pair, AS number, prefixes kept out of BGP). The subnets of Network are the physical network.
+
+The server refuses what cannot work: a routed range announced twice, a routed range on top of the physical network,
+a floating IP outside its network or used twice. The page also lists what only deserves a look (Checks)."""
+
+import ipaddress
+import re
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from ..core import Ctx, Stop, admin, get_setting, put_setting
+from ..tables import Element, Subnet, Vpc, VpcExternal, new_id, now
+
+router = APIRouter(prefix="/api")
+PLATFORMS = {"nutanix": "VPC", "nsx": "Tier-1 gateway"}
+NAME = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
+UNDERLAY = {"tep": "", "mtu": "", "hosts": "", "asn": "", "torA": "", "torB": "", "excl": ""}
+
+
+def net(text: str, what: str) -> ipaddress.IPv4Network:
+    """A range such as 10.100.20.0/24, from /16 to /30, written from its first address."""
+    try:
+        n = ipaddress.IPv4Network(text.strip(), strict=False)
+    except ValueError:
+        raise Stop(400, f"{what}: {text or 'nothing'} is not a range, such as 10.100.20.0/24.") from None
+    if not 16 <= n.prefixlen <= 30:
+        raise Stop(400, f"{what}: use a range from /16 to /30.")
+    if str(n) != text.strip():
+        raise Stop(400, f"{what}: write the start of the range, {n}.")
+    return n
+
+
+def addr(text: str, what: str) -> ipaddress.IPv4Address:
+    try:
+        return ipaddress.IPv4Address(text.strip())
+    except ValueError:
+        raise Stop(400, f"{what}: {text or 'nothing'} is not an IPv4 address.") from None
+
+
+def asn(text: str, what: str) -> str:
+    text = (text or "").strip()
+    if text and (not text.isdigit() or not 1 <= int(text) <= 4294967295):
+        raise Stop(400, f"{what}: an AS number goes from 1 to 4294967295.")
+    return text
+
+
+# ---------- what the page gets
+
+def everything(s) -> dict:
+    ext = list(s.scalars(select(VpcExternal).order_by(func.lower(VpcExternal.name))))
+    return {
+        "externals": [{"id": x.id, "name": x.name, "cidr": x.cidr, "vlan": x.vlan, "nat": x.nat} for x in ext],
+        "list": [{"id": v.id, "name": v.name, "plat": v.platform, "mode": v.mode, "ext": v.external, "t0": v.tier0,
+                  "bgp": {"asn": "", "gws": [], "peers": [], **(v.bgp or {})}, "subnets": v.subnets or [], "fips": v.fips or []}
+                 for v in s.scalars(select(Vpc).order_by(func.lower(Vpc.name)))],
+        "under": {**UNDERLAY, **get_setting(s, "underlay", {})},
+    }
+
+
+# ---------- one VPC
+
+class SubnetIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    cidr: str = Field(max_length=18)
+    gw: str = Field("", max_length=15)
+    stretch: bool = False
+
+
+class FipIn(BaseModel):
+    ext: str = Field(max_length=15)
+    int: str = Field(max_length=15)
+    vm: str = Field("", max_length=60)
+
+
+class GwIn(BaseModel):
+    name: str = Field("", max_length=40)
+    ip: str = Field(max_length=15)
+    asn: str = Field("", max_length=10)
+
+
+class BgpIn(BaseModel):
+    asn: str = Field("", max_length=10)
+    gws: list[GwIn] = Field(default_factory=list, max_length=8)
+    peers: list[GwIn] = Field(default_factory=list, max_length=8)
+
+
+class VpcIn(BaseModel):
+    name: str = Field(min_length=1, max_length=63, pattern=NAME)
+    plat: str = Field(pattern="^(nutanix|nsx)$")
+    mode: str = Field(pattern="^(nat|nonat)$")
+    ext: str = Field("", max_length=32)
+    t0: str = Field("", max_length=63)
+    subnets: list[SubnetIn] = Field(min_length=1, max_length=64)
+    fips: list[FipIn] = Field(default_factory=list, max_length=200)
+    bgp: BgpIn = Field(default_factory=BgpIn)
+
+
+def physical(s) -> list[tuple[str, ipaddress.IPv4Network]]:
+    """The physical network: the subnets of Network, the external networks and the TEP pool."""
+    out = [(f"{x.name} {x.cidr}", ipaddress.IPv4Network(x.cidr, strict=False)) for x in s.scalars(select(Subnet))]
+    out += [(f"{x.name} {x.cidr}", ipaddress.IPv4Network(x.cidr)) for x in s.scalars(select(VpcExternal))]
+    tep = get_setting(s, "underlay", {}).get("tep", "")
+    if tep:
+        out.append((f"TEP pool {tep}", ipaddress.IPv4Network(tep)))
+    return out
+
+
+def check(s, b: VpcIn, vpc_id: str) -> dict:
+    """The VPC as it will be stored, or the first reason it cannot work."""
+    what = PLATFORMS[b.plat]
+    others = [v for v in s.scalars(select(Vpc)) if v.id != vpc_id]
+    if any(v.name.lower() == b.name.lower() for v in others):
+        raise Stop(400, f"Another VPC is already called {b.name}.")
+    x = s.get(VpcExternal, b.ext) if b.ext else None
+    if b.ext and x is None:
+        raise Stop(400, "This external network does not exist any more.")
+    if x is not None and x.nat != (b.mode == "nat"):
+        raise Stop(400, f"{x.name} is {'behind NAT' if x.nat else 'routed'}: choose an external network that matches the routing of this {what}.")
+    xnet = ipaddress.IPv4Network(x.cidr) if x else None
+    nets, subnets = [], []
+    for i, n in enumerate(b.subnets, 1):
+        label = f"Subnet {i}, {n.name.strip()}"
+        c = net(n.cidr, label)
+        if n.gw.strip() and addr(n.gw, label) not in c:
+            raise Stop(400, f"{label}: the gateway {n.gw.strip()} is not in {c}.")
+        for name, o in nets:
+            if c.overlaps(o):
+                raise Stop(400, f"{label}: {c} overlaps {name} of this {what}.")
+        nets.append((n.name.strip(), c))
+        subnets.append({"name": n.name.strip(), "cidr": str(c), "gw": n.gw.strip(), "stretch": n.stretch})
+    if b.mode == "nonat":
+        for v in others:
+            if v.mode != "nonat":
+                continue
+            for o in v.subnets or []:
+                for name, c in nets:
+                    if c.overlaps(ipaddress.IPv4Network(o["cidr"])):
+                        raise Stop(400, f"{name} {c} is also routed in {v.name} ({o['cidr']}): both would be announced through BGP. Change one range, or put one VPC behind NAT.")
+        for label, p in physical(s):
+            for name, c in nets:
+                if c.overlaps(p):
+                    raise Stop(400, f"{name} {c} overlaps {label} of the physical network, and this {what} is routed.")
+    fips, used = [], {f["ext"]: v.name for v in others for f in (v.fips or [])}
+    for i, f in enumerate(b.fips, 1):
+        label = f"Floating IP {i}"
+        if xnet is None:
+            raise Stop(400, f"{label}: choose the external network first.")
+        e, n = addr(f.ext, label), addr(f.int, label)
+        if e not in xnet:
+            raise Stop(400, f"{label}: {e} is not in {x.name} {x.cidr}.")
+        if str(e) in used:
+            raise Stop(400, f"{label}: {e} is already a floating IP of {used[str(e)]}.")
+        if not any(n in c for _, c in nets):
+            raise Stop(400, f"{label}: {n} is in none of the subnets of this {what}.")
+        used[str(e)] = b.name
+        fips.append({"ext": str(e), "int": str(n), "vm": f.vm.strip()})
+    bgp = {"asn": asn(b.bgp.asn, "BGP"), "gws": [], "peers": []}
+    if b.mode == "nonat":
+        for key, rows, word in (("gws", b.bgp.gws, "Gateway" if b.plat == "nutanix" else "Uplink"), ("peers", b.bgp.peers, "Peer")):
+            for i, g in enumerate(rows, 1):
+                label = f"{word} {i}"
+                ip = addr(g.ip, label)
+                if xnet is None:
+                    raise Stop(400, f"{label}: choose the external network first.")
+                if ip not in xnet:
+                    raise Stop(400, f"{label}: {ip} is not in {x.name} {x.cidr}.")
+                row = {"name": g.name.strip(), "ip": str(ip)}
+                if key == "peers":
+                    row["asn"] = asn(g.asn, label)
+                bgp[key].append(row)
+    return {"name": b.name, "platform": b.plat, "mode": b.mode, "external": x.id if x else "", "tier0": b.t0.strip() if b.plat == "nsx" else "",
+            "subnets": subnets, "fips": fips, "bgp": bgp}
+
+
+def _summary(v: dict) -> str:
+    return f"{PLATFORMS[v['platform']]}, {'No-NAT, BGP' if v['mode'] == 'nonat' else 'NAT'}, " + ", ".join(f"{n['name']} {n['cidr']}" for n in v["subnets"])
+
+
+@router.post("/vpcs")
+def add_vpc(body: VpcIn, c: Ctx = Depends(admin)):
+    v = check(c.s, body, "")
+    c.s.add(Vpc(id=new_id(), changed=now(), **v))
+    c.audit(f"{PLATFORMS[v['platform']]} added", v["name"], _summary(v))
+    return c.done()
+
+
+@router.put("/vpcs/{vpc_id}")
+def change_vpc(vpc_id: str, body: VpcIn, c: Ctx = Depends(admin)):
+    row = c.s.get(Vpc, vpc_id)
+    if row is None:
+        raise Stop(404, "This VPC does not exist any more.")
+    v = check(c.s, body, vpc_id)
+    for k, val in v.items():
+        setattr(row, k, val)
+    row.changed = now()
+    c.audit(f"{PLATFORMS[v['platform']]} changed", v["name"], _summary(v))
+    return c.done()
+
+
+@router.delete("/vpcs/{vpc_id}")
+def delete_vpc(vpc_id: str, c: Ctx = Depends(admin)):
+    row = c.s.get(Vpc, vpc_id)
+    if row is None:
+        raise Stop(404, "This VPC does not exist any more.")
+    c.audit(f"{PLATFORMS[row.platform]} deleted", row.name)
+    c.s.delete(row)
+    return c.done()
+
+
+class ImportIn(BaseModel):
+    vpcs: list[VpcIn] = Field(min_length=1, max_length=200)
+
+
+@router.post("/vpcs/import")
+def import_vpcs(body: ImportIn, c: Ctx = Depends(admin)):
+    """VPCs read from Prism Central or NSX. Those already here, by name, are kept as they are."""
+    have = {n.lower() for n in c.s.scalars(select(Vpc.name))}
+    added = []
+    for b in body.vpcs:
+        if b.name.lower() in have:
+            continue
+        try:
+            v = check(c.s, b, "")
+        except Stop as e:
+            raise Stop(400, f"{b.name}: {e.message}") from None
+        c.s.add(Vpc(id=new_id(), changed=now(), **v))
+        c.s.flush()
+        have.add(b.name.lower())
+        added.append(b.name)
+    if added:
+        c.audit("VPCs imported", "", ", ".join(added)[:900])
+    return c.done(added=added)
+
+
+# ---------- external networks
+
+class ExternalIn(BaseModel):
+    name: str = Field(min_length=1, max_length=63, pattern=NAME)
+    cidr: str = Field(max_length=18)
+    vlan: str = Field("", max_length=4, pattern=r"^\d{0,4}$")
+    nat: bool = True
+
+
+def _external(c: Ctx, b: ExternalIn, ext_id: str) -> dict:
+    n = net(b.cidr, b.name)
+    if b.vlan and not 1 <= int(b.vlan) <= 4094:
+        raise Stop(400, "A VLAN goes from 1 to 4094.")
+    if any(x.id != ext_id and x.name.lower() == b.name.lower() for x in c.s.scalars(select(VpcExternal))):
+        raise Stop(400, f"Another external network is already called {b.name}.")
+    for x in c.s.scalars(select(VpcExternal)):
+        if x.id != ext_id and n.overlaps(ipaddress.IPv4Network(x.cidr)):
+            raise Stop(400, f"{n} overlaps the external network {x.name} {x.cidr}.")
+    if ext_id:
+        users = [v for v in c.s.scalars(select(Vpc).where(Vpc.external == ext_id))]
+        for v in users:
+            if (v.mode == "nat") != b.nat:
+                raise Stop(400, f"{v.name} uses this network {'behind NAT' if v.mode == 'nat' else 'routed'}: change it first.")
+            inside = [f["ext"] for f in v.fips or []] + [g["ip"] for k in ("gws", "peers") for g in (v.bgp or {}).get(k, [])]
+            out = [ip for ip in inside if ipaddress.IPv4Address(ip) not in n]
+            if out:
+                raise Stop(400, f"{v.name} uses {out[0]}, which would be outside {n}.")
+    return {"name": b.name, "cidr": str(n), "vlan": b.vlan, "nat": b.nat}
+
+
+@router.post("/vpc-externals")
+def add_external(body: ExternalIn, c: Ctx = Depends(admin)):
+    x = _external(c, body, "")
+    c.s.add(VpcExternal(id=new_id(), changed=now(), **x))
+    c.audit("External network added", x["name"], f"{x['cidr']}, VLAN {x['vlan'] or 'none'}, {'NAT' if x['nat'] else 'No-NAT, BGP'}")
+    return c.done()
+
+
+@router.put("/vpc-externals/{ext_id}")
+def change_external(ext_id: str, body: ExternalIn, c: Ctx = Depends(admin)):
+    row = c.s.get(VpcExternal, ext_id)
+    if row is None:
+        raise Stop(404, "This external network does not exist any more.")
+    x = _external(c, body, ext_id)
+    for k, val in x.items():
+        setattr(row, k, val)
+    row.changed = now()
+    c.audit("External network changed", x["name"], f"{x['cidr']}, VLAN {x['vlan'] or 'none'}, {'NAT' if x['nat'] else 'No-NAT, BGP'}")
+    return c.done()
+
+
+@router.delete("/vpc-externals/{ext_id}")
+def delete_external(ext_id: str, c: Ctx = Depends(admin)):
+    row = c.s.get(VpcExternal, ext_id)
+    if row is None:
+        raise Stop(404, "This external network does not exist any more.")
+    users = sorted(c.s.scalars(select(Vpc.name).where(Vpc.external == ext_id)), key=str.lower)
+    if users:
+        raise Stop(400, f"Used by {', '.join(users)}. Change {'it' if len(users) == 1 else 'them'} first.")
+    c.audit("External network deleted", row.name, row.cidr)
+    c.s.delete(row)
+    return c.done()
+
+
+# ---------- the underlay
+
+class UnderIn(BaseModel):
+    tep: str = Field(max_length=18)
+    mtu: str = Field("", max_length=5, pattern=r"^\d{0,5}$")
+    hosts: str = Field("", max_length=4, pattern=r"^\d{0,4}$")
+    asn: str = Field("", max_length=10)
+    torA: str = Field("", max_length=32)
+    torB: str = Field("", max_length=32)
+    excl: str = Field("", max_length=1000)
+
+
+@router.put("/underlay")
+def save_underlay(body: UnderIn, c: Ctx = Depends(admin)):
+    tep = str(net(body.tep, "TEP pool"))
+    if body.mtu and not 576 <= int(body.mtu) <= 9216:
+        raise Stop(400, "The MTU goes from 576 to 9216.")
+    for sw in (body.torA, body.torB):
+        if sw and c.s.get(Element, sw) is None:
+            raise Stop(400, "This switch is no longer on the map.")
+    if body.torA and body.torA == body.torB:
+        raise Stop(400, "Choose two different switches, or only one.")
+    excl = [str(net(e, "Prefixes kept out of BGP")) for e in re.split(r"[\s,;]+", body.excl) if e]
+    out = {"tep": tep, "mtu": body.mtu, "hosts": body.hosts, "asn": asn(body.asn, "AS number of the switches"), "torA": body.torA, "torB": body.torB, "excl": ", ".join(excl)}
+    before = {**UNDERLAY, **get_setting(c.s, "underlay", {})}
+    put_setting(c.s, "underlay", out)
+    changed = [f"{k}: {before[k] or 'none'} to {out[k] or 'none'}" for k in out if before[k] != out[k]]
+    if changed:
+        c.audit("Underlay changed", "", "; ".join(changed)[:900])
+    return c.done()

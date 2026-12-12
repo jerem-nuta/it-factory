@@ -16,6 +16,7 @@ from .. import config, crypto, db, directory, sso, state, totp, web
 from ..core import (EMERGENCY, Ctx, Stop, check_caller, client_ip, count, failed, find_session, general, get_setting, put_setting, record, role_for, rules,
                     signed_in, start_session, succeeded, wait_before)
 from ..tables import Directory, PendingSignIn, PersonCode, SsoState, now
+from .look import must_accept
 
 router = APIRouter()
 hasher = PasswordHasher()
@@ -35,6 +36,7 @@ class Login(BaseModel):
     dir: str = Field(max_length=32)
     user: str = Field(min_length=1, max_length=320)
     password: str = Field(min_length=1, max_length=1024)
+    accepted: bool = False  # the notice of the sign-in page, when people must accept it
 
 
 @router.get("/api/public")
@@ -48,6 +50,9 @@ def login(body: Login, request: Request, response: Response):
     check_caller(request)
     ip, user = client_ip(request), body.user.strip()
     with db.session() as s:
+        notice = must_accept(s)
+        if notice and not body.accepted:
+            raise Stop(400, "Tick “I have read and accept this notice” first.")
         d = None if body.dir == "local" else s.get(Directory, body.dir)
         if body.dir != "local" and (d is None or not d.on or d.type not in (directory.AD, directory.LDAP)):
             raise Stop(400, "Choose a directory.")
@@ -110,7 +115,7 @@ def login(body: Login, request: Request, response: Response):
             return out
         succeeded(s, name)
         start_session(s, response, request, found["id"], found["name"], body.dir, groups)
-        record(s, found["id"], ip, "Emergency sign-in" if d is None else "Signed in", where, role)
+        record(s, found["id"], ip, "Emergency sign-in" if d is None else "Signed in", where, role + (", notice accepted" if notice else ""))
         count(s, found["id"], way, "ok", ip)
         s.commit()
         return {"role": role}
@@ -242,8 +247,10 @@ def _back(request: Request, message: str) -> RedirectResponse:
 
 
 @router.get("/sso/{dir_id}/start")
-def sso_start(dir_id: str, request: Request):
+def sso_start(dir_id: str, request: Request, accepted: str = ""):
     with db.session() as s:
+        if must_accept(s) and accepted != "1":
+            return _back(request, "Tick “I have read and accept this notice” first.")
         d = _provider(s, dir_id)
         state_id = secrets.token_urlsafe(24)
         try:

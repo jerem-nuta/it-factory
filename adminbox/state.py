@@ -10,7 +10,9 @@ from sqlalchemy import func, select
 from . import __version__, access, config, db, net, scanner
 from .core import Ctx, general, get_setting, maintenance, rules
 from .routes import names as name_lists
+from .routes import vpcs
 from .routes.codes import my_code
+from .routes.look import look, look_admin
 from .tables import (AccessRequest, Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
                      DueRequest, Element, GroupRight, IpAddress, Person, PersonalSecret, Project, ProjectFile, ProjectLink, ProjectLog,
                      ProjectRequest, ProjectRequestFile, Server, Subnet, Team)
@@ -251,6 +253,7 @@ def build(c: Ctx) -> dict:
             "emergency": {k: v for k, v in get_setting(s, "emergency", {"on": False, "changed": ""}).items() if k != "hash"},
             "db": database(here, kind_of(here)), "prevDb": database(before, kind_of(before)) if before else None,
             "totals": {"personal secret": s.scalar(select(func.count()).select_from(PersonalSecret))},
+            "look": look_admin(s), "vpc": vpcs.everything(s),
         }
     return out
 
@@ -261,4 +264,4 @@ def public(s) -> dict:
     e = get_setting(s, "emergency", {"on": False})
     return {"app": general(s)["name"], "version": __version__, "maint": {"on": m["on"], "mode": m["mode"], "msg": m["msg"], "until": m["until"]},
             "dirs": [{"id": d.id, "name": d.name, "type": d.type} for d in s.scalars(select(Directory).where(Directory.on).order_by(Directory.created))],
-            "emergency": bool(e.get("on"))}
+            "emergency": bool(e.get("on")), "look": look(s)}

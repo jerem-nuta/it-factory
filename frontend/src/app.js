@@ -8,11 +8,12 @@ import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from
 import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS } from './map.js';
 const h = React.createElement;
-const RED = ['Monitoring', 'ClusterNew', 'Categories', 'Types', 'Updates', 'SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
-const TITLES = { Monitoring: 'Logs and monitoring', MyCode: 'Phone code', Code: 'Sign in', ClusterNew: 'New cluster', Categories: 'Categories', Types: 'Component types', Updates: 'Updates', Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
+const RED = ['Vpcs', 'Monitoring', 'ClusterNew', 'Categories', 'Types', 'Updates', 'SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
+const TITLES = { Vpcs: 'VPCs and overlay', Monitoring: 'Logs and monitoring', MyCode: 'Phone code', Code: 'Sign in', ClusterNew: 'New cluster', Categories: 'Categories', Types: 'Component types', Updates: 'Updates', Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
 
 // ---------- what this browser knows
 const NOBODY = () => ({
+  look: {}, vpc: { list: [], externals: [], under: {} },
   ready: false, closed: null, role: '', me: { id: '', name: '' }, toast: '', servers: [], accounts: [], secrets: [], certs: [], reqs: [], elements: [], subnets: [], dirs: [], map: {}, people: [], models: [], apiEnvs: [], forms: [], calls: [], envNames: [], maint: { on: false }, web: {}, db: {}, prevDb: null, totals: {}, emergency: {}, teams: [], myTeams: [], asks: [], projects: [], preqs: [], dreqs: [], manager: false, prefs: {}, persons: [],
   scanFamilies: [], portNames: {}, ops: {}, projOpen: null, sel: '', srvSel: '', editId: null, curDir: '', netOpen: null, netIp: '', netEdit: null, formId: null, apiTab: 'forms', mapView: 'map', mapSel: null, mapAlso: [], unfold: [], mapQ: '', mapOnly: [], focus: null, compId: null, compEdit: null, compBack: 'CompAdmin' // where this person is in the pages
 });
@@ -193,8 +194,10 @@ class CatMenu extends React.Component {
           inMain.map((c) => h('button', { key: c, type: 'button', 'data-col': 'cat', onClick: () => choose(c), style: btn({ background: t.pick }) }, lead(c), h('span', { style: { fontWeight: 600, overflowWrap: 'anywhere' } }, c))))));
   }
 }
+// the left side of the sign-in pages: the admin's picture, or the usual characters
+const picVals = () => { const l = (S.pub && S.pub.look) || {}, on = l.side === 'mine' && !!l.pic; return { pic: on, noPic: !on, picCss: on ? 'url("/look/pic?v=' + l.pic + '")' : 'none' }; };
 class Base extends React.Component {
-  common() { const n = S.reqs.filter((r) => r.status === 'Waiting').length; return { yes: true, toAnswer: S.asks.filter((x) => x.status === 'wait' && x.canAnswer).length + (S.role === 'Admin' ? S.preqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) + (S.manager ? S.dreqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) || '', app: S.app, isAdmin: S.role === 'Admin', codeMenu: !!S.code && S.code.rule !== 'no' && S.code.here, roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role, userName: S.me.name, version: S.pub.version ? 'Version ' + S.pub.version : '', waiting: S.role === 'Admin' && n || '', signOut, envNames: S.envNames, aq: this.state && this.state.aq, onAq: (e) => this.setState({ aq: e.target.value }) }; }
+  common() { const n = S.reqs.filter((r) => r.status === 'Waiting').length; return { ...picVals(), yes: true, toAnswer: S.asks.filter((x) => x.status === 'wait' && x.canAnswer).length + (S.role === 'Admin' ? S.preqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) + (S.manager ? S.dreqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) || '', app: S.app, isAdmin: S.role === 'Admin', codeMenu: !!S.code && S.code.rule !== 'no' && S.code.here, roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role, userName: S.me.name, version: S.pub.version ? 'Version ' + S.pub.version : '', waiting: S.role === 'Admin' && n || '', signOut, envNames: S.envNames, aq: this.state && this.state.aq, onAq: (e) => this.setState({ aq: e.target.value }) }; }
   catNames() { return CFG.cat.all(); }
   combo(id, all, pick, create, hint, verb = 'Create') {
     const s = this.state, open = s.add === id, q = open ? s.aq.trim().toLowerCase() : '';
@@ -266,11 +269,11 @@ class Main extends Base {
 
 // ---------- sign in
 class Login extends Base {
-  constructor(p) { super(p); const l = S.pub.dirs.filter(isLdap); this.state = { dir: l.length ? l[0].id : 'local', em: !l.length && !S.pub.dirs.length, user: '', pass: '', error: S.loginMsg, busy: false }; S.loginMsg = ''; }
+  constructor(p) { super(p); const l = S.pub.dirs.filter(isLdap); this.state = { dir: l.length ? l[0].id : 'local', em: !l.length && !S.pub.dirs.length, user: '', pass: '', error: S.loginMsg, busy: false, ok: false }; S.loginMsg = ''; }
   async submit(e) {
     e.preventDefault(); const s = this.state; if (s.busy) return; this.setState({ busy: true, error: '' });
     try {
-      const d = await call('POST', '/api/login', { dir: s.em ? 'local' : s.dir, user: s.em && !s.user.trim() ? 'emergency' : s.user.trim(), password: s.pass });
+      const d = await call('POST', '/api/login', { dir: s.em ? 'local' : s.dir, user: s.em && !s.user.trim() ? 'emergency' : s.user.trim(), password: s.pass, accepted: !!s.ok });
       if (d.code) { S.pending = d; S.codeSetup = null; this.setState({ busy: false, pass: '' }); if (location.hash === '#Code') root.move(); else go('Code'); return; }
       await load(); const to = takeAfter() || 'Main'; if (location.hash === '#' + to) root.move(); else go(to);
     }
@@ -278,11 +281,13 @@ class Login extends Base {
   }
   renderVals() {
     const s = this.state, ldap = S.pub.dirs.filter(isLdap), sso = S.pub.dirs.filter((d) => !isLdap(d)), m = S.pub.maint || {}, hasForm = s.em ? S.pub.emergency : ldap.length > 0;
+    const lk = S.pub.look || {}, must = !!lk.accept, blocked = must && !s.ok;
     return {
+      logo: lk.logo ? '/look/logo?v=' + lk.logo : '', welcome: lk.welcome || '', notice: lk.notice || '', mustAccept: must, ok: s.ok, onOk: (e) => this.setState({ ok: e.target.checked }),
       version: S.pub.version ? 'Version ' + S.pub.version : '',
-      maintMsg: m.on ? (m.mode === 'ro' ? 'Read only. ' : 'Maintenance in progress. ') + m.msg + ' ' + endText(m.until) : '', sso: s.em ? [] : sso.map((d) => ({ name: d.name, url: '/sso/' + d.id + '/start' })), orText: !s.em && sso.length > 0 && ldap.length > 0, hasForm, isEm: s.em,
+      maintMsg: m.on ? (m.mode === 'ro' ? 'Read only. ' : 'Maintenance in progress. ') + m.msg + ' ' + endText(m.until) : '', sso: s.em ? [] : sso.map((d) => ({ name: d.name, url: '/sso/' + d.id + '/start' + (must ? '?accepted=1' : ''), on: !blocked, off: blocked })), orText: !s.em && sso.length > 0 && ldap.length > 0, hasForm, isEm: s.em,
       chooseDir: !s.em && ldap.length > 1, dirs: ldap, dir: s.dir, onDir: (e) => this.setState({ dir: e.target.value }), user: s.user, onUser: (e) => this.setState({ user: e.target.value }), pass: s.pass, onPass: (e) => this.setState({ pass: e.target.value }), error: s.error, submit: (e) => this.submit(e),
-      cant: s.busy || !s.user.trim() || !s.pass, label: s.busy ? 'Signing in' : 'Sign in', nothing: !hasForm && !sso.length && !s.error, msgOnly: !hasForm && !!s.error, canEm: S.pub.emergency && S.pub.dirs.length > 0, toEm: () => this.setState({ em: !s.em, error: '', user: '', pass: '' }), emLabel: s.em ? 'Sign in with your own account' : 'Use the emergency account'
+      cant: s.busy || !s.user.trim() || !s.pass || blocked, label: s.busy ? 'Signing in' : 'Sign in', nothing: !hasForm && !sso.length && !s.error, msgOnly: !hasForm && !!s.error, canEm: S.pub.emergency && S.pub.dirs.length > 0, toEm: () => this.setState({ em: !s.em, error: '', user: '', pass: '' }), emLabel: s.em ? 'Sign in with your own account' : 'Use the emergency account'
     };
   }
 }
@@ -565,14 +570,42 @@ class Export extends Base {
     };
   }
 }
+// General settings, Sign-in page: what the admin chose, before saving
+const lookForm = () => { const l = S.look || {}; return { side: l.side || 'chars', welcome: l.welcome || '', notice: l.notice || '', accept: !!l.accept, pic: null, logo: null, dropPic: false, dropLogo: false }; };
+const PIC_TYPES = ['image/png', 'image/jpeg', 'image/webp'], kbText = (n) => (n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
 class General extends Base {
-  state = { sec: { mfa: (S.rules || {}).mfa || 'no', idle: String((S.rules || {}).idle || 15), pause: String((S.rules || {}).pause || 30) }, name: S.app, w: { mode: S.web.mode, http: S.web.http, https: S.web.https, cert: S.web.cert, certFile: null, keyFile: null }, pfxPass: '', note: '', busy: false };
+  state = { lk: lookForm(), picErr: '', logoErr: '', sec: { mfa: (S.rules || {}).mfa || 'no', idle: String((S.rules || {}).idle || 15), pause: String((S.rules || {}).pause || 30) }, name: S.app, w: { mode: S.web.mode, http: S.web.http, https: S.web.https, cert: S.web.cert, certFile: null, keyFile: null }, pfxPass: '', note: '', busy: false };
   async save() {
     const s = this.state, w = s.w; this.setState({ busy: true, note: '' });
     const ru = S.rules || {}, sec = { mfa: s.sec.mfa, idle: +s.sec.idle, pause: +s.sec.pause };
     if (sec.mfa !== ru.mfa || sec.idle !== ru.idle || sec.pause !== ru.pause) { if (!(await act('PUT', '/api/signin-rules', sec))) return this.setState({ busy: false }); }
+    if (this.lookChanged()) {
+      const lk = s.lk, r = await act('POST', '/api/look', form({ side: lk.side, welcome: lk.welcome.trim(), notice: lk.notice.trim(), accept: lk.accept && !!lk.notice.trim(), drop_pic: lk.dropPic, drop_logo: lk.dropLogo, pic: lk.pic && lk.pic.file, logo: lk.logo && lk.logo.file }));
+      if (!r) return this.setState({ busy: false });
+      const l = S.look; S.pub = { ...S.pub, look: { side: l.side, welcome: l.welcome, notice: l.notice, accept: l.accept, pic: l.pic, logo: l.logo } }; this.setState({ lk: lookForm() });
+    }
     const r = await act('POST', '/api/general', form({ name: s.name.trim(), mode: w.mode, http: w.http, https: w.https, cert: w.cert, password: s.pfxPass, cert_file: w.cert === 'own' ? w.certFile : null, key_file: w.cert === 'own' ? w.keyFile : null }), 'Settings saved');
     this.setState(r ? { busy: false, name: S.app, pfxPass: '', w: { ...w, certFile: null, keyFile: null }, note: 'Settings saved. A new certificate, or a change between HTTP and HTTPS, applies within a few seconds.' } : { busy: false });
+  }
+  lookChanged() { const lk = this.state.lk, o = lookForm(); return !!(lk.pic || lk.logo || lk.dropPic || lk.dropLogo || ['side', 'welcome', 'notice', 'accept'].some((k) => (k === 'accept' ? lk.accept && !!lk.notice.trim() : lk[k]) !== o[k])); }
+  // The picture and the logo are read here for the preview; the server checks their bytes again, and removes the photo details.
+  lookVals() {
+    const s = this.state, lk = s.lk, L = S.look || {}, up = (o, e) => this.setState({ lk: { ...lk, ...o }, ...e, note: 'Changes not saved yet' });
+    const read = (max, key, err) => (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      if (!PIC_TYPES.includes(f.type)) return this.setState({ [err]: f.name + ' is not a PNG, JPEG or WebP picture.' });
+      if (f.size > max) return this.setState({ [err]: f.name + ' is ' + kbText(f.size) + '. The limit is ' + kbText(max) + '.' });
+      const r = new FileReader(); r.onload = () => up({ [key]: { file: f, url: r.result, name: f.name + ', ' + kbText(f.size) } }, { [err]: '' }); r.readAsDataURL(f); };
+    const hasPic = !!lk.pic || (!!L.pic && !lk.dropPic), hasLogo = !!lk.logo || (!!L.logo && !lk.dropLogo), mine = lk.side === 'mine';
+    const picUrl = lk.pic ? lk.pic.url : hasPic ? '/look/pic?v=' + L.pic : '', logoUrl = lk.logo ? lk.logo.url : hasLogo ? '/look/logo?v=' + L.logo : '';
+    return {
+      lkChars: !mine, lkMine: mine, setChars: () => up({ side: 'chars' }), setMine: () => up({ side: 'mine' }),
+      lkPic: mine && hasPic, lkPicCss: picUrl ? 'url("' + picUrl + '")' : 'none', lkPicName: lk.pic ? lk.pic.name + ' is ready. It is saved with the settings.' : hasPic ? L.picName + '.' : '',
+      lkPicErr: s.picErr || (mine && !hasPic ? 'Choose a picture, or keep the usual characters.' : ''), onPic: read(2097152, 'pic', 'picErr'), noPic: () => up({ pic: null, dropPic: !!L.pic, side: 'chars' }),
+      lkLogo: logoUrl, lkLogoName: lk.logo ? lk.logo.name + ' is ready. It is saved with the settings.' : hasLogo ? L.logoName + '.' : '', lkLogoErr: s.logoErr, onLogo: read(307200, 'logo', 'logoErr'), noLogo: () => up({ logo: null, dropLogo: !!L.logo }),
+      lkWelcome: lk.welcome, onWelcome: (e) => up({ welcome: e.target.value.slice(0, 200) }),
+      lkNotice: lk.notice, onNotice: (e) => up({ notice: e.target.value.slice(0, 800) }), lkNoNotice: !lk.notice.trim(),
+      lkAccept: lk.accept && !!lk.notice.trim(), onAccept: (e) => up({ accept: e.target.checked }), lkBad: mine && !hasPic
+    };
   }
   renderVals() {
     const s = this.state, w = s.w, up = (o) => this.setState({ w: { ...w, ...o }, note: 'Changes not saved yet' }), num = (e) => e.target.value.replace(/\D/g, '').slice(0, 5);
@@ -589,7 +622,8 @@ class General extends Base {
       portNote: moved ? 'After saving, also change the ports on the server: in /opt/adminbox/.env, then run the last line.' : '', portCmd: 'HTTP_PORT=' + w.http + '\nHTTPS_PORT=' + w.https + '\n\ncd /opt/adminbox && sudo docker compose up -d',
       selfS: !own, own, setSelf: () => up({ cert: 'self' }), setOwn: () => up({ cert: 'own' }), selfExp: S.web.cert === 'self' ? S.web.selfExp : 'one year after saving', host, renew: () => act('POST', '/api/general/self-signed', undefined, 'New self-signed certificate ready'),
       onCert: (e) => up({ certFile: e.target.files[0] || null }), onKey: (e) => up({ keyFile: e.target.files[0] || null }), isPfx: pfx, needKey: !pfx, pfxPass: s.pfxPass, onPfxPass: (e) => this.setState({ pfxPass: e.target.value }), certMsg: kept ? 'Your certificate is in use. It expires on ' + S.web.selfExp + '.' : own && fn ? (certOk ? fn + ' is ready to use.' : 'Add the private key too.') : '',
-      cantSave: !s.name.trim() || !!portErr || !certOk || s.busy, note: s.note, save: () => this.save()
+      ...this.lookVals(),
+      cantSave: !s.name.trim() || !!portErr || !certOk || s.busy || this.lookVals().lkBad, note: s.note, save: () => this.save()
     };
   }
 }
@@ -1996,7 +2030,178 @@ class Monitoring extends Base {
     };
   }
 }
-const PAGES = { Monitoring, MyCode, Code, ClusterNew, Updates, Categories: NameList, Types: NameList, SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
+// ---------- VPCs and overlay (1.3): each VPC or Tier-1 gateway is an address space of its own; Network is the underlay
+const VPC_PLAT = { nutanix: 'Nutanix Flow (VPC)', nsx: 'VMware NSX (Tier-1)' };
+const vNet = (n) => cidrOf(n.cidr);
+const vOver = (a, b) => { const x = cidrOf(a), y = cidrOf(b); return !!(x && y && x.lo <= y.hi && y.lo <= x.hi); };
+const vIn = (ip, c) => { const x = cidrOf(c); return !!(x && isV4(ip) && ip2n(ip) >= x.lo && ip2n(ip) <= x.hi); };
+const vExt = (id) => (S.vpc.externals.find((x) => x.id === id) || { name: 'None', cidr: '', vlan: '', nat: true });
+const vMode = (v) => (v.mode === 'nonat' ? 'No-NAT, BGP' : 'NAT');
+const VPC_SAMPLE = {
+  pc: { vpcs: [{ name: 'qa-vpc', vpcType: 'REGULAR', externalSubnets: [{ name: 'ext-nat' }], externallyRoutablePrefixes: [] }],
+    subnets: [{ name: 'qa-app', vpcName: 'qa-vpc', ipConfig: [{ ipv4: { ipSubnet: { ip: { value: '10.0.2.0' }, prefixLength: 24 }, defaultGatewayIp: { value: '10.0.2.1' } } }] },
+      { name: 'qa-db', vpcName: 'qa-vpc', ipConfig: [{ ipv4: { ipSubnet: { ip: { value: '10.0.3.0' }, prefixLength: 24 }, defaultGatewayIp: { value: '10.0.3.1' } } }] }],
+    floatingIps: [{ vpcName: 'qa-vpc', floatingIp: { ipv4: { value: '192.168.50.40' } }, privateIp: '10.0.2.10', vmName: 'qa-web01' }] },
+  nsx: { tier1s: { results: [{ resource_type: 'Tier1', id: 't1-qa', display_name: 't1-qa', tier0_path: '/infra/tier-0s/t0-edge', route_advertisement_types: ['TIER1_CONNECTED'] }] },
+    segments: { results: [{ display_name: 'qa-web', connectivity_path: '/infra/tier-1s/t1-qa', subnets: [{ gateway_address: '10.100.50.1/24' }] }, { display_name: 'qa-api', connectivity_path: '/infra/tier-1s/t1-qa', subnets: [{ gateway_address: '10.100.51.1/24' }] }] } }
+};
+// every check, for the whole overlay; each line names the VPC it is about
+function vpcChecks() {
+  const V = S.vpc, u = V.under, out = [], add = (lvl, t, d, vpc) => out.push({ lvl, t, d, vpcs: [].concat(vpc || []) }), mtu = +u.mtu || 0;
+  if (mtu < 1600) add('bad', 'Underlay MTU ' + (u.mtu || 'not set'), 'Geneve and VXLAN add 50 to 100 bytes to each packet: with this MTU, large packets are dropped. Use 9000, or at least 1600, on every switch port and host.');
+  else if (mtu < 9000) add('warn', 'Underlay MTU ' + mtu, 'It works. 9000 (jumbo frames) leaves room for the overlay and for storage traffic.');
+  else add('ok', 'Underlay MTU ' + mtu, 'Room for the overlay headers.');
+  const tep = cidrOf(u.tep), nsx = V.list.some((v) => v.plat === 'nsx'), need = (+u.hosts || 0) * (nsx ? 2 : 1) + 2;
+  if (!tep) add('bad', 'TEP pool', 'Give the range of the TEP (VTEP) addresses, such as 10.50.0.0/24.');
+  else if (tep.size - 2 < need) add('bad', 'TEP pool ' + u.tep, (tep.size - 2) + ' addresses for ' + u.hosts + ' hosts' + (nsx ? ', two TEPs each with NSX' : '') + ': ' + need + ' are needed with the gateway.');
+  else add('ok', 'TEP pool ' + u.tep, (tep.size - 2) + ' addresses for ' + u.hosts + ' hosts.');
+  const excl = (u.excl || '').split(/[\s,;]+/).filter(Boolean), all = [];
+  V.list.forEach((v) => v.subnets.forEach((n) => all.push({ v, n })));
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) { const a = all[i], b = all[j]; if (a.v === b.v || !vOver(a.n.cidr, b.n.cidr)) continue;
+    if (a.v.mode === 'nonat' && b.v.mode === 'nonat') add('bad', 'Same range announced twice', a.v.name + ' ' + a.n.name + ' ' + a.n.cidr + ' and ' + b.v.name + ' ' + b.n.name + ' ' + b.n.cidr + ' are both routed through BGP: the switches cannot know which one to reach. Change one range, or put one VPC behind NAT.', [a.v.name, b.v.name]);
+    else add('ok', 'Same range, behind NAT', a.v.name + ' and ' + b.v.name + ' both use ' + (a.n.cidr === b.n.cidr ? a.n.cidr : a.n.cidr + ' and ' + b.n.cidr) + ': allowed, ' + (a.v.mode === 'nat' && b.v.mode === 'nat' ? 'both are' : 'one is') + ' behind NAT.', a.v.name); }
+  const under = S.subnets.map((x) => ({ name: x.name, cidr: x.cidr })).concat(V.externals.map((x) => ({ name: x.name, cidr: x.cidr })), tep ? [{ name: 'TEP pool', cidr: u.tep }] : []);
+  all.filter((a) => a.v.mode === 'nonat').forEach((a) => under.filter((x) => vOver(x.cidr, a.n.cidr)).forEach((x) => add('bad', 'Overlay on top of the underlay', a.v.name + ' ' + a.n.name + ' ' + a.n.cidr + ' overlaps ' + x.name + ' ' + x.cidr + ' of the physical network, and is routed.', a.v.name)));
+  all.filter((a) => a.n.stretch).forEach((a) => { const kept = excl.some((e) => cidrOf(e) && cidrOf(a.n.cidr) && cidrOf(e).lo <= cidrOf(a.n.cidr).lo && cidrOf(a.n.cidr).hi <= cidrOf(e).hi);
+    if (a.v.mode === 'nonat' && !kept) add('bad', 'Stretched subnet announced', a.v.name + ' ' + a.n.name + ' ' + a.n.cidr + ' is stretched to the other site, and not in the prefixes kept out of BGP: both sites announce it. Add it in Underlay.', a.v.name);
+    else add('ok', 'Stretched subnet', a.v.name + ' ' + a.n.name + ' ' + a.n.cidr + (kept ? ' is kept out of BGP.' : ' is behind NAT.'), a.v.name); });
+  const seen = {};
+  V.list.forEach((v) => { const x = vExt(v.ext);
+    v.fips.forEach((f) => { if (!vIn(f.ext, x.cidr)) add('bad', 'Floating IP outside its network', v.name + ': ' + f.ext + ' is not in ' + x.name + ' ' + x.cidr + '.', v.name); if (seen[f.ext]) add('bad', 'Floating IP used twice', f.ext + ': ' + seen[f.ext] + ' and ' + v.name + '.', v.name); seen[f.ext] = v.name;
+      if (!v.subnets.some((n) => vIn(f.int, n.cidr))) add('bad', 'Floating IP to nowhere', v.name + ': ' + f.int + ' is in none of its subnets.', v.name); });
+    if (v.mode === 'nonat') { const b = v.bgp || { gws: [], peers: [] };
+      if (!b.gws.length || !b.peers.length) add('bad', 'No BGP for a routed VPC', v.name + ' is No-NAT: it needs at least one gateway VM and one peer, or nothing outside reaches its subnets.', v.name);
+      else if (b.gws.length < 2) add('warn', 'One BGP gateway', v.name + ' has a single gateway VM: when it stops, the VPC is cut off. Two are usual.', v.name);
+      b.gws.concat(b.peers).filter((g) => !vIn(g.ip, x.cidr)).forEach((g) => add('bad', 'BGP address outside the external network', v.name + ': ' + (g.name || g.ip) + ' ' + g.ip + ' is not in ' + x.name + ' ' + x.cidr + '.', v.name));
+      if (b.asn && b.asn === u.asn) add('warn', 'Same AS number', v.name + ' uses AS ' + b.asn + ', like the switches: eBGP needs two different numbers.', v.name); } });
+  return out;
+}
+// what the server keeps of a VPC
+const vpcBody = (v) => ({ name: v.name, plat: v.plat, mode: v.mode, ext: v.ext || '', t0: v.plat === 'nsx' ? v.t0 || '' : '', subnets: v.subnets.map((n) => ({ name: n.name.trim(), cidr: n.cidr, gw: n.gw, stretch: !!n.stretch })),
+  fips: v.fips.map((f) => ({ ext: f.ext, int: f.int, vm: f.vm || '' })), bgp: v.mode === 'nonat' ? { asn: v.bgp.asn || '', gws: v.bgp.gws.map((g) => ({ name: g.name || '', ip: g.ip })), peers: v.bgp.peers.map((g) => ({ name: g.name || '', ip: g.ip, asn: g.asn || '' })) } : { asn: v.bgp.asn || '', gws: [], peers: [] } });
+const VPC_LVL = { bad: ['Problem', '#fde8e6', '#7a0f15'], warn: ['Look at it', '#fff4d6', '#4a2f00'], ok: ['OK', '#e6f6ee', '#07452f'] };
+class Vpcs extends Base {
+  state = { tab: 'list', d: null, isNew: false, del: false, busy: false, u: null, unNote: '', imSrc: 'pc', imText: '', imRead: null, imErr: '', x: null, xDel: false };
+  edit(v) { this.setState({ tab: 'edit', isNew: !v, del: false, d: JSON.parse(JSON.stringify(v || { id: 'v' + Date.now(), name: '', plat: 'nutanix', mode: 'nat', ext: (S.vpc.externals.find((x) => x.nat) || S.vpc.externals[0] || {}).id || '', t0: '', bgp: { asn: '', gws: [], peers: [] }, subnets: [{ name: '', cidr: '', gw: '', stretch: false }], fips: [] })) }); }
+  renderVals() {
+    const s = this.state, V = S.vpc, checks = vpcChecks();
+    const tabs = [['list', 'VPCs'], ['under', 'Underlay'], ['checks', 'Checks'], ['import', 'Import']].map(([k, name]) => { const on = s.tab === k || (k === 'list' && s.tab === 'edit'), n = k === 'checks' ? checks.filter((c) => c.lvl === 'bad').length : 0;
+      return { name: name + (n ? ' (' + n + ')' : ''), on, bg: on ? '#ffffff' : 'transparent', fw: on ? 700 : 500, pick: () => this.setState({ tab: k, d: null }) }; });
+    const sum = (name) => { const b = checks.filter((c) => c.vpcs.includes(name) && c.lvl === 'bad').length, w = checks.filter((c) => c.vpcs.includes(name) && c.lvl === 'warn').length;
+      return b ? [nOf(b, 'problem', 'problems'), '#fde8e6', '#7a0f15'] : w ? ['Look at ' + w, '#fff4d6', '#4a2f00'] : ['OK', '#e6f6ee', '#07452f']; };
+    const out = { title: 'VPCs and overlay', subtitle: 'Virtual networks over the physical one: Nutanix Flow Virtual Networking and VMware NSX, down to the switches.', tabs,
+      tList: s.tab === 'list', tEdit: s.tab === 'edit' && !!s.d, tUnder: s.tab === 'under', tChecks: s.tab === 'checks', tImport: s.tab === 'import',
+      addVpc: () => this.edit(null),
+      vpcs: V.list.map((v) => { const [ck, ckBg, ckFg] = sum(v.name); return { name: v.name, plat: VPC_PLAT[v.plat], mode: vMode(v), ext: vExt(v.ext).name, nets: v.subnets.map((n) => n.cidr).join(', '), fips: v.fips.length || 'None', ck, ckBg, ckFg, open: () => this.edit(v) }; }),
+      checks: checks.slice().sort((a, b) => ['bad', 'warn', 'ok'].indexOf(a.lvl) - ['bad', 'warn', 'ok'].indexOf(b.lvl)).map((c) => ({ st: VPC_LVL[c.lvl][0], bg: VPC_LVL[c.lvl][1], fg: VPC_LVL[c.lvl][2], t: c.t, d: c.d })) };
+    if (s.tab === 'edit' && s.d) Object.assign(out, this.editVals());
+    if (s.tab === 'under') Object.assign(out, this.underVals(), this.extVals());
+    if (s.tab === 'import') Object.assign(out, this.importVals());
+    return out;
+  }
+  editVals() {
+    const s = this.state, d = s.d, V = S.vpc, up = (o) => this.setState({ d: { ...d, ...o }, del: false }), nonat = d.mode === 'nonat', x = vExt(d.ext);
+    const setL = (k, i, o) => up({ [k]: d[k].map((r, j) => (j === i ? { ...r, ...o } : r)) }), setB = (k, i, o) => up({ bgp: { ...d.bgp, [k]: d.bgp[k].map((r, j) => (j === i ? { ...r, ...o } : r)) } });
+    const others = V.list.filter((v) => v.id !== d.id), bad = [];
+    const nets = d.subnets.map((n, i) => { const c = cidrOf(n.cidr), lbl = n.name.trim() || 'subnet ' + (i + 1); let msg = '', red = true;
+      if (n.cidr.trim() && (!c || !c.ok)) msg = c ? 'Write the start of the range: ' + c.text + '.' : 'Not a range, such as 10.100.20.0/24 (from /16 to /30).';
+      else if (n.gw.trim() && !vIn(n.gw.trim(), n.cidr)) msg = 'The gateway is not in ' + n.cidr + '.';
+      else if (c) { const mine = d.subnets.find((o, j) => j !== i && vOver(o.cidr, n.cidr)), other = others.flatMap((v) => v.subnets.filter((o) => vOver(o.cidr, n.cidr)).map((o) => ({ v, o })))[0];
+        const phys = S.subnets.concat(V.externals).find((o) => vOver(o.cidr, n.cidr));
+        if (mine) msg = 'Overlaps ' + (mine.name || 'another subnet') + ' of this VPC.';
+        else if (other && nonat && other.v.mode === 'nonat') msg = 'Also routed in ' + other.v.name + ' (' + other.o.cidr + '): both would be announced through BGP.';
+        else if (phys && nonat) msg = 'Overlaps ' + phys.name + ' ' + phys.cidr + ' of the physical network, and this VPC is routed.';
+        else if (other) { msg = 'Also used in ' + other.v.name + ': allowed, behind NAT.'; red = false; } }
+      if (msg && red) bad.push(msg);
+      return { i: i + 1, lbl, gl: 'Subnet ' + (i + 1) + (n.name.trim() ? ', ' + n.name.trim() : ''), nid: 'vn' + i, cid: 'vc' + i, gid: 'vg' + i, sid: 'vs' + i, name: n.name, cidr: n.cidr, gw: n.gw, stretch: !!n.stretch,
+        onName: (e) => setL('subnets', i, { name: e.target.value.slice(0, 40) }), onCidr: (e) => setL('subnets', i, { cidr: e.target.value.trim() }), onGw: (e) => setL('subnets', i, { gw: e.target.value.trim() }), onStretch: () => setL('subnets', i, { stretch: !n.stretch }),
+        del: () => up({ subnets: d.subnets.filter((_, j) => j !== i) }), dl: 'Remove subnet ' + lbl, msg, msgBg: red ? '#fde8e6' : '#eef1f8', msgFg: red ? '#7a0f15' : '#10237a' }; });
+    const row = (k, r, i, extra) => { const ipBad = r.ip.trim() && !vIn(r.ip.trim(), x.cidr) ? r.ip.trim() + ' is not in ' + x.name + ' ' + x.cidr + '.' : ''; if (ipBad) bad.push(ipBad);
+      return { i: i + 1, nid: k + 'n' + i, iid: k + 'i' + i, aid: k + 'a' + i, name: r.name || '', ip: r.ip, asn: r.asn || '', msg: ipBad, gl: (k === 'g' ? 'Gateway VM ' : 'BGP peer ') + (i + 1),
+        onName: (e) => setB(k === 'g' ? 'gws' : 'peers', i, { name: e.target.value.slice(0, 40) }), onIp: (e) => setB(k === 'g' ? 'gws' : 'peers', i, { ip: e.target.value.trim() }), onAsn: (e) => setB('peers', i, { asn: e.target.value.replace(/\D/g, '').slice(0, 10) }),
+        del: () => up({ bgp: { ...d.bgp, [k === 'g' ? 'gws' : 'peers']: d.bgp[k === 'g' ? 'gws' : 'peers'].filter((_, j) => j !== i) } }), dl: 'Remove ' + (k === 'g' ? 'gateway VM ' : 'BGP peer ') + (r.name || r.ip || i + 1), ...extra }; };
+    const fips = d.fips.map((f, i) => { let msg = ''; if (f.ext.trim() && !vIn(f.ext.trim(), x.cidr)) msg = f.ext + ' is not in ' + x.name + ' ' + x.cidr + '.'; else if (f.int.trim() && !d.subnets.some((n) => vIn(f.int.trim(), n.cidr))) msg = f.int + ' is in none of the subnets above.';
+      else if (f.ext.trim() && others.some((v) => v.fips.some((o) => o.ext === f.ext.trim()))) msg = f.ext + ' is already a floating IP of ' + others.find((v) => v.fips.some((o) => o.ext === f.ext.trim())).name + '.';
+      if (msg) bad.push(msg);
+      return { i: i + 1, eid: 'fe' + i, iid: 'fi' + i, vid: 'fv' + i, gl: 'Floating IP ' + (i + 1), ext: f.ext, int: f.int, vm: f.vm, msg, onExt: (e) => setL('fips', i, { ext: e.target.value.trim() }), onInt: (e) => setL('fips', i, { int: e.target.value.trim() }), onVm: (e) => setL('fips', i, { vm: e.target.value.slice(0, 60) }),
+        del: () => up({ fips: d.fips.filter((_, j) => j !== i) }), dl: 'Remove floating IP ' + (f.ext || i + 1) }; });
+    const gws = nonat ? d.bgp.gws.map((g, i) => row('g', g, i)) : [], peers = nonat ? d.bgp.peers.map((p, i) => row('p', p, i)) : [];
+    const name = d.name.trim(), taken = others.some((v) => v.name.toLowerCase() === name.toLowerCase());
+    const sws = S.elements.filter((e) => [S.vpc.under.torA, S.vpc.under.torB].includes(e.id)).map((e) => e.name);
+    const path = [{ t: nOf(d.subnets.length, 'subnet', 'subnets'), s: d.subnets.map((n) => n.cidr).filter(Boolean).join(', ') || 'None yet' }, { t: name || 'This VPC', s: VPC_PLAT[d.plat] + ', ' + vMode(d) }]
+      .concat(d.plat === 'nsx' ? [{ t: d.t0 || 'Tier-0', s: 'Tier-0 gateway, on the Edge nodes' }] : [], [{ t: x.name, s: x.cidr + (x.vlan ? ', VLAN ' + x.vlan : '') }],
+        nonat ? [{ t: nOf(d.bgp.gws.length, 'BGP gateway', 'BGP gateways'), s: 'AS ' + (d.bgp.asn || '?') + ' to ' + (d.bgp.peers.map((p) => p.name || p.ip).join(', ') || 'no peer') }] : [{ t: 'NAT', s: nOf(d.fips.length, 'floating IP', 'floating IPs') }],
+        [{ t: sws.join(' + ') || 'Top-of-rack switches', s: 'AS ' + (S.vpc.under.asn || '?') }, { t: 'Underlay', s: 'TEP ' + (S.vpc.under.tep || '?') + ', MTU ' + (S.vpc.under.mtu || '?') }])
+      .map((p, i, a) => ({ ...p, more: i < a.length - 1, bg: i === 1 ? '#2a1210' : '#f8f0ef', fg: i === 1 ? '#ffffff' : '#2a1210' }));
+    const edErr = !name ? 'Give it a name.' : taken ? 'Another VPC already has this name.' : !d.subnets.length ? 'Add at least one subnet.' : d.subnets.some((n) => !n.cidr.trim() || !n.name.trim()) ? 'Give each subnet a name and a range.' : bad[0] || '';
+    return {
+      edTitle: s.isNew ? 'New VPC' : d.plat === 'nsx' ? 'Tier-1 gateway ' + d.name : 'VPC ' + d.name, name: d.name, onName: (e) => up({ name: e.target.value.replace(/\s/g, '-').slice(0, 63) }), plat: d.plat, onPlat: (e) => up({ plat: e.target.value }), isNsx: d.plat === 'nsx', t0: d.t0 || '', onT0: (e) => up({ t0: e.target.value.slice(0, 63) }),
+      isNat: !nonat, isNoNat: nonat, setNat: () => up({ mode: 'nat', ext: (V.externals.find((e) => e.nat) || x).id }), setNoNat: () => up({ mode: 'nonat', ext: (V.externals.find((e) => !e.nat) || x).id }),
+      ext: d.ext, onExt: (e) => up({ ext: e.target.value }), exts: V.externals.filter((e) => e.nat === !nonat).map((e) => ({ id: e.id, name: e.name + ', ' + e.cidr + ', VLAN ' + e.vlan })), extHelp: nonat ? 'Its subnets are announced to the switches through this network.' : 'Its floating IPs come from this network.',
+      noExts: !V.externals.some((e) => e.nat === !nonat), noExtsText: 'No ' + (nonat ? 'routed' : 'NAT') + ' external network yet: add one in Underlay first.',
+      nets, addNet: () => up({ subnets: d.subnets.concat({ name: '', cidr: '', gw: '', stretch: false }) }),
+      asn: d.bgp.asn || '', onAsn: (e) => up({ bgp: { ...d.bgp, asn: e.target.value.replace(/\D/g, '').slice(0, 10) } }), gwHelp: d.plat === 'nsx' ? 'With NSX, the Tier-0 on the Edge nodes speaks BGP: list its uplink addresses as gateways.' : 'The BGP gateway VMs of the VPC, on the external network: two, for when one stops.',
+      gws, addGw: () => up({ bgp: { ...d.bgp, gws: d.bgp.gws.concat({ name: '', ip: '' }) } }), addGwLabel: d.plat === 'nsx' ? 'Add an uplink' : 'Add a gateway VM',
+      peers, addPeer: () => up({ bgp: { ...d.bgp, peers: d.bgp.peers.concat({ name: '', ip: '', asn: V.under.asn }) } }),
+      fips, addFip: () => up({ fips: d.fips.concat({ ext: '', int: '', vm: '' }) }), path, edErr, cantSave: !!edErr || s.busy,
+      save: async () => { this.setState({ busy: true }); const r = await act(s.isNew ? 'POST' : 'PUT', '/api/vpcs' + (s.isNew ? '' : '/' + d.id), vpcBody({ ...d, name }), (d.plat === 'nsx' ? 'Tier-1 gateway ' : 'VPC ') + name + ' saved'); this.setState(r ? { tab: 'list', d: null, busy: false } : { busy: false }); },
+      back: () => this.setState({ tab: 'list', d: null }), canDel: !s.isNew, delLabel: s.del ? 'Click again to delete' : 'Delete',
+      del: async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/vpcs/' + d.id, undefined, d.name + ' deleted')) this.setState({ tab: 'list', d: null }); }
+    };
+  }
+  // external networks of the underlay: behind NAT for floating IPs, or routed with BGP
+  extVals() {
+    const s = this.state, V = S.vpc, x = s.x, up = (o) => this.setState({ x: { ...x, ...o }, xDel: false });
+    const c = x && cidrOf(x.cidr), other = x && V.externals.find((e) => e.id !== x.id && e.name.toLowerCase() === x.name.trim().toLowerCase());
+    const over = x && c && c.ok && V.externals.find((e) => e.id !== x.id && vOver(e.cidr, x.cidr)), users = x && x.id ? V.list.filter((v) => v.ext === x.id) : [];
+    const clash = users.filter((v) => (v.mode === 'nat') !== x.nat), err = !x ? '' : !x.name.trim() ? 'Give it a name.' : other ? 'Another external network is already called ' + other.name + '.' : !x.cidr.trim() ? 'Give its range, such as 172.16.100.0/24.'
+      : !c || !c.ok ? (c ? 'Write the start of the range: ' + c.text + '.' : 'Not a range, such as 172.16.100.0/24 (from /16 to /30).') : over ? 'Overlaps ' + over.name + ' ' + over.cidr + '.'
+      : x.vlan && (+x.vlan < 1 || +x.vlan > 4094) ? 'A VLAN goes from 1 to 4094.' : clash.length ? clash.map((v) => v.name).join(', ') + ' use' + (clash.length === 1 ? 's' : '') + ' it ' + (x.nat ? 'routed' : 'behind NAT') + ': change ' + (clash.length === 1 ? 'it' : 'them') + ' first.' : '';
+    return {
+      hasExt: V.externals.length > 0, noExt: !V.externals.length,
+      extRows: V.externals.map((e) => ({ name: e.name, cidr: e.cidr, vlan: e.vlan || 'None', kind: e.nat ? 'NAT: floating IPs' : 'No-NAT: routed, BGP', used: V.list.filter((v) => v.ext === e.id).map((v) => v.name).join(', ') || 'None', el: 'Edit ' + e.name, edit: () => this.setState({ x: { ...e }, xDel: false }) })),
+      exOpen: !!x, exClosed: !x, exTitle: x && x.id ? 'Edit ' + (V.externals.find((e) => e.id === x.id) || x).name : 'New external network',
+      exName: x ? x.name : '', onExName: (e) => up({ name: e.target.value.replace(/\s/g, '-').slice(0, 63) }), exCidr: x ? x.cidr : '', onExCidr: (e) => up({ cidr: e.target.value.trim() }),
+      exVlan: x ? x.vlan : '', onExVlan: (e) => up({ vlan: e.target.value.replace(/\D/g, '').slice(0, 4) }), exNat: x ? x.nat : true, onExNat: () => up({ nat: !x.nat }), exErr: err, exCant: !!err,
+      exAdd: () => this.setState({ x: { id: '', name: '', cidr: '', vlan: '', nat: true }, xDel: false }), exClose: () => this.setState({ x: null, xDel: false }),
+      exCanDel: !!(x && x.id), exDelLabel: s.xDel ? 'Click again to delete' : 'Delete',
+      exSave: () => this.saveExt({ name: x.name.trim(), cidr: c.text, vlan: x.vlan, nat: x.nat }),
+      exDel: () => { if (users.length) return toast('Used by ' + users.map((v) => v.name).join(', ') + '. Change ' + (users.length === 1 ? 'it' : 'them') + ' first.'); if (!s.xDel) return this.setState({ xDel: true }); this.delExt(); }
+    };
+  }
+  async saveExt(e) { const x = this.state.x; if (await act(x.id ? 'PUT' : 'POST', '/api/vpc-externals' + (x.id ? '/' + x.id : ''), e, 'External network ' + e.name + ' saved')) this.setState({ x: null }); }
+  async delExt() { const x = this.state.x; if (await act('DELETE', '/api/vpc-externals/' + x.id, undefined, x.name + ' deleted')) this.setState({ x: null, xDel: false }); }
+  underVals() {
+    const s = this.state, V = S.vpc, u = s.u || V.under, up = (o) => this.setState({ u: { ...u, ...o }, unNote: 'Changes not saved yet' }), num = (k) => (e) => up({ [k]: e.target.value.replace(/\D/g, '').slice(0, 6) });
+    const sw = S.elements.filter((e) => /switch/i.test(e.kind)).map((e) => ({ id: e.id, name: e.name }));
+    return { tep: u.tep, onTep: (e) => up({ tep: e.target.value.trim() }), mtu: u.mtu, onMtu: num('mtu'), hosts: u.hosts, onHosts: num('hosts'), uasn: u.asn, onUasn: (e) => up({ asn: e.target.value.replace(/\D/g, '').slice(0, 10) }),
+      switches: [{ id: '', name: 'None' }].concat(sw), torA: u.torA || '', torB: u.torB || '', onTorA: (e) => up({ torA: e.target.value }), onTorB: (e) => up({ torB: e.target.value }), excl: u.excl, onExcl: (e) => up({ excl: e.target.value }),
+      extRows: V.externals.map((x) => ({ name: x.name, cidr: x.cidr, vlan: x.vlan, kind: x.nat ? 'NAT: floating IPs' : 'No-NAT: routed, BGP', used: V.list.filter((v) => v.ext === x.id).map((v) => v.name).join(', ') || 'None' })),
+      cantUnder: !s.u || !cidrOf(u.tep) || s.busy, unNote: s.unNote, saveUnder: async () => { this.setState({ busy: true }); const r = await act('PUT', '/api/underlay', u, 'Underlay saved'); this.setState(r ? { u: null, unNote: 'Saved', busy: false } : { busy: false }); } };
+  }
+  importVals() {
+    const s = this.state, V = S.vpc, sample = () => this.setState({ imText: JSON.stringify(VPC_SAMPLE[s.imSrc], null, 2), imRead: null, imErr: '' });
+    const read = () => { let j; try { j = JSON.parse(s.imText); } catch (e) { return this.setState({ imErr: 'This is not JSON: ' + e.message, imRead: null }); }
+      const cid = (ip, len) => ip + '/' + len, out = [];
+      try {
+        if (s.imSrc === 'pc') (j.vpcs || []).forEach((v) => { const ext = (V.externals.find((x) => (v.externalSubnets || []).some((e) => e.name === x.name)) || V.externals.find((x) => x.nat) || {}).id;
+          out.push({ id: 'v' + Date.now() + out.length, name: v.name, plat: 'nutanix', mode: (v.externallyRoutablePrefixes || []).length ? 'nonat' : 'nat', ext, t0: '', bgp: { asn: '', gws: [], peers: [] },
+            subnets: (j.subnets || []).filter((n) => n.vpcName === v.name).map((n) => { const c = n.ipConfig[0].ipv4; return { name: n.name, cidr: cid(c.ipSubnet.ip.value, c.ipSubnet.prefixLength), gw: (c.defaultGatewayIp || {}).value || '', stretch: false }; }),
+            fips: (j.floatingIps || []).filter((f) => f.vpcName === v.name).map((f) => ({ ext: f.floatingIp.ipv4.value, int: f.privateIp, vm: f.vmName || '' })) }); });
+        else ((j.tier1s || {}).results || []).forEach((t) => { const segs = ((j.segments || {}).results || []).filter((g) => g.connectivity_path === '/infra/tier-1s/' + t.id);
+          out.push({ id: 'v' + Date.now() + out.length, name: String(t.display_name).replace(/\s+/g, '-'), plat: 'nsx', mode: 'nonat', ext: (V.externals.find((x) => !x.nat) || {}).id, t0: (t.tier0_path || '').split('/').pop(), bgp: { asn: '', gws: [], peers: [] },
+            subnets: segs.map((g) => { const [gw, len] = g.subnets[0].gateway_address.split('/'), c = cidrOf(gw + '/' + len); return { name: g.display_name, cidr: c ? c.text : '', gw, stretch: false }; }), fips: [] }); });
+      } catch (e) { return this.setState({ imErr: 'Some fields are missing: is it the answer of ' + (s.imSrc === 'pc' ? 'Prism Central' : 'NSX') + '?', imRead: null }); }
+      this.setState({ imRead: out, imErr: out.length ? '' : 'Nothing to import in it.' }); };
+    const rd = s.imRead || [], fresh = rd.filter((v) => !V.list.some((o) => o.name === v.name));
+    return { imSrc: s.imSrc, onImSrc: (e) => this.setState({ imSrc: e.target.value, imRead: null, imErr: '' }), imText: s.imText, onImText: (e) => this.setState({ imText: e.target.value, imRead: null }),
+      imHelp: s.imSrc === 'pc' ? 'GET /api/networking/v4.0/config/vpcs, /subnets and /floating-ips of Prism Central, together.' : 'GET /policy/api/v1/infra/tier-1s and /infra/segments of NSX Manager, together.',
+      imSample: sample, imRead: read, imCant: !s.imText.trim(), imErr: s.imErr, imHas: rd.length > 0, imTitle: 'Found ' + nOf(rd.length, 'VPC', 'VPCs') + (rd.length - fresh.length ? ', ' + (rd.length - fresh.length) + ' already here, kept as they are' : ''),
+      imList: rd.map((v) => v.name + ': ' + vMode(v) + ', ' + v.subnets.map((n) => n.name + ' ' + n.cidr).join(', ') + (v.fips.length ? ', ' + nOf(v.fips.length, 'floating IP', 'floating IPs') : '') + (V.list.some((o) => o.name === v.name) ? ' (already here)' : '')),
+      imDoLabel: fresh.length ? 'Import ' + nOf(fresh.length, 'VPC', 'VPCs') : 'Nothing new', imDo: async () => { if (!fresh.length) return; const r = await act('POST', '/api/vpcs/import', { vpcs: fresh.map(vpcBody) }); if (r) { this.setState({ imRead: null, imText: '', tab: 'list' }); toast(nOf(r.added.length, 'VPC', 'VPCs') + ' imported. Check them in Checks.'); } } };
+  }
+}
+const PAGES = { Vpcs, Monitoring, MyCode, Code, ClusterNew, Updates, Categories: NameList, Types: NameList, SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
 // why a sign-in through a provider such as Authentik did not work
 function cookieMessage() { const m = /(?:^|; )adminbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'adminbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
 class App extends React.Component {

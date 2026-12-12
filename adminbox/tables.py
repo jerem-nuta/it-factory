@@ -484,3 +484,50 @@ class SignInCount(Base):
 
 CONTENT += [PersonCode, SignInCount]
 TEMPORARY += [PendingSignIn]
+
+
+# ---------- 1.3: the sign-in page, and VPCs over the physical network
+
+class LookFile(Base):
+    """The picture or the logo of the sign-in page. Not secret: everyone sees them before signing in.
+    Checked and cleaned of photo details (EXIF, XMP, comments) before it is stored."""
+    __tablename__ = "look_file"
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)  # pic or logo
+    type: Mapped[str] = mapped_column(String(20))  # image/png, image/jpeg or image/webp
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    hash: Mapped[str] = mapped_column(String(16))  # part of its address, so browsers keep it until it changes
+    name: Mapped[str] = mapped_column(String(200), default="")
+    width: Mapped[int] = mapped_column(Integer, default=0)
+    height: Mapped[int] = mapped_column(Integer, default=0)
+    changed: Mapped[dt.datetime] = When()
+
+
+class VpcExternal(Base):
+    """A network of the underlay that VPCs reach the outside through: behind NAT (floating IPs), or routed with BGP."""
+    __tablename__ = "vpc_external"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(63), unique=True)
+    cidr: Mapped[str] = mapped_column(String(18))
+    vlan: Mapped[str] = mapped_column(String(4), default="")
+    nat: Mapped[bool] = mapped_column(Boolean, default=True)
+    changed: Mapped[dt.datetime] = When()
+
+
+class Vpc(Base):
+    """A VPC of Nutanix Flow Virtual Networking, or a Tier-1 gateway of VMware NSX: an address space of its own,
+    so the same range may be used in two of them. Its subnets, floating IPs and BGP are small lists kept with it."""
+    __tablename__ = "vpc"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(63), unique=True)
+    platform: Mapped[str] = mapped_column(String(8))  # nutanix or nsx
+    mode: Mapped[str] = mapped_column(String(5))  # nat or nonat
+    # No foreign key, as for components: copies load tables in any order. Deleting an external network in use is refused.
+    external: Mapped[str] = mapped_column(String(32), default="")
+    tier0: Mapped[str] = mapped_column(String(63), default="")  # NSX only
+    subnets: Mapped[list] = mapped_column(Json, default=list)  # [{"name", "cidr", "gw", "stretch"}]
+    fips: Mapped[list] = mapped_column(Json, default=list)  # [{"ext", "int", "vm"}]
+    bgp: Mapped[dict] = mapped_column(Json, default=dict)  # {"asn", "gws": [{"name", "ip"}], "peers": [{"name", "ip", "asn"}]}
+    changed: Mapped[dt.datetime] = When()
+
+
+CONTENT += [LookFile, VpcExternal, Vpc]
