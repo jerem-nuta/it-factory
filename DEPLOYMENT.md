@@ -1,13 +1,13 @@
 # Adminbox: deployment, testing and migrations
 
-Version 1.0e, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d).
+Version 1.0f, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser).
 
 | Part | What it does | Time |
 |---|---|---|
 | [Read this first](#read-this-first) | Decisions, warnings, what is not tested yet | 5 min |
 | [Part 1. Deployment](#part-1-deployment) | From an empty Rocky server to a working Adminbox | 1 h |
 | [Part 2. Testing](#part-2-testing) | Proves that it works and that it is safe | 45 min |
-| [Part 3. Updates](#part-3-updates) | Install a new version, or go back to the old one | 10 min |
+| [Part 3. Updates](#part-3-updates) | Install a new version from the browser or with `git pull`, or go back to the old one | 10 min |
 | [Part 4. Migrations](#part-4-migrations) | To your own PostgreSQL, another server, or Kubernetes | 20 to 60 min |
 | [Git](#git-keys-projects-and-copies) | SSH keys, a new GitLab project, keeping your PC, GitLab and the server in step, deleting | |
 | [Help](#help) | Problems and their solutions | |
@@ -43,6 +43,8 @@ Version 1.0e, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on you
 | Project dates | Written MM/DD/YYYY and picked in Adminbox's own calendar. Every project has a start and an estimated due date, changed at once by its owner and the admins. Only managers mark a project critical; a critical project gets a due date that managers change at once, and that others ask to change in **Approvals**. | Firm dates only where they matter, under the managers' control. | |
 | Encryption in the database | Passwords and keys, and also user names (people and service accounts), display names, Activity, project history, links and files, API calls, certificates and requests. Host names, IP addresses and subnets stay readable. | A stolen database or dump is useless without the master key. | |
 | Projects | Admins create them; users ask for them in **Approvals**. Each project has an owner (a person or a team) and an admin. | Track work next to the accounts and servers it touches. | |
+| Categories and types | Server and account categories, and component types, sit under main names (Infrastructure, Data…; Network, Compute…). Admins manage them in **Administration, Categories** and **Component types**; renaming one renames it everywhere it is used. | Short menus, even with many names. | [Step 11](#step-11-draw-the-dependency-map-optional), [step 14](#step-14-categories-optional) |
+| Updates | From 1.0f, installed from **Administration, Updates** by a small updater service on the server, and only when signed by your own key, which never leaves your PC. A backup is made first, and an update that fails its checks goes back by itself. `git pull` keeps working. | Updates without a terminal, and nobody else can put code on your server, not even through Adminbox. | [Install updates from the browser](#install-updates-from-the-browser) |
 | Subnet scan | Ping and the usual ports of each family, inside the subnet only, at most a /22. It never frees or overwrites an address. | Find what is already in use. | Admins change the ports on the subnet page |
 | Wrong passwords | Five, then a 15 minute pause. | Stops guessing. If Active Directory locks accounts after more than five, Adminbox always pauses first. | |
 
@@ -50,9 +52,9 @@ Version 1.0e, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on you
 
 | Tested | Not tested yet |
 |---|---|
-| The application, with 330 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), teams, approvals, projects, critical projects, subnet import and scan. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| The application, with 357 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), component types and categories, teams, approvals, projects, critical projects, subnet import and scan. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
 | Every Docker command of this guide: install, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:18`. My workspace cannot download them, so I used equivalents. PostgreSQL 18 itself: run Part 2 on your server |
-| SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux |
+| SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux. The updater building and restarting real containers |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
 | The Kubernetes files, checked against the official Kubernetes description | A real Kubernetes cluster |
 
@@ -441,7 +443,7 @@ It keeps the last 14 copies in `/opt/adminbox/backups`. Copy that folder to anot
 
 Start from the bottom, because a component must exist before another one can depend on it:
 
-1. **Your network.** Enter its name, its type, its FQDN and its IP addresses.
+1. **Your network.** Enter its name, its type, its FQDN and its IP addresses. **Type** opens a menu: point at a main type (Network, Compute, Clusters…) to see its types, or type a few letters to find one.
 2. **DNS, then Active Directory.** For both, tick **Everything depends on it**: you do not have to link them one by one.
 3. **Then go up:** nodes, clusters, Prism Centrals, Nutanix Central, NDB, applications. For each one, tick what **It depends on**, and choose **Stops without it** or **Works with limits**.
 
@@ -454,6 +456,8 @@ The clusters and applications you entered in Network are already in the list. Ed
 3. **Each node**, type `Node`. In **Part of**, choose the cluster. In **Network**, **Add a vswitch** for each one (`vs0`, `vs1`), with its bond and bond mode, and for each NIC the switch and the port, such as `Ethernet1/4`.
 4. **Each CVM**, type `CVM`, part of the cluster, that depends on its node (**Stops without it**).
 5. **Edit the cluster.** In **Redundancy**, **Add a group**, add its three CVMs, and choose **It needs at least 2**.
+
+**Your own types:** **Administration, Component types**. **Add a type** under a main type, and choose its **icon on the map**. Renaming a type there renames it on every component; giving it the name of another type joins the two. A type in use cannot be deleted.
 
 **Check:** open **Dependency map** and click your network. Everything that depends on it turns red. The nodes and CVMs of a cluster are one box: double-click it to see them. Click one switch: the nodes with a NIC on each switch are only **Limited**.
 
@@ -480,7 +484,21 @@ Ping works without root rights: `docker-compose.yml` sets `net.ipv4.ping_group_r
 
 **Check:** the subnet page shows **Last scan**, and the addresses that answered are orange: **In use, found by scan**.
 
+**A wrong name on an address?** Correct it in **Network**, on the address, or in **Environments**, on the server. For an admin, the other one follows, as long as it has the same IP address and the old name.
+
 **Many subnets at once:** **Administration, Network, Import from CSV**. Columns `name, cidr, gateway, vlan, environments, clusters`, commas or semicolons; **Download the sample** shows one. Every line is checked, a line with an error is never imported, and nothing is saved until you press **Import**.
+
+## Step 14. Categories (optional)
+
+**Where:** your browser, as an admin: **Administration, Categories**.
+
+Categories sort the servers in Environments and the accounts in the Vault. Each one sits under a main category, so that the menus stay short.
+
+1. Press **Add the usual ones**: Directory, DNS and Network under Infrastructure, Databases, Storage and Backup under Data, and so on. Or press **Add a main category**, then **Add a category**.
+2. Wherever you add a category (a server in **Environments**, an account in the **Vault**, **Add to Environments** in a scan), a menu opens: point at a main category, then choose. Typing a few letters finds a category in all of them; an admin can create one there too.
+3. Renaming a category here renames it on every server and account. Giving it the name of another one joins the two. A category in use cannot be deleted.
+
+**Check:** in **Environments**, add a category to a server with the menu. Rename that category in **Administration, Categories**: the server shows the new name.
 
 Deployment is finished. Go to Part 2.
 
@@ -498,7 +516,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `330 passed`. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `357 passed`. If the test container cannot reach the Debian mirror to install Git, you see `349 passed, 8 skipped`: the 8 tests of the updater need Git. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 ## Test 2. The installation
 
@@ -541,6 +559,9 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 | 25 | Manager: open the project, **Mark as critical**. User (its owner): **Ask to change the due date**. Another manager: approve it in **Approvals** | The new due date, and in the history who asked and which manager approved. An admin who is not a manager has no **Mark as critical** |
 | 26 | Admin: a cluster that needs 2 of its 3 CVMs, as in Step 11. On the **Dependency map**, unfold it, click one node, then Shift+click a second node | One node: the cluster is **Limited**. Two nodes: the cluster **Stops**, and what runs on it |
 | 27 | User: on the map, Ctrl+click a component. Then select a component, **Focus**, and open **Open this view in a new tab** in a private window | Its page opens in a new tab. The private window asks to sign in, then shows the same focused view |
+| 28 | Admin: **Administration, Component types**, rename `Switch` to `Leaf switch` | Every switch says `Leaf switch`, in **Components** and on the map |
+| 29 | Admin: **Administration, Categories**, **Add the usual ones**. In **Environments**, add a category to a server | A menu of main categories; pointing at one shows its categories |
+| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `adminbox-1.0f-update.bundle` | `It is not an Adminbox update`, and nothing changes |
 
 ## Test 4. API forms
 
@@ -592,13 +613,15 @@ A backup that was never restored is only a hope.
 
 ## Install a new version
 
+There are two ways. **From the browser**, once the updater is set up ([below](#install-updates-from-the-browser)): you sign the update on your PC and choose it in **Administration, Updates**. **With `git pull`**, as here: it always works, also when the updater is not installed. Version 1.0f, which brings the updater, is installed this way.
+
 Each version comes as two files: the complete folder (`.zip`), and the update (`.bundle`) for the folder you already have. **Use the bundle, not the zip:** replacing your folder with a new zip loses the address of your GitLab ([Keep the copies in step](#keep-the-copies-in-step)).
 
-**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.0e, for example:
+**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.0f, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.0e-update.bundle" main
-git push origin main v1.0e
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.0f-update.bundle" main
+git push origin main v1.0f
 ```
 
 **2. On the server,** make a backup, then install:
@@ -613,7 +636,67 @@ sudo bash scripts/check.sh
 
 The tables of the database are upgraded automatically when Adminbox starts. What people entered is kept.
 
-**Check:** `Everything is fine.` Wait 30 seconds and run the last line again if it is not.
+**Check:** `Everything is fine.` Wait 30 seconds and run the last line again if it is not. Until the updater is set up, one line says `INFO the updater is not installed`: that is not a problem.
+
+## Install updates from the browser
+
+From 1.0f. Adminbox cannot change its own files: its container is read-only. A small service on the server, the updater, does it when an admin asks in **Administration, Updates**. It installs nothing that is not signed by your own key, and that does not continue from the version in use.
+
+| Where | What |
+|---|---|
+| Your PC | Your signing key, `~/.ssh/adminbox-release`. It never leaves your PC |
+| The server | The public part of your key, in `/etc/adminbox/update-signers`, which only root can change. The updater, `/usr/local/sbin/adminbox-updater`, started by systemd |
+| Adminbox | Only hands the file to the updater and shows its answers |
+
+### Once: set it up
+
+**1. On your PC,** in your `adminbox` folder (Git Bash on Windows), once your folder has 1.0f:
+
+```bash
+bash scripts/sign-update.sh --new-key
+bash scripts/sign-update.sh --server-line
+```
+
+The first line creates your signing key. Choose a passphrase: Git asks for it each time you sign. **Save a copy** of `~/.ssh/adminbox-release` in a safe place that is not the server: without it, nobody can sign updates for your server any more (you would then make a new key and replace the line on the server). The second line prints a command that starts with `echo 'jerem`.
+
+**2. On the server,** paste the line it printed. Then:
+
+```bash
+cd /opt/adminbox
+sudo bash scripts/install-updater.sh
+sudo bash scripts/check.sh
+```
+
+**Check:** the first command ends with `Ready.` and the name of your key. `check.sh` shows `OK the updater is ready`. **Administration, Updates** says **Installed and ready**, and lists your key under **Allowed signers**.
+
+### Each new version
+
+**1. On your PC,** pull the bundle as usual, sign it, and keep GitLab in step. For version 1.0g, for example:
+
+```bash
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.0g-update.bundle" main
+bash scripts/sign-update.sh 1.0g
+git push origin main v1.0g release-1.0g
+```
+
+The second line writes `adminbox-1.0g-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
+
+**2. In Adminbox:** **Administration, Updates**, **Update file**, choose `adminbox-1.0g-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
+
+| Check | Refused when |
+|---|---|
+| It is an Adminbox update | It is not a file made by `sign-update.sh` |
+| It continues from the version in use | The server is older than the version it continues from, or its code was changed by hand |
+| Signed by an allowed key | It is not signed, or by a key that is not in `/etc/adminbox/update-signers` |
+| Version | The signed tag and the code inside say different versions |
+
+When all four pass, the page shows what is new. Press **Install 1.0g**. The updater makes a backup, moves the code to the signed version, builds it, restarts Adminbox and runs `check.sh`. The page follows each step, and goes on by itself while Adminbox restarts. Then press **Open the new version**.
+
+**If the new version fails its checks,** the updater goes back by itself: the code of before, and the backup made just before. The page says so. Nothing is lost.
+
+**Go back later:** **Installed versions**, **Go back to 1.0f**, and click a second time. It restores the backup made just before the update: **everything changed in Adminbox since then is lost**. A backup of the moment is made first, in case.
+
+**On the server,** the folder follows: `sudo git -C /opt/adminbox log --oneline -1` shows the new version. Versions installed with `git pull` appear as **With git pull** on the page. To remove the updater: `sudo bash scripts/install-updater.sh --remove`. On Kubernetes, the page is not used: update with `helm upgrade` ([Migration 3](#migration-3-to-kubernetes)).
 
 ## From Strongbox 1.0c to Adminbox 1.0d
 
@@ -681,7 +764,7 @@ sudo rm -f /opt/adminbox/.env.strongbox
 
 ## Go back to the old version
 
-Use the backup made just before the update. What people changed since is lost.
+An update installed from the browser is undone from the same page ([above](#install-updates-from-the-browser)). After a `git pull`, use the backup made just before the update. What people changed since is lost.
 
 ```bash
 cd /opt/adminbox
@@ -922,9 +1005,9 @@ For an update, change the version in `.env` and run the last three lines again.
 |---|---|---|
 | Your PC | Your `adminbox` folder, such as `~/Documents/ADMINBOX/adminbox` | You. New versions come in here, as a bundle |
 | GitLab | `git@gitlab.myhomelab.local:jerem/adminbox.git` | Only your pushes |
-| The server | `/opt/adminbox` | Nobody: it only reads GitLab, with a read-only key |
+| The server | `/opt/adminbox` | Nobody by hand: it reads GitLab with a read-only key, or takes the updates you signed, through **Administration, Updates** |
 
-A new version always goes the same way: **bundle → your PC → GitLab → the server.** On all three, `git log --oneline -1` shows the same line when they are in step.
+A new version always goes the same way: **bundle → your PC → GitLab → the server**, or **bundle → your PC (signed) → Administration, Updates**, with a push to GitLab so that it stays in step. On all three, `git log --oneline -1` shows the same line when they are in step.
 
 ## SSH keys
 
@@ -952,6 +1035,14 @@ It only reads one project. This is [step 2.3](#step-2-put-the-code-on-gitlab-or-
 - **It must be enabled on this project.** In **Deploy keys**, it must be in the **Enabled deploy keys** tab. In **Privately accessible deploy keys**, press **Enable**. A new project needs it again.
 - **Compare it with GitLab:** `sudo ssh-keygen -lf /root/.ssh/adminbox.pub` shows `SHA256:…`, which must be the one GitLab shows for the key.
 - **Git on the server uses it** through `sudo git -C /opt/adminbox config core.sshCommand 'ssh -i /root/.ssh/adminbox'`, set in [step 3](#step-3-copy-the-code-to-the-server).
+
+### Your signing key
+
+It signs the updates you install from the browser ([Install updates from the browser](#install-updates-from-the-browser)). It is an SSH key too, but a separate one: `~/.ssh/adminbox-release`, made by `bash scripts/sign-update.sh --new-key`. It is never sent to GitLab or to the server; the server only holds its public part, in `/etc/adminbox/update-signers`.
+
+- **What it signs:** a tag `release-1.0g` on the version `v1.0g`. `sign-update.sh` makes the tag, then the file to upload. Push the tag to GitLab with the version, as in the commands above.
+- **A new key,** if the old one is lost or someone else may have it: `mv ~/.ssh/adminbox-release ~/.ssh/adminbox-release.old`, then `bash scripts/sign-update.sh --new-key` and `--server-line`, and paste the line on the server. The old key no longer works from that moment.
+- **Several people:** each makes their own key, and each line goes in `/etc/adminbox/update-signers`, one per line (`sudo tee -a` instead of `sudo tee`).
 
 ### When GitLab asks for a password
 
@@ -1015,6 +1106,7 @@ git status -sb
 | `## main...origin/main` | Same as GitLab | Nothing |
 | `## main...origin/main [ahead 2]` | Your PC has 2 commits GitLab does not have | `git push` |
 | `## main...origin/main [behind 1]` | GitLab has a commit your PC does not have | `git pull --no-rebase` |
+| On the server, `## main...origin/main [ahead 3]` | An update from the browser that you did not push to GitLab | On your PC: `git push origin main --tags` |
 | `## main...origin/main [ahead 19, behind 1]` | Both changed | Look first: `git log --oneline main..origin/main` |
 | `## main` alone | Your folder does not know GitLab | `git remote add origin git@gitlab.myhomelab.local:jerem/adminbox.git`, then `git fetch origin` |
 
@@ -1107,6 +1199,15 @@ sudo docker compose logs --tail 50 app
 | `from-strongbox.sh`: `This key does not open this Strongbox database` | Give the key of the same Strongbox: `sudo OLD_KEY=/root/strongbox-master.key bash scripts/from-strongbox.sh` |
 | `from-strongbox.sh`: `already readable by Adminbox` | The data was already brought over. Nothing was changed |
 | `getcwd: cannot access parent directories` | Your shell is in a folder that was deleted. Run `cd /` and start again |
+| **Administration, Updates** says **Not installed** | Do [Install updates from the browser](#install-updates-from-the-browser). On Kubernetes, update with Helm instead |
+| Updates: `It is not an Adminbox update` | Upload the `-signed.bundle` made by `sign-update.sh`, not the `-update.bundle` I send |
+| Updates: `Not signed by an allowed key` | `sudo cat /etc/adminbox/update-signers` must show your key, exactly as printed by `bash scripts/sign-update.sh --server-line` on the PC that signed |
+| Updates: `It needs an earlier update first` | The server is older than the version the file continues from. Install the missing version first, from the page or with `git pull` |
+| Updates: `It does not continue from the version in use` | The code on the server was changed by hand. Put it back on GitLab's version, as in [Keep the copies in step](#keep-the-copies-in-step) |
+| Updates: the page waits and nothing happens | The updater is not running. `sudo systemctl status adminbox-updater.path`, then `sudo journalctl -u adminbox-updater -n 50 --no-pager` |
+| Updates: the new version failed, and going back failed too | Adminbox may be down. Put back the version that worked and the backup the page named: `cd /opt/adminbox`, `sudo git reset --hard v1.0f`, `sudo docker compose up -d --build`, `sudo bash scripts/restore.sh backups/THE-FILE-THE-PAGE-NAMED.dump`, `sudo bash scripts/check.sh` |
+| `sign-update.sh`: `Your folder has no version 1.0g` | Pull its bundle into your folder first |
+| `sign-update.sh`: `error: Load key … incorrect passphrase` | The passphrase of your signing key. If it is lost, make a new key ([Your signing key](#your-signing-key)) |
 | `the database cannot connect out` is a PROBLEM in check.sh | Docker is too old to remove the server's address from the internal network. Update Docker, then `sudo docker compose down` and `sudo docker compose up -d` |
 
 ## Docker does not start
@@ -1141,6 +1242,11 @@ sudo journalctl -u docker -b --no-pager | grep 'failed to start daemon' | tail -
 | Everything people enter | Docker volume `adminbox_db18` (PostgreSQL 18) | Yes |
 | Address of the database after migration 1 | Docker volume `adminbox_data`, encrypted | No |
 | Nightly backups | `/opt/adminbox/backups` | |
+| Categories, component types, their main names and icons | In the database | Yes |
+| Update files and the answers of the updater | `/var/lib/adminbox-updates` | No |
+| Keys that may sign updates | `/etc/adminbox/update-signers` | No |
+| The updater and its settings | `/usr/local/sbin/adminbox-updater`, `/etc/adminbox/updater.conf` | No |
+| Your signing key | `~/.ssh/adminbox-release`, on your PC | **No. Save it yourself** |
 
 ## Commands
 
@@ -1150,6 +1256,8 @@ sudo journalctl -u docker -b --no-pager | grep 'failed to start daemon' | tail -
 | See what happens | `sudo docker compose logs -f app` |
 | New emergency password | `sudo docker compose exec app python -m adminbox set-emergency-password` |
 | Turn the emergency account off | `sudo docker compose exec app python -m adminbox set-emergency-password --off` |
+| Install the updater, or remove it | `sudo bash scripts/install-updater.sh`, `sudo bash scripts/install-updater.sh --remove` |
+| What the updater did | `sudo journalctl -u adminbox-updater -n 50 --no-pager` |
 | Every other command | `sudo docker compose exec app python -m adminbox --help` |
 
 > **Never run `docker compose down -v`.** The `-v` deletes the database.

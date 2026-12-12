@@ -259,9 +259,13 @@ const SHAPES = {
 };
 const KINDS = [[/switch|network|router|vlan|fabric/, 'net'], [/firewall|security/, 'shield'], [/kubernetes|k8s|nkp|openshift|rancher/, 'cube'], [/\bcvm|controller vm/, 'app'], [/central/, 'hub'], [/dns|internet/, 'globe'], [/directory|ldap|identity|sso|sign-in/, 'group'], [/database|sql|postgres/, 'db'], [/storage|object|nas\b|nfs|backup|files/, 'disk'], [/node|server|host|machine/, 'server'], [/cluster|hypervisor|ahv|vmware|vsphere|proxmox/, 'layers'], [/app|service|registry/, 'app']];
 export const TYPES = ['Network', 'Switch', 'Firewall', 'Node', 'CVM', 'Nodes', 'Server', 'AHV cluster', 'VMware cluster', 'Proxmox cluster', 'Kubernetes', 'Prism Central', 'Nutanix Central', 'DNS service', 'Directory', 'Database service', 'Storage', 'Object storage', 'Backup', 'Application', 'Other'];
-export function icon(kind, size = 20) {
-  const k = (kind || '').toLowerCase(), hit = KINDS.find(([re]) => re.test(k));
-  return h('svg', { 'aria-hidden': true, width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', style: { flex: 'none', display: 'block' }, dangerouslySetInnerHTML: { __html: SHAPES[hit ? hit[1] : 'box'] } });
+// The icon an admin chose for a type wins; otherwise it is guessed from the type's name
+let chosenIcon = () => '';
+export const setIconOf = (f) => { chosenIcon = f; };
+export const ICONS = Object.keys(SHAPES);
+export const shapeOf = (kind) => { const c = chosenIcon(kind); if (c && SHAPES[c]) return c; const k = (kind || '').toLowerCase(), hit = KINDS.find(([re]) => re.test(k)); return hit ? hit[1] : 'box'; };
+export function icon(kind, size = 20, shape) {
+  return h('svg', { 'aria-hidden': true, width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', style: { flex: 'none', display: 'block' }, dangerouslySetInnerHTML: { __html: SHAPES[shape || shapeOf(kind)] } });
 }
 
 // ---------- drawing

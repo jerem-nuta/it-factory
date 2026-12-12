@@ -149,15 +149,7 @@
 </sc-if></div>
 <div style="display: flex; flex-wrap: wrap; gap: 8px"><sc-for list="{{ sel.cats }}" as="k"><span style="display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; box-sizing: border-box; border-radius: 10px; background: #e3e9ff; color: #101a3a; font-size: 15px">{{ k }}</span></sc-for></div>
 <sc-if value="{{ cc.open }}">
-<div style="padding: 14px; border-radius: 16px; background: #eef1f8; display: flex; flex-direction: column; gap: 8px">
-<label for="cc-q" style="font-weight: 500; font-size: 15px">Find or create a category</label>
-<input id="cc-q" type="text" autoComplete="off" autoFocus="{{ yes }}" value="{{ aq }}" onChange="{{ onAq }}" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; color: #101a3a; background: #ffffff; border: 1px solid #8a94b3; border-radius: 12px">
-<div role="group" aria-label="Suggestions" style="display: flex; flex-direction: column; gap: 2px">
-<sc-for list="{{ cc.opts }}" as="o"><button type="button" onClick="{{ o.pick }}" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 4px 12px; border: 0; border-radius: 10px; background: #ffffff; color: #101a3a; text-align: left; line-height: 1.3"><span style="color: #2346e8; display: flex"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M12 5v14M5 12h14"/></svg></span><span style="min-width: 0"><span style="display: block; font-weight: 600; overflow-wrap: anywhere">{{ o.name }}</span><span style="display: block; font-size: 14px; color: #55607f">{{ o.sub }}</span></span></button></sc-for>
-<sc-if value="{{ cc.none }}"><p style="margin: 0; color: #55607f; font-size: 15px">Nothing matches. {{ cc.hint }}</p></sc-if>
-<sc-if value="{{ cc.canCreate }}"><button type="button" onClick="{{ cc.create }}" style="min-height: 46px; padding: 4px 12px; border: 1px dashed #2346e8; border-radius: 10px; background: #ffffff; color: #2346e8; font-weight: 600; text-align: left; overflow-wrap: anywhere">{{ cc.createLabel }}</button></sc-if>
-</div>
-</div>
+{{ cc.menu }}
 </sc-if>
 </div>
 <div style="display: flex; flex-direction: column; gap: 12px">

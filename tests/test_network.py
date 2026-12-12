@@ -260,3 +260,25 @@ def test_import_refuses_a_cidr_held_by_two_subnets(admin):
     from adminbox.tables import Subnet
     two = [Subnet(name=n, cidr="10.1.0.0/24", lo=167837696, hi=167837951) for n in ("A", "B")]
     assert check_lines([ImportLine(**line(2, "X", "10.1.0.0/24"))], two)[0]["err"] == "2 subnets in Adminbox have this CIDR. Change them by hand."
+
+
+def test_renaming_an_address_renames_its_server_and_back(admin, user):
+    """1.0f: a name corrected in Network is also corrected in Environments, and the other way round."""
+    i = subnet(admin)
+    srv = admin.post("/api/servers", json={"f": "app-5-db.lab.test", "ip": "10.1.0.40", "env": "Production", "cats": ["Databases"]}).json()["id"]
+    other = admin.post("/api/servers", json={"f": "app-7-db.lab.test", "ip": "10.1.0.70", "env": "Production", "cats": ["Databases"]}).json()["id"]
+    assert take(admin, i, "10.1.0.40", fqdn="app-5-db.lab.test").status_code == 200
+    names = lambda: {x["id"]: x["f"] for x in admin.state()["servers"]}
+    ips = lambda: {x["ip"]: x["fqdn"] for x in next(s for s in admin.state()["subnets"] if s["id"] == i)["ips"]}
+    assert take(admin, i, "10.1.0.40", fqdn="app-4-db.lab.test", was=True).status_code == 200
+    assert names()[srv] == "app-4-db.lab.test" and any("Server renamed" in a for a in audit())
+    # the other way: renamed in Environments, the address follows
+    assert admin.put(f"/api/servers/{srv}", json={"f": "app-3-db.lab.test", "ip": "10.1.0.40", "env": "Production", "cats": ["Databases"]}).status_code == 200
+    assert ips()["10.1.0.40"] == "app-3-db.lab.test"
+    # never onto a name another server already has
+    assert take(admin, i, "10.1.0.40", fqdn="app-7-db.lab.test", was=True).status_code == 200
+    assert names()[srv] == "app-3-db.lab.test" and names()[other] == "app-7-db.lab.test"
+    # a user renaming their own address does not change servers
+    assert take(user, i, "10.1.0.70", fqdn="app-7-db.lab.test").status_code == 200
+    assert take(user, i, "10.1.0.70", fqdn="app-8-db.lab.test", was=True).status_code == 200
+    assert names()[other] == "app-7-db.lab.test"

@@ -8,6 +8,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 
 | Version | What is new |
 |---|---|
+| 1.0f | Updates from the browser: Administration, Updates checks a file you signed on your PC (scripts/sign-update.sh), and a small updater service on the server installs it after a backup, or goes back. Component types and server categories sit under main types and main categories, with a two-level menu; admins add, rename and join them, and choose an icon for each type. A name corrected on an address in Network is also corrected on its server in Environments, and the other way round. New directory groups show up without reloading the page |
 | 1.0e | Brings the data of Strongbox 1.0c into Adminbox (`scripts/from-strongbox.sh`): 1.0d started empty. Subnet scans find DNS names again on small servers: name lookups no longer wait behind the pings and run out of time. "Add to Environments" in a scan opens a form. The version is shown on the sign-in page and under your name in the menu |
 | 1.0d | Strongbox is now called Adminbox: application, commands, folders, database and images (see DEPLOYMENT.md to switch). The database is alone with Adminbox on an internal Docker network and cannot connect out; on Kubernetes, a NetworkPolicy blocks its outgoing traffic. Subnet scans show the name Adminbox knows when the DNS has none, and say when the DNS disagrees. The guide explains Git: SSH keys, new projects, keeping copies in step, deleting |
 | 1.0c | Dependency map for large labs: focus on one component, filter by type, addresses that open in a new tab or as a bookmark. Clusters with their CVMs and nodes, folded into one box; a cluster needs N of its CVMs. Each node's network: vswitches, bonds, NICs and the switch port of each NIC. Several failures at once with Shift+click |
@@ -25,7 +26,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 | `tests/` | Automated tests |
 | `samples/` | The sample application, to open in a browser, and an example of the export |
 | `adminbox.code-workspace` | Opens the project in Visual Studio Code, with ready-made commands in Terminal, Run Task |
-| `scripts/` | Commands for the server: setup, check, backup, restore |
+| `scripts/` | Commands for the server: setup, check, backup, restore, the updater (`updater.py`, `install-updater.sh`); and for your PC: `sign-update.sh` |
 | `helm/adminbox/` | Kubernetes |
 
 ## Security, in short
@@ -39,7 +40,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 - Rights are checked by the server at every request. A restricted account does not exist for a user, even when searching.
 - Every sign-in, every password shown or copied, and every change is recorded in Administration, Activity.
 - API calls always use the person's own directory account. Its password is never stored.
-- The container runs as an ordinary user, with no privilege and a read-only file system.
+- The container runs as an ordinary user, with no privilege and a read-only file system. It cannot change its own code: updates from the browser are installed by a separate service on the server, and only when signed by a key that never leaves your PC.
 - The database publishes no port, and is alone with Adminbox on an internal network: it cannot connect to anything, not even the server.
 
 ## Change something

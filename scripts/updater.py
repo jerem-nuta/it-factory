@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""The Adminbox updater: installs a signed update chosen in Administration, Updates, and goes back when asked or when it fails.
+
+It runs on the server as root, started by systemd when Adminbox leaves a request in /var/lib/adminbox-updates/requests.
+Adminbox itself cannot change its own files: its container is read-only. This program only ever installs code from a Git tag
+signed by a key listed in /etc/adminbox/update-signers, and that continues from the version in use.
+
+Installed by scripts/install-updater.sh as /usr/local/sbin/adminbox-updater. Only the Python standard library is used.
+"""
+
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+CONF = os.environ.get("ADMINBOX_UPDATER_CONF", "/etc/adminbox/updater.conf")
+VERSION = "1"
+ID = re.compile(r"^[a-f0-9]{16}$")
+TAG = re.compile(r"^refs/tags/(release-([0-9]+\.[0-9]+[a-z]?))$")
+
+
+def conf() -> dict:
+    c = {"app_dir": "/opt/adminbox", "updates_dir": "/var/lib/adminbox-updates", "signers": "/etc/adminbox/update-signers",
+         "compose": ["docker", "compose"], "backup": ["bash", "scripts/backup.sh"], "restore": ["bash", "scripts/restore.sh"],
+         "check": ["bash", "scripts/check.sh"], "wait": 120}
+    if os.path.exists(CONF):
+        with open(CONF) as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k and not k.startswith("#"):
+                    c[k.strip()] = json.loads(v) if v.strip().startswith(("[", "{")) or v.strip().isdigit() else v.strip()
+    return c
+
+
+C = conf()
+APP, U = C["app_dir"], C["updates_dir"]
+
+
+def now() -> str:
+    return dt.datetime.now().strftime("%m/%d/%Y %H:%M")
+
+
+def run(cmd: list[str], check=True, **kw) -> subprocess.CompletedProcess:
+    r = subprocess.run(cmd, cwd=APP, capture_output=True, text=True, **kw)
+    if check and r.returncode:
+        raise Failed((r.stderr or r.stdout).strip().splitlines()[-1:] or [f"{cmd[0]} failed"])
+    return r
+
+
+class Failed(Exception):
+    def __init__(self, lines):
+        super().__init__(lines[0] if lines else "failed")
+
+
+def git(*args, check=True):
+    return run(["git", "-c", "safe.directory=*", *args], check=check)
+
+
+def write(path: str, data) -> None:
+    tmp = path + ".part"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def read(path: str, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def version_at(rev: str) -> str:
+    text = git("show", f"{rev}:adminbox/__init__.py").stdout
+    m = re.search(r'__version__\s*=\s*"([^"]+)"', text)
+    return m.group(1) if m else ""
+
+
+def news_at(rev: str, ver: str) -> list[str]:
+    """The sentences of this version's row in README.md."""
+    r = git("show", f"{rev}:README.md", check=False)
+    for line in r.stdout.splitlines():
+        cells = [x.strip() for x in line.strip().strip("|").split("|")]
+        if len(cells) >= 2 and cells[0] == ver:
+            return [s.strip().rstrip(".") for s in re.split(r"(?<=\.)\s+(?=[A-Z\"])", cells[1].replace("`", "")) if s.strip()][:8]
+    return []
+
+
+def signers() -> list[str]:
+    out = []
+    try:
+        with open(C["signers"]) as f:
+            for line in f:
+                p = line.split()
+                if len(p) >= 3 and not line.startswith("#"):
+                    fp = subprocess.run(["ssh-keygen", "-lf", "-"], input=" ".join(p[-2:]), capture_output=True, text=True).stdout.split()
+                    out.append(p[0] + (f" ({fp[1]})" if len(fp) > 1 else ""))
+    except OSError:
+        pass
+    return out
+
+
+def hello() -> None:
+    """Tell Adminbox the updater is here, and which keys may sign."""
+    write(f"{U}/updater.json", {"updater": VERSION, "signers": signers(), "at": now(), "app": APP})
+
+
+# ---------- checks
+def check(job: str) -> dict:
+    """Four checks, in order; the first that fails stops the others. Returns the status, with the fetched tag when all pass."""
+    bundle = f"{U}/inbox/{job}.bundle"
+    checks: list = []
+    out = {"id": job, "state": "checked", "checks": checks}
+
+    def add(ok: bool, label: str, detail: str = "") -> bool:
+        checks.append({"ok": ok, "label": label, "detail": detail})
+        return ok
+
+    def rest(*labels):
+        checks.extend({"ok": None, "label": x, "detail": "Not checked"} for x in labels)
+        out["state"] = "refused"
+        return out
+
+    size = os.path.getsize(bundle) if os.path.exists(bundle) else 0
+    heads = git("bundle", "list-heads", bundle, check=False) if size else None
+    tags = [m for m in (TAG.match(line.split()[-1]) for line in (heads.stdout.splitlines() if heads and not heads.returncode else []) if line.split()) if m]
+    if not add(len(tags) == 1, "It is an Adminbox update" if len(tags) == 1 else "It is not an Adminbox update",
+               f"{size // 1024 or 1} KB" if len(tags) == 1 else "It must be a file made by scripts/sign-update.sh. Nothing was changed."):
+        return rest("It continues from the version in use", "Signed by an allowed key", "Version")
+    tag, ver = tags[0].group(1), tags[0].group(2)
+    here_ver, head = version_at("HEAD"), git("rev-parse", "HEAD").stdout.strip()
+    verify = git("bundle", "verify", bundle, check=False)
+    if verify.returncode:
+        add(False, "It needs an earlier update first", f"This update continues from a version this server does not have yet ({here_ver} is in use). Install the update before it first.")
+        return rest("Signed by an allowed key", "Version " + ver)
+    ref = f"refs/adminbox-update/{tag}"
+    git("fetch", "--no-tags", "--force", bundle, f"refs/tags/{tag}:{ref}")
+    target = git("rev-parse", f"{ref}^{{commit}}").stdout.strip()
+    if target == head:
+        add(False, f"{ver} is already installed", "Nothing to do.")
+        return rest("Signed by an allowed key", "Version " + ver)
+    if git("merge-base", "--is-ancestor", head, target, check=False).returncode:
+        add(False, "It does not continue from the version in use", f"It was made from another history than {here_ver}. Nothing was changed.")
+        return rest("Signed by an allowed key", "Version " + ver)
+    add(True, f"It continues from {here_ver}, the version in use")
+    sig = git("-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen", "-c", f"gpg.ssh.allowedSignersFile={C['signers']}", "verify-tag", "--raw", ref, check=False)
+    good = re.search(r'Good "git" signature for (\S+) with (\S+) key (\S+)', sig.stderr + sig.stdout)
+    if not add(bool(good) and sig.returncode == 0, "Signed by an allowed key" if good else "Not signed by an allowed key",
+               f"{good.group(1)} ({good.group(3)})" if good else "It has no signature, or one from a key that is not in /etc/adminbox/update-signers. Nothing was changed."):
+        return rest("Version " + ver)
+    inside = version_at(target)
+    if not add(inside == ver, "Version " + ver, "Made " + git("log", "-1", "--format=%cd", "--date=format:%m/%d/%Y", target).stdout.strip() if inside == ver else f"The tag says {ver} but the code says {inside}. Nothing was changed."):
+        out["state"] = "refused"
+        return out
+    out |= {"version": ver, "from": here_ver, "tag": tag, "commit": target, "news": news_at(target, ver), "signer": good.group(1)}
+    return out
+
+
+# ---------- install, go back
+STEPS_UP = ["Check the file again, on the server", "Make a backup", "Bring in the new code", "Build the new version", "Restart Adminbox", "Check that it works"]
+
+
+class Job:
+    def __init__(self, job: str, labels: list[str], base: dict):
+        self.path, self.st = f"{U}/status/{job}.json", {**base, "state": "running", "steps": [{"label": x, "state": ""} for x in labels], "started": now()}
+        self.save()
+
+    def save(self):
+        write(self.path, self.st)
+
+    def step(self, i: int, state: str = "run"):
+        for n, s in enumerate(self.st["steps"]):
+            s["state"] = ("failed" if s["state"] == "failed" else "done") if n < i else state if n == i else ""
+        self.save()
+
+    def end(self, state: str, error: str = ""):
+        self.st |= {"state": state, "error": error, "ended": now()}
+        for s in self.st["steps"]:
+            if s["state"] == "run":
+                s["state"] = "done" if state in ("done", "rolledback") else "failed"
+        self.save()
+
+
+def compose(*args):
+    return run([*C["compose"], *args])
+
+
+def works(ver: str) -> bool:
+    """check.sh says everything is fine, and Adminbox answers with the expected version."""
+    end = time.time() + int(C["wait"])
+    while True:
+        r = run(C["check"], check=False)
+        m = re.search(r'"version":\s*"([^"]+)"', r.stdout)
+        if r.returncode == 0 and m and m.group(1) == ver:
+            return True
+        if time.time() > end:
+            return False
+        time.sleep(5)
+
+
+def newest_backup(before: set) -> str:
+    files = sorted(f for f in os.listdir(f"{APP}/backups") if f.startswith("adminbox-") and f.endswith(".dump"))
+    new = [f for f in files if f not in before]
+    if not new:
+        raise Failed(["The backup did not make a file."])
+    return "backups/" + new[-1]
+
+
+def put_code(commit: str) -> None:
+    branch = git("symbolic-ref", "--short", "-q", "HEAD", check=False).stdout.strip()
+    if branch:
+        git("reset", "--hard", commit)  # main moves to the signed version (or back)
+    else:
+        git("checkout", "--force", commit)
+
+
+def keep_updater() -> None:
+    """When the new version brings a new updater, use it from the next request on."""
+    src = f"{APP}/scripts/updater.py"
+    if os.path.exists(src) and os.path.exists("/usr/local/sbin") and os.access("/usr/local/sbin", os.W_OK) and C.get("self_update", "yes") == "yes":
+        shutil.copyfile(src, "/usr/local/sbin/adminbox-updater")
+        os.chmod("/usr/local/sbin/adminbox-updater", 0o700)
+
+
+def install(job: str, by: str) -> None:
+    j = Job(job, STEPS_UP, {"id": job, "action": "install", "by": by})
+    j.step(0)
+    st = check(job)
+    j.st |= {k: st.get(k) for k in ("version", "from", "tag", "commit", "news", "checks", "signer")}
+    if st["state"] != "checked":
+        return j.end("refused", "The file did not pass the checks again. Nothing was changed.")
+    j.step(1)
+    before = set(os.listdir(f"{APP}/backups")) if os.path.isdir(f"{APP}/backups") else set()
+    prev_commit, prev_ver = git("rev-parse", "HEAD").stdout.strip(), version_at("HEAD")
+    try:
+        run(C["backup"])
+        backup = newest_backup(before)
+    except Failed as e:
+        return j.end("failed", f"The backup failed, so nothing was changed: {e}")
+    j.st["backup"] = backup
+    try:
+        j.step(2)
+        git("update-ref", f"refs/tags/{st['tag']}", f"refs/adminbox-update/{st['tag']}")
+        put_code(st["commit"])
+        j.step(3)
+        compose("build", "app")
+        j.step(4)
+        compose("up", "-d")
+        j.step(5)
+        if not works(st["version"]):
+            raise Failed([f"{st['version']} did not pass its checks."])
+    except Failed as e:
+        go_back(j, prev_commit, prev_ver, backup, f"{e} Going back to {prev_ver}.")
+        return
+    keep_updater()
+    hist = read(f"{U}/history.json", [])
+    write(f"{U}/history.json", [{"ver": st["version"], "from": prev_ver, "when": now(), "by": by, "backup": backup, "commit": st["commit"], "prev": prev_commit, "signer": st["signer"]}, *hist][:30])
+    j.end("done")
+
+
+def go_back(j: Job, commit: str, ver: str, backup: str, why: str) -> None:
+    """Automatic: the new version failed. Back to the code and the data of just before."""
+    for s in j.st["steps"]:
+        if s["state"] == "run":
+            s["state"] = "failed"
+    j.st["steps"] += [{"label": x, "state": ""} for x in [f"Put back the code of {ver}", "Restore the backup made before", "Check that it works"]]
+    j.st["error"] = why
+    n = len(j.st["steps"]) - 3
+    try:
+        j.step(n, "run")
+        put_code(commit)
+        compose("build", "app")
+        j.step(n + 1)
+        run([*C["restore"], backup, "--yes"])
+        j.step(n + 2)
+        ok = works(ver)
+    except Failed as e:
+        return j.end("broken", f"{why} Going back failed too: {e}. See Help in DEPLOYMENT.md.")
+    j.end("rolledback" if ok else "broken", why if ok else f"{why} {ver} does not pass its checks either. See Help in DEPLOYMENT.md.")
+
+
+def back(job: str, by: str) -> None:
+    """Asked in Administration, Updates: back to the version before the one in use, with the backup made just before it was installed."""
+    hist = read(f"{U}/history.json", [])
+    if not hist:
+        write(f"{U}/status/{job}.json", {"id": job, "action": "back", "state": "refused", "error": "There is no earlier version to go back to.", "steps": []})
+        return
+    cur = hist[0]
+    prev_ver = version_at(cur["prev"])
+    j = Job(job, ["Make a backup of now, in case", f"Put back the code of {prev_ver}", f"Restore the backup made before {cur['ver']}", "Restart Adminbox", "Check that it works"],
+            {"id": job, "action": "back", "by": by, "version": prev_ver, "from": cur["ver"]})
+    before = set(os.listdir(f"{APP}/backups")) if os.path.isdir(f"{APP}/backups") else set()
+    try:
+        j.step(0)
+        run(C["backup"])
+        j.st["backup"] = newest_backup(before)
+        j.step(1)
+        put_code(cur["prev"])
+        compose("build", "app")
+        j.step(2)
+        run([*C["restore"], cur["backup"], "--yes"])
+        j.step(3)
+        compose("up", "-d")
+        j.step(4)
+        if not works(prev_ver):
+            raise Failed([f"{prev_ver} does not pass its checks."])
+    except Failed as e:
+        return j.end("broken", f"Going back failed: {e}. The backup of just before is {j.st.get('backup', 'not made')}. See Help in DEPLOYMENT.md.")
+    write(f"{U}/history.json", hist[1:])
+    gone = read(f"{U}/gone.json", [])
+    write(f"{U}/gone.json", [{"ver": cur["ver"], "when": now(), "by": by}, *gone][:30])
+    j.end("done")
+
+
+def main() -> int:
+    for d in ("inbox", "requests", "status"):
+        os.makedirs(f"{U}/{d}", exist_ok=True)
+    hello()
+    for name in sorted(os.listdir(f"{U}/requests")):
+        path = f"{U}/requests/{name}"
+        req = read(path, {})
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        job, action, by = str(req.get("id", "")), req.get("action"), str(req.get("by", ""))[:320]
+        if not ID.match(job) or action not in ("check", "install", "back"):
+            continue
+        try:
+            if action == "check":
+                write(f"{U}/status/{job}.json", check(job))
+            elif action == "install":
+                install(job, by)
+            else:
+                back(job, by)
+        except Exception as e:  # noqa: BLE001 - always leave an answer for the page
+            st = read(f"{U}/status/{job}.json", {"id": job})
+            write(f"{U}/status/{job}.json", {**st, "state": "failed", "error": f"The updater stopped: {e}"})
+        # old uploads and answers go after a week
+    for d in ("inbox", "status"):
+        for f in os.listdir(f"{U}/{d}"):
+            if time.time() - os.path.getmtime(f"{U}/{d}/{f}") > 7 * 86400:
+                os.remove(f"{U}/{d}/{f}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

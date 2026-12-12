@@ -18,6 +18,8 @@ DATABASE_URL = os.environ.get("ADMINBOX_DATABASE_URL", "").strip()
 KEY_FILE = os.environ.get("ADMINBOX_KEY_FILE", "/run/secrets/master.key")
 
 DATA_DIR = os.environ.get("ADMINBOX_DATA", "/data")
+# Shared with the updater service of the server (scripts/install-updater.sh). Without it, Administration, Updates says so.
+UPDATES_DIR = os.environ.get("ADMINBOX_UPDATES", "/updates")
 
 # Off when something in front of Adminbox handles HTTPS, such as a Kubernetes ingress.
 TLS = _flag("ADMINBOX_TLS", True)

@@ -5,10 +5,10 @@ import { createRoot } from 'react-dom/client';
 import * as T from './templates.js';
 import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from './models.js';
 import { workbook } from './xlsx.js';
-import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear } from './map.js';
+import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS } from './map.js';
 const h = React.createElement;
-const RED = ['SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
-const TITLES = { Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
+const RED = ['Categories', 'Types', 'Updates', 'SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
+const TITLES = { Categories: 'Categories', Types: 'Component types', Updates: 'Updates', Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
 
 // ---------- what this browser knows
 const NOBODY = () => ({
@@ -56,7 +56,8 @@ async function look() { try { S.pub = await call('GET', '/api/public'); S.app = 
 const GROUPS = {};
 async function readGroups(id, q = '') { const d = await call('GET', '/api/dirs/' + id + '/groups?q=' + encodeURIComponent(q)); if (!q) GROUPS[id] = d.groups; return d; }
 const isLdap = (d) => !/SAML|OpenID/.test(d.type);
-async function allGroups() { if (S.role !== 'Admin') return; await Promise.all(S.dirs.filter((d) => d.on && isLdap(d) && !GROUPS[d.id]).map((d) => readGroups(d.id).catch(() => { GROUPS[d.id] = []; }))); set({}); }
+// read again each time a page needs them: a group just created in the directory shows up without reloading the page
+async function allGroups() { if (S.role !== 'Admin') return; await Promise.all(S.dirs.filter((d) => d.on && isLdap(d)).map((d) => readGroups(d.id).catch(() => { if (!GROUPS[d.id]) GROUPS[d.id] = []; }))); set({}); }
 const groupOpts = () => { const dn = (id) => (S.dirs.find((d) => d.id === id) || {}).name || '', all = new Map(); Object.keys(S.map).forEach((k) => all.set(k, { id: k, name: gName(k), sub: dn(k.split('|')[0]) })); Object.entries(GROUPS).forEach(([id, l]) => l.forEach((g) => all.set(id + '|' + g.n, { id: id + '|' + g.n, name: g.n, sub: dn(id) }))); return [...all.values()].sort((a, b) => a.name.localeCompare(b.name)); };
 
 function copyText(text, what) {
@@ -136,9 +137,64 @@ const initials = (n) => n.split(/[\s,]+/).filter(Boolean).slice(0, 2).map((w) =>
 const isMine = (x) => x.owner.u === me() || x.admin === me() || (x.past || []).includes(me()) || (!!x.owner.t && S.myTeams.includes(x.owner.t));
 const linkName = (k) => { const [kind, id] = [k.slice(0, 1), k.slice(2)]; return kind === 'a' ? (S.accounts.find((a) => a.id === id) || { name: 'A hidden account' }).name : (S.servers.find((v) => v.id === id) || { f: id }).f; };
 
+// ---------- names sorted under main names: categories of servers and accounts, types of components (Administration, Categories and Component types)
+const OTHER = 'Other';
+const NAMES0 = { items: [], map: {}, mains: [], icons: {} };
+const CFG = {
+  cat: { key: 'cat', noun: 'category', nouns: 'categories', Noun: 'Category', Nouns: 'Categories', page: 'Categories', L: () => (S.names && S.names.cat) || NAMES0,
+    all: () => uniq((CFG.cat.L().items || []).concat(S.servers.flatMap((x) => x.cats), S.accounts.flatMap((a) => a.cats))).sort((a, b) => a.localeCompare(b)),
+    usedBy: (n) => [['server', 'servers', S.servers.filter((x) => x.cats.includes(n)).map((x) => x.f)], ['account', 'accounts', S.accounts.filter((a) => a.cats.includes(n)).map((a) => a.name)]] },
+  type: { key: 'type', noun: 'type', nouns: 'types', Noun: 'Type', Nouns: 'Types', page: 'Component types', icons: true, L: () => (S.names && S.names.type) || NAMES0,
+    all: () => uniq((CFG.type.L().items || []).concat(S.elements.map((c) => c.kind).filter(Boolean))).sort((a, b) => a.localeCompare(b)),
+    usedBy: (n) => [['component', 'components', S.elements.filter((c) => c.kind === n).map((c) => c.name)]] }
+};
+const mainIn = (cfg, x) => (cfg.L().map || {})[x] || OTHER;
+const mainsIn = (cfg, names) => { const used = uniq(names.map((x) => mainIn(cfg, x))), own = cfg.L().mains || []; return own.filter((m) => used.includes(m)).concat(used.filter((m) => m !== OTHER && !own.includes(m)).sort(), used.includes(OTHER) ? [OTHER] : []); };
+setIconOf((kind) => (S && S.names && S.names.type && S.names.type.icons ? S.names.type.icons[kind] : ''));
+const ICON_NAMES = { net: 'Network', shield: 'Shield', cube: 'Cube', hub: 'Hub', globe: 'Globe', group: 'People', db: 'Database', disk: 'Disk', server: 'Server', layers: 'Layers', app: 'Window', box: 'Box' };
+const BLUE = { ink: '#101a3a', soft: '#eef1f8', line: '#8a94b3', accent: '#2346e8', muted: '#55607f', pick: '#e3e9ff' }, RED_T = { ink: '#2a1210', soft: '#f8f0ef', line: '#a0827f', accent: '#b3161f', muted: '#6b5552', pick: '#fde8e6' };
+// the cluster types offered in Network: the types under the main type Clusters, then Application and Other
+const netKinds = () => { const t = CFG.type, all = t.all(); return uniq(all.filter((k) => mainIn(t, k) === 'Clusters').concat(['Application', 'Other'].filter((k) => all.includes(k)), ['Other'])); };
+class CatMenu extends React.Component {
+  state = { q: '', main: null, into: null };
+  move(e) {
+    const col = e.target.dataset && e.target.dataset.col; if (!col) return;
+    const box = e.currentTarget, list = (c) => Array.from(box.querySelectorAll('[data-col="' + c + '"]')), here = list(col), i = here.indexOf(e.target);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = here[(i + (e.key === 'ArrowDown' ? 1 : here.length - 1)) % here.length]; n && n.focus(); }
+    else if (e.key === 'ArrowRight' && col === 'main') { e.preventDefault(); const n = list('cat')[0]; n && n.focus(); }
+    else if (e.key === 'ArrowLeft' && col === 'cat') { e.preventDefault(); const n = list('main').find((b) => b.getAttribute('aria-expanded') === 'true'); n && n.focus(); }
+  }
+  render() {
+    const { taken = [], pick, create, t = BLUE, id = 'cm', cfg = CFG.cat } = this.props, mo = (x) => mainIn(cfg, x), s = this.state, q = s.q.trim(), ql = q.toLowerCase();
+    const every = cfg.all(), free = every.filter((c) => !taken.includes(c)), mains = mainsIn(cfg, free), main = mains.includes(s.main) ? s.main : mains[0], inMain = free.filter((c) => mo(c) === main), lead = (c) => (cfg.icons ? h('span', { style: { color: t.accent, display: 'flex' } }, icon(c, 18)) : plus);
+    const btn = (extra) => ({ display: 'flex', alignItems: 'center', gap: 10, width: '100%', minHeight: 44, padding: '4px 12px', boxSizing: 'border-box', border: 0, borderRadius: 10, background: '#ffffff', color: t.ink, textAlign: 'left', lineHeight: 1.3, font: 'inherit', ...extra });
+    const chev = h('svg', { 'aria-hidden': true, width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', style: { flex: 'none', marginLeft: 'auto' } }, h('path', { d: 'M9 6l6 6-6 6' }));
+    const plus = h('svg', { 'aria-hidden': true, width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', style: { flex: 'none', color: t.accent } }, h('path', { d: 'M12 5v14M5 12h14' }));
+    const choose = (c) => { pick(c); this.setState({ q: '' }); };
+    const hits = ql ? free.filter((c) => c.toLowerCase().includes(ql) || mo(c).toLowerCase().includes(ql)).slice(0, 8) : [];
+    const own = cfg.L().mains || [], exists = every.some((c) => c.toLowerCase() === ql), into = s.into || (s.main && s.main !== OTHER ? s.main : own[0] || OTHER);
+    const make = async () => { if (!q || exists) return; if (S.role === 'Admin' && !(await act('PUT', '/api/names/' + cfg.key + '/items', { name: q, main: into }))) return; choose(q); };
+    return h('div', { onKeyDown: (e) => this.move(e), style: { padding: 14, borderRadius: 16, background: t.soft, display: 'flex', flexDirection: 'column', gap: 10 } },
+      h('label', { htmlFor: id + '-q', style: { fontWeight: 500, fontSize: 15 } }, create ? 'Find or create a ' + cfg.noun : 'Find a ' + cfg.noun),
+      h('input', { id: id + '-q', type: 'text', autoComplete: 'off', autoFocus: true, value: s.q, onChange: (e) => this.setState({ q: e.target.value.slice(0, 40) }), onKeyDown: (e) => { if (e.key === 'Enter' && q) { e.preventDefault(); hits[0] ? choose(hits[0]) : create && make(); } if (e.key === 'ArrowDown') { e.preventDefault(); const n = e.currentTarget.parentNode.querySelector('[data-col]'); n && n.focus(); } }, style: { width: '100%', minHeight: 46, boxSizing: 'border-box', padding: '0 14px', font: 'inherit', color: t.ink, background: '#ffffff', border: '1px solid ' + t.line, borderRadius: 12 } }),
+      ql ? h('div', { role: 'group', 'aria-label': cfg.Nouns + ' found', style: { display: 'flex', flexDirection: 'column', gap: 2 } },
+        hits.map((c) => h('button', { key: c, type: 'button', 'data-col': 'cat', onClick: () => choose(c), style: btn() }, lead(c), h('span', null, h('span', { style: { display: 'block', fontWeight: 600 } }, c), h('span', { style: { display: 'block', fontSize: 14, color: t.muted } }, mo(c))))),
+        !hits.length && !(create && !exists) ? h('p', { style: { margin: 0, color: t.muted, fontSize: 15 } }, exists ? q + ' is already chosen.' : 'Nothing matches.') : null,
+        create && !exists ? h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
+          h('button', { type: 'button', 'data-col': 'cat', onClick: make, style: btn({ width: 'auto', flex: '1 1 200px', border: '1px dashed ' + t.accent, color: t.accent, fontWeight: 600, overflowWrap: 'anywhere' }) }, 'Create “' + q + '”'),
+          S.role === 'Admin' ? h('label', { htmlFor: id + '-in', style: { fontSize: 15, color: t.muted } }, 'in') : null,
+          S.role !== 'Admin' ? null : h('select', { id: id + '-in', value: into, onChange: (e) => this.setState({ into: e.target.value }), style: { minHeight: 44, padding: '0 10px', font: 'inherit', color: t.ink, background: '#ffffff', border: '1px solid ' + t.line, borderRadius: 10 } }, uniq(own.concat(OTHER)).map((m) => h('option', { key: m, value: m }, m)))) : null)
+      : !free.length ? h('p', { style: { margin: 0, color: t.muted, fontSize: 15 } }, every.length ? 'Every ' + cfg.noun + ' is already chosen.' : 'No ' + cfg.noun + ' yet.' + (create ? ' Type a name to create one.' : ''))
+      : h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-start' } },
+        h('div', { role: 'group', 'aria-label': cfg.icons ? 'Main types' : 'Main categories', style: { flex: '1 1 190px', display: 'flex', flexDirection: 'column', gap: 2 } },
+          mains.map((m) => { const on = m === main, n = free.filter((c) => mo(c) === m).length; return h('button', { key: m, type: 'button', 'data-col': 'main', 'aria-expanded': on, 'aria-controls': id + '-sub', onClick: () => this.setState({ main: m }), onMouseEnter: () => this.setState({ main: m }), onFocus: () => this.setState({ main: m }), style: btn({ background: on ? t.ink : '#ffffff', color: on ? '#ffffff' : t.ink, fontWeight: on ? 600 : 500 }) }, h('span', { style: { overflowWrap: 'anywhere' } }, m), h('span', { style: { fontSize: 14, opacity: 0.75 } }, n), chev); })),
+        h('div', { id: id + '-sub', role: 'group', 'aria-label': (cfg.icons ? 'Types in ' : 'Categories in ') + main, style: { flex: '1 1 220px', display: 'flex', flexDirection: 'column', gap: 2, padding: 4, borderRadius: 12, background: '#ffffff' } },
+          inMain.map((c) => h('button', { key: c, type: 'button', 'data-col': 'cat', onClick: () => choose(c), style: btn({ background: t.pick }) }, lead(c), h('span', { style: { fontWeight: 600, overflowWrap: 'anywhere' } }, c))))));
+  }
+}
 class Base extends React.Component {
   common() { const n = S.reqs.filter((r) => r.status === 'Waiting').length; return { yes: true, toAnswer: S.asks.filter((x) => x.status === 'wait' && x.canAnswer).length + (S.role === 'Admin' ? S.preqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) + (S.manager ? S.dreqs.filter((r) => r.status === 'wait' && r.who !== me()).length : 0) || '', app: S.app, isAdmin: S.role === 'Admin', roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role, userName: S.me.name, version: S.pub.version ? 'Version ' + S.pub.version : '', waiting: S.role === 'Admin' && n || '', signOut, envNames: S.envNames, aq: this.state && this.state.aq, onAq: (e) => this.setState({ aq: e.target.value }) }; }
-  catNames() { return uniq(S.servers.flatMap((x) => x.cats).concat(S.accounts.flatMap((a) => a.cats))).sort(); }
+  catNames() { return CFG.cat.all(); }
   combo(id, all, pick, create, hint, verb = 'Create') {
     const s = this.state, open = s.add === id, q = open ? s.aq.trim().toLowerCase() : '';
     const hit = all.filter((o) => !q || (o.name + ' ' + o.sub).toLowerCase().includes(q)).slice(0, 5);
@@ -195,7 +251,7 @@ class Main extends Base {
       envs: [all, ...S.envNames].map((name) => ({ name, on: s.env === name, bg: s.env === name ? '#ffffff' : 'transparent', fw: s.env === name ? 600 : 500, pick: () => go_({ env: name }) })),
       fcats: s.fc.map((name) => ({ name, label: 'Stop searching in ' + name, remove: () => go_({ fc: s.fc.filter((c) => c !== name) }) })),
       cf: this.combo('cf', names.filter((n) => !s.fc.includes(n)).map(catOpt), (c) => go_({ fc: s.fc.concat(c) })),
-      cc: this.combo('cc', names.filter((n) => !sel.cats.includes(n)).map(catOpt), addCat, addCat),
+      cc: { ...this.combo('cc', names.filter((n) => !sel.cats.includes(n)).map(catOpt), addCat, addCat), menu: h(CatMenu, { taken: sel.cats, pick: addCat, create: addCat }) },
       cs: this.combo('cs', S.servers.filter((x) => !sel.srv.includes(x.id)).map(srvOpt), (id) => add({ server: id }, 'Server added'), null, 'Add new servers in Environments.'),
       rows, hasRows: rows.length > 0, noRows: rows.length === 0, canClear: S.accounts.length > 0, emptyTitle: S.accounts.length ? 'Nothing matches this search' : 'No service account yet', emptyText: S.accounts.length ? 'Check the spelling, or search in every environment.' : S.role === 'Admin' ? 'Use the Add button to create the first one.' : 'An admin has not added any yet.', hasSel: !!cur, sel,
       hasTabs: byEnv && sel.envs.length > 0, pwTabs: sel.envs.map((e) => ({ name: e.env, on: e.env === pe, bg: e.env === pe ? '#ffffff' : 'transparent', pick: () => go_({ pe: e.env }) })),
@@ -252,7 +308,7 @@ class EditAccount extends Base {
       keyText: { new: 'A new key will be created when you save.', import: 'The key you pasted will be saved.', remove: 'The key will be removed when you save.' }[s.key.do] || d.key || 'No key yet', keyLabel: d.key ? 'Replace with a new key' : 'Generate a key', hasKey: !!d.key, genKey: () => this.setState({ key: { do: 'new', text: '' } }), dropKey: () => this.setState({ key: { do: 'remove', text: '' } }),
       imp: s.imp, toggleImp: () => this.setState({ imp: !s.imp }), impText: s.impText, onImp: (e) => this.setState({ impText: e.target.value }), useImp: () => { if (s.impText.trim()) this.setState({ key: { do: 'import', text: s.impText.trim() } }); this.setState({ imp: false, impText: '' }); },
       cats: d.cats.map((name) => ({ name, label: 'Remove category ' + name, remove: () => up({ cats: d.cats.filter((c) => c !== name) }) })),
-      cc: this.combo('cc', uniq(this.catNames().concat(d.cats)).filter((n) => !d.cats.includes(n)).map(catOpt), addCat, addCat),
+      cc: { ...this.combo('cc', uniq(this.catNames().concat(d.cats)).filter((n) => !d.cats.includes(n)).map(catOpt), addCat, addCat), menu: h(CatMenu, { taken: d.cats, pick: addCat, create: addCat, t: RED_T }) },
       cs: this.combo('cs', S.servers.filter((x) => !d.srv.includes(x.id)).map(srvOpt), (id) => up({ srv: d.srv.concat(id) }), null, 'Add new servers in Environments.'),
       envs: envs.map((env) => ({ env, hosts: mine.filter((x) => x.env === env).map((x) => ({ ...x, info: [x.ip, ...x.cats].join(', '), label: 'Remove ' + x.f, remove: () => up({ srv: d.srv.filter((i) => i !== x.id) }) })) })),
       cantSave: !d.name.trim() || taken || s.busy || (s.vis === 'team' && !d.teams.filter(teamName).length), save: () => this.save(),
@@ -276,7 +332,7 @@ class Environments extends Base {
       q: s.q, onQ: (e) => this.setState({ q: e.target.value, add: null, del: '' }),
       fcats: s.fc.map((name) => ({ name, label: 'Stop searching in ' + name, remove: () => this.setState({ fc: s.fc.filter((c) => c !== name) }) })),
       cf: this.combo('cf', names.filter((n) => !s.fc.includes(n)).map(catOpt), (c) => this.setState({ fc: s.fc.concat(c), add: null })),
-      cc: this.combo('cc', names.filter((n) => !cur.cats.includes(n)).map(catOpt), addCat, addCat),
+      cc: { ...this.combo('cc', names.filter((n) => !cur.cats.includes(n)).map(catOpt), addCat, addCat), menu: h(CatMenu, { taken: cur.cats, pick: addCat, create: addCat }) },
       ca: this.combo('ca', A.filter((a) => !curAcc.includes(a.name)).map((a) => ({ id: a.name, name: a.name, sub: a.restricted ? 'Admins only' : a.desc })), link, null, 'Add new accounts in the vault.'),
       rows: found.map((x) => { const on = !editing && x.id === cur.id; return { ...x, catText: x.cats.join(', '), accText: acc(x).join(', ') || 'None', on, bg: on ? '#e3e9ff' : '#ffffff', pick: () => { S.srvSel = x.id; this.setState({ draft: null, add: null, aq: '', del: '' }); } }; }),
       noRows: found.length === 0, cur, hasCur: editing || !!sel, linked: linked.map((a) => ({ ...a, open: () => { S.sel = a.name; } })), noAcc: linked.length === 0, editing, viewing: !editing, formTitle: isNew ? 'New server' : 'Edit server',
@@ -605,7 +661,7 @@ class Network extends Base {
       close();
     };
     return { open: true, ip: a.ip, f: a.f, onF: (e) => up({ f: e.target.value }), fErr, noDns: a.noDns, env: a.env, envs: S.envNames, onEnv: (e) => up({ env: e.target.value }), found: a.found,
-      cats: a.cats.map((name) => ({ name, label: 'Remove the category ' + name, remove: () => up({ cats: a.cats.filter((c) => c !== name) }) })), catOpts: uniq(this.catNames().concat((S.scanFamilies || []).map((v) => v.name))).sort().filter((c) => !a.cats.includes(c)), onCat: (e) => e.target.value && up({ cats: a.cats.concat(e.target.value) }),
+      cats: a.cats.map((name) => ({ name, label: 'Remove the category ' + name, remove: () => up({ cats: a.cats.filter((c) => c !== name) }) })), catOpen: !!a.catOpen, toggleCat: () => up({ catOpen: !a.catOpen }), menu: a.catOpen ? h(CatMenu, { id: 'as-cm', taken: a.cats, pick: (c) => up({ cats: uniq(a.cats.concat(c)), catOpen: false }), create: () => {} }) : null,
       guessed: a.cats.length ? 'Guessed from the ports that answered. Change them if needed.' : 'Nothing to guess from: choose at least one, or it is filed under Other.',
       take: a.take, onTake: () => up({ take: !a.take }), subnet: x.name, cant: !f || !!fErr || !!a.busy, save, cancel: close,
       outside: (e) => { if (e.target === e.currentTarget) close(); }, key: (e) => { if (e.key === 'Escape') close(); if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type === 'text' && f && !fErr) save(); } };
@@ -700,8 +756,8 @@ class SubnetEdit extends Base {
       wAll: d.who === 'all', wGroup: d.who === 'group', wUser: d.who === 'user', wSome: d.who !== 'all', setAll: () => up({ who: 'all', right: 'take' }), setGroup: () => up({ who: 'group', right: 'take' }), setUser: () => up({ who: 'user', right: 'manage' }), whoErr,
       groups: d.groups.map((g) => ({ name: gName(g), label: 'Remove group ' + gName(g), remove: () => up({ groups: d.groups.filter((z) => z !== g) }) })), cg: this.combo('cg', allG.filter((g) => !d.groups.includes(g.id)), (id) => up({ groups: d.groups.concat(id) })), user: d.user, onUser: (e) => up({ user: e.target.value }), people: persons(),
       rTake: d.right === 'take', rManage: d.right === 'manage', setTake: () => up({ right: 'take' }), setManage: () => up({ right: 'manage' }),
-      els: d.els.map(elOf).filter(Boolean).map((e) => ({ name: e.name + ', ' + e.kind, label: 'Remove ' + e.name, remove: () => up({ els: d.els.filter((z) => z !== e.id) }) })), senvs: (d.envs || []).map((name) => ({ name, label: 'Remove ' + name, remove: () => up({ envs: d.envs.filter((z) => z !== name) }) })), cen: this.combo('cen', S.envNames.filter((n) => !(d.envs || []).includes(n)).map(catOpt), (n) => up({ envs: (d.envs || []).concat(n) })), ekind: s.ekind, onKind: (e) => this.setState({ ekind: e.target.value }),
-      ce: this.combo('ce', S.elements.filter((e) => !d.els.includes(e.id)).map((e) => ({ id: e.id, name: e.name, sub: e.kind })), addEl, this.adm && (async (n) => { const r = await act('POST', '/api/elements', { name: n, kind: s.ekind }); if (r) addEl(r.id); }), '', 'Add'),
+      els: d.els.map(elOf).filter(Boolean).map((e) => ({ name: e.name + ', ' + e.kind, label: 'Remove ' + e.name, remove: () => up({ els: d.els.filter((z) => z !== e.id) }) })), senvs: (d.envs || []).map((name) => ({ name, label: 'Remove ' + name, remove: () => up({ envs: d.envs.filter((z) => z !== name) }) })), cen: this.combo('cen', S.envNames.filter((n) => !(d.envs || []).includes(n)).map(catOpt), (n) => up({ envs: (d.envs || []).concat(n) })), ekind: netKinds().includes(s.ekind) ? s.ekind : netKinds()[0], netKinds: netKinds(), onKind: (e) => this.setState({ ekind: e.target.value }),
+      ce: this.combo('ce', S.elements.filter((e) => !d.els.includes(e.id)).map((e) => ({ id: e.id, name: e.name, sub: e.kind })), addEl, this.adm && (async (n) => { const r = await act('POST', '/api/elements', { name: n, kind: netKinds().includes(s.ekind) ? s.ekind : netKinds()[0] }); if (r) addEl(r.id); }), '', 'Add'),
       ranges: d.ranges.map((r, i) => { const p = span(r), er = rErr(r, i), n = p && !er && r.type !== 'reserved' ? d.ips.filter((z) => ip2n(z.ip) >= p[0] && ip2n(z.ip) <= p[1]).length : 0; return { title: RNAME[r.type] + ' range', rl: 'Remove ' + RNAME[r.type] + ' range ' + (i + 1), fid: 'rf' + i, tid: 'rt' + i, cid: 'rc' + i, nid: 'rn' + i, from: r.from, to: r.to, note: r.note, el: d.els.includes(r.el) ? r.el : '', els: d.els.map(elOf).filter(Boolean), ipam: r.type === 'ipam', reserved: r.type === 'reserved', onFrom: (e) => setR(i, { from: e.target.value }), onTo: (e) => setR(i, { to: e.target.value }), onEl: (e) => setR(i, { el: e.target.value }), onNote: (e) => setR(i, { note: e.target.value }), remove: () => up({ ranges: d.ranges.filter((_, j) => j !== i) }), err: er, warn: n ? n + (n === 1 ? ' address' : ' addresses') + ' already taken in this range.' : r.type === 'ipam' && !d.els.length ? 'Add the cluster under “Used on” first.' : '' }; }),
       addRes: addR('reserved'), addDhcp: addR('dhcp'), addIpam: addR('ipam'),
       cantSave: s.busy || !d.name.trim() || !c || !!cidrErr || !!gwErr || !!whoErr || d.ranges.some((r, i) => todo(r) || rErr(r, i)),
@@ -768,13 +824,13 @@ class SubnetImport extends Base {
       rows: rows.map((r) => ({ line: r.line, name: r.name || 'No name', cidr: r.cidr || 'No cidr', gw: r.gw || 'No gateway', vlan: r.vlan ? 'VLAN ' + r.vlan : 'No VLAN', envs: r.envs.join(', ') || 'None', els: r.els.join(', ') || 'Nothing', newEls: !r.err && r.newEls.length ? 'Added to ' + S.app + ': ' + r.newEls.join(', ') : '',
         result: r.err ? 'Error' : r.same ? (s.exist === 'upd' ? 'Updated' : 'Left as it is') : 'New', color: r.err ? '#9b1219' : r.same ? '#6b4100' : '#07452f', why: r.err || (r.same ? 'Already in ' + S.app + ' as ' + r.same.name : '') })),
       skip: s.exist === 'skip', upd: s.exist === 'upd', onSkip: () => this.setState({ exist: 'skip' }), onUpd: () => this.setState({ exist: 'upd' }),
-      kind: s.kind, onKind: (e) => this.setState({ kind: e.target.value }), scan: s.scan, onScan: () => this.setState({ scan: !s.scan }),
+      kind: netKinds().includes(s.kind) ? s.kind : netKinds()[0], netKinds: netKinds(), onKind: (e) => this.setState({ kind: e.target.value }), scan: s.scan, onScan: () => this.setState({ scan: !s.scan }),
       goLabel: s.busy ? 'Importing…' : total ? 'Import ' + total + (total === 1 ? ' subnet' : ' subnets') : 'Nothing to import', cant: !total || s.busy, cancel: () => go('NetAdmin'),
       go: async () => {
         if (readOnly()) return roToast();
         const send = good.filter((r) => !r.same || s.exist === 'upd');
         this.setState({ busy: true });
-        const d = await act('POST', '/api/subnets/import', { lines: rows.map((r) => ({ line: r.line, name: r.name, cidr: r.cidr, gw: r.gw, vlan: r.vlan, envs: r.envs, els: r.els })), expect: send.map((r) => r.line), exist: s.exist, kind: s.kind, scan: s.scan });
+        const d = await act('POST', '/api/subnets/import', { lines: rows.map((r) => ({ line: r.line, name: r.name, cidr: r.cidr, gw: r.gw, vlan: r.vlan, envs: r.envs, els: r.els })), expect: send.map((r) => r.line), exist: s.exist, kind: netKinds().includes(s.kind) ? s.kind : netKinds()[0], scan: s.scan });
         this.setState({ busy: false }); if (!d) return;
         toast(d.added + (d.added === 1 ? ' subnet added' : ' subnets added') + (d.updated ? ', ' + d.updated + ' updated' : '') + (d.scans ? '. ' + (d.scans === 1 ? 'The scan has' : d.scans + ' scans have') + ' started, one after another.' : '.'));
         go('NetAdmin');
@@ -941,7 +997,7 @@ class CompEdit extends Base {
       return { hid: 'l-' + x.id, name: x.name, sub: x.kind + (l ? (side === 'needs' ? '. Everything depends on it' : '. It depends on this one, like everything') : ''), on, locked: !!l, bg: on ? '#fde8e6' : '#f8f0ef', k: own || (l ? l.k : 'stop'), sl: side === 'needs' ? 'Without ' + x.name : x.name + ' without this one', flip: () => (own ? off(x.id) : put({ [x.id]: 'stop' })), onK: (e) => put({ [x.id]: e.target.value }) };
     });
     return {
-      title: this.old ? 'Edit ' + this.old.name : 'New component', name: d.name, onName: (e) => up({ name: e.target.value.slice(0, 80) }), taken: taken ? 'Another component already has this name.' : '', kind: d.kind, onKind: (e) => up({ kind: e.target.value.slice(0, 40) }), types: uniq(TYPES.concat(S.elements.map((x) => x.kind))), env: d.env, onEnv: (e) => up({ env: e.target.value }), desc: d.desc, onDesc: (e) => up({ desc: e.target.value.slice(0, 300) }),
+      title: this.old ? 'Edit ' + this.old.name : 'New component', name: d.name, onName: (e) => up({ name: e.target.value.slice(0, 80) }), taken: taken ? 'Another component already has this name.' : '', kind: d.kind, kindText: d.kind || 'Choose a type', kindIcon: d.kind ? icon(d.kind, 20) : null, kindOpen: !!this.state.kindOpen, toggleKind: () => this.setState({ kindOpen: !this.state.kindOpen }), kindMenu: this.state.kindOpen ? h(CatMenu, { id: 'ck-m', cfg: CFG.type, t: RED_T, taken: d.kind ? [d.kind] : [], pick: (k) => { up({ kind: k }); this.setState({ kindOpen: false }); setTimeout(() => { const b = document.getElementById('ck'); b && b.focus(); }); }, create: () => {} }) : null, env: d.env, onEnv: (e) => up({ env: e.target.value }), desc: d.desc, onDesc: (e) => up({ desc: e.target.value.slice(0, 300) }),
       fqdns: chipsOf('fqdns'), ips: chipsOf('ips'), fqErr: s.fqErr, ipErr: s.ipErr,
       cfqdn: this.combo('cfqdn', S.servers.filter((x) => !d.fqdns.includes(x.f)).map(srvOpt), (id) => { const x = S.servers.find((v) => v.id === id); up({ fqdns: uniq(d.fqdns.concat(x.f)), ips: uniq(d.ips.concat(split(x.ip).filter(isIp))) }); this.setState({ fqErr: '' }); }, addFq, '', 'Add'),
       cip: this.combo('cip', S.servers.flatMap((x) => split(x.ip).filter(isIp).map((i) => ({ id: i, name: i, sub: x.f }))).filter((x) => !d.ips.includes(x.id)), addIp, addIp, '', 'Add'),
@@ -1216,7 +1272,116 @@ class Projects extends Base {
 }
 
 // ---------- shell
-const PAGES = { SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
+// ---------- Administration, Categories and Administration, Component types: one page for both lists
+const few = (names) => (!names.length ? 'None' : names.length <= 4 ? names.join(', ') : names.slice(0, 4).join(', ') + ' and ' + (names.length - 4) + ' more');
+const nOf = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+const USUAL_CATS = ['Directory', 'DNS', 'Network', 'Databases', 'Storage', 'Backup', 'Web apps', 'Virtualization', 'Monitoring', 'Remote access'];
+class NameList extends Base {
+  state = { d: null, del: false, busy: false };
+  renderVals() {
+    const cfg = this.props.page === 'Types' ? CFG.type : CFG.cat, L = cfg.L(), N = cfg.noun, Ns = cfg.nouns, mainWord = cfg.icons ? 'main type' : 'main category', base = '/api/names/' + cfg.key;
+    const s = this.state, d = s.d, names = cfg.all(), same = (a, b) => a.toLowerCase() === b.toLowerCase(), isCat = !!d && d.kind === 'cat', isMain = !!d && d.kind === 'main', own = L.mains || [];
+    const mo = (x) => mainIn(cfg, x), mainsAll = uniq(own.concat(mainsIn(cfg, names))), withOther = mainsAll.filter((m) => m !== OTHER).concat(names.some((c) => mo(c) === OTHER) ? [OTHER] : []), inMain = (m) => names.filter((c) => mo(c) === m);
+    const useOf = (n) => cfg.usedBy(n).filter((u) => u[2].length), useText = (n) => useOf(n).map((u) => nOf(u[2].length, u[0], u[1])).join(' and ');
+    const nm = d ? d.name.trim() : '', isNew = !!d && !d.orig, pool = isCat ? names : mainsAll.concat(OTHER), other = d && nm ? pool.find((c) => same(c, nm) && c !== d.orig) : null;
+    const used = isCat ? !isNew && useOf(d.orig).length > 0 : isMain && !isNew && inMain(d.orig).length > 0, uses = isCat && d.orig ? useText(d.orig) : isMain && d.orig ? nOf(inMain(d.orig).length, N, Ns) : '';
+    const join = !isNew && other && !same(other, d.orig), taken = isNew && other ? other + ' already exists.' : '';
+    const newMain = isCat && d.main === '__new', mn = d && d.mainName ? d.mainName.trim() : '';
+    const save = async () => {
+      if (!nm || taken || (newMain && !mn) || s.busy) return; if (readOnly()) return roToast();
+      this.setState({ busy: true });
+      const r = isCat ? await act('PUT', base + '/items', { orig: d.orig, name: nm, main: newMain ? mn : d.main, icon: d.icon || '' }, isNew ? cfg.Noun + ' ' + nm + ' added' : join ? d.orig + ' joined into ' + other : d.orig !== nm ? d.orig + ' is now ' + nm + (used ? ', on ' + uses : '') : cfg.Noun + ' saved')
+        : await act('PUT', base + '/mains', { orig: d.orig, name: nm }, isNew ? 'Main ' + N + ' ' + nm + ' added' : join ? d.orig + ' joined into ' + other : 'Saved');
+      this.setState(r ? { d: null, busy: false } : { busy: false });
+    };
+    const openCat = (c) => this.setState({ d: { kind: 'cat', orig: c, name: c, main: mo(c), mainName: '', icon: (L.icons || {})[c] || '' }, del: false });
+    return {
+      listing: !d, editing: !!d, isCat, icons: !!cfg.icons, isIcon: isCat && !!cfg.icons, heads: cfg.icons ? ['Used by'] : ['Servers', 'Accounts'], firstHead: cfg.Noun,
+      addLabel: 'Add a ' + N, addMainLabel: 'Add a ' + mainWord,
+      title: !d ? cfg.page : isCat ? (isNew ? 'New ' + N : 'Edit ' + d.orig) : isNew ? 'New ' + mainWord : 'Edit ' + mainWord + ' ' + d.orig,
+      subtitle: d ? '' : cfg.icons ? 'Types describe the components of the dependency map and choose their icon. Each one sits under a main type, so the menus stay short. Rename one here, and every component that has it follows.' : 'Categories sort the servers in Environments and the accounts in the Vault. Each one sits under a main category, so the menus stay short. Rename one here, and everything that has it follows.',
+      has: names.length + mainsAll.length > 0, none: !names.length && !mainsAll.length, usual: USUAL_CATS.join(', '), canUsual: !cfg.icons,
+      addUsual: () => act('POST', '/api/names/cat/usual', {}, 'The usual categories are added'),
+      add: () => this.setState({ d: { kind: 'cat', orig: '', name: '', main: own[0] || OTHER, mainName: '', icon: '' }, del: false }),
+      addMain: () => this.setState({ d: { kind: 'main', orig: '', name: '' }, del: false }),
+      groups: withOther.map((m) => { const list = inMain(m); return { name: m, count: list.length ? nOf(list.length, N, Ns) : 'Empty', canEdit: m !== OTHER, el: 'Rename the ' + mainWord + ' ' + m, edit: () => this.setState({ d: { kind: 'main', orig: m, name: m }, del: false }),
+        rows: list.map((c) => { const u = cfg.usedBy(c); return { name: c, ic: cfg.icons ? icon(c, 20) : null, unused: u.every((x) => !x[2].length), cols: u.map((x) => few(x[2])), el: 'Edit ' + c, edit: () => openCat(c) }; }) }; }),
+      nameLabel: isMain ? 'Name of the ' + mainWord : 'Name', nameHelp: isMain ? (cfg.icons ? 'Such as Network, Compute or Storage.' : 'Such as Infrastructure, Data or Applications.') + ' At most 40 characters.' : (cfg.icons ? 'Such as Load balancer, NAS or Hypervisor.' : 'Such as Hypervisor, Backup or Monitoring.') + ' At most 40 characters.',
+      mainLabel: cfg.icons ? 'Main type' : 'Main category', mainHelp: 'The menus show the ' + mainWord + 's first, then the ' + Ns + ' under the one you point at.', newMainLabel: 'Name of the new ' + mainWord,
+      name: d ? d.name : '', onName: (e) => this.setState({ d: { ...d, name: e.target.value.slice(0, 40) }, del: false }), key: (e) => { if (e.key === 'Enter') save(); },
+      main: isCat ? d.main : '', onMain: (e) => this.setState({ d: { ...d, main: e.target.value } }), mainOpts: uniq(own.concat(OTHER)).map((m) => ({ v: m, t: m })).concat({ v: '__new', t: 'New ' + mainWord + '…' }),
+      newMain, mainName: d && d.mainName || '', onMainName: (e) => this.setState({ d: { ...d, mainName: e.target.value.slice(0, 40) } }),
+      iconVal: isCat ? d.icon || '' : '', onIcon: (e) => this.setState({ d: { ...d, icon: e.target.value } }), iconOpts: [{ v: '', t: 'Guess from the name' }].concat(ICONS.map((k) => ({ v: k, t: ICON_NAMES[k] || k }))), iconNow: isCat && cfg.icons ? icon(nm || 'box', 28, d.icon || undefined) : null,
+      taken, joins: join ? other + ' already exists. Saving joins the two: ' + (used ? 'the ' + uses + ' of ' + d.orig + ' go into ' + other + ', and ' : '') + d.orig + ' disappears.' : '',
+      renames: !isNew && !join && used && nm && nm !== d.orig ? (isCat ? 'Saving renames it on its ' + uses + '.' : 'Its ' + uses + ' stay in it.') : '',
+      usedBy: isCat && used ? useOf(d.orig).map((u) => u[1][0].toUpperCase() + u[1].slice(1) + ': ' + few(u[2])).join('. ') : isMain && used ? cfg.Nouns + ': ' + few(inMain(d.orig)) : '',
+      saveLabel: isNew ? (isCat ? 'Add ' + N : 'Add ' + mainWord) : join ? 'Join into ' + other : isCat ? 'Save ' + N : 'Save ' + mainWord, cantSave: !nm || !!taken || (newMain && !mn) || s.busy, save, cancel: () => this.setState({ d: null }),
+      canDel: !!d && !isNew && !used, delLabel: s.del ? 'Click again to delete' : 'Delete ' + (isCat ? N : mainWord),
+      del: async () => { if (!s.del) return this.setState({ del: true }); const r = await act('DELETE', base + (isCat ? '/items/' : '/mains/') + encodeURIComponent(d.orig), null, d.orig + ' deleted'); if (r) this.setState({ d: null }); },
+      cantDel: d && !isNew && used ? (isCat ? 'To delete it, remove it from its ' + uses + ' first, or join it into another ' + N + ' by giving it that name.' : 'To delete it, move its ' + Ns + ' to another ' + mainWord + ' first, or join it into another one by giving it that name.') : ''
+    };
+  }
+}
+// ---------- Administration, Updates: the updater service of the server checks, installs and goes back; this page asks and watches
+class Updates extends Base {
+  state = { info: null, job: null, st: null, file: '', warn: '', away: false, busy: false };
+  componentDidMount() { this.load(); }
+  componentWillUnmount() { clearTimeout(this.timer); this.gone = true; }
+  async load() { try { const info = await call('GET', '/api/updates'); if (!this.gone) this.setState({ info }); if (info.last && info.last.state === 'running' && !this.state.job) { this.setState({ st: info.last }); this.watch(info.last.id, info.last.action); } } catch (e) { if (!this.gone) this.setState({ err: e.message }); } }
+  watch(job, want) {
+    clearTimeout(this.timer); this.setState({ job });
+    const tick = async () => {
+      if (this.gone) return;
+      try {
+        const st = await call('GET', '/api/updates/' + job);
+        // until the updater picks up an install or a going back, the file still holds the answer of the check
+        if (want && st.action !== want) { this.setState({ away: false }); this.timer = setTimeout(tick, 1500); return; }
+        this.setState({ st, away: false }); if (['waiting', 'running'].includes(st.state)) this.timer = setTimeout(tick, 1500); else this.load();
+      }
+      catch (e) { this.setState({ away: true }); this.timer = setTimeout(tick, 3000); }  // Adminbox is restarting
+    };
+    tick();
+  }
+  renderVals() {
+    const s = this.state, info = s.info || { version: '', history: [], gone: [], signers: [] }, st = s.st, v = info.version, hist = info.history || [], cur = hist[0] && hist[0].ver === v ? hist[0] : null;
+    const OK = { icon: h_('M5 12l5 5 9-10'), color: '#1f7a3a' }, NO = { icon: h_('M6 6l12 12M18 6L6 18'), color: '#9b1219' }, SKIP = { icon: h('span', { 'aria-hidden': true, style: { width: 20, textAlign: 'center' } }, '–'), color: '#6b5552' };
+    function h_(d) { return h('svg', { 'aria-hidden': true, width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' }, h('path', { d })); }
+    const action = st && st.action, running = !!st && (action === 'install' || action === 'back'), checking = !!st && !running;
+    const onFile = async (e) => {
+      const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+      if (f.size > 100 * 1048576) return toast('This file is larger than 100 MB.');
+      this.setState({ busy: true, file: f.name, st: { state: 'waiting' }, warn: '' });
+      const r = await act('POST', '/api/updates', form({ file: f })); this.setState({ busy: false });
+      if (r) this.watch(r.id); else this.setState({ st: null });
+    };
+    const install = async () => { const r = await act('POST', '/api/updates/' + s.job + '/install', {}); if (r) { this.setState({ st: { ...st, action: 'install', state: 'waiting', steps: [] } }); this.watch(r.id, 'install'); } };
+    const goBack = async () => {
+      if (!s.warn) return this.setState({ warn: 'Going back restores the backup made just before ' + cur.ver + ' was installed, on ' + cur.when + '. Everything changed in Adminbox since then is lost. Click again to go back to ' + cur.from + '.' });
+      this.setState({ warn: '' }); const r = await act('POST', '/api/updates/back', {}); if (r) { this.setState({ st: { action: 'back', state: 'waiting', steps: [] } }); this.watch(r.id, 'back'); }
+    };
+    const fin = st && ['done', 'rolledback', 'broken', 'failed', 'refused'].includes(st.state);
+    const titleOf = () => !st ? '' : s.away ? 'Adminbox is restarting… This page goes on by itself.' : st.state === 'waiting' ? (action ? 'Waiting for the updater…' : 'Checking ' + s.file + '…')
+      : st.state === 'running' ? (action === 'back' ? 'Going back to ' + st.version + '… Do not close this page.' : 'Installing ' + st.version + '… Do not close this page.')
+      : st.state === 'done' ? (action === 'back' ? 'Back on ' + st.version + '. ' + st.from + ' is no longer in use.' : 'Adminbox ' + st.version + ' is installed.')
+      : st.state === 'rolledback' ? st.error + ' ' + (st.from || '') + ' is in use again, with the data of just before.' : st.error || 'It did not work.';
+    return {
+      title: 'Updates', subtitle: 'Install a new version of Adminbox from its signed update file, and go back if needed.',
+      ver: v, since: cur ? cur.when + ', by ' + short(cur.by) : 'With git pull, before this page', upText: info.ready ? 'Installed and ready' : 'Not installed', upColor: info.ready ? '#1f7a3a' : '#9b1219', noUpdater: !!s.info && !info.ready, signers: (info.signers || []).join(', ') || 'None',
+      idle: !st, checking: checking && !!st, running: running, done: running && fin,
+      onFile, fileName: s.file || 'Update file',
+      checks: (st && st.checks || []).map((c) => ({ ...(c.ok ? OK : c.ok === false ? NO : SKIP), label: c.label, detail: c.detail || '' })),
+      good: checking && st.state === 'checked', newVer: st && st.version || '', news: st && st.news || [],
+      installLabel: 'Install ' + (st && st.version || ''), install, cancel: () => { clearTimeout(this.timer); this.setState({ st: null, job: null, file: '' }); }, cancelLabel: checking && st.state === 'checked' ? 'Cancel' : 'Choose another file',
+      runTitle: titleOf(), steps: (st && st.steps || []).map((x) => ({ label: x.label, mark: x.state === 'done' ? '✓' : x.state === 'run' ? '…' : x.state === 'failed' ? '✗' : '', color: x.state === 'failed' ? '#9b1219' : x.state ? '#2a1210' : '#6b5552', weight: x.state === 'run' ? 700 : 400 })),
+      finish: () => location.reload(), finishLabel: st && st.state === 'done' ? 'Open the new version' : 'Reload the page',
+      history: hist.map((x, i) => ({ ver: x.ver, now: x.ver === v && i === 0, back: '', when: x.when, by: short(x.by), backup: x.backup, can: i === 0 && x.ver === v && !!x.from && !(running && !fin) && info.ready, label: s.warn ? 'Click again to go back' : 'Go back to ' + x.from, al: s.warn ? 'Click again to go back to ' + x.from : 'Go back to ' + x.from, go: goBack }))
+        .concat(cur || !v ? [] : [{ ver: v, now: true, back: '', when: 'With git pull', by: '', backup: '', can: false }])
+        .concat((info.gone || []).map((g) => ({ ver: g.ver, now: false, back: 'Gone back from it on ' + g.when, when: '', by: short(g.by), backup: '', can: false }))),
+      backWarn: s.warn
+    };
+  }
+}
+const PAGES = { Updates, Categories: NameList, Types: NameList, SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
 // why a sign-in through a provider such as Authentik did not work
 function cookieMessage() { const m = /(?:^|; )adminbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'adminbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
 class App extends React.Component {

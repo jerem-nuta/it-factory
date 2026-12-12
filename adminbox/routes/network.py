@@ -8,8 +8,9 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
 from .. import config, net, scanner
+from . import names as name_lists
 from ..core import Ctx, Stop, admin, client_ip, get_setting, put_setting, signed_in
-from ..tables import Element, IpAddress, Subnet, new_id
+from ..tables import Element, IpAddress, Server, Subnet, new_id
 
 router = APIRouter(prefix="/api")
 KINDS = ["VMware cluster", "AHV cluster", "Proxmox cluster", "Kubernetes", "Application", "Other"]
@@ -149,7 +150,14 @@ def take(subnet_id: str, body: IpIn, c: Ctx = Depends(signed_in)):
         action = "IP address changed"
     if c.is_admin and body.owner.strip():
         row.owner = body.owner.strip().lower()
+    old = row.fqdn or ""
     row.host, row.fqdn, row.fn = host, fqdn, body.fn.strip()
+    # The server in Environments with this address and the old name follows the new name (only admins change servers)
+    if c.is_admin and old and fqdn and old != fqdn:
+        srv = c.s.scalars(select(Server).where(Server.f == old)).first()
+        if srv and body.ip in re.split(r"[\s,;]+", srv.ip) and c.s.scalars(select(Server).where(Server.f == fqdn)).first() is None:
+            srv.f = fqdn
+            c.audit("Server renamed", fqdn, f"was {old}, renamed with its address {body.ip}")
     try:
         c.s.flush()
     except IntegrityError:
@@ -176,6 +184,11 @@ class ElementIn(BaseModel):
     kind: str = Field(max_length=40)
 
 
+def _kind(c: Ctx, kind: str) -> str:
+    """A type from Administration, Component types (the cluster types can be renamed there), else Other."""
+    return kind if kind in KINDS or kind in name_lists.every(c.s, "type") else "Other"
+
+
 @router.post("/elements")
 def add_element(body: ElementIn, c: Ctx = Depends(admin)):
     """A cluster or an application that uses subnets. It is also a component of the dependency map."""
@@ -185,7 +198,7 @@ def add_element(body: ElementIn, c: Ctx = Depends(admin)):
     for e in c.s.scalars(select(Element)):
         if e.name.lower() == name.lower():
             return c.done(id=e.id)
-    e = Element(id=new_id(), name=name, kind=body.kind if body.kind in KINDS else "Other")
+    e = Element(id=new_id(), name=name, kind=_kind(c, body.kind))
     c.s.add(e)
     c.audit("Component added", name, e.kind)
     return c.done(id=e.id)
@@ -268,7 +281,7 @@ def import_subnets(body: ImportIn, c: Ctx = Depends(admin)):
         raise Stop(409, "Something changed in Adminbox since you chose the file. Choose it again to see the lines as they are now.")
     if not go:
         raise Stop(400, "Nothing to import.")
-    kind = body.kind if body.kind in KINDS else "Other"
+    kind = _kind(c, body.kind)
     known = {e.name.lower(): e for e in c.s.scalars(select(Element))}
 
     def element(name: str) -> str:

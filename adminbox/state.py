@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from . import __version__, access, config, db, net, scanner
 from .core import Ctx, general, get_setting, maintenance
+from .routes import names as name_lists
 from .tables import (AccessRequest, Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
                      DueRequest, Element, GroupRight, IpAddress, Person, PersonalSecret, Project, ProjectFile, ProjectLink, ProjectLog,
                      ProjectRequest, ProjectRequestFile, Server, Subnet, Team)
@@ -221,6 +222,7 @@ def build(c: Ctx) -> dict:
                   "key": "From a CSR" if r.own_key else "RSA 4096, created here", "status": r.status, "reason": r.reason}
                  for r in s.scalars(select(CertRequest).order_by(CertRequest.sent.desc())) if mine or r.who == c.me],
         "elements": components(c),
+        "names": {w: name_lists.lists(s, w) for w in ("cat", "type")},
         "subnets": subnets(c),
         "dirs": directories(c),
         "groupNames": {f"{r.dir_id}|{r.name}": names.get(r.dir_id, "") for r in s.scalars(select(GroupRight))} if mine else {},

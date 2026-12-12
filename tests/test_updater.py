@@ -1,0 +1,149 @@
+"""1.0f: scripts/updater.py, with real Git and real SSH signatures. Docker, the backup and the checks are played by small scripts."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+pytestmark = pytest.mark.skipif(not (shutil.which("git") and shutil.which("ssh-keygen")), reason="needs git and ssh-keygen")
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def sh(cwd, *cmd, env=None):
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env={**os.environ, **(env or {})})
+    assert r.returncode == 0, (cmd, r.stderr)
+    return r.stdout.strip()
+
+
+def commit(repo, ver):
+    os.makedirs(f"{repo}/adminbox", exist_ok=True)
+    with open(f"{repo}/adminbox/__init__.py", "w") as f:
+        f.write(f'__version__ = "{ver}"\n')
+    with open(f"{repo}/README.md", "w") as f:
+        f.write(f"| Version | What is new |\n|---|---|\n| {ver} | Something new in {ver}. Another thing. |\n")
+    sh(repo, "git", "add", "-A")
+    sh(repo, "git", "-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", ver)
+    sh(repo, "git", "tag", f"v{ver}")
+
+
+@pytest.fixture
+def lab(tmp_path):
+    pc, app, up, keys = tmp_path / "pc", tmp_path / "app", tmp_path / "updates", tmp_path / "keys"
+    for d in (pc, keys, up):
+        d.mkdir()
+    sh(pc, "git", "init", "-q", "-b", "main")
+    commit(pc, "1.0e")
+    sh(tmp_path, "git", "clone", "-q", str(pc), str(app))
+    for v in ("1.0f", "1.0g"):
+        commit(pc, v)
+    for k in ("good", "bad"):
+        sh(keys, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", k, "-f", str(keys / k))
+    pub = (keys / "good.pub").read_text().split()
+    (keys / "signers").write_text(f'jerem@dev01 namespaces="git" {pub[0]} {pub[1]}\n')
+    (app / "backups").mkdir()
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    (fake / "log").write_text("")
+    log = fake / "log"
+    (fake / "compose.sh").write_text(f'echo "compose $*" >> {log}\n')
+    (fake / "backup.sh").write_text(f'n=$(ls backups | wc -l); touch backups/adminbox-2026-12-12-08000$n.dump; echo "backup" >> {log}\n')
+    (fake / "restore.sh").write_text(f'echo "restore $*" >> {log}\n')
+    (fake / "check.sh").write_text(f'v=$(sed -n \'s/.*"\\(.*\\)"/\\1/p\' adminbox/__init__.py); [ -f {fake}/broken-$v ] && exit 1; echo \'OK HTTPS ({{"status":"ok","version":"\'$v\'"}})\'\n')
+    conf = tmp_path / "updater.conf"
+    conf.write_text("\n".join([f"app_dir={app}", f"updates_dir={up}", f"signers={keys / 'signers'}", f'compose=["bash", "{fake}/compose.sh"]',
+                               f'backup=["bash", "{fake}/backup.sh"]', f'restore=["bash", "{fake}/restore.sh"]', f'check=["bash", "{fake}/check.sh"]', "wait=0", "self_update=no"]))
+    for d in ("inbox", "requests", "status"):
+        (up / d).mkdir()
+
+    class Lab:
+        pass
+    L = Lab()
+    L.pc, L.app, L.up, L.keys, L.fake, L.log = pc, app, up, keys, fake, log
+
+    def sign(ver, key="good", prev=None, signed=True):
+        tag = f"release-{ver}"
+        if signed:
+            sh(pc, "git", "-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen", "-c", f"user.signingkey={keys / key}.pub", "-c", "user.name=J", "-c", "user.email=j@j", "tag", "-f", "-s", tag, "-m", f"Adminbox {ver}", f"v{ver}")
+        else:
+            sh(pc, "git", "-c", "user.name=J", "-c", "user.email=j@j", "tag", "-f", "-a", tag, "-m", f"Adminbox {ver}", f"v{ver}")
+        out = tmp_path / f"{ver}-{key}-{signed}.bundle"
+        sh(pc, "git", "bundle", "create", str(out), tag, f"^v{prev or {'1.0f': '1.0e', '1.0g': '1.0f'}[ver]}")
+        return out
+
+    def ask(action, bundle=None, job="0123456789abcdef"):
+        if bundle:
+            shutil.copyfile(bundle, up / "inbox" / f"{job}.bundle")
+        (up / "requests" / f"{job}.json").write_text(json.dumps({"id": job, "action": action, "by": "jerem@lab"}))
+        subprocess.run([sys.executable, f"{HERE}/scripts/updater.py"], env={**os.environ, "ADMINBOX_UPDATER_CONF": str(conf)}, check=True)
+        return json.loads((up / "status" / f"{job}.json").read_text())
+
+    L.sign, L.ask = sign, ask
+    L.head = lambda: sh(app, "git", "rev-parse", "HEAD")  # noqa: E731
+    L.at = lambda v: sh(pc, "git", "rev-parse", f"v{v}^{{commit}}")  # noqa: E731
+    return L
+
+
+def labels(st):
+    return [(c["ok"], c["label"]) for c in st["checks"]]
+
+
+def test_a_signed_update_passes_the_four_checks(lab):
+    st = lab.ask("check", lab.sign("1.0f"))
+    assert st["state"] == "checked", st
+    assert labels(st) == [(True, "It is an Adminbox update"), (True, "It continues from 1.0e, the version in use"), (True, "Signed by an allowed key"), (True, "Version 1.0f")]
+    assert st["signer"] == "jerem@dev01" and st["news"] == ["Something new in 1.0f", "Another thing"]
+    assert lab.head() == lab.at("1.0e")  # a check changes nothing
+    hello = json.loads((lab.up / "updater.json").read_text())
+    assert hello["signers"][0].startswith("jerem@dev01 (SHA256:")
+
+
+@pytest.mark.parametrize("case", ["unsigned", "other key", "skips", "not a bundle"])
+def test_what_is_refused(lab, case, tmp_path):
+    if case == "not a bundle":
+        bad = tmp_path / "x.bundle"
+        bad.write_text("hello")
+        st = lab.ask("check", bad)
+        assert labels(st)[0] == (False, "It is not an Adminbox update")
+    elif case == "skips":
+        st = lab.ask("check", lab.sign("1.0g"))
+        assert labels(st)[1] == (False, "It needs an earlier update first")
+    else:
+        st = lab.ask("check", lab.sign("1.0f", key="bad") if case == "other key" else lab.sign("1.0f", signed=False))
+        assert labels(st)[2] == (False, "Not signed by an allowed key") and labels(st)[3][0] is None
+    assert st["state"] == "refused" and lab.head() == lab.at("1.0e")
+
+
+def test_install_then_go_back(lab):
+    st = lab.ask("install", lab.sign("1.0f"))
+    assert st["state"] == "done", st
+    assert [s["state"] for s in st["steps"]] == ["done"] * 6 and st["backup"].startswith("backups/adminbox-")
+    assert lab.head() == lab.at("1.0f")
+    assert "compose build app" in lab.log.read_text() and "compose up -d" in lab.log.read_text()
+    hist = json.loads((lab.up / "history.json").read_text())
+    assert hist[0]["ver"] == "1.0f" and hist[0]["by"] == "jerem@lab" and hist[0]["prev"] == lab.at("1.0e")
+    # the next one goes on from there
+    assert lab.ask("check", lab.sign("1.0g"), job="00000000000000aa")["state"] == "checked"
+    # back to 1.0e, with the backup made just before 1.0f
+    st = lab.ask("back", job="1111111111111111")
+    assert st["state"] == "done", st
+    assert lab.head() == lab.at("1.0e") and f"restore {hist[0]['backup']} --yes" in lab.log.read_text()
+    assert json.loads((lab.up / "history.json").read_text()) == [] and json.loads((lab.up / "gone.json").read_text())[0]["ver"] == "1.0f"
+
+
+def test_an_update_that_fails_its_checks_goes_back_by_itself(lab):
+    (lab.fake / "broken-1.0f").write_text("")
+    st = lab.ask("install", lab.sign("1.0f"))
+    assert st["state"] == "rolledback", st
+    assert "did not pass its checks" in st["error"] and lab.head() == lab.at("1.0e")
+    assert [s["state"] for s in st["steps"]][5] == "failed" and st["steps"][-1]["state"] == "done"
+    assert f"restore {st['backup']} --yes" in lab.log.read_text()
+    assert not os.path.exists(lab.up / "history.json")
+
+
+def test_requests_with_strange_names_are_ignored(lab):
+    (lab.up / "requests" / "x.json").write_text(json.dumps({"id": "../../etc/passwd", "action": "install"}))
+    lab.ask("check", lab.sign("1.0f"))
+    assert os.listdir(lab.up / "requests") == [] and sorted(os.listdir(lab.up / "status")) == ["0123456789abcdef.json"]

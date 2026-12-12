@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .. import access, config, crypto, net, pki, state
 from ..core import Ctx, Stop, admin, signed_in
-from ..tables import Account, AccountPassword, AccountServer, PersonalSecret, Server, Team, now
+from ..tables import Account, AccountPassword, AccountServer, IpAddress, PersonalSecret, Server, Team, now
 
 router = APIRouter(prefix="/api")
 Category = Field(default_factory=list, max_length=30)
@@ -237,8 +237,14 @@ def change_server(server_id: str, body: ServerIn, c: Ctx = Depends(admin)):
     x = c.s.get(Server, server_id)
     if x is None:
         raise Stop(404, "This server does not exist.")
+    before = x.f
     _fill(c, x, body)
     c.audit("Server changed", x.f, f"{x.ip}, {x.env}")
+    # Its taken addresses in Network that carry the old name follow the new one
+    if before != x.f:
+        for row in c.s.scalars(select(IpAddress).where(IpAddress.fqdn == before, IpAddress.ip.in_(re.split(r"[\s,;]+", x.ip)))):
+            row.fqdn, row.host = x.f, x.f.partition(".")[0]
+            c.audit("IP address changed", row.ip, f"{x.f}, renamed with its server (was {before})")
     return c.done()
 
 

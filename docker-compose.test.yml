@@ -20,6 +20,7 @@ services:
       - sh
       - -c
       - >-
+        { (apt-get update -qq && apt-get install -y -qq git openssh-client) >/dev/null 2>&1 || echo 'No git here: the updater tests are skipped.'; } &&
         python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt &&
         /tmp/venv/bin/python -c "import os, psycopg; c = psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True); c.execute('DROP DATABASE IF EXISTS adminbox_test2'); c.execute('CREATE DATABASE adminbox_test2')" &&
         /tmp/venv/bin/python -m pytest -q -W ignore -p no:cacheprovider

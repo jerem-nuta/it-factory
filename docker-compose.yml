@@ -31,6 +31,8 @@ services:
     volumes:
       - ${MASTER_KEY_FILE:-/etc/adminbox/master.key}:/run/secrets/master.key:ro,z
       - data:/data
+      # Shared with the updater service (scripts/install-updater.sh): Adminbox leaves update files and requests, the updater answers.
+      - ${UPDATES_DIR:-/var/lib/adminbox-updates}:/updates:z
     read_only: true
     tmpfs:
       - /tmp

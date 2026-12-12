@@ -47,5 +47,12 @@ if command -v getenforce >/dev/null; then
   R=$(getenforce 2>/dev/null); [ "$R" = Enforcing ] && say "SELinux is on" ok || say "SELinux is on" no "$R"
   R=$(docker compose exec -T app cat /proc/1/attr/current 2>/dev/null | tr -d '\0'); [[ "$R" == *:container_t:* ]] && say "SELinux protects Adminbox" ok || say "SELinux protects Adminbox" no "${R:-unknown}. See step 1.2 of DEPLOYMENT.md"
 fi
+# The updater is optional: without it, updates are installed with git pull (DEPLOYMENT.md, Part 3).
+if systemctl is-enabled adminbox-updater.path >/dev/null 2>&1; then
+  [ -f /var/lib/adminbox-updates/updater.json ] && [ -s /etc/adminbox/update-signers ] && say "the updater is ready" ok || say "the updater is ready" no "run: sudo bash scripts/install-updater.sh"
+  R=$(stat -c %u /etc/adminbox/update-signers 2>/dev/null); [ "$R" = 0 ] && say "only root can change the update signers" ok || say "only root can change the update signers" no "owner ${R:-none}"
+else
+  echo "INFO    the updater is not installed: updates are installed with git pull (see DEPLOYMENT.md, Part 3)"
+fi
 [ "$BAD" = 0 ] && echo "Everything is fine." || echo "Look at the problems above, then at: sudo docker compose logs --tail 50 app"
 exit "$BAD"
