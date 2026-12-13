@@ -104,7 +104,7 @@ def workflows(c: Ctx) -> dict:
              for r in s.scalars(select(DueRequest).order_by(DueRequest.at.desc()).limit(300)) if c.is_manager or r.who == c.me]
     me = s.get(Person, c.me)
     return {"teams": [{"id": t.id, "name": t.name, "groups": t.groups if c.is_admin else []} for t in teams], "myTeams": sorted(access.my_team_ids(c)),
-            "asks": asks, "projects": projects, "preqs": preqs, "dreqs": dreqs, "manager": c.is_manager, "prefs": (me.prefs if me else {}) or {},
+            "asks": asks, "projects": projects, "preqs": preqs, "dreqs": dreqs, "manager": c.is_manager, "prefs": (me.prefs if me else {}) or {}, "textDef": get_setting(s, "text", {}),
             "persons": [{"id": p.id, "name": p.name or p.id.split("@")[0], "dir": p.dir_id} for p in sorted(s.scalars(select(Person)), key=lambda p: (p.name or p.id).lower())]}
 
 

@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from .. import access, crypto
-from ..core import Ctx, Stop, admin, signed_in
+from ..core import Ctx, Stop, admin, put_setting, signed_in
 from ..tables import (AccessRequest, Account, DueRequest, Person, Project, ProjectFile, ProjectLink, ProjectLog, ProjectRequest, ProjectRequestFile, Server,
                       Team, new_id, now)
 
@@ -511,15 +511,58 @@ def delete_project(project_id: str, c: Ctx = Depends(admin)):
     return c.done()
 
 
+class TextIn(BaseModel):
+    """1.7: Text size and font."""
+    font: str = Field(pattern="^(onest|atkinson|system|mono)$")
+    size: int = Field(ge=90, le=150)
+
+    def model_post_init(self, _ctx) -> None:
+        if self.size not in TEXT_SIZES:
+            raise ValueError("size")
+
+
+TEXT_SIZES = (90, 100, 112, 125, 150)
+
+
+class ColsIn(BaseModel):
+    """1.7: the column widths of one table, in pixels; none to go back to the usual widths."""
+    key: str = Field(min_length=1, max_length=120)
+    widths: list[int] = Field(default_factory=list, max_length=40)
+
+
 class PrefsIn(BaseModel):
-    projects: str = Field(pattern="^(v|h)$")
+    projects: str | None = Field(None, pattern="^(v|h)$")
+    text: TextIn | None = None
+    cols: ColsIn | None = None
 
 
 @router.put("/me/prefs")
 def prefs(body: PrefsIn, c: Ctx = Depends(signed_in)):
     p = c.s.get(Person, c.me)
     if p is not None:
-        p.prefs = {**(p.prefs or {}), "projects": body.projects}
+        new = dict(p.prefs or {})
+        if body.projects:
+            new["projects"] = body.projects
+        if body.cols:
+            cols = {k: v for k, v in (new.get("cols") or {}).items() if k != body.cols.key}
+            if body.cols.widths:
+                if any(not 40 <= w <= 2000 for w in body.cols.widths):
+                    raise Stop(400, "A column is between 40 and 2000 pixels wide.")
+                cols[body.cols.key] = body.cols.widths
+            new["cols"] = dict(list(cols.items())[-300:])  # the 300 tables changed last
+        if "text" in body.model_fields_set:  # null: back to the default of everyone
+            if body.text:
+                new["text"] = body.text.model_dump()
+            else:
+                new.pop("text", None)
+        p.prefs = new
+    return c.done()
+
+
+@router.put("/text-default")
+def text_default(body: TextIn, c: Ctx = Depends(admin)):
+    put_setting(c.s, "text", body.model_dump())
+    c.audit("Default text changed", "", f"{body.font}, {body.size} %")
     return c.done()
 
 

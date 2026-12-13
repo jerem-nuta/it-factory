@@ -79,6 +79,15 @@ def ways(rows: list[WayIn], what: str) -> list[dict]:
     return out
 
 
+class CardIn(BaseModel):
+    """1.7: a network card of a virtual machine or an appliance (Prism Central, vCenter, a CVM...): the subnet it is in."""
+    nic: str = Field(min_length=1, max_length=20)
+    role: str = Field("", max_length=40)
+    ip: str = Field("", max_length=45)
+    subnet: str = Field("", max_length=32)
+    vs: str = Field("", max_length=30)  # a CVM: the vswitch of its node (Network of the nodes)
+
+
 class ComponentIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     kind: str = Field("", max_length=40)
@@ -94,6 +103,25 @@ class ComponentIn(BaseModel):
     groups: list[GroupIn] = Field(default_factory=list, max_length=20)
     net: list[VswitchIn] = Field(default_factory=list, max_length=16)
     access: list[WayIn] = Field(default_factory=list, max_length=12)
+    vnics: list[CardIn] | None = Field(None, max_length=16)  # 1.7: None keeps the cards it has
+
+
+def _cards(c: Ctx, x: Element, cards: list[CardIn]) -> list[dict]:
+    subs = {n.id: n for n in c.s.scalars(select(Subnet))}
+    out, seen = [], set()
+    for k in cards:
+        nic, ip, sub = k.nic.strip(), k.ip.strip(), subs.get(k.subnet) if k.subnet else None
+        if nic.lower() in seen:
+            raise Stop(400, f"{x.name}: the network card {nic} is there twice.")
+        seen.add(nic.lower())
+        if k.subnet and not sub:
+            raise Stop(400, f"{x.name} {nic}: this subnet no longer exists.")
+        if ip and ip not in x.ips:
+            raise Stop(400, f"{x.name} {nic}: {ip} is not one of its addresses.")
+        if ip and sub and not (net.is_v4(ip) and sub.lo <= net.num(ip) <= sub.hi):
+            raise Stop(400, f"{x.name} {nic}: {ip} is not in {sub.name} {sub.cidr}.")
+        out.append({"nic": nic, "role": k.role.strip(), "ip": ip, "subnet": k.subnet if sub else "", "vs": k.vs.strip()})
+    return out
 
 
 def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
@@ -121,6 +149,10 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
     x.roles = {ip: role for ip, role in (x.roles or {}).items() if ip in x.ips}  # what each address is for (New cluster): kept while the address stays
     x.restricted, x.everything = body.restricted, body.all
     x.access = ways(body.access, name)
+    if body.vnics is not None:
+        cards = _cards(c, x, body.vnics)
+        meta = {k: v for k, v in (x.meta or {}).items() if k != "vnics"}
+        x.meta = {**meta, "vnics": cards} if cards else meta
     _parts(c, x, body)
 
 

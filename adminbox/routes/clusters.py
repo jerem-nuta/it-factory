@@ -34,6 +34,7 @@ class MemberIn(BaseModel):
     net: list[VswitchIn] = Field(default_factory=list, max_length=8)  # a node: its virtual switches, bridges or bonds, ports already counted for this node
     on: int = -1  # a controller: the node it runs on, by its place in the list
     access: list[WayIn] = Field(default_factory=list, max_length=12)
+    id: str = Field("", max_length=32)  # 1.7, Edit the whole cluster: the part it was, empty for a new one
 
 
 class PoolIn(BaseModel):
@@ -93,6 +94,7 @@ class Place:
         self.on_component = {ip: e.name for e in self.elements for ip in e.ips}
         self.over: set[str] = set()  # addresses whose record under another name is taken over (1.5a)
         self.gone: set[str] = set()  # names of the components being replaced (1.6): their records are taken over
+        self.mine: set[str] = set()  # 1.7, Edit the whole cluster: its own ranges are not in its way
         self.ports = {(n["sw"], n["port"]): f"{e.name} ({n['nic']})" for e in self.elements for v in e.net for n in v["nics"] if n["sw"] and n["port"]}
 
     def subnet_of(self, ip: str) -> Subnet | None:
@@ -123,7 +125,7 @@ class Place:
             t = self.taken[(x.id, ip)]
             same = (name.strip().lower() and name.strip().lower() in (t.host.lower(), t.fqdn.lower().partition(".")[0])) or t.host.lower() in self.gone
             return "" if same or ip in self.over else f"taken in {x.name} by {t.host or t.owner}"
-        r = next((r for r in x.ranges if net.is_v4(r["from"]) and net.is_v4(r["to"]) and net.num(r["from"]) <= n <= net.num(r["to"])), None)
+        r = next((r for r in x.ranges if r.get("el") not in self.mine and net.is_v4(r["from"]) and net.is_v4(r["to"]) and net.num(r["from"]) <= n <= net.num(r["to"])), None)
         return f"in {self.range_name(r, x)}" if r else ""
 
 
@@ -229,7 +231,7 @@ def _check(c: Ctx, body: ClusterIn, p: Place) -> dict:
             t = next((t for (sid, ip), t in p.taken.items() if sid == x.id and lo <= net.num(ip) <= hi), None)
             if t:
                 raise Stop(409, f"Load balancer pool: it contains {t.ip}, taken by {t.host or t.owner}.")
-            r = next((r for r in x.ranges if net.is_v4(r["from"]) and net.is_v4(r["to"]) and net.num(r["from"]) <= hi and lo <= net.num(r["to"])), None)
+            r = next((r for r in x.ranges if r.get("el") not in p.mine and net.is_v4(r["from"]) and net.is_v4(r["to"]) and net.num(r["from"]) <= hi and lo <= net.num(r["to"])), None)
             if r:
                 raise Stop(409, f"Load balancer pool: it overlaps {p.range_name(r, x)}.")
     # networks inside the cluster: they must not overlap the subnets, nor each other
@@ -532,3 +534,185 @@ def parts_access(cluster_id: str, body: PartsAccessIn, c: Ctx = Depends(admin)):
         kinds.setdefault(parts[pid].kind, set()).update(w.get("label") or w["kind"] for w in l)
     c.audit("How to access its parts changed", cl.name, "; ".join(f"every {k}: {', '.join(sorted(v)) or 'none'}" for k, v in sorted(kinds.items())))
     return c.done()
+
+
+# ---------- 1.7: Edit the whole cluster: the New cluster form on a cluster that exists, with nodes added or removed.
+# The parts keep their identity (what depends on them, accounts, licences and bookings follow); the same checks as New cluster.
+
+def _release(c: Ctx, x: Element, ips: list[str], name: str) -> None:
+    """The subnet records of these addresses, when they were taken for this component."""
+    for ip in ips:
+        for t in c.s.scalars(select(IpAddress).where(IpAddress.ip == ip)):
+            if t.host.lower() == name.lower():
+                c.s.delete(t)
+
+
+@router.put("/clusters/{cluster_id}")
+def edit_cluster(cluster_id: str, body: ClusterIn, c: Ctx = Depends(admin)):
+    cl = c.s.get(Element, cluster_id)
+    if not cl:
+        raise Stop(404, "This cluster no longer exists.")
+    parts = {e.id: e for e in c.s.scalars(select(Element).where(Element.part == cl.id))}
+    mine = {cl.id} | set(parts)
+    given = [m.id for m in body.nodes + body.ctls if m.id]
+    if len(set(given)) < len(given) or any(i not in parts for i in given):
+        raise Stop(409, f"A part of {cl.name} changed meanwhile. Open Edit the whole cluster again.")
+    gone = sorted((e for i, e in parts.items() if i not in given), key=lambda e: e.name)
+    if gone and body.confirm.strip() != cl.name:
+        raise Stop(400, f"Type {cl.name} to confirm that {', '.join(e.name for e in gone)} {'is' if len(gone) == 1 else 'are'} removed.")
+    # the Place without this cluster: its names, addresses, switch ports and ranges are its own to keep or change
+    p = Place(c)
+    p.mine = mine
+    p.elements = [e for e in p.elements if e.id not in mine]
+    p.names = {k: v for k, v in p.names.items() if k not in mine}
+    p.on_component = {ip: e.name for e in p.elements for ip in e.ips}
+    p.ports = {(n["sw"], n["port"]): f"{e.name} ({n['nic']})" for e in p.elements for v in e.net for n in v["nics"] if n["sw"] and n["port"]}
+    p.gone = {e.name.lower() for e in [cl, *parts.values()]}
+    p.over = {ip.strip() for ip in body.takeover if net.is_v4(ip.strip())}
+    if any(d in mine for d in body.deps) or body.runs_on in mine:
+        raise Stop(400, "A cluster cannot depend on itself or on its own parts.")
+    ok = _check(c, body, p)
+    fq, env = ok["fq"], body.env.strip()
+    roles = lambda rows: {r.ip.strip(): " ".join(r.role.split()) for r in rows if r.ip.strip()}  # noqa: E731
+    before = {e.id: {"name": e.name, "fq": (e.fqdns or [""])[0], "ips": list(e.ips), "roles": dict(e.roles or {})} for e in [cl, *parts.values()]}
+    words: list[str] = []
+    old_need = [g["need"] for g in cl.groups]
+    old_deps = {d.needs_id for d in c.s.scalars(select(Dependency).where(Dependency.element_id == cl.id))}
+    # the parts removed: their addresses released, their place in groups, subnets and networks gone, as Delete does
+    for e in gone:
+        _release(c, e, e.ips, e.name)
+        for n in c.s.scalars(select(Subnet)):
+            if e.id in n.els:
+                n.els = [i for i in n.els if i != e.id]
+            if any(r.get("el") == e.id for r in n.ranges):
+                n.ranges = [r for r in n.ranges if r.get("el") != e.id]
+        for o in c.s.scalars(select(Element).where(Element.id.not_in(mine))):
+            if o.part == e.id:
+                o.part = None
+            if any(e.id in g["ids"] for g in o.groups):
+                o.groups = [{**g, "ids": ids, "need": min(g["need"], len(ids))} for g in o.groups if (ids := [i for i in g["ids"] if i != e.id])]
+            if any(n["sw"] == e.id for v in o.net for n in v["nics"]):
+                o.net = [{**v, "nics": [n for n in v["nics"] if n["sw"] != e.id]} for v in o.net]
+        c.s.delete(e)
+        words.append(f"{e.name} removed")
+    if gone:
+        c.s.flush()
+    # the cluster itself
+    name = body.name.strip().lower()
+    cl.name, cl.kind, cl.env = name, " ".join(body.kind.split()), env
+    cl.fqdns = [fq(name)] if "." in fq("x") else []
+    cl.ips, cl.roles = [r.ip.strip() for r in body.ips if r.ip.strip()], roles(body.ips)
+    cl.nets = ok["nets"]
+    cl.meta = {**(cl.meta or {}), **{k: v[:40] for k, v in body.meta.items() if k in ("platform", "dist", "cni")}, **({"platform": body.platform[:20]} if body.platform else {})}
+    cl.ranges = [r for r in (cl.ranges or []) if r.get("role") != "Load balancer pool"] + ([{"role": "Load balancer pool", "from": ok["pool"][0], "to": ok["pool"][1]}] if ok["pool"] else [])
+    cl.access = ok["ways"][0]
+    # its nodes and controllers: the same component when it has its id, a new one otherwise
+    def member(m: MemberIn, i: int, descr: str, ways_: list[dict], node_net: bool) -> Element:
+        x = parts.get(m.id) if m.id else None
+        if x is None:
+            x = Element(id=new_id(), part=cl.id, groups=[], ranges=[], nets=[], meta={}, descr=descr[:300], net=[])
+            c.s.add(x)
+            words.append(f"{m.name.strip().lower()} added")
+        x.name, x.kind, x.env = m.name.strip().lower(), " ".join(m.kind.split()), env
+        x.fqdns = [fq(x.name)] if "." in fq("x") else []
+        x.ips, x.roles = [r.ip.strip() for r in m.ips if r.ip.strip()], roles(m.ips)
+        if node_net:
+            x.net = [{"name": v.name.strip(), "use": v.use.strip(), "bond": v.bond.strip(), "mode": v.mode, "stop": v.stop,
+                      "nics": [{"nic": k.nic.strip(), "sw": k.sw, "port": k.port.strip()} for k in v.nics if k.sw]} for v in m.net]
+        x.access = ways_
+        if (x.meta or {}).get("vnics"):  # the CVM layout follows its addresses, by what each one is for
+            by_role = {r: ip for ip, r in x.roles.items()}
+            x.meta = {**x.meta, "vnics": [{**v, "ip": by_role.get(v.get("role"), v.get("ip", ""))} for v in x.meta["vnics"]]}
+        return x
+    nodes = [member(m, i, f"{m.kind.strip()} {i + 1} of {name}", ok["ways"][1 + i], True) for i, m in enumerate(body.nodes)]
+    ctls = [member(m, i, f"Controller of {nodes[m.on].name}", ok["ways"][1 + len(body.nodes) + i], False) for i, m in enumerate(body.ctls)]
+    c.s.flush()
+    # what needs what, inside the cluster and the cluster's own needs, made again
+    made = [x.id for x in nodes + ctls]
+    old_on = None
+    if parts:
+        on_sets = [{d.needs_id for d in c.s.scalars(select(Dependency).where(Dependency.element_id == x.id))} for x in nodes if x.id in parts]
+        common = set.intersection(*on_sets) if on_sets else set()
+        old_on = next((i for i in common if i not in mine), None) if body.cp or cl.kind == "Kubernetes" else None
+    for d in list(c.s.scalars(select(Dependency).where(Dependency.element_id.in_([cl.id, *made])))):
+        if d.element_id == cl.id or d.needs_id in mine or (old_on and d.needs_id == old_on):
+            c.s.delete(d)
+    c.s.flush()
+    c.s.add_all([Dependency(element_id=x.id, needs_id=nodes[m.on].id, kind="stop") for x, m in zip(ctls, body.ctls)])
+    if body.runs_on:
+        c.s.add_all([Dependency(element_id=x.id, needs_id=body.runs_on, kind="stop") for x in nodes])
+    c.s.add_all([Dependency(element_id=cl.id, needs_id=d, kind="stop") for d in ok["deps"]])
+    members = ctls or (nodes[:body.cp] if ok["k8s"] else nodes)
+    cl.groups = [{"ids": [x.id for x in members], "need": min(body.need, len(members)), "k": "stop"}]
+    workers = nodes[body.cp:] if ok["k8s"] else []
+    if workers:
+        cl.groups.append({"ids": [x.id for x in workers], "need": min(body.wneed, len(workers)), "k": "stop"})
+    # the addresses in their subnets: those it no longer has are released, the others say what they are for now
+    everyone = [(cl, body.ips)] + list(zip(nodes, [m.ips for m in body.nodes])) + list(zip(ctls, [m.ips for m in body.ctls]))
+    for x, _ in everyone:
+        b = before.get(x.id)
+        if b:
+            _release(c, x, [ip for ip in b["ips"] if ip not in x.ips], b["name"])
+            if b["name"] != x.name:
+                for t in c.s.scalars(select(IpAddress).where(IpAddress.ip.in_(x.ips or [""]))):
+                    if t.host.lower() == b["name"].lower():
+                        c.s.delete(t)
+    c.s.flush()
+    taken = 0
+    subs_now: set[str] = set()
+    if body.take:
+        for x, rows in everyone:
+            for r in rows:
+                ip = r.ip.strip()
+                sub = ip and p.subnet_of(ip)
+                if sub:
+                    c.s.merge(IpAddress(subnet_id=sub.id, ip=ip, host=x.name[:63], fqdn=(x.fqdns or [""])[0], fn=f"{r.role.strip()}, {cl.name}"[:60], owner=c.me))
+                    subs_now.add(sub.id)
+                    taken += 1
+    for sub in p.subnets:
+        ranges = [r for r in sub.ranges if not (r.get("el") == cl.id and r.get("note") == "Load balancer pool")]
+        if sub is ok["pool_subnet"]:
+            ranges.append({"id": new_id(), "type": "ipam", "from": ok["pool"][0], "to": ok["pool"][1], "note": "Load balancer pool", "el": cl.id})
+            subs_now.add(sub.id)
+        if ranges != sub.ranges:
+            sub.ranges = ranges
+        if sub.id in subs_now and cl.id not in sub.els:
+            sub.els = [*sub.els, cl.id]
+    # Environments: a renamed part keeps its row, with its new name and address; new parts are added as at creation
+    for x, _ in everyone:
+        b = before.get(x.id)
+        if b and b["fq"] and (x.fqdns or [""])[0] and (b["fq"] != x.fqdns[0] or b["ips"][:1] != x.ips[:1]):
+            row = c.s.scalar(select(Server).where(func.lower(Server.f) == b["fq"].lower()))
+            if row and not c.s.scalar(select(Server.id).where(func.lower(Server.f) == x.fqdns[0].lower(), Server.id != row.id)):
+                row.f, row.ip = x.fqdns[0], (x.ips[:1] or [row.ip])[0]
+    c.s.flush()
+    added = 0
+    by_name = {x.name: x for x in [cl] + nodes + ctls}
+    cats = list(dict.fromkeys(" ".join(k.split())[:40] for k in body.cats if k.strip()))
+    for n in ok["servers"]:
+        x = by_name[n]
+        f = (x.fqdns or [x.name])[0]
+        if not x.ips or c.s.scalar(select(Server.id).where(func.lower(Server.f) == f.lower())):
+            continue
+        c.s.add(Server(id=new_id(), f=f, ip=x.ips[0], env=env or config.ENVIRONMENTS[0], cats=cats))
+        added += 1
+    # what changed, in Activity
+    for x in [cl] + nodes + ctls:
+        b = before.get(x.id)
+        if not b:
+            continue
+        if b["name"] != x.name:
+            words.append(f"{b['name']} renamed {x.name}")
+        old = {r: ip for ip, r in b["roles"].items()}
+        new = {r: ip for ip, r in x.roles.items()}
+        for r in sorted(set(old) | set(new)):
+            if old.get(r) != new.get(r):
+                words.append(f"{x.name} {r}: {old.get(r, 'none')} → {new.get(r, 'none')}")
+    if old_need != [g["need"] for g in cl.groups]:
+        words.append("needs " + ", ".join(f"{g['need']} of {len(g['ids'])}" for g in cl.groups))
+    if old_deps != set(ok["deps"]):
+        words.append("depends on " + (", ".join(sorted(p.names[d] for d in ok["deps"])) or "nothing else"))
+    if added:
+        words.append(f"{added} added in Environments")
+    c.audit("Cluster changed", cl.name, "; ".join(words)[:3000] or "nothing changed")
+    return c.done(id=cl.id, changes=len(words), taken=taken, servers=added)

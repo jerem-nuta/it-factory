@@ -1,3 +1,3 @@
 """Adminbox: service accounts, passwords, SSH keys, certificates and network addresses."""
 
-__version__ = "1.6"
+__version__ = "1.7"

@@ -16,7 +16,7 @@
 <div style="margin-top: auto; display: flex; flex-direction: column; gap: 4px">
 <sc-if value="{{ isAdmin }}"><a href="Settings" style="display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; color: #b6c2cf; text-decoration: none"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Administration</a></sc-if>
 <div style="padding: 12px 14px 0; border-top: 1px solid #36414d; line-height: 1.35">{{ userName }}<div style="font-size: 14px">{{ roleLabel }}</div><div style="font-size: 12px; opacity: 0.75; margin-top: 4px">{{ version }}</div></div>
-<sc-if value="{{ codeMenu }}"><a href="MyCode" style="padding: 10px 14px; color: #b6c2cf">Phone code</a></sc-if><a href="Login" onClick="{{ signOut }}" style="padding: 10px 14px; color: #b6c2cf">Sign out</a>
+<sc-if value="{{ codeMenu }}"><a href="MyCode" style="padding: 10px 14px; color: #b6c2cf">Phone code</a></sc-if><a href="MyText" style="padding: 10px 14px; color: #b6c2cf">Text size and font</a><a href="Login" onClick="{{ signOut }}" style="padding: 10px 14px; color: #b6c2cf">Sign out</a>
 </div>
 </div>
 <main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; background: #ffffff; border-radius: 20px; overflow: clip; display: flex; flex-direction: column">

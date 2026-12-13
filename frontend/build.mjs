@@ -6,6 +6,7 @@ const r = await esbuild.build({ entryPoints: ['src/app.js'], bundle: true, minif
 const js = r.outputFiles[0].text, css = fs.readFileSync('src/app.css', 'utf8');
 fs.copyFileSync('node_modules/@fontsource-variable/onest/files/onest-latin-wght-normal.woff2', OUT + 'onest.woff2');
 fs.copyFileSync('node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2', OUT + 'jetbrains-mono.woff2');
+for (const w of ['400', '700']) fs.copyFileSync('node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-' + w + '-normal.woff2', OUT + 'atkinson-' + w + '.woff2');
 fs.writeFileSync(OUT + 'app.js', js); fs.writeFileSync(OUT + 'app.css', css);
 const v = (t) => crypto.createHash('sha256').update(t).digest('hex').slice(0, 10);
 fs.writeFileSync(OUT + 'index.html', `<!doctype html>

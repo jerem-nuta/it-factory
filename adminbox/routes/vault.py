@@ -152,6 +152,18 @@ def add_to_account(account_id: str, body: Add, c: Ctx = Depends(admin)):
     return c.done()
 
 
+@router.delete("/accounts/{account_id}/servers/{server_id}")
+def remove_server(account_id: str, server_id: str, c: Ctx = Depends(admin)):
+    """1.7: the account no longer works on this server. Only the link goes: the account and the server stay."""
+    a = _seen(c, account_id)
+    link = c.s.get(AccountServer, (a.id, server_id))
+    if link is not None:
+        x = c.s.get(Server, server_id)
+        c.s.delete(link)
+        c.audit("Account changed", a.name, f"server {x.f if x else server_id} removed")
+    return c.done()
+
+
 def _allowed(c: Ctx, a: Account) -> None:
     """An account that needs approval opens only during an access someone else agreed to. The first look is remembered."""
     if not access.must_ask(c, a):
