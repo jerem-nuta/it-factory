@@ -1387,6 +1387,9 @@ class ClusterNew extends Base {
     const count = {}; all.forEach((a) => { if (a.v.trim()) count[a.v.trim()] = (count[a.v.trim()] || 0) + 1; });
     const rangeName = (r, x) => (r.type === 'dhcp' ? 'the DHCP range of ' + x.name : r.type === 'ipam' ? 'the ' + (r.note ? r.note.toLowerCase() : 'address pool') + ' of ' + ((S.elements.find((e) => e.id === r.el) || {}).name || x.name) : 'a reserved range of ' + x.name + (r.note ? ' (' + r.note + ')' : ''));
     const subOf = (ip) => S.subnets.find((x) => { const c = cidrOf(x.cidr); return c && isV4(ip) && ip2n(ip) >= c.lo && ip2n(ip) <= c.hi; });
+    const over = new Set(s.over || []);
+    // addresses of the form taken in their subnet under another name: they can be taken over
+    const otherName = (ip) => { const x = subOf(ip), t = x && x.ips.find((k) => k.ip === ip); if (!t || S.elements.some((e) => e.ips.includes(ip)) || all.some((a) => a.v.trim() === ip && (t.host === a.who || t.fqdn === fq(a.who)))) return null; return { x, t }; };
     const clash = (v) => {
       const ip = v.trim(); if (!ip) return ''; if (!isV4(ip)) return 'Not an IPv4 address'; if (count[ip] > 1) return 'Used twice in this form'; if (inLb(ip)) return 'In the load balancer pool of this cluster';
       const e = S.elements.find((x) => x.ips.includes(ip)); if (e) return 'Already on ' + e.name;
@@ -1394,7 +1397,8 @@ class ClusterNew extends Base {
       if (ip2n(ip) === c.lo || ip2n(ip) === c.hi) return (ip2n(ip) === c.lo ? 'Network' : 'Broadcast') + ' address of ' + x.name;
       if (x.gw === ip) return 'Gateway of ' + x.name;
       // an address taken for the same name (found by a scan, or written before) is taken over by the new component
-      const t = x.ips.find((k) => k.ip === ip); if (t && !all.some((a) => a.v.trim() === ip && (t.host === a.who || t.fqdn === fq(a.who)))) return 'Taken in ' + x.name + ' by ' + (t.host || t.owner);
+      // 1.5a: or, when the admin chose to, an address taken under another name
+      const t = x.ips.find((k) => k.ip === ip); if (t && !over.has(ip) && !all.some((a) => a.v.trim() === ip && (t.host === a.who || t.fqdn === fq(a.who)))) return 'Taken in ' + x.name + ' by ' + (t.host || t.owner);
       if (t) return '';
       const r = (x.ranges || []).find((g) => isV4(g.from) && isV4(g.to) && ip2n(ip) >= ip2n(g.from) && ip2n(ip) <= ip2n(g.to)); return r ? 'In ' + rangeName(r, x) : '';
     };
@@ -1503,7 +1507,7 @@ class ClusterNew extends Base {
         ctls: ctlRows.map((r, i) => ({ name: r.name, kind: P_.ctl.type, on: i, ips: pairs(r, P_.ctl.roles), access: toAccess(usual.ctl(r)) })),
         cp: K ? cpN : 0, need: needN, wneed: Math.max(1, wNeedN), deps: deps.filter((e) => s.deps[e.id]).map((e) => e.id), runs_on: onHost ? onHost.id : '',
         pool: K && lb.a ? { from: lb.a, to: lb.b } : null, nets: K ? [{ role: 'Pod network', cidr: s.pods.trim() }, { role: 'Service network', cidr: s.svc.trim() }] : [],
-        meta: K ? { dist: s.dist, cni: s.cni } : {}, take: s.take, servers: envNew.map((x) => x.name), cats: s.envCats
+        meta: K ? { dist: s.dist, cni: s.cni } : {}, take: s.take, takeover: [...over].filter((ip) => all.some((a) => a.v.trim() === ip)), servers: envNew.map((x) => x.name), cats: s.envCats
       };
       this.setState({ busy: true });
       const d = await act('POST', '/api/clusters', body);
@@ -1555,6 +1559,12 @@ class ClusterNew extends Base {
       catMenu: h(CatMenu, { taken: s.envCats, pick: (c) => this.setState({ envCats: uniq(s.envCats.concat(c)), catOpen: false }), create: (c) => this.setState({ envCats: uniq(s.envCats.concat(c)), catOpen: false }) }),
       envNote: [!envCl.ip ? 'The cluster has no address yet: give it one above, Environments needs it.' : '', envOld.length ? nOf(envOld.length, 'server is', 'servers are') + ' already in Environments: ' + envOld.map((x) => x.f).join(', ') + '. Kept as ' + (envOld.length === 1 ? 'it is' : 'they are') + ', with ' + (envOld.length === 1 ? 'its' : 'their') + ' accounts, and listed under the cluster.' : '', envCl.ip && envParts.length < envGroups.filter((g) => s.envPick[g.k]).flatMap((g) => g.list).length ? 'Those without an address yet are not added.' : ''].filter(Boolean).join(' '),
       problems: s.step === 5 && allIssues.length > 0, problemsTitle: 'Fix these first:', problemList: allIssues, review,
+      ...(() => { const seen = new Set(), rows = all.filter((a) => { const ip = a.v.trim(); if (!ip || !isV4(ip) || count[ip] > 1 || seen.has(ip)) return false; seen.add(ip); return !!otherName(ip); }).map((a) => { const ip = a.v.trim(), o = otherName(ip), on = over.has(ip);
+          return { text: on ? ip + ' will be taken over from ' + (o.t.host || o.t.owner) + ' for ' + a.who + ' (' + a.role + ').' : ip + ' is taken in ' + o.x.name + ' by ' + (o.t.host || o.t.owner) + '. It is for ' + a.who + ' (' + a.role + ') here.', on,
+            label: on ? 'Undo' : 'Take it over', aria: (on ? 'Do not take over ' : 'Take over ') + ip, act: () => this.setState({ over: on ? [...over].filter((x) => x !== ip) : [...over, ip], err: '' }) }; });
+        const left = rows.filter((r) => !r.on);
+        return { tk: { has: rows.length > 0, rows, many: left.length > 1, allLabel: 'Take all ' + left.length + ' over', all: () => this.setState({ over: uniq([...over, ...all.map((a) => a.v.trim()).filter((ip) => ip && otherName(ip))]), err: '' }),
+          help: 'Taken under another name, usually by a scan that read the DNS, or by hand. Taking it over gives it to the new component: its name and what it is for change in Network, and Activity keeps the old name.' } }; })(),
       err: s.err, canBack: at > 0, back: () => up({ step: order[at - 1] }), canNext: s.step !== 5, next, nextLabel: 'Next: ' + (steps[at + 1] || {}).label,
       tplLabel: 'Download the template for ' + P_.label, getTpl: () => download('adminbox-cluster-' + P_.id + '.csv', clusterCsv(P_.id)),
       upload: async () => { const f = await pickFile('.csv,.txt'); if (f) this.loadCsv(f.name, await f.text()); },

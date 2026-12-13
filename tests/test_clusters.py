@@ -137,6 +137,27 @@ def test_what_is_already_there(admin, lab):
     assert r.status_code == 409 and "Ethernet1/30 on sw-leaf-a is already used by ahv-p1 (eth0)" in r.json()["error"]
 
 
+def test_take_over_an_address_taken_under_another_name(admin, lab):
+    """1.5a: an address taken in a subnet under another name, such as a scan that named the CVM after its node,
+    is given to the new component only when the admin chose to take it over; not one on a component, nor a gateway."""
+    from conftest import audit
+    take(admin, lab["srv"], "10.1.0.112", fqdn="old.lab.test")
+    assert admin.post("/api/clusters", json={**nutanix(lab), "takeover": ["10.1.0.113"]}).status_code == 409  # another address
+    r = admin.post("/api/clusters", json={**nutanix(lab), "takeover": ["10.1.0.112"]})
+    assert r.status_code == 200, r.text
+    rec = {i["ip"]: i for i in next(x for x in admin.state()["subnets"] if x["id"] == lab["srv"])["ips"]}
+    assert rec["10.1.0.112"]["host"] != "old" and rec["10.1.0.112"]["fn"].endswith("ahv-dr")
+    assert any("Address taken over 10.1.0.112 in Servers was old, now part of ahv-dr" in a for a in audit())
+
+
+def test_take_over_never_takes_a_component_address(admin, lab):
+    add(admin, "old", ips=["10.1.0.114"])
+    r = admin.post("/api/clusters", json={**nutanix(lab), "takeover": ["10.1.0.114", "10.1.0.1"]})
+    assert r.status_code == 409 and "10.1.0.114 is already on old" in r.json()["error"]
+    r = admin.post("/api/clusters", json={**nutanix(lab, ips=[{"role": "Cluster virtual IP", "ip": "10.1.0.1"}]), "takeover": ["10.1.0.1"]})
+    assert r.status_code == 409 and "gateway" in r.json()["error"]
+
+
 @pytest.mark.parametrize("change_, words", [
     ({"pool": {"from": "10.1.0.79", "to": "10.1.0.60"}}, "the first address is after the last one"),
     ({"pool": {"from": "10.1.0.252", "to": "10.1.1.5"}}, "both ends must be in the same subnet"),

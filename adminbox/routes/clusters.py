@@ -69,6 +69,8 @@ class ClusterIn(BaseModel):
     take: bool = True  # take the addresses in their subnets
     servers: list[str] = Field(default_factory=list, max_length=200)  # names to add in Environments: the cluster and some of its parts
     cats: list[str] = Field(default_factory=list, max_length=10)
+    # 1.5a: addresses taken in a subnet under another name, that the admin chose to take over for this cluster
+    takeover: list[str] = Field(default_factory=list, max_length=300)
 
 
 def _v4(ip: str, what: str) -> str:
@@ -86,6 +88,7 @@ class Place:
         self.elements = list(c.s.scalars(select(Element)))
         self.names = {e.id: e.name for e in self.elements}
         self.on_component = {ip: e.name for e in self.elements for ip in e.ips}
+        self.over: set[str] = set()  # addresses whose record under another name is taken over (1.5a)
         self.ports = {(n["sw"], n["port"]): f"{e.name} ({n['nic']})" for e in self.elements for v in e.net for n in v["nics"] if n["sw"] and n["port"]}
 
     def subnet_of(self, ip: str) -> Subnet | None:
@@ -115,7 +118,7 @@ class Place:
         if (x.id, ip) in self.taken:
             t = self.taken[(x.id, ip)]
             same = name.strip().lower() and name.strip().lower() in (t.host.lower(), t.fqdn.lower().partition(".")[0])
-            return "" if same else f"taken in {x.name} by {t.host or t.owner}"
+            return "" if same or ip in self.over else f"taken in {x.name} by {t.host or t.owner}"
         r = next((r for r in x.ranges if net.is_v4(r["from"]) and net.is_v4(r["to"]) and net.num(r["from"]) <= n <= net.num(r["to"])), None)
         return f"in {self.range_name(r, x)}" if r else ""
 
@@ -262,6 +265,8 @@ def _check(c: Ctx, body: ClusterIn, p: Place) -> dict:
 @router.post("/clusters")
 def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
     p = Place(c)
+    p.over = {ip.strip() for ip in body.takeover if net.is_v4(ip.strip())}
+    before = {ip: (x.name, p.taken[(x.id, ip)].host or p.taken[(x.id, ip)].owner) for ip in p.over for x in [p.subnet_of(ip)] if x and (x.id, ip) in p.taken}
     ok = _check(c, body, p)
     fq, env = ok["fq"], body.env.strip()
     roles = lambda rows: {r.ip.strip(): " ".join(r.role.split()) for r in rows if r.ip.strip()}  # noqa: E731
@@ -340,5 +345,7 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
         words.append(f"Load balancer pool {ok['pool'][0]} to {ok['pool'][1]}")
     words += [f"{n['role']} {n['cidr']}" for n in ok["nets"]]
     words.append(f"{taken} addresses taken, {added} added in Environments")
+    for ip, (sub, was) in sorted(before.items()):
+        c.audit("Address taken over", f"{ip} in {sub}", f"was {was}, now part of {cl.name}")
     c.audit("Cluster created", cl.name, ". ".join(words) + ". Parts: " + ", ".join(x.name for x in nodes + ctls) + ".")
     return c.done(id=cl.id, taken=taken, servers=added)
