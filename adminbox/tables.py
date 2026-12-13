@@ -574,3 +574,34 @@ class Licence(Base):
 
 
 CONTENT += [LicenceProduct, Licence]
+
+
+class Booking(Base):
+    """1.5: one booking of one or two AHV clusters, for some days. The justification, the network details, the reason of a refusal,
+    the history and the names of the people are encrypted; the dates, the clusters and the status are not, to find conflicts."""
+    __tablename__ = "booking"
+    id: Mapped[str] = Id()
+    who: Mapped[str] = mapped_column(Name(), index=True)  # the person who asked
+    who_name: Mapped[str] = mapped_column(Sealed("booking.who_name"), default="")
+    clusters: Mapped[list] = mapped_column(Json, default=list)  # one or two component ids, AHV clusters; no foreign keys, as for licences
+    start: Mapped[dt.date] = mapped_column(Date, index=True)
+    end: Mapped[dt.date] = mapped_column(Date, index=True)  # the last day, included
+    what: Mapped[str] = mapped_column(String(40), default="")  # one of the deployment choices of the setting "booking"
+    size: Mapped[str] = mapped_column(String(5), default="whole")  # whole or part
+    cpu: Mapped[str] = mapped_column(String(4), default="")
+    mem: Mapped[str] = mapped_column(String(5), default="")  # GB
+    disk: Mapped[str] = mapped_column(String(5), default="")  # TB
+    net: Mapped[str] = mapped_column(String(4), default="vlan")  # vlan, vpc or none
+    net_text: Mapped[str] = mapped_column(Sealed("booking.net_text"), default="")
+    rep: Mapped[bool] = mapped_column(Boolean, default=False)  # replication between the two clusters
+    after: Mapped[str] = mapped_column(String(5), default="clean")  # clean or keep
+    why: Mapped[str] = mapped_column(Sealed("booking.why"), default="")
+    st: Mapped[str] = mapped_column(String(9), default="booked", index=True)  # booked, wait, refused, cancelled
+    by: Mapped[str] = mapped_column(Name(), default="")  # the admin who answered
+    reason: Mapped[str] = mapped_column(Sealed("booking.reason"), default="")
+    log: Mapped[str] = mapped_column(Sealed("booking.log"), default="[]")  # [[ISO time, what happened], ...]
+    at: Mapped[dt.datetime] = When()
+    changed: Mapped[dt.datetime] = When()
+
+
+CONTENT += [Booking]

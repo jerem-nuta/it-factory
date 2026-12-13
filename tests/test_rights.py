@@ -19,6 +19,7 @@ USERS = {
     "GET /api/projects/{project_id}/files/{file_id}", "DELETE /api/projects/{project_id}/files/{file_id}",
     "PUT /api/projects/{project_id}/objective", "PUT /api/projects/{project_id}/dates", "POST /api/projects/{project_id}/due-requests",
     "POST /api/due-requests/{request_id}/cancel", "POST /api/project-requests/{request_id}/files", "GET /api/project-requests/{request_id}/files/{file_id}",
+    "POST /api/bookings", "POST /api/bookings/{booking_id}/cancel", "POST /api/bookings/{booking_id}/end",
     "POST /api/code/start", "POST /api/code/confirm", "POST /api/code/recovery", "DELETE /api/code",
 }
 MANAGERS = {  # people in a group with the Manager right, whether they are admins or users

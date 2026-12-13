@@ -9,10 +9,11 @@ import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS } from './map.js';
 const h = React.createElement;
 const RED = ['Licences', 'Vpcs', 'Monitoring', 'ClusterNew', 'Categories', 'Types', 'Updates', 'SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
-const TITLES = { Licences: 'Licences', Vpcs: 'VPCs and overlay', Monitoring: 'Logs and monitoring', MyCode: 'Phone code', Code: 'Sign in', ClusterNew: 'New cluster', Categories: 'Categories', Types: 'Component types', Updates: 'Updates', Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
+const TITLES = { Bookings: 'Cluster booking', Licences: 'Licences', Vpcs: 'VPCs and overlay', Monitoring: 'Logs and monitoring', MyCode: 'Phone code', Code: 'Sign in', ClusterNew: 'New cluster', Categories: 'Categories', Types: 'Component types', Updates: 'Updates', Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
 
 // ---------- what this browser knows
 const NOBODY = () => ({
+  book: { clusters: [], list: [], opts: [], maxDays: 30, today: '' },
   look: {}, vpc: { list: [], externals: [], under: {} },
   ready: false, closed: null, role: '', me: { id: '', name: '' }, toast: '', servers: [], accounts: [], secrets: [], certs: [], reqs: [], elements: [], subnets: [], dirs: [], map: {}, people: [], models: [], apiEnvs: [], forms: [], calls: [], envNames: [], maint: { on: false }, web: {}, db: {}, prevDb: null, totals: {}, emergency: {}, teams: [], myTeams: [], asks: [], projects: [], preqs: [], dreqs: [], manager: false, prefs: {}, persons: [],
   scanFamilies: [], portNames: {}, ops: {}, projOpen: null, sel: '', srvSel: '', editId: null, curDir: '', netOpen: null, netIp: '', netEdit: null, formId: null, apiTab: 'forms', mapView: 'map', mapSel: null, mapAlso: [], unfold: [], mapQ: '', mapOnly: [], focus: null, compId: null, compEdit: null, compBack: 'CompAdmin' // where this person is in the pages
@@ -2257,6 +2258,132 @@ function licNeeds() {
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // the shared calendar is blue; on an admin page it is red
 const redCal = (f) => ({ ...f, weeks: f.weeks.map((w) => ({ days: w.days.map((c) => ({ ...c, bg: c.bg === '#2346e8' ? '#b3161f' : c.bg, fg: c.fg === '#101a3a' ? '#2a1210' : c.fg === '#8a94b3' ? '#a0827f' : c.fg, bd: c.bd.replace('#2346e8', '#b3161f') })) })) });
+// ---------- 1.5 Cluster booking: one or two AHV clusters, dates, what will be deployed, why. The server decides: booked at once, or waits for an admin.
+const BK = () => S.book;
+const bkToday = () => isoDay(dayN(0));
+const bkCl = (id) => BK().clusters.find((c) => c.id === id) || S.elements.find((e) => e.id === id) || { id, name: 'a deleted cluster' };
+const bkActive = (b) => (b.st === 'booked' || b.st === 'wait') && b.end >= bkToday();
+const bkCross = (a, b) => a.start <= b.end && b.start <= a.end && a.cl.some((c) => b.cl.includes(c));
+const bkClashes = (b) => BK().list.filter((x) => x.id !== b.id && bkActive(x) && bkCross(b, x));
+const bkDays = (b) => Math.round((fromIso(b.end) - fromIso(b.start)) / DAY) + 1;
+const bkFirst = (b) => (b.whoName || '').split(' ')[0];
+const bkTitle = (b) => b.cl.map((c) => bkCl(c).name).join(' and ');
+const bkWhen = (b) => isoText(b.start) + ' to ' + isoText(b.end) + ', ' + nOf(bkDays(b), 'day', 'days');
+function bkStatus(b) {
+  const t = bkToday();
+  if (b.st === 'wait') return ['Waiting for an admin', '#fff4d6', '#4a2f00'];
+  if (b.st === 'refused') return ['Refused', '#fde8e6', '#7a0f15'];
+  if (b.st === 'cancelled') return ['Cancelled', '#eef1f8', '#55607f'];
+  if (b.end < t) return ['Ended', '#eef1f8', '#55607f'];
+  if (b.start <= t) return ['In use', '#e6f6ee', '#07452f'];
+  return ['Booked', '#e3e9ff', '#10237a'];
+}
+const bkClashText = (x) => x.cl.map((c) => bkCl(c).name).join(' and ') + ': ' + x.whoName + ', ' + isoText(x.start) + ' to ' + isoText(x.end) + ', ' + x.what + (x.st === 'wait' ? ' (waiting too)' : '');
+const bkLog = (l) => dateText(new Date(l[0]).getTime()) + ': ' + l[1];
+const bkWaiting = () => (S.role === 'Admin' ? BK().list.filter((b) => b.st === 'wait' && b.who !== me() && b.end >= bkToday()).length : 0);
+let bkTimer = null;
+class Bookings extends Base {
+  state = { tab: 'cal', w: 0, open: null, form: null, reason: '', cDel: false, newOpt: '', cfg: null, busy: false, cal: null, calM: 0, typed: {} };
+  renderVals() {
+    const s = this.state, admin = S.role === 'Admin', guard = (f) => () => (readOnly() ? roToast() : f());
+    const nWait = bkWaiting();
+    const tabs = [['cal', 'Calendar'], ['mine', 'My bookings']].concat(admin ? [['wait', 'To answer' + (nWait ? ' (' + nWait + ')' : '')], ['clusters', 'Clusters']] : [])
+      .map(([k, name]) => { const on = s.tab === k && !s.open && !s.form; return { name, on, bg: on ? '#ffffff' : 'transparent', fw: on ? 600 : 500, pick: () => this.setState({ tab: k, open: null, form: null, cfg: null, cal: null, typed: {} }) }; });
+    const mineWait = BK().list.filter((b) => b.who === me() && b.st === 'wait' && b.end >= bkToday()).length;
+    const out = { subtitle: 'Ask for one or two Nutanix clusters for a few days. When nobody else has them, they are yours at once; when the dates cross another booking, an admin answers.', tabs,
+      add: guard(() => this.setState({ form: { cl: [], start: isoDay(dayN(1)), end: isoDay(dayN(5)), what: BK().opts[0] || 'Other', size: 'whole', cpu: '', mem: '', disk: '', net: 'vlan', netText: '', rep: false, after: 'clean', why: '' }, open: null, cal: null, typed: {} })),
+      myNote: mineWait && !s.form && !s.open ? 'You have ' + (mineWait === 1 ? 'a booking' : mineWait + ' bookings') + ' waiting for an admin, because the dates cross another booking.' : '',
+      tCal: !s.open && !s.form && s.tab === 'cal', tMine: !s.open && !s.form && s.tab === 'mine', tWait: admin && !s.open && !s.form && s.tab === 'wait', tClusters: admin && !s.open && !s.form && s.tab === 'clusters', tForm: !!s.form, tOne: !!s.open && !s.form };
+    if (out.tCal) Object.assign(out, this.calVals());
+    const cardOf = (b) => { const [st, bg, fg] = bkStatus(b), cx = b.st === 'wait' ? bkClashes(b) : []; return { title: bkTitle(b) + ', ' + b.what, sub: b.whoName + ', ' + bkWhen(b), st, stBg: bg, stFg: fg, clash: cx.length ? 'Crosses ' + cx.map((x) => x.whoName + ' on ' + x.cl.filter((c) => b.cl.includes(c)).map((c) => bkCl(c).name).join(' and ')).join('; ') : '', open: () => this.setState({ open: b.id, reason: '', cDel: false }) }; };
+    if (out.tMine) { const m = BK().list.filter((b) => b.who === me()).sort((a, b) => (a.start < b.start ? 1 : -1)); Object.assign(out, { mine: m.map(cardOf), noMine: m.length ? '' : 'No booking yet. Book a cluster to start.' }); }
+    if (out.tWait) { const w = BK().list.filter((b) => b.st === 'wait' && b.end >= bkToday()); Object.assign(out, { waits: w.map(cardOf), noWait: w.length ? '' : 'Nothing to answer.' }); }
+    if (out.tClusters) Object.assign(out, this.clusterVals());
+    if (out.tForm) Object.assign(out, this.formVals(guard));
+    if (out.tOne) Object.assign(out, this.oneVals(guard, admin));
+    return out;
+  }
+  calVals() {
+    const s = this.state, lo = dayN(-7 + 7 * s.w), hi = lo + 56 * DAY, pct = (ms) => (((ms - lo) / (hi - lo)) * 100).toFixed(2) + '%', loI = isoDay(lo), hiI = isoDay(hi - DAY);
+    const ticks = []; for (let i = 0; i < 56; i += 7) { const ms = lo + i * DAY; ticks.push({ left: pct(ms), label: dateText(ms).slice(0, 5), fg: '#55607f', fw: 400 }); }
+    const shown = BK().clusters.filter((c) => c.on || BK().list.some((b) => b.cl.includes(c.id) && b.end >= loI && b.start <= hiI));
+    const rows = shown.map((c) => {
+      const bs = BK().list.filter((b) => b.cl.includes(c.id) && (b.st === 'booked' || b.st === 'wait') && b.end >= loI && b.start <= hiI).sort((a, b) => (a.start < b.start ? -1 : 1)), lanes = [];
+      const bars = bs.map((b) => { let l = lanes.findIndex((end) => end < b.start); if (l < 0) { l = lanes.length; lanes.push(b.end); } else lanes[l] = b.end;
+        const a = Math.max(fromIso(b.start), lo), z = Math.min(fromIso(b.end) + DAY, hi), [st] = bkStatus(b), w = b.st === 'wait', ended = st === 'Ended';
+        return { top: 10 + l * 38 + 'px', left: pct(a), width: (((z - a) / (hi - lo)) * 100).toFixed(2) + '%', label: bkFirst(b) + ', ' + b.what,
+          al: b.whoName + ', ' + b.what + ', ' + bkWhen(b) + ', ' + st.toLowerCase() + (b.cl.length > 1 ? ', with ' + b.cl.filter((x) => x !== c.id).map((x) => bkCl(x).name).join(' ') : ''),
+          bg: w ? '#fff4d6' : ended ? '#dce1ee' : b.who === me() ? '#2346e8' : '#6f86f0', fg: w ? '#4a2f00' : ended ? '#55607f' : '#ffffff', bd: w ? '1.5px dashed #b07800' : '0', open: () => this.setState({ open: b.id, reason: '', cDel: false }) }; });
+      return { name: c.name, sub: c.on ? c.note || 'Can be booked' : 'Not open to booking', h: Math.max(52, 20 + lanes.length * 38) + 'px', bars };
+    });
+    const now = dayN(0);
+    return { ticks, rows, todayLeft: now >= lo && now < hi ? pct(now) : '', noClusters: rows.length ? '' : 'No cluster can be booked yet.' + (S.role === 'Admin' ? ' Open clusters in the tab Clusters.' : ' An admin opens them.'),
+      legend: [['Mine', '#2346e8'], ['Booked', '#6f86f0'], ['Waiting for an admin', '#fff4d6'], ['Ended', '#dce1ee']].map(([name, bg]) => ({ name, bg })),
+      prevWeeks: () => this.setState({ w: s.w - 4 }), nextWeeks: () => this.setState({ w: s.w + 4 }), nowWeeks: () => this.setState({ w: 0 }) };
+  }
+  formVals(guard) {
+    const s = this.state, f = s.form, up = (o) => this.setState({ form: { ...this.state.form, ...o } }), t = bkToday(), max = BK().maxDays;
+    const open = BK().clusters.filter((c) => c.on);
+    const pick = open.map((c) => { const on = f.cl.includes(c.id), busy = BK().list.filter((b) => bkActive(b) && b.cl.includes(c.id)).sort((a, b) => (a.start < b.start ? -1 : 1))[0];
+      return { id: 'bk-c-' + c.id, name: c.name, on, off: !on && f.cl.length >= 2, sub: (c.note || '') + (busy ? (c.note ? '. ' : '') + 'Next booking: ' + isoText(busy.start) + ' to ' + isoText(busy.end) : ''), toggle: () => up({ cl: on ? f.cl.filter((x) => x !== c.id) : f.cl.concat(c.id), rep: on && f.cl.length === 2 ? false : f.rep }) }; });
+    const b = { id: '', ...f }, ok = f.cl.length && f.start && f.end && f.end >= f.start, cx = ok ? bkClashes(b) : [], n = ok ? bkDays(b) : 0;
+    const num = (v) => v.replace(/[^\d]/g, ''), why = f.why.trim();
+    const err = !f.cl.length ? 'Choose one or two clusters.' : !f.start || !f.end ? 'Give the start and the end date.' : f.start < t ? 'The start date is in the past.' : f.end < f.start ? 'The end date is before the start date.'
+      : n > max ? 'A booking is at most ' + nOf(max, 'day', 'days') + '. Ask again for what comes next.' : f.size === 'part' && !(+f.cpu || +f.mem || +f.disk) ? 'Say how much of the cluster: CPU cores, memory or storage.'
+      : why.length < 20 ? 'Say why, in a sentence or two (at least 20 characters).' : '';
+    const nextFree = () => { const len = bkDays(b) - 1; let st = f.start < t ? t : f.start;
+      for (let i = 0; i < 400; i++) { const tryB = { ...b, start: st, end: isoDay(fromIso(st) + len * DAY) }; if (!bkClashes(tryB).length) { up({ start: tryB.start, end: tryB.end }); this.setState({ typed: {} }); return toast('Free from ' + isoText(tryB.start) + ' to ' + isoText(tryB.end)); } st = isoDay(fromIso(st) + DAY); }
+      toast('No free dates in the next year'); };
+    const nets = [['vlan', 'A VLAN of the lab'], ['vpc', 'An overlay VPC'], ['none', 'No network needed']];
+    return { pick, fStart: dateField(this, 'start', 'Start date', f.start, (v) => up({ start: v })), fEnd: dateField(this, 'end', 'End date', f.end, (v) => up({ end: v })),
+      daysText: n > 0 ? nOf(n, 'day', 'days') + ', ends in the evening of the end date.' : '',
+      what: f.what, whatOpts: BK().opts, onWhat: (e) => up({ what: e.target.value }),
+      whole: f.size === 'whole', part: f.size === 'part', onWhole: () => up({ size: 'whole' }), onPart: () => up({ size: 'part' }),
+      cpu: f.cpu, mem: f.mem, disk: f.disk, onCpu: (e) => up({ cpu: num(e.target.value).slice(0, 4) }), onMem: (e) => up({ mem: num(e.target.value).slice(0, 5) }), onDisk: (e) => up({ disk: (/^\d{0,4}(\.\d?)?/.exec(e.target.value.replace(/[^\d.]/g, '')) || [''])[0] }),
+      nets: nets.map(([id, name]) => ({ id: 'bk-n-' + id, name, on: f.net === id, pick: () => up({ net: id }) })), netDetail: f.net !== 'none', netLabel: f.net === 'vpc' ? 'Which VPC, or what it needs (optional)' : 'Which VLAN, or how many addresses (optional)', netText: f.netText, onNetText: (e) => up({ netText: e.target.value.slice(0, 120) }),
+      two: f.cl.length === 2, rep: f.rep, onRep: () => up({ rep: !f.rep }), clean: f.after === 'clean', keep: f.after === 'keep', onClean: () => up({ after: 'clean' }), onKeep: () => up({ after: 'keep' }),
+      why: f.why, onWhy: (e) => up({ why: e.target.value.slice(0, 500) }), whyLeft: (500 - f.why.length) + ' characters left',
+      hasClash: cx.length > 0, clashes: cx.map(bkClashText), clashTitle: 'These dates cross ' + (cx.length === 1 ? 'another booking' : cx.length + ' other bookings') + ': your booking will wait for an admin.', nextFree,
+      fErr: err, cantSend: !!err || s.busy, sendLabel: cx.length ? 'Ask an admin' : 'Book', closeForm: () => this.setState({ form: null, cal: null, typed: {} }),
+      send: guard(async () => { if (err || this.state.busy) return; this.setState({ busy: true });
+        const d = await act('POST', '/api/bookings', { cl: f.cl, start: f.start, end: f.end, what: f.what, size: f.size, cpu: f.cpu, mem: f.mem, disk: f.disk, net: f.net, netText: f.netText, rep: f.rep && f.cl.length === 2, after: f.after, why });
+        this.setState({ busy: false }); if (!d) return;
+        const nb = BK().list.find((x) => x.id === d.id); this.setState({ form: null, open: d.id, cal: null, typed: {} });
+        toast(d.st === 'wait' ? 'Sent: an admin answers' : 'Booked: ' + (nb ? bkTitle(nb) : 'the clusters') + (f.cl.length > 1 ? ' are' : ' is') + ' yours from ' + isoText(f.start)); }) };
+  }
+  oneVals(guard, admin) {
+    const s = this.state, b = BK().list.find((x) => x.id === s.open); if (!b) return { tOne: false };
+    const [st, bg, fg] = bkStatus(b), cx = bkClashes(b), t = bkToday(), mine = b.who === me(), live = b.st === 'booked' || b.st === 'wait';
+    const facts = [['Asked by', b.whoName], ['Dates', bkWhen(b)], ['Deployment', b.what], ['How much', b.size === 'whole' ? 'The whole cluster' : [b.cpu && b.cpu + ' CPU cores', b.mem && b.mem + ' GB of memory', b.disk && b.disk + ' TB of storage'].filter(Boolean).join(', ')],
+      ['Network', { vlan: 'A VLAN of the lab', vpc: 'An overlay VPC', none: 'No network needed' }[b.net] + (b.netText ? ': ' + b.netText : '')]].concat(b.cl.length === 2 ? [['Replication', b.rep ? 'Between the two clusters' : 'No']] : [])
+      .concat([['At the end', b.after === 'clean' ? 'Clean the clusters' : 'Kept; ' + bkFirst(b) + ' cleans'], ['Justification', b.why]]).concat(b.reason ? [['Reason of the refusal', b.reason]] : []);
+    const post = (path, body, ok) => act('POST', '/api/bookings/' + b.id + '/' + path, body, ok);
+    return { o: { title: bkTitle(b), st, stBg: bg, stFg: fg, facts: facts.map(([k, v]) => ({ k, v })), hasClash: live && cx.length > 0, clashes: live ? cx.map(bkClashText) : [], clashTitle: b.st === 'wait' ? 'Why it waits: the dates cross' : 'Shares the cluster with', log: b.log.map(bkLog),
+        canAnswer: admin && b.st === 'wait' && !mine && b.end >= t, canEnd: mine && b.st === 'booked' && b.start <= t && b.end >= t, canCancel: (mine || admin) && live && b.start > t },
+      back: () => this.setState({ open: null }), reason: s.reason, onReason: (e) => this.setState({ reason: e.target.value.slice(0, 200) }), cantRefuse: !s.reason.trim(),
+      approve: guard(async () => { if (await post('approve', undefined, 'Approved')) this.setState({ open: null, tab: 'wait' }); }),
+      refuse: guard(async () => { if (await post('refuse', { reason: s.reason.trim() }, 'Refused')) this.setState({ open: null, tab: 'wait', reason: '' }); }),
+      endNow: guard(() => post('end', undefined, 'Given back: the clusters are free from tomorrow')),
+      cancelLabel: s.cDel ? 'Click again to cancel the booking' : 'Cancel the booking',
+      cancel: guard(async () => { if (!s.cDel) return this.setState({ cDel: true }); await post('cancel', undefined, 'Booking cancelled'); this.setState({ cDel: false }); }) };
+  }
+  // admins: a copy of the setting, saved after each change (text fields after a short pause)
+  clusterVals() {
+    const s = this.state, base = { clusters: Object.fromEntries(BK().clusters.map((c) => [c.id, { on: c.on, note: c.note }])), maxDays: BK().maxDays, opts: BK().opts };
+    const cfg = s.cfg || base;
+    const save = (next, later) => { this.setState({ cfg: next }); clearTimeout(bkTimer);
+      const go_ = async () => { const d = await act('PUT', '/api/booking-settings', next); if (d) this.setState({ cfg: null }); };
+      if (later) bkTimer = setTimeout(go_, 700); else go_(); };
+    const upC = (id, o, later) => save({ ...cfg, clusters: { ...cfg.clusters, [id]: { on: false, note: '', ...cfg.clusters[id], ...o } } }, later);
+    return { cls: BK().clusters.map((e) => { const c = cfg.clusters[e.id] || { on: false, note: '' };
+        return { id: 'bk-on-' + e.id, name: e.name, sub: e.desc || '', on: !!c.on, onText: c.on ? 'Yes' : 'No', onAria: e.name + ' can be booked', toggle: () => { upC(e.id, { on: !c.on }); toast(e.name + (c.on ? ' can no longer be booked' : ' can be booked')); }, note: c.note || '', noteAria: 'What people see about ' + e.name, onNote: (ev) => upC(e.id, { note: ev.target.value.slice(0, 120) }, true) }; }),
+      maxDays: String(cfg.maxDays), onMaxDays: (e) => { const v = +e.target.value.replace(/\D/g, '').slice(0, 3); save({ ...cfg, maxDays: Math.min(365, Math.max(1, v || 1)) }, true); },
+      optRows: cfg.opts.map((o) => ({ name: o, aria: 'Remove ' + o, remove: () => (cfg.opts.length > 1 ? save({ ...cfg, opts: cfg.opts.filter((x) => x !== o) }) : toast('Keep at least one choice')) })),
+      newOpt: s.newOpt, onNewOpt: (e) => this.setState({ newOpt: e.target.value.slice(0, 40) }),
+      addOpt: () => { const v = s.newOpt.trim(); if (!v) return; if (cfg.opts.some((o) => o.toLowerCase() === v.toLowerCase())) return toast('Already in the list'); save({ ...cfg, opts: cfg.opts.concat(v) }); this.setState({ newOpt: '' }); } };
+  }
+}
+
 class Licences extends Base {
   state = { tab: 'list', d: null, isNew: false, del: false, busy: false, q: '', shown: {}, showKey: false, pd: null, pIsNew: false, pDel: false, cal: null, calM: 0, typed: {} };
   edit(l) {
@@ -2368,7 +2495,7 @@ class Licences extends Base {
       pDel: async () => { if (used.length) return toast('Used by ' + nOf(used.length, 'licence', 'licences') + '. Delete them first.'); if (!s.pDel) return this.setState({ pDel: true }); if (await act('DELETE', '/api/licence-products/' + d.id, undefined, 'Product ' + d.name + ' deleted')) back(); } };
   }
 }
-const PAGES = { Licences, Vpcs, Monitoring, MyCode, Code, ClusterNew, Updates, Categories: NameList, Types: NameList, SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
+const PAGES = { Bookings, Licences, Vpcs, Monitoring, MyCode, Code, ClusterNew, Updates, Categories: NameList, Types: NameList, SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
 // why a sign-in through a provider such as Authentik did not work
 function cookieMessage() { const m = /(?:^|; )adminbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'adminbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
 class App extends React.Component {

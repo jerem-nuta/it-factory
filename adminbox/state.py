@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from . import __version__, access, config, db, net, scanner
 from .core import Ctx, general, get_setting, maintenance, rules
 from .routes import names as name_lists
-from .routes import licences, vpcs
+from .routes import bookings, licences, vpcs
 from .routes.codes import my_code
 from .routes.look import look, look_admin
 from .tables import (AccessRequest, Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
@@ -240,6 +240,7 @@ def build(c: Ctx) -> dict:
         "forms": [{"id": x.id, "name": x.name, "model": x.model, "op": x.op, "act": titles.get(x.model, {}).get(x.op, ""), "shared": x.shared, "owner": x.owner, "fields": x.fields}
                   for x in s.scalars(select(ApiForm).order_by(func.lower(ApiForm.name))) if visible(x)],
         **workflows(c),
+        "book": bookings.everything(c),
         "scanFamilies": get_setting(s, "scan", {"families": scanner.FAMILIES}).get("families") or scanner.FAMILIES, "portNames": scanner.PORT_NAMES,
         "calls": [{"id": x.id, "when": moment(x.at), "form": x.form, "env": x.env, "by": x.by, "account": x.account, "result": x.result, "req": x.req, "resp": x.resp}
                   for x in s.scalars((select(ApiCall) if mine else select(ApiCall).where(ApiCall.by == c.me)).order_by(ApiCall.at.desc()).limit(200))],

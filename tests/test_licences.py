@@ -157,7 +157,7 @@ def test_a_1_3_database_is_upgraded_without_losing_anything(admin, user, ext):
     i, pid = content(admin, user)
     assert admin.post("/api/vpcs", json=vpc("prod-vpc", ext["ext-nat"])).status_code == 200
     assert save(admin, {"pic": ("p.png", png(), "image/png")}, side="mine", notice="Authorized use only.").status_code == 200
-    keep = lambda st: {k: v for k, v in st.items() if k not in ("lic", "names")}  # noqa: E731
+    keep = lambda st: {k: v for k, v in st.items() if k not in ("lic", "names", "book")}  # noqa: E731
     before, before_user = keep(admin.state()), user.state()
     engine = db.db.engine
     with engine.begin() as c:
@@ -166,7 +166,7 @@ def test_a_1_3_database_is_upgraded_without_losing_anything(admin, user, ext):
     # an admin who had changed the list of types in 1.3
     sql("INSERT INTO setting (key, value) VALUES ('names.type', CAST(:v AS jsonb))", v=json.dumps({"items": ["Switch", "Other"], "map": {"Switch": "Network"}, "mains": ["Network", "Management"], "icons": {}}))
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0010"
+    assert db.revision(engine) == db.newest_revision() == "0011"
     after = admin.state()
     assert keep(after) == before and user.state()["accounts"] == before_user["accounts"]
     assert after["lic"]["list"] == [] and len(after["lic"]["products"]) == 7
