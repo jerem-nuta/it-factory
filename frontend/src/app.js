@@ -1176,7 +1176,9 @@ class CompEdit extends Base {
     const addFq = (t) => { const l = split(t), bad = l.filter((x) => !isFqdn(x)); up({ fqdns: uniq(d.fqdns.concat(l.filter(isFqdn).map((x) => x.toLowerCase()))) }); this.setState({ fqErr: bad.length ? (bad.some(isIp) ? bad.find(isIp) + ' is an IP address. Add it below.' : 'Enter the full name, such as web01.myhomelab.local.') : '' }); };
     const addIp = (t) => { const l = split(t), bad = l.filter((x) => !isIp(x)); up({ ips: uniq(d.ips.concat(l.filter(isIp).map((x) => x.toLowerCase()))) }); this.setState({ ipErr: bad.length ? 'Not an IP address: ' + bad.join(', ') : '' }); };
     const chipsOf = (k) => d[k].map((name) => ({ name, label: 'Remove ' + name, remove: () => up({ [k]: d[k].filter((x) => x !== name) }) })), done = () => go(S.compBack === 'CompPage' && !S.elements.some((x) => x.id === S.compId) ? 'CompAdmin' : S.compBack);
-    const rows = others.slice().sort((x, y) => (this.first[side][y.id] ? 1 : 0) - (this.first[side][x.id] ? 1 : 0) || byName(x, y)).filter((x) => !lq || compText(x).includes(lq) || s[side][x.id]).map((x) => {
+    const rows = others.slice().sort((x, y) => (this.first[side][y.id] ? 1 : 0) - (this.first[side][x.id] ? 1 : 0) || byName(x, y)).filter((x) => !lq || compText(x).includes(lq) || s[side][x.id])
+      // 1.5b: the parts of a component (nodes, CVMs, workers) are reached through it: hidden unless asked for, ticked or searched
+      .filter((x) => !x.part || s.showParts || !!lq || s[side][x.id] || all(x.id)).map((x) => {
       const own = s[side][x.id], l = !own && all(x.id), on = !!own || !!l;
       return { hid: 'l-' + x.id, name: x.name, sub: x.kind + (l ? (side === 'needs' ? '. Everything depends on it' : '. It depends on this one, like everything') : ''), on, locked: !!l, bg: on ? '#fde8e6' : '#f8f0ef', k: own || (l ? l.k : 'stop'), sl: side === 'needs' ? 'Without ' + x.name : x.name + ' without this one', flip: () => (own ? off(x.id) : put({ [x.id]: 'stop' })), onK: (e) => put({ [x.id]: e.target.value }) };
     });
@@ -1187,6 +1189,7 @@ class CompEdit extends Base {
       cip: this.combo('cip', S.servers.flatMap((x) => split(x.ip).filter(isIp).map((i) => ({ id: i, name: i, sub: x.f }))).filter((x) => !d.ips.includes(x.id)), addIp, addIp, '', 'Add'),
       visAll: !d.restricted, visAdm: d.restricted, setAll: () => up({ restricted: false }), setAdm: () => up({ restricted: true }),
       tabs: [['needs', 'It depends on'], ['used', 'It is used by']].map(([id, n]) => ({ name: n + (count(id) ? ', ' + count(id) : ''), on: side === id, bg: side === id ? '#ffffff' : 'transparent', fw: side === id ? 600 : 500, pick: () => this.setState({ tab: id, lq: '' }) })), tabHelp: side === 'needs' ? 'Tick what it needs to work.' : 'Tick what needs it to work.', many: others.length > 8, lq: s.lq, onLq: (e) => this.setState({ lq: e.target.value }), links: rows, noLinks: others.length ? (rows.length ? '' : 'Nothing matches.') : 'Add other components first.',
+      ...(() => { const n = others.filter((x) => x.part && !s[side][x.id] && !all(x.id)).length; return { hasParts: n > 0, showParts: !!s.showParts, onShowParts: () => this.setState({ showParts: !s.showParts }), partsLabel: 'Show the parts of clusters too (' + nOf(n, 'node, CVM or worker', 'nodes, CVMs and workers') + ')' }; })(),
       loop: loop ? loop.map(label).join(' and ') + ' need each other, so none of them can start first. Choose “Works with limits” for one of them if that is true.' : '',
       isAll: !!d.all, onAll: () => up({ all: d.all ? '' : 'limit' }), aStop: d.all === 'stop', aLimit: d.all === 'limit', setAStop: () => up({ all: 'stop' }), setALimit: () => up({ all: 'limit' }),
       ...this.extra(others), ...this.ways(),

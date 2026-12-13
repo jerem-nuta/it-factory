@@ -183,7 +183,7 @@ def test_overview_and_metrics(admin, user, anyone):
     r = anyone.get("/metrics", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain; version=0.0.4")
     t = r.text
-    for line in ('adminbox_info{version="1.5a"} 1', 'adminbox_signins_total{result="ok",way="ad"}', 'adminbox_signins_total{result="wrong_password",way="ad"} 1',
+    for line in ('adminbox_info{version="1.5b"} 1', 'adminbox_signins_total{result="ok",way="ad"}', 'adminbox_signins_total{result="wrong_password",way="ad"} 1',
                  'adminbox_signins_total{result="ok",way="emergency"} 1', 'adminbox_person_signins_total{person="bob@lab.test",result="wrong_password"} 1',
                  'adminbox_person_last_signin_timestamp_seconds{person="bob@lab.test",ip="testclient",way="ad"}', 'adminbox_sessions_active ',
                  'adminbox_mfa_rule_info{rule="Nobody"} 1', 'adminbox_mfa_people{state="off"}', 'adminbox_syslog_enabled 0', 'adminbox_activity_total{action="Signed in"}'):

@@ -1,6 +1,6 @@
 # Adminbox: deployment, testing and migrations
 
-Version 1.5a, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser). New in 1.1: [New cluster](#step-15-new-cluster-optional). New in 1.2: [Phone codes](#step-16-phone-codes-mfa-optional), [Logs and monitoring](#step-17-logs-and-monitoring-optional) (syslog, Prometheus and Grafana), ways into each component, and New cluster from a subnet scan. New in 1.3: [the sign-in page](#step-19-the-sign-in-page-optional) (picture, logo, notice to accept) and [VPCs and overlay](#step-20-vpcs-and-overlay-optional) (Nutanix Flow and VMware NSX, down to the switches). New in 1.4: [Licences](#step-21-licences-optional) (serial numbers and licence files, end dates and renewal contacts, admins only). New in 1.5: [Cluster booking](#step-22-cluster-booking-optional) (one or two AHV clusters for some days, an admin answers only when dates cross). New in 1.5a: New cluster can take over an address taken under another name ([Step 15](#step-15-new-cluster-optional)).
+Version 1.5b, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser). New in 1.1: [New cluster](#step-15-new-cluster-optional). New in 1.2: [Phone codes](#step-16-phone-codes-mfa-optional), [Logs and monitoring](#step-17-logs-and-monitoring-optional) (syslog, Prometheus and Grafana), ways into each component, and New cluster from a subnet scan. New in 1.3: [the sign-in page](#step-19-the-sign-in-page-optional) (picture, logo, notice to accept) and [VPCs and overlay](#step-20-vpcs-and-overlay-optional) (Nutanix Flow and VMware NSX, down to the switches). New in 1.4: [Licences](#step-21-licences-optional) (serial numbers and licence files, end dates and renewal contacts, admins only). New in 1.5: [Cluster booking](#step-22-cluster-booking-optional) (one or two AHV clusters for some days, an admin answers only when dates cross). New in 1.5a: New cluster can take over an address taken under another name ([Step 15](#step-15-new-cluster-optional)). New in 1.5b: in a component's **It depends on** and **It is used by**, the nodes, CVMs and workers of clusters are hidden unless you tick **Show the parts of clusters too**, search for them, or they are already ticked.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -749,7 +749,7 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 | 27 | User: on the map, Ctrl+click a component. Then select a component, **Focus**, and open **Open this view in a new tab** in a private window | Its page opens in a new tab. The private window asks to sign in, then shows the same focused view |
 | 28 | Admin: **Administration, Component types**, rename `Switch` to `Leaf switch` | Every switch says `Leaf switch`, in **Components** and on the map |
 | 29 | Admin: **Administration, Categories**, **Add the usual ones**. In **Environments**, add a category to a server | A menu of main categories; pointing at one shows its categories |
-| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `adminbox-1.5a-update.bundle` | `It is not an Adminbox update`, and nothing changes |
+| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `adminbox-1.5b-update.bundle` | `It is not an Adminbox update`, and nothing changes |
 | 31 | Admin: **Administration, Components, New cluster**, Nutanix AHV, 3 nodes, as in [Step 15](#step-15-new-cluster-optional). On the Nodes step, type an address of the DHCP range | Red: `In the DHCP range of …`, and **Next** says what to fix |
 | 32 | Admin: finish and **Create** | The cluster's page, each address with what it is for. In **Network**, the addresses are taken, such as `Cluster virtual IP, ahv-dr` |
 | 33 | User: **Environments** | One row for the cluster, `3 nodes, 3 CVMs`. Select it: its nodes and CVMs are listed. There is no **New cluster** for a user |
@@ -827,11 +827,11 @@ There are two ways. **From the browser**, once the updater is set up ([below](#i
 
 Each version comes as two files: the complete folder (`.zip`), and the update (`.bundle`) for the folder you already have. **Use the bundle, not the zip:** replacing your folder with a new zip loses the address of your GitLab ([Keep the copies in step](#keep-the-copies-in-step)).
 
-**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.5a, for example:
+**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.5b, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.5a-update.bundle" main
-git push origin main v1.5a
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.5b-update.bundle" main
+git push origin main v1.5a v1.5b
 ```
 
 **2. On the server,** make a backup, then install:
@@ -881,17 +881,17 @@ sudo bash scripts/check.sh
 
 ### Each new version
 
-**1. On your PC,** pull the bundle as usual, sign it, and keep GitLab in step. For version 1.5a, for example:
+**1. On your PC,** pull the bundle as usual, sign it, and keep GitLab in step. For version 1.5b, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.5a-update.bundle" main
-bash scripts/sign-update.sh 1.5a
-git push origin main v1.5a release-1.5a
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.5b-update.bundle" main
+bash scripts/sign-update.sh 1.5b
+git push origin main v1.5b release-1.5b
 ```
 
-The second line writes `adminbox-1.5a-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
+The second line writes `adminbox-1.5b-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
 
-**2. In Adminbox:** **Administration, Updates**, **Update file**, choose `adminbox-1.5a-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
+**2. In Adminbox:** **Administration, Updates**, **Update file**, choose `adminbox-1.5b-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
 
 | Check | Refused when |
 |---|---|
@@ -900,7 +900,7 @@ The second line writes `adminbox-1.5a-signed.bundle` in your Downloads folder. T
 | Signed by an allowed key | It is not signed, or by a key that is not in `/etc/adminbox/update-signers` |
 | Version | The signed tag and the code inside say different versions |
 
-When all four pass, the page shows what is new. Press **Install 1.5a**. The updater makes a backup, moves the code to the signed version, builds it, restarts Adminbox and runs `check.sh`. The page follows each step, and goes on by itself while Adminbox restarts. Then press **Open the new version**.
+When all four pass, the page shows what is new. Press **Install 1.5b**. The updater makes a backup, moves the code to the signed version, builds it, restarts Adminbox and runs `check.sh`. The page follows each step, and goes on by itself while Adminbox restarts. Then press **Open the new version**.
 
 **If the new version fails its checks,** the updater goes back by itself: the code of before, and the backup made just before. The page says so. Nothing is lost.
 
