@@ -44,13 +44,13 @@ class VswitchIn(BaseModel):
     nics: list[NicIn] = Field(default_factory=list, max_length=16)
 
 
-WAY_KINDS = ("web", "ssh", "rdp", "vnc", "telnet", "other")
+WAY_KINDS = ("web", "ssh", "scp", "rdp", "vnc", "telnet", "other")  # scp from 1.6
 BAD_SCHEMES = ("javascript", "data", "vbscript", "file", "blob", "about")
 
 
 class WayIn(BaseModel):
-    """A way into a component: a web page, SSH, RDP, VNC, Telnet, or any other link (spice://, a console...)."""
-    kind: str = Field(pattern="^(web|ssh|rdp|vnc|telnet|other)$")
+    """How to access a component: a web page, SSH, SCP, RDP, VNC, Telnet, or any other link (spice://, a console...)."""
+    kind: str = Field(pattern="^(web|ssh|scp|rdp|vnc|telnet|other)$")
     label: str = Field("", max_length=40)
     host: str = Field("", max_length=253)
     port: int | None = Field(None, ge=1, le=65535)
@@ -59,22 +59,22 @@ class WayIn(BaseModel):
 
 
 def ways(rows: list[WayIn], what: str) -> list[dict]:
-    """The ways in, checked: a link that opens a program, never a script."""
+    """How to access it, checked: a link that opens a program, never a script."""
     out = []
     for i, w in enumerate(rows, 1):
         label, extra = " ".join(w.label.split()), w.extra.strip()
         if any(ch in extra + label for ch in '"<>`\r\n\t'):
-            raise Stop(400, f"{what}, way in {i}: remove the quotes and angle brackets.")
+            raise Stop(400, f"{what}, access {i}: remove the quotes and angle brackets.")
         if w.kind == "other":
             url = w.url.strip()
             scheme = url.partition("://")[0].lower()
             if "://" not in url or not scheme or not scheme.replace("+", "").replace("-", "").replace(".", "").isalnum() or scheme in BAD_SCHEMES or any(ch in url for ch in '"<> `'):
-                raise Stop(400, f"{what}, way in {i}: give a link that starts with its kind, such as spice:// or https://.")
+                raise Stop(400, f"{what}, access {i}: give a link that starts with its kind, such as spice:// or https://.")
             out.append({"kind": "other", "label": label, "url": url})
             continue
         host = w.host.strip().lower().strip("[]")
         if not (net.is_ip(host) or net.is_fqdn(host) or (host.replace("-", "").isalnum() and len(host) <= 63)):
-            raise Stop(400, f"{what}, way in {i}: {host[:60] or 'the address'} is not a name or an address.")
+            raise Stop(400, f"{what}, access {i}: {host[:60] or 'the address'} is not a name or an address.")
         out.append({"kind": w.kind, "label": label, "host": host, "port": w.port, "extra": extra})
     return out
 
@@ -124,6 +124,35 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
     _parts(c, x, body)
 
 
+def used_ports(s, skip: set[str]) -> dict[tuple[str, str], str]:
+    """(switch, port, lower case) -> "node (NIC)", for every component but those in skip."""
+    out = {}
+    for e in s.scalars(select(Element).where(Element.id.not_in(skip or {""}))):
+        for v in e.net or []:
+            for n in v["nics"]:
+                if n.get("sw") and n.get("port"):
+                    out[(n["sw"], n["port"].strip().lower())] = f"{e.name} ({n['nic']})"
+    return out
+
+
+def check_ports(s, nets: dict[str, list[dict]], names: dict[str, str]) -> None:
+    """1.6: a switch port is used by one NIC only: not twice in what is saved, not by another component. Stops at the first problem."""
+    taken, seen = used_ports(s, set(nets)), {}
+    sw_names = dict(s.execute(select(Element.id, Element.name)).all())
+    for cid, net_ in nets.items():
+        for v in net_:
+            for n in v["nics"]:
+                if not n["sw"] or not n["port"]:
+                    continue
+                k = (n["sw"], n["port"].strip().lower())
+                where = f"{n['port']} on {sw_names.get(n['sw'], 'a switch')}"
+                if k in taken:
+                    raise Stop(409, f"{names.get(cid, cid)} {n['nic']}: {where} is already used by {taken[k]}.")
+                if k in seen:
+                    raise Stop(409, f"{names.get(cid, cid)} {n['nic']}: {where} is also given to {seen[k]}.")
+                seen[k] = f"{names.get(cid, cid)} ({n['nic']})"
+
+
 def _parts(c: Ctx, x: Element, body: ComponentIn) -> None:
     """What it belongs to, the groups it needs some of, and its network. Only components that exist, never itself."""
     rows = {i: (n, p) for i, n, p in c.s.execute(select(Element.id, Element.name, Element.part).where(Element.id != x.id))}
@@ -149,6 +178,7 @@ def _parts(c: Ctx, x: Element, body: ComponentIn) -> None:
         net.append({"name": v.name.strip() or f"vs{len(net)}", "use": v.use.strip(), "bond": v.bond.strip(), "mode": v.mode, "stop": v.stop, "nics": nics})
     if len({v["name"] for v in net}) < len(net):
         raise Stop(400, "Two vswitches have the same name.")
+    check_ports(c.s, {x.id: net}, {x.id: body.name.strip() or x.name or "This component"})
     x.net = net
 
 
@@ -209,10 +239,10 @@ class AccessIn(BaseModel):
 
 @router.put("/components/{component_id}/access")
 def change_access(component_id: str, body: AccessIn, c: Ctx = Depends(admin)):
-    """Only the ways in, such as the ports that a scan found, from the component page."""
+    """Only how to access it, such as the ports that a scan found, from the component page."""
     x = _component(c, component_id)
     x.access = ways(body.access, x.name)
-    c.audit("Component changed", x.name, "Ways in: " + (", ".join(w.get("label") or w["kind"] for w in x.access) or "none"))
+    c.audit("Component changed", x.name, "How to access it: " + (", ".join(w.get("label") or w["kind"] for w in x.access) or "none"))
     return c.done()
 
 

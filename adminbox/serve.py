@@ -115,4 +115,6 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     prepare()
+    from . import scanner
+    scanner.scheduler()  # 1.6: automatic scans, when an admin turns them on
     asyncio.run(run())

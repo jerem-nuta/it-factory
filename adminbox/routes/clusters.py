@@ -15,7 +15,7 @@ from .. import config, net
 from ..core import Ctx, Stop, admin, put_setting
 from ..tables import Dependency, Element, IpAddress, Server, Subnet, new_id
 from . import names as name_lists
-from .components import MODES, VswitchIn, WayIn, ways
+from .components import MODES, VswitchIn, WayIn, check_ports, ways
 
 router = APIRouter(prefix="/api")
 MAX_POOL = 1024
@@ -71,6 +71,9 @@ class ClusterIn(BaseModel):
     cats: list[str] = Field(default_factory=list, max_length=10)
     # 1.5a: addresses taken in a subnet under another name, that the admin chose to take over for this cluster
     takeover: list[str] = Field(default_factory=list, max_length=300)
+    # 1.6: components this cluster replaces (made by hand, or a first try), and the name typed to confirm
+    replace: list[str] = Field(default_factory=list, max_length=300)
+    confirm: str = Field("", max_length=80)
 
 
 def _v4(ip: str, what: str) -> str:
@@ -89,6 +92,7 @@ class Place:
         self.names = {e.id: e.name for e in self.elements}
         self.on_component = {ip: e.name for e in self.elements for ip in e.ips}
         self.over: set[str] = set()  # addresses whose record under another name is taken over (1.5a)
+        self.gone: set[str] = set()  # names of the components being replaced (1.6): their records are taken over
         self.ports = {(n["sw"], n["port"]): f"{e.name} ({n['nic']})" for e in self.elements for v in e.net for n in v["nics"] if n["sw"] and n["port"]}
 
     def subnet_of(self, ip: str) -> Subnet | None:
@@ -117,10 +121,35 @@ class Place:
             return f"the gateway of {x.name}"
         if (x.id, ip) in self.taken:
             t = self.taken[(x.id, ip)]
-            same = name.strip().lower() and name.strip().lower() in (t.host.lower(), t.fqdn.lower().partition(".")[0])
+            same = (name.strip().lower() and name.strip().lower() in (t.host.lower(), t.fqdn.lower().partition(".")[0])) or t.host.lower() in self.gone
             return "" if same or ip in self.over else f"taken in {x.name} by {t.host or t.owner}"
         r = next((r for r in x.ranges if net.is_v4(r["from"]) and net.is_v4(r["to"]) and net.num(r["from"]) <= n <= net.num(r["to"])), None)
         return f"in {self.range_name(r, x)}" if r else ""
+
+
+def confirm_name(rep: list[Element]) -> str:
+    """The name to type before replacing: the replaced component the others are part of (the old cluster), else the first by name."""
+    tops = sorted((e for e in rep if any(o.part == e.id for o in rep)), key=lambda e: e.name) or sorted((e for e in rep if not e.part), key=lambda e: e.name) or sorted(rep, key=lambda e: e.name)
+    return tops[0].name
+
+
+def _replaced(c: Ctx, body: ClusterIn, p: Place) -> list[Element]:
+    """1.6: the components to replace, checked; the Place then sees them as gone: their names, addresses and switch ports are free."""
+    ids = list(dict.fromkeys(body.replace))
+    if not ids:
+        return []
+    rep = list(c.s.scalars(select(Element).where(Element.id.in_(ids))))
+    if len(rep) != len(ids):
+        raise Stop(409, "A component to replace no longer exists. Open Make a cluster from this scan again.")
+    if body.confirm.strip() != confirm_name(rep):
+        raise Stop(400, f"Type {confirm_name(rep)} to confirm that its components are replaced.")
+    gone = {e.id for e in rep}
+    p.elements = [e for e in p.elements if e.id not in gone]
+    p.names = {k: v for k, v in p.names.items() if k not in gone}
+    p.on_component = {ip: e.name for e in p.elements for ip in e.ips}
+    p.ports = {(n["sw"], n["port"]): f"{e.name} ({n['nic']})" for e in p.elements for v in e.net for n in v["nics"] if n["sw"] and n["port"]}
+    p.gone = {e.name.lower() for e in rep}
+    return rep
 
 
 def _check(c: Ctx, body: ClusterIn, p: Place) -> dict:
@@ -267,7 +296,16 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
     p = Place(c)
     p.over = {ip.strip() for ip in body.takeover if net.is_v4(ip.strip())}
     before = {ip: (x.name, p.taken[(x.id, ip)].host or p.taken[(x.id, ip)].owner) for ip in p.over for x in [p.subnet_of(ip)] if x and (x.id, ip) in p.taken}
+    rep = _replaced(c, body, p)
     ok = _check(c, body, p)
+    # the replaced components go first (their names are free again), with what pointed to them kept aside to point to the new ones
+    old = {e.id: e for e in rep}
+    links_in = [(d.element_id, d.needs_id, d.kind) for d in c.s.scalars(select(Dependency).where(Dependency.needs_id.in_(old) | Dependency.element_id.in_(old)))] if old else []
+    old_ips = {e.id: list(e.ips) for e in rep}
+    for e in rep:
+        c.s.delete(e)
+    if rep:
+        c.s.flush()
     fq, env = ok["fq"], body.env.strip()
     roles = lambda rows: {r.ip.strip(): " ".join(r.role.split()) for r in rows if r.ip.strip()}  # noqa: E731
     cl = Element(id=new_id(), name=body.name.strip().lower(), kind=" ".join(body.kind.split()), descr=body.desc.strip()[:300], env=env,
@@ -292,6 +330,32 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
                             descr=f"Controller of {host.name}"[:300], access=ok["ways"][1 + len(body.nodes) + len(ctls)]))
     c.s.add_all(nodes + ctls)
     c.s.flush()
+    if old:
+        made = [cl] + nodes + ctls
+        to = {i: next((x.id for x in made if ips and ips[0] in x.ips), cl.id) for i, ips in old_ips.items()}
+        mv = lambda i: to.get(i, i)  # noqa: E731
+        have = set()
+        for a, b, k in links_in:
+            a2, b2 = mv(a), mv(b)
+            if a in old and b not in old and a2 == cl.id:
+                continue  # the old cluster's own needs: the new one has its own
+            if a2 != b2 and (a2, b2) not in have and not (a in old and b in old):
+                have.add((a2, b2))
+                if not c.s.get(Dependency, (a2, b2)):
+                    c.s.add(Dependency(element_id=a2, needs_id=b2, kind=k))
+        for o in c.s.scalars(select(Element).where(Element.id.not_in({x.id for x in made}))):
+            if o.part in old:
+                o.part = cl.id
+            if any(i in old for g in o.groups for i in g["ids"]):
+                o.groups = [{**g, "ids": list(dict.fromkeys(mv(i) for i in g["ids"]))} for g in o.groups]
+            if any(n["sw"] in old for v in o.net for n in v["nics"]):
+                o.net = [{**v, "nics": [{**n, "sw": mv(n["sw"])} for n in v["nics"]]} for v in o.net]
+        for x in c.s.scalars(select(Subnet)):
+            if any(e in old for e in x.els):
+                x.els = list(dict.fromkeys(cl.id if e in old else e for e in x.els))
+            if any(r.get("el") in old for r in x.ranges):
+                x.ranges = [{**r, "el": cl.id} if r.get("el") in old else r for r in x.ranges]
+        c.s.flush()
     # what needs what: each controller its node, each Kubernetes node the cluster it runs on, the cluster its members and its dependencies
     c.s.add_all([Dependency(element_id=x.id, needs_id=nodes[m.on].id, kind="stop") for x, m in zip(ctls, body.ctls)])
     if body.runs_on:
@@ -347,5 +411,124 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
     words.append(f"{taken} addresses taken, {added} added in Environments")
     for ip, (sub, was) in sorted(before.items()):
         c.audit("Address taken over", f"{ip} in {sub}", f"was {was}, now part of {cl.name}")
+    if rep:
+        c.audit("Components replaced", cl.name, f"{len(rep)} replaced by the new cluster: " + ", ".join(sorted(e.name for e in rep)))
     c.audit("Cluster created", cl.name, ". ".join(words) + ". Parts: " + ", ".join(x.name for x in nodes + ctls) + ".")
     return c.done(id=cl.id, taken=taken, servers=added)
+
+
+# ---------- 1.6: the network of the nodes of a cluster, and how to access its parts, in one save each
+
+class VnicIn(BaseModel):
+    nic: str = Field(min_length=1, max_length=20)
+    role: str = Field("", max_length=40)
+    ip: str = Field("", max_length=45)
+    subnet: str = Field("", max_length=32)
+    vs: str = Field("", max_length=30)
+
+
+class ClusterNetIn(BaseModel):
+    nodes: dict[str, list[VswitchIn]] = Field(default_factory=dict, max_length=64)
+    cvms: dict[str, list[VnicIn]] = Field(default_factory=dict, max_length=64)
+
+
+def _cluster(c: Ctx, cluster_id: str) -> tuple[Element, dict[str, Element]]:
+    cl = c.s.get(Element, cluster_id)
+    if not cl:
+        raise Stop(404, "This cluster no longer exists.")
+    parts = {e.id: e for e in c.s.scalars(select(Element).where(Element.part == cl.id))}
+    if not parts:
+        raise Stop(400, f"{cl.name} has no parts.")
+    return cl, parts
+
+
+@router.put("/clusters/{cluster_id}/network")
+def cluster_network(cluster_id: str, body: ClusterNetIn, c: Ctx = Depends(admin)):
+    """Every node: its vswitches, bond mode and the switch and port of each NIC (the page sends the same layout for all, with their own ports).
+    Every CVM: the subnet and the vswitch of its node of each virtual NIC. Checked as a whole, saved as a whole."""
+    cl, parts = _cluster(c, cluster_id)
+    switches = set(c.s.scalars(select(Element.id).where(Element.id.not_in(set(parts)))))
+    nets, words = {}, []
+    for nid, vss in body.nodes.items():
+        x = parts.get(nid)
+        if not x:
+            raise Stop(400, f"This node is not part of {cl.name}.")
+        out = []
+        for v in vss:
+            if v.mode not in MODES:
+                raise Stop(400, f"Unknown bond mode: {v.mode[:30]}")
+            for n in v.nics:
+                if not n.sw or n.sw not in switches:
+                    raise Stop(400, f"{x.name} {n.nic or 'NIC'}: choose a switch that exists.")
+                if not n.port.strip():
+                    raise Stop(400, f"{x.name} {n.nic or 'NIC'}: give the port.")
+            out.append({"name": v.name.strip() or f"vs{len(out)}", "use": v.use.strip(), "bond": v.bond.strip(), "mode": v.mode, "stop": v.stop,
+                        "nics": [{"nic": n.nic.strip(), "sw": n.sw, "port": n.port.strip()} for n in v.nics]})
+        if len({v["name"] for v in out}) < len(out):
+            raise Stop(400, f"{x.name}: two vswitches have the same name.")
+        nets[nid] = out
+    check_ports(c.s, nets, {i: parts[i].name for i in nets})
+    names = dict(c.s.execute(select(Element.id, Element.name)).all())
+    for nid, out in nets.items():
+        x = parts[nid]
+        was = {(v["name"], n["nic"]): (n["sw"], n["port"]) for v in x.net for n in v["nics"]}
+        modes = {v["name"]: v["mode"] for v in x.net}
+        for v in out:
+            if modes.get(v["name"]) and modes[v["name"]] != v["mode"]:
+                words.append(f"{x.name} {v['name']}: {modes[v['name']]} → {v['mode']}")
+            for n in v["nics"]:
+                o = was.get((v["name"], n["nic"]))
+                if o != (n["sw"], n["port"]):
+                    words.append(f"{x.name} {n['nic']}: " + (f"{names.get(o[0], '?')} {o[1]} → " if o else "new, ") + f"{names.get(n['sw'], '?')} {n['port']}")
+        x.net = out
+    hosts = {d.element_id: d.needs_id for d in c.s.scalars(select(Dependency).where(Dependency.element_id.in_(set(body.cvms) or {""})))
+             if d.needs_id in parts and d.needs_id not in body.cvms}  # its node: another part of the cluster
+    subs = {x.id: x for x in c.s.scalars(select(Subnet))}
+    for cid, vnics in body.cvms.items():
+        x = parts.get(cid)
+        if not x:
+            raise Stop(400, f"This CVM is not part of {cl.name}.")
+        host = next((parts[h] for h in [hosts.get(cid)] if h in parts), None)
+        host_vs = {v["name"] for v in (nets.get(host.id) if host and host.id in nets else (host.net if host else []))}
+        out = []
+        for v in vnics:
+            ip, sub = v.ip.strip(), subs.get(v.subnet)
+            if ip and ip not in x.ips:
+                raise Stop(400, f"{x.name} {v.nic}: {ip} is not one of its addresses.")
+            if not sub:
+                raise Stop(400, f"{x.name} {v.nic}: choose its subnet.")
+            if ip and not (sub.lo <= net.num(ip) <= sub.hi):
+                raise Stop(400, f"{x.name} {v.nic}: {ip} is not in {sub.name} {sub.cidr}.")
+            if not host:
+                raise Stop(400, f"{x.name}: link it to its node first, in its form.")
+            if v.vs not in host_vs:
+                raise Stop(400, f"{x.name} {v.nic}: {v.vs or 'no vswitch'} is not on {host.name}.")
+            out.append({"nic": v.nic.strip(), "role": v.role.strip(), "ip": ip, "subnet": sub.id, "vs": v.vs})
+        old = (x.meta or {}).get("vnics")
+        if old != out:
+            words.append(f"{x.name}: " + ", ".join(f"{v['nic']} {subs[v['subnet']].name} on {v['vs']}" for v in out))
+        x.meta = {**(x.meta or {}), "vnics": out}
+    if words:
+        c.audit("Cluster network changed", cl.name, "; ".join(words)[:2000])
+    return c.done(changes=len(words))
+
+
+class PartsAccessIn(BaseModel):
+    parts: dict[str, list[WayIn]] = Field(default_factory=dict, max_length=64)
+
+
+@router.put("/clusters/{cluster_id}/access")
+def parts_access(cluster_id: str, body: PartsAccessIn, c: Ctx = Depends(admin)):
+    """How to access its parts, the same for every part of a kind: each part with its own address, saved together."""
+    cl, parts = _cluster(c, cluster_id)
+    for pid in body.parts:
+        if pid not in parts:
+            raise Stop(400, f"This component is not part of {cl.name}.")
+    new = {pid: ways(rows, parts[pid].name) for pid, rows in body.parts.items()}
+    for pid, l in new.items():
+        parts[pid].access = l
+    kinds = {}
+    for pid, l in new.items():
+        kinds.setdefault(parts[pid].kind, set()).update(w.get("label") or w["kind"] for w in l)
+    c.audit("How to access its parts changed", cl.name, "; ".join(f"every {k}: {', '.join(sorted(v)) or 'none'}" for k, v in sorted(kinds.items())))
+    return c.done()

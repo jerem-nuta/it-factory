@@ -2,6 +2,7 @@
 behind a firewall. Ping uses the Linux "ping socket", which needs no special right when net.ipv4.ping_group_range allows it."""
 
 import asyncio
+import datetime as dt
 import contextvars
 import ipaddress
 import socket
@@ -13,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from sqlalchemy import select
 
 from . import db
-from .core import record
+from .core import get_setting, put_setting, record
 from .tables import Subnet, now
 
 PORT_NAMES = {1521: "Oracle", 5432: "PostgreSQL", 1433: "SQL Server", 3306: "MySQL", 27017: "MongoDB", 6379: "Redis", 80: "HTTP", 443: "HTTPS", 8080: "HTTP",
@@ -128,16 +129,23 @@ def hosts_of(cidr: str) -> list[str]:
     return [str(h) for h in n.hosts()]
 
 
-def _run(subnet_id: str, hosts: list[str], do_ping: bool, ports: list[int], job: dict, who: str, name: str, ip: str) -> None:
+def _run(subnet_id: str, hosts: list[str], do_ping: bool, ports: list[int], job: dict, who: str, name: str, ip: str, report: bool = False) -> None:
     t0 = time.monotonic()
     try:
         results, no_ping = asyncio.run(scan(hosts, do_ping, sorted(set(ports)), job))
         with db.session() as s:
             x = s.get(Subnet, subnet_id)
             if x is not None:
+                before = {r["ip"] for r in ((x.scan or {}).get("results") or [])} if report and x.scan else None
                 x.scan = {"at": now().isoformat(), "by": name, "secs": round(time.monotonic() - t0), "total": len(hosts), "ping": do_ping and not no_ping,
                           "noPing": do_ping and no_ping, "ports": sorted(set(ports)), "results": results}
                 record(s, who, ip, "Subnet scanned", x.name, f"{len(results)} answered, {len(hosts) - len(results)} silent")
+                if before is not None:  # 1.6: what answers for the first time, or stops answering, since the last scan
+                    now_ = {r["ip"] for r in results}
+                    for a in sorted(now_ - before, key=ipaddress.ip_address):
+                        record(s, who, ip, "Address answers", f"{a} in {x.name}", "for the first time since the last scan")
+                    for a in sorted(before - now_, key=ipaddress.ip_address):
+                        record(s, who, ip, "Address silent", f"{a} in {x.name}", "it answered at the last scan")
                 s.commit()
         job["found"] = len(results)
     finally:
@@ -149,7 +157,7 @@ def start(subnet_id: str, cidr: str, do_ping: bool, ports: list[int], who: str, 
     return start_many([(subnet_id, cidr)], do_ping, ports, who, name, ip) == 1
 
 
-def start_many(subnets: list[tuple[str, str]], do_ping: bool, ports: list[int], who: str, name: str, ip: str) -> int:
+def start_many(subnets: list[tuple[str, str]], do_ping: bool, ports: list[int], who: str, name: str, ip: str, report: bool = False) -> int:
     """Scan several subnets one after another, in one background thread, so that a CSV import does not flood the network.
     Subnets already being scanned are left out. Gives the number of scans queued."""
     todo = []
@@ -163,8 +171,70 @@ def start_many(subnets: list[tuple[str, str]], do_ping: bool, ports: list[int], 
 
     def run() -> None:
         for subnet_id, hosts, job in todo:
-            _run(subnet_id, hosts, do_ping, ports, job, who, name, ip)
+            _run(subnet_id, hosts, do_ping, ports, job, who, name, ip, report)
 
     if todo:
         threading.Thread(target=run, name=f"scan-{todo[0][0]}", daemon=True).start()
     return len(todo)
+
+
+# ---------- 1.6: scans by themselves, every few hours
+
+AUTO = {"on": False, "every": 6, "at": "02", "which": "all", "ids": [], "report": True, "since": "", "last": ""}
+SYSTEM = "Automatic scan"
+
+
+def slot(every: int, at: str, t: dt.datetime) -> dt.datetime:
+    """The last time a scan was due at or before t: every few hours from the hour "at", on the server's clock."""
+    local = t.astimezone()
+    start = local.replace(hour=int(at), minute=0, second=0, microsecond=0)
+    while start > local:
+        start -= dt.timedelta(days=1)
+    k = int((local - start).total_seconds() // (every * 3600))
+    return start + dt.timedelta(hours=every * k)
+
+
+def next_slot(cfg: dict, t: dt.datetime) -> dt.datetime:
+    return slot(cfg["every"], cfg["at"], t) + dt.timedelta(hours=cfg["every"])
+
+
+def due(s, t: dt.datetime | None = None) -> list[tuple[str, str]]:
+    """The subnets to scan now, and the setting marked as run, in one transaction: two copies of Adminbox never both start it."""
+    from .tables import Setting
+    t = t or now()
+    row = s.scalars(select(Setting).where(Setting.key == "autoscan").with_for_update()).first()
+    cfg = {**AUTO, **(row.value if row else {})}
+    if not cfg["on"]:
+        return []
+    last_slot = slot(cfg["every"], cfg["at"], t)
+    done_ = max([dt.datetime.fromisoformat(v) for v in (cfg["last"], cfg["since"]) if v] or [dt.datetime.min.replace(tzinfo=dt.timezone.utc)])
+    if last_slot <= done_:
+        return []
+    put_setting(s, "autoscan", {**cfg, "last": t.isoformat()})
+    subs = [x for x in s.scalars(select(Subnet).order_by(Subnet.lo)) if x.hi - x.lo + 1 <= MAX_ADDRESSES and (cfg["which"] == "all" or x.id in cfg["ids"])]
+    return [(x.id, x.cidr) for x in subs]
+
+
+def tick(t: dt.datetime | None = None) -> int:
+    """Called every minute: starts the automatic scan when it is due. Gives the number of subnets queued."""
+    from .routes.network import families
+    with db.session() as s:
+        todo = due(s, t)
+        fams = families(s)
+        cfg = {**AUTO, **get_setting(s, "autoscan")}
+        s.commit()
+    if not todo:
+        return 0
+    return start_many(todo, True, [p for f in fams for p in f["ports"]], SYSTEM, SYSTEM, "", cfg["report"])
+
+
+def scheduler() -> None:
+    """The background loop of the server: one tick a minute. Not started by the tests."""
+    def loop() -> None:
+        while True:
+            try:
+                tick()
+            except Exception:  # noqa: BLE001  a database that is moving or down: try again in a minute
+                pass
+            time.sleep(60)
+    threading.Thread(target=loop, name="autoscan", daemon=True).start()

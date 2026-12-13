@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from .. import config, net, scanner
 from . import names as name_lists
 from ..core import Ctx, Stop, admin, client_ip, get_setting, put_setting, signed_in
-from ..tables import Element, IpAddress, Server, Subnet, new_id
+from ..tables import Element, IpAddress, Server, Subnet, new_id, now
 
 router = APIRouter(prefix="/api")
 KINDS = ["VMware cluster", "AHV cluster", "Proxmox cluster", "Kubernetes", "Application", "Other"]
@@ -370,4 +370,52 @@ def save_families(body: FamiliesIn, c: Ctx = Depends(admin)):
         raise Stop(400, "Keep at least one family with one port.")
     put_setting(c.s, "scan", {"families": out})
     c.audit("Scan ports changed", "", "; ".join(f"{f['name']}: {', '.join(map(str, f['ports']))}" for f in out))
+    return c.done()
+
+
+# ---------- 1.6: scan every subnet now, and scans by themselves every few hours
+
+@router.post("/scans")
+def scan_all(c: Ctx = Depends(admin)):
+    """Every subnet up to /22, one after another, with ping and every family of ports."""
+    subs = [x for x in c.s.scalars(select(Subnet).order_by(Subnet.lo)) if x.hi - x.lo + 1 <= scanner.MAX_ADDRESSES]
+    if not subs:
+        raise Stop(400, "No subnet up to /22 to scan.")
+    ports = [p for f in families(c.s) for p in f["ports"]]
+    n = scanner.start_many([(x.id, x.cidr) for x in subs], True, ports, c.me, c.name, client_ip(c.request))
+    c.audit("Scan of every subnet started", "", f"{n} subnet(s) queued")
+    c.s.commit()
+    return {"ids": [x.id for x in subs], "queued": n}
+
+
+@router.get("/scans")
+def scans_progress(c: Ctx = Depends(admin)):
+    return {"jobs": {k: {x: j[x] for x in ("running", "done", "total", "found")} for k, j in scanner.JOBS.items()}}
+
+
+class AutoIn(BaseModel):
+    on: bool
+    every: int = Field(ge=1, le=168)
+    at: str = Field(pattern="^([01][0-9]|2[0-3])$")
+    which: str = Field(pattern="^(all|some)$")
+    ids: list[str] = Field(default_factory=list, max_length=500)
+    report: bool = True
+
+
+def autoscan_view(s) -> dict:
+    cfg = {**scanner.AUTO, **get_setting(s, "autoscan")}
+    return {k: cfg[k] for k in ("on", "every", "at", "which", "ids", "report", "last")} | {"next": scanner.next_slot(cfg, now()).isoformat() if cfg["on"] else ""}
+
+
+@router.put("/autoscan")
+def save_autoscan(body: AutoIn, c: Ctx = Depends(admin)):
+    known = set(c.s.scalars(select(Subnet.id)))
+    ids = [i for i in dict.fromkeys(body.ids) if i in known]
+    if body.on and body.which == "some" and not ids:
+        raise Stop(400, "Tick at least one subnet.")
+    old = {**scanner.AUTO, **get_setting(c.s, "autoscan")}
+    put_setting(c.s, "autoscan", {"on": body.on, "every": body.every, "at": body.at, "which": body.which, "ids": ids, "report": body.report,
+                                   "since": now().isoformat() if body.on and not old["on"] else old["since"], "last": old["last"]})
+    c.audit("Automatic scans changed", "", f"every {body.every} h from {body.at}:00, {'all subnets up to /22' if body.which == 'all' else f'{len(ids)} subnet(s)'}"
+            + (", changes reported" if body.report else "") if body.on else "turned off")
     return c.done()

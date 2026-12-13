@@ -8,8 +8,8 @@ import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from
 import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS } from './map.js';
 const h = React.createElement;
-const RED = ['Licences', 'Vpcs', 'Monitoring', 'ClusterNew', 'Categories', 'Types', 'Updates', 'SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
-const TITLES = { Bookings: 'Cluster booking', Licences: 'Licences', Vpcs: 'VPCs and overlay', Monitoring: 'Logs and monitoring', MyCode: 'Phone code', Code: 'Sign in', ClusterNew: 'New cluster', Categories: 'Categories', Types: 'Component types', Updates: 'Updates', Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
+const RED = ['ClusterNet', 'Licences', 'Vpcs', 'Monitoring', 'ClusterNew', 'Categories', 'Types', 'Updates', 'SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
+const TITLES = { ClusterNet: 'Network of the nodes', Bookings: 'Cluster booking', Licences: 'Licences', Vpcs: 'VPCs and overlay', Monitoring: 'Logs and monitoring', MyCode: 'Phone code', Code: 'Sign in', ClusterNew: 'New cluster', Categories: 'Categories', Types: 'Component types', Updates: 'Updates', Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
 
 // ---------- what this browser knows
 const NOBODY = () => ({
@@ -739,18 +739,19 @@ class Network extends Base {
     // the filter: a name, or addresses written 192.168.1.110-130 or 192.168.1.110-192.168.1.130
     const q = m.q.trim().toLowerCase(), rg = /^(\d+\.\d+\.\d+)\.(\d+)\s*-\s*((?:\d+\.\d+\.\d+\.)?)(\d+)$/.exec(q);
     const span = rg ? [ip2n(rg[1] + '.' + rg[2]), ip2n((rg[3] || rg[1] + '.') + rg[4])] : null;
-    const inQ = (r) => (m.showUsed || !onComp.has(r.ip)) && (!q ? true : span ? r.n >= span[0] && r.n <= span[1] : (r.ip + ' ' + r.name).toLowerCase().includes(q));
+    const R = !!m.replace, inQ = (r) => (m.showUsed || R || !onComp.has(r.ip)) && (!q ? true : span ? r.n >= span[0] && r.n <= span[1] : (r.ip + ' ' + r.name).toLowerCase().includes(q));
     const nameOf = new Map(rows.map((r) => [r.ip, r.name === 'No DNS name' ? '' : r.name])), short = (ip) => (nameOf.get(ip) || '').split('.')[0].toLowerCase();
-    const picked = Object.entries(m.pick).filter(([ip, v]) => v && !onComp.has(ip)).sort((a, b) => ip2n(a[0]) - ip2n(b[0]));
+    const picked = Object.entries(m.pick).filter(([ip, v]) => v && (R || !onComp.has(ip))).sort((a, b) => ip2n(a[0]) - ip2n(b[0]));
     const cl = picked.filter(([, v]) => v.startsWith('cl:')), cps = picked.filter(([, v]) => v === 'n:cp'), ws = picked.filter(([, v]) => v === 'n:w' || (!K && v === 'n')), cvms = picked.filter(([, v]) => v === 'c'), oobs = picked.filter(([, v]) => v === 'o');
     const nodes = K ? cps.concat(ws) : ws, prefix = (names) => { if (!names.length) return ''; let p = names[0]; names.forEach((n) => { while (p && !n.startsWith(p)) p = p.slice(0, -1); }); return p.replace(/[-.]+[a-z]*$/, '').replace(/-+$/, ''); };
     // the cluster is named after its own name in the DNS (a virtual IP, a cluster name), else after what its nodes share; a vCenter or a SCAN is not the cluster
     const own = !['vmware', 'oracle'].includes(MP.id) && cl.find(([, v]) => v === 'cl:' + MP.clRoles[0]), base = (own && short(own[0])) || prefix(nodes.map(([ip]) => short(ip)).filter(Boolean)) || '';
     const say = [cl.map(([ip, v]) => v.slice(3) + ' ' + ip).join(', '), K ? (cps.length ? nOf(cps.length, 'control-plane node', 'control-plane nodes') : '') : '', nodes.length && !K ? nOf(nodes.length, lowKind(MP.node), lowKind(MP.node) + 's') : '', K && ws.length ? nOf(ws.length, 'worker', 'workers') : '', MP.ctl && cvms.length ? nOf(cvms.length, MP.ctl.word, MP.ctl.word + 's') : '', oobs.length ? nOf(oobs.length, oobRole + ' address', oobRole + ' addresses') : ''].filter(Boolean);
     const problem = MP.ctl && cvms.length && cvms.length !== nodes.length ? nOf(nodes.length, 'node', 'nodes') + ' and ' + nOf(cvms.length, MP.ctl.word, MP.ctl.word + 's') + ': each node has one ' + MP.ctl.word + '. New cluster keeps one per node.' : K && cps.length && ![1, 3, 5].includes(cps.length) ? 'Kubernetes needs 1, 3 or 5 control-plane nodes: you picked ' + cps.length + '.' : '';
+    const repl = R ? S.elements.filter((e) => picked.some(([ip]) => e.ips.includes(ip))) : [];
     const guess = () => {
       // the cluster's own name is the shortest one the others start with, such as ahv-dr for ahv-dr-n1 and ahv-dr-cvm1; out-of-band cards (IPMI, iLO) are left out
-      const oob = /(^|-)(ipmi|ilo|idrac|bmc|oob)\d*($|-)/, shown = rows.filter(inQ).filter((r) => nameOf.get(r.ip) && !onComp.has(r.ip)), names = shown.map((r) => short(r.ip)).filter((x) => !oob.test(x)), pick = { ...m.pick }; let n = 0;
+      const oob = /(^|-)(ipmi|ilo|idrac|bmc|oob)\d*($|-)/, shown = rows.filter(inQ).filter((r) => nameOf.get(r.ip) && (R || !onComp.has(r.ip))), names = shown.map((r) => short(r.ip)).filter((x) => !oob.test(x)), pick = { ...m.pick }; let n = 0;
       const own = names.filter((x) => names.some((o) => o !== x && o.startsWith(x + '-'))).sort((a, b) => a.length - b.length)[0];
       shown.forEach((r) => { const sh = short(r.ip);
         const v = oob.test(sh) ? (oobRole ? 'o' : '') : MP.ctl && /cvm/.test(sh) ? 'c' : sh === own ? 'cl:' + MP.clRoles[0] : m.plat === 'vmware' && /vcenter|vcsa/.test(sh) ? 'cl:vCenter'
@@ -764,7 +765,7 @@ class Network extends Base {
       const node = (list) => Object.fromEntries(list.map(([ip], i) => [i, { ...(short(ip) ? { name: short(ip) } : {}), ips: { [MPn]: ip, ...(oobRole && oobOf[i] ? { [oobRole]: oobOf[i] } : {}) } }]));
       const roles = cl.map(([ip, v]) => ({ role: v.slice(3), v: ip })), clRows = MP.clRoles.map((role) => roles.find((r) => r.role === role) || { role, v: '' }).concat(roles.filter((r) => !MP.clRoles.includes(r.role)));
       const dom = ([...cl, ...nodes, ...cvms].map(([ip]) => (nameOf.get(ip) || '').split('.').slice(1).join('.')).find(Boolean)) || defDomain();
-      S.clusterDraft = { plat: MP.id, name: base, dom, env: (x.envs || []).find((e) => S.envNames.includes(e)) || S.envNames[0], nodes: node(nodes), ctls: MP.ctl ? Object.fromEntries(cvms.slice(0, nodes.length).map(([ip], i) => [i, { ...(short(ip) ? { name: short(ip) } : {}), ips: { [MP.ctl.roles[0]]: ip } }])) : {},
+      S.clusterDraft = { replace: repl.map((e) => e.id), rpTyped: '', plat: MP.id, name: base, dom, env: (x.envs || []).find((e) => S.envNames.includes(e)) || S.envNames[0], nodes: node(nodes), ctls: MP.ctl ? Object.fromEntries(cvms.slice(0, nodes.length).map(([ip], i) => [i, { ...(short(ip) ? { name: short(ip) } : {}), ips: { [MP.ctl.roles[0]]: ip } }])) : {},
         ...(K ? { cp: String(cps.length), w: String(ws.length) } : { n: String(nodes.length) }), cl: clRows, need: null, wNeed: null, vss: firstNet(MP.id, freePort(swPair().filter(Boolean), nodes.length, new Set())), step: 2,
         imp: { text: 'Filled from the scan of ' + x.name + ': ' + say.join(', ') + '. Complete the other addresses and the network of each node, then create.', ignored: [], notes: problem ? [problem] : [] } };
       location.hash = 'ClusterNew';
@@ -775,8 +776,10 @@ class Network extends Base {
       hasUsed: usedRows.length > 0, showUsed: !!m.showUsed, onShowUsed: () => up({ showUsed: !m.showUsed }), usedLabel: 'Show the ' + nOf(usedRows.length, 'address', 'addresses') + ' already on a component',
       help: 'For each address, choose what it is in the cluster: one of its own addresses (' + MP.clRoles.join(', ') + '), ' + (K ? 'a control-plane node or a worker' : (/^[aeiou]/i.test(MP.node) ? 'an ' : 'a ') + lowKind(MP.node)) + (MP.ctl ? ', or a ' + MP.ctl.word : '') + '.',
       guess, clear: () => up({ pick: {} }), none: !picked.length, summary: picked.length ? (base ? base + ': ' : '') + say.join(', ') : 'Nothing picked yet.', problem, cant: !nodes.length, open,
-      row: (r) => (onComp.has(r.ip) ? { mk: '', mkOff: true, onMk: () => {}, mkAl: r.ip + ' is already on ' + onComp.get(r.ip), mkBg: '#eef1f8', inSb: 'On ' + onComp.get(r.ip), color: '#55607f', can: false, note: '' }
-        : { mk: m.pick[r.ip] || '', mkOff: false, onMk: (e) => up({ pick: { ...m.pick, [r.ip]: e.target.value } }), mkAl: 'What ' + r.ip + ' is in the cluster', mkBg: m.pick[r.ip] ? '#e3e9ff' : '#ffffff' }) };
+      replace: R, replaceLabel: 'Replace the components already on these addresses', onReplace: () => up({ replace: !R, pick: R ? Object.fromEntries(Object.entries(m.pick).filter(([ip]) => !onComp.has(ip))) : m.pick }),
+      replaceNote: !R ? '' : repl.length ? 'Replaces ' + nOf(repl.length, 'component', 'components') + ': ' + repl.map((e) => e.name).join(', ') + '. They are deleted when you create the cluster: their addresses stay taken and go to the new ones, their links on the map move to the new ones. New cluster asks you to type a name first.' : 'Now you can also pick addresses that are already on a component: that component will be replaced by the new one.',
+      row: (r) => (onComp.has(r.ip) && !R ? { mk: '', mkOff: true, onMk: () => {}, mkAl: r.ip + ' is already on ' + onComp.get(r.ip), mkBg: '#eef1f8', inSb: 'On ' + onComp.get(r.ip), color: '#55607f', can: false, note: '' }
+        : { mk: m.pick[r.ip] || '', mkOff: false, onMk: (e) => up({ pick: { ...m.pick, [r.ip]: e.target.value } }), mkAl: 'What ' + r.ip + ' is in the cluster', mkBg: m.pick[r.ip] ? (onComp.has(r.ip) ? '#fde8e6' : '#e3e9ff') : '#ffffff', ...(onComp.has(r.ip) ? { inSb: m.pick[r.ip] ? 'Replaces ' + onComp.get(r.ip) : 'On ' + onComp.get(r.ip) + ', replaced if picked', color: m.pick[r.ip] ? '#9b1219' : '#55607f' } : {}) }) };
   }
   constructor(p) { super(p); this.state = { q: '', view: 'used', blk: 0, typed: '', f: null, rel: false, scPing: true, scOff: {}, scPorts: {}, job: null }; const x = this.sub(); if (x && S.netIp) Object.assign(this.state, this.load(x, S.netIp)); else if (!x) S.netIp = ''; }
   sub() { const x = S.subnets.find((k) => k.id === S.netOpen); return x && rightOn(x) ? x : null; }
@@ -846,9 +849,48 @@ class Network extends Base {
     };
   }
 }
+// ---------- 1.6: scans of every subnet, now or by themselves every few hours
+const AUTO0 = { on: false, every: 6, at: '02', which: 'all', ids: [], report: true, last: '', next: '' };
+const AUTO = () => S.autoscan || AUTO0;
+const scannable = (x) => cidrOf(x.cidr) && cidrOf(x.cidr).size <= 1024;
+const whenText = (d) => (d.toDateString() === new Date().toDateString() ? 'today ' : 'on ' + dateText(d.getTime()) + ' ') + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+let ALL = null; // "Scan all": the subnets queued on the server and their progress
+async function scanAll() {
+  let d; try { d = await call('POST', '/api/scans'); } catch (e) { return toast(e.message); }
+  ALL = { ids: d.ids, jobs: {} }; set({}); toast('Scan of ' + nOf(d.ids.length, 'subnet', 'subnets') + ' started');
+  const tm = setInterval(async () => {
+    try { ALL.jobs = (await call('GET', '/api/scans')).jobs; } catch (e) { clearInterval(tm); ALL = null; return set({}); }
+    if (ALL.ids.some((i) => ALL.jobs[i] && ALL.jobs[i].running)) return set({});
+    clearInterval(tm); const f = ALL.ids.reduce((n, i) => n + ((ALL.jobs[i] || {}).found || 0), 0), n = ALL.ids.length; ALL = null; await load();
+    toast(nOf(n, 'subnet', 'subnets') + ' scanned: ' + nOf(f, 'address answers', 'addresses answer'));
+  }, 1000);
+}
 class NetAdmin extends Base {
-  state = {};
-  renderVals() { return { add: () => { S.netEdit = null; }, none: S.subnets.length === 0, rows: S.subnets.map((x) => ({ ...x, ...freeInfo(x), used: usedText(x), who: whoText(x) + (x.who !== 'all' && x.right === 'manage' ? ', full control' : ''), el: 'Edit ' + x.name, ol: 'Addresses in ' + x.name, edit: () => { S.netEdit = x.id; }, open: () => { S.netOpen = x.id; S.netIp = ''; } })) }; }
+  state = { a: null };
+  renderVals() {
+    const s = this.state, a = s.a || AUTO(), up = (o) => this.setState({ a: { ...a, ...o } }), ok = S.subnets.filter(scannable), big = S.subnets.filter((x) => !scannable(x));
+    const busy = !!ALL, js = busy ? ALL.ids.map((i) => ALL.jobs[i]).filter(Boolean) : [], done = js.filter((j) => !j.running).length, cur = busy ? S.subnets.find((k) => ALL.jobs[k.id] && ALL.jobs[k.id].running) : null;
+    const pct = busy ? Math.round((js.reduce((n, j) => n + (j.total ? j.done / j.total : 1), 0) / ALL.ids.length) * 100) : 0;
+    const chosen = a.which === 'all' ? ok : ok.filter((x) => a.ids.includes(x.id)), every = Math.max(1, Math.min(168, +a.every || 0));
+    const err = a.on && !(+a.every >= 1 && +a.every <= 168) ? 'Every: a number of hours from 1 to 168.' : a.on && !chosen.length ? 'Tick at least one subnet.' : '';
+    const next = (() => { const d = new Date(); d.setMinutes(0, 0, 0); const base = new Date(d); base.setHours(+a.at); while (base > d) base.setTime(base.getTime() - every * 36e5); while (base <= new Date()) base.setTime(base.getTime() + every * 36e5); return base; })();
+    const keys = ['on', 'every', 'at', 'which', 'ids', 'report'], pick = (o) => JSON.stringify(keys.map((k) => (k === 'every' ? String(o[k]) : o[k]))), changed = pick(a) !== pick(AUTO());
+    return { add: () => { S.netEdit = null; }, none: S.subnets.length === 0,
+      rows: S.subnets.map((x) => { const j = busy && ALL.jobs[x.id]; return { ...x, ...freeInfo(x), used: usedText(x), who: whoText(x) + (x.who !== 'all' && x.right === 'manage' ? ', full control' : ''), el: 'Edit ' + x.name, ol: 'Addresses in ' + x.name, edit: () => { S.netEdit = x.id; }, open: () => { S.netOpen = x.id; S.netIp = ''; },
+        scanned: j && j.running ? 'Scanning, ' + Math.round((j.done / Math.max(1, j.total)) * 100) + '%' : !scannable(x) ? 'Too large to scan' : x.scan ? 'Scanned ' + agoText(x.scan.at).toLowerCase() + (x.scan.by === 'Automatic scan' ? ', automatically' : '') : 'Never scanned' }; }),
+      scanAll: () => (readOnly() ? roToast() : ok.length ? scanAll() : toast('No subnet to scan')), scanBusy: busy, scanAllLabel: busy ? 'Scanning…' : 'Scan all the subnets now',
+      scanState: busy ? nOf(done, 'subnet', 'subnets') + ' of ' + ALL.ids.length + ' done' + (cur ? ', now ' + cur.name + ' ' + cur.cidr : '') + '. You can leave this page: the scan goes on.' : nOf(ok.length, 'subnet', 'subnets') + ' can be scanned, one after another. Each takes from a few seconds to a few minutes.',
+      scanPct: pct + '%', tooBig: big.length ? 'Not scanned, larger than /22: ' + big.map((x) => x.name + ' ' + x.cidr).join(', ') + '.' : '',
+      autoOn: a.on, onAuto: () => up({ on: !a.on }), every: String(a.every), onEvery: (e) => up({ every: e.target.value.replace(/\D/g, '').slice(0, 3) }), at: a.at, onAt: (e) => up({ at: e.target.value }),
+      atOpts: Array.from({ length: 24 }, (_, h) => ({ v: String(h).padStart(2, '0'), t: String(h).padStart(2, '0') + ':00' })),
+      whichAll: a.which === 'all', whichSome: a.which === 'some', onAll: () => up({ which: 'all' }), onSome: () => up({ which: 'some' }),
+      picks: S.subnets.map((x) => ({ id: 'na-s-' + x.id, name: x.name, cidr: x.cidr + (scannable(x) ? '' : ', too large'), on: a.ids.includes(x.id) && scannable(x), off: !scannable(x), toggle: () => up({ ids: a.ids.includes(x.id) ? a.ids.filter((i) => i !== x.id) : a.ids.concat(x.id) }) })),
+      report: a.report, onReport: () => up({ report: !a.report }),
+      nextText: err ? '' : 'Next automatic scan: ' + whenText(next) + ', ' + nOf(chosen.length, 'subnet', 'subnets') + ', then every ' + nOf(every, 'hour', 'hours') + '. Two scans of the same subnet never run at the same time.',
+      autoErr: err, cantSaveAuto: !!err || !changed,
+      saveAuto: async () => { if (readOnly()) return roToast(); if (err) return; const r = await act('PUT', '/api/autoscan', { on: a.on, every, at: a.at, which: a.which, ids: a.ids.filter((i) => ok.some((x) => x.id === i)), report: a.report }, a.on ? 'Automatic scans saved: every ' + nOf(every, 'hour', 'hours') : 'Automatic scans turned off'); if (r) this.setState({ a: null }); },
+      lastAuto: AUTO().last ? 'Last automatic scan: ' + whenText(new Date(AUTO().last)) : AUTO().on ? 'No automatic scan yet.' : '' };
+  }
 }
 class SubnetEdit extends Base {
   constructor(p) { super(p); const x = S.subnets.find((k) => k.id === S.netEdit), ok = x && rightOn(x) === 'manage'; this.adm = p.page === 'SubnetEdit'; this.old = ok ? x : null; if (!ok && !this.adm) setTimeout(() => go('Network')); allGroups(); this.state = { scanNow: true, add: null, aq: '', ekind: 'VMware cluster', del: false, busy: false, d: this.old ? { ...x, ranges: x.ranges.map((r) => ({ ...r })) } : { name: '', cidr: '', gw: '', vlan: '', who: 'all', groups: [], user: '', right: 'take', envs: [], els: [], ranges: [], ips: [] } }; }
@@ -1026,8 +1068,8 @@ function netOf(c, list, by) {
   const plugged = list.flatMap((x) => (x.net || []).flatMap((v) => v.nics.filter((n) => n.sw === c.id).map((n) => ({ port: n.port || 'Port not set', name: x.name, href: compHref(x.id), open: () => {}, how: n.nic + ', ' + v.name + (v.mode && v.mode !== 'No bond' ? ', ' + v.mode : '') })))).sort((a, b) => plainNum(a.port, b.port));
   return { hasGroups: groups.length > 0, groups, hasParts: parts.length > 0, parts, partsTitle: 'Made of ' + parts.length, hasHost: !!host, host: host || {}, hasVs: vs.length > 0, vs, hasPlugged: plugged.length > 0, plugged, pluggedTitle: 'Plugged into it, ' + plugged.length + (plugged.length === 1 ? ' port' : ' ports') };
 }
-// ---------- ways in (1.2): how to open a component
-const WAYS = { web: ['Web page', 443, 'Path', '/ui'], ssh: ['SSH', 22, 'User', 'root'], rdp: ['RDP', 3389, 'User', 'MYHOMELAB\\admin'], vnc: ['VNC', 5900, '', ''], telnet: ['Telnet', 23, '', ''], other: ['Other link', '', '', ''] };
+// ---------- how to access it (1.2, ways in before 1.6): how to open a component
+const WAYS = { web: ['Web page', 443, 'Path', '/ui'], ssh: ['SSH', 22, 'User', 'root'], scp: ['SCP', 22, 'User', 'nutanix'], rdp: ['RDP', 3389, 'User', 'MYHOMELAB\\admin'], vnc: ['VNC', 5900, '', ''], telnet: ['Telnet', 23, '', ''], other: ['Other link', '', '', ''] };
 const WAY_KINDS = Object.entries(WAYS).map(([v, w]) => ({ v, t: w[0] }));
 // what the usual open ports of a scan are
 const PORT_WAYS = { 443: ['web', ''], 8443: ['web', ''], 80: ['web', ''], 8080: ['web', ''], 9440: ['web', 'Prism'], 8006: ['web', 'Proxmox'], 5480: ['web', 'Appliance'], 22: ['ssh', ''], 3389: ['rdp', ''], 5900: ['vnc', ''], 5901: ['vnc', ''], 23: ['telnet', ''] };
@@ -1039,6 +1081,7 @@ function wayLink(w) {
   if (!host) return '';
   if (w.kind === 'web') return (port === 80 || port === 8080 ? 'http' : 'https') + '://' + host + ([80, 443].includes(port) ? '' : ':' + port) + (x ? (x.startsWith('/') ? x : '/' + x) : '/');
   if (w.kind === 'ssh') return 'ssh://' + (x ? encodeURIComponent(x) + '@' : '') + host + (port === 22 ? '' : ':' + port);
+  if (w.kind === 'scp') return 'scp://' + (x ? encodeURIComponent(x) + '@' : '') + host + (port === 22 ? '' : ':' + port) + '/';
   if (w.kind === 'vnc') return 'vnc://' + host + ':' + port;
   if (w.kind === 'telnet') return 'telnet://' + host + (port === 23 ? '' : ':' + port);
   return 'rdp://full%20address=s:' + host + ':' + port;
@@ -1047,6 +1090,7 @@ function wayCmd(w) {
   const host = bracket((w.host || '').trim()), port = wayPort(w), x = (w.extra || '').trim();
   if (!host || w.kind === 'web' || w.kind === 'other') return '';
   if (w.kind === 'ssh') return 'ssh ' + (port === 22 ? '' : '-p ' + port + ' ') + (x ? x + '@' : '') + host;
+  if (w.kind === 'scp') return 'scp ' + (port === 22 ? '' : '-P ' + port + ' ') + 'FILE ' + (x ? x + '@' : '') + host + ':';
   if (w.kind === 'rdp') return 'mstsc /v:' + host + (port === 3389 ? '' : ':' + port);
   if (w.kind === 'vnc') return 'vncviewer ' + host + '::' + port;
   return 'telnet ' + host + (port === 23 ? '' : ' ' + port);
@@ -1059,7 +1103,7 @@ const wayButtons = (c) => (c.access || []).filter((w) => wayLink(w)).map((w) => 
   return { name, sub: w.kind === 'web' || w.kind === 'other' ? href.replace(/^https?:\/\//, '') : cmd, href, target: web ? '_blank' : '_self', al: 'Open ' + c.name + ' with ' + name + (web ? ', in a new tab' : ''),
     go: rdp ? (e) => { e.preventDefault(); download(((w.host || '').trim().split('.')[0] || c.name).replace(/[^A-Za-z0-9._-]+/g, '-') + '.rdp', rdp); } : () => {}, cmd, copy: () => copyText(cmd, 'Command'), cl: 'Copy the command ' + cmd };
 });
-// what the last scans found open on its addresses, and is not a way in yet
+// what the last scans found open on its addresses, and is not a way to access it yet
 const foundWays = (c) => {
   const out = [], have = (w) => (c.access || []).some((a) => a.kind === w.kind && (a.host || '').trim() === w.host && wayPort(a) === wayPort(w));
   c.ips.forEach((ip) => S.subnets.forEach((x) => ((x.scan || {}).results || []).filter((r) => r.ip === ip).forEach((r) => r.ports.forEach((port) => { const m = PORT_WAYS[port]; if (!m) return;
@@ -1086,9 +1130,10 @@ class CompPage extends Base {
       .concat(S.subnets.filter((x) => x.els.includes(c.id)).map((x) => ({ t: 'Subnet, ' + x.cidr + (x.vlan ? ', VLAN ' + x.vlan : ''), v: x.name, href: '#Network', open: () => { S.netOpen = x.id; S.netIp = ''; } })))
       .concat(S.apiEnvs.filter((e) => c.fqdns.includes(host(e.url)) || c.ips.includes(host(e.url))).map((e) => ({ t: 'API forms can act on it', v: e.name, href: '#ApiForms', open: () => { S.apiTab = 'forms'; } })));
     const ways = wayButtons(c), found = S.role === 'Admin' ? foundWays(c) : [], portList = found.map((w) => wayName(w) + (w.port ? ' (' + w.port + ')' : '')).join(', ');
-    const wayVals = { hasWays: ways.length > 0, ways, waysHint: !ways.length && found.length ? 'The last scan found ' + portList + ' open.' : '', canAddFound: found.length > 0, addFoundLabel: found.length === 1 ? 'Add it as a way in' : 'Add them as ways in',
-      addFound: () => act('PUT', '/api/components/' + c.id + '/access', { access: toAccess((c.access || []).concat(found)) }, nOf(found.length, 'way in', 'ways in') + ' added to ' + c.name) };
-    return {
+    const wayVals = { hasWays: ways.length > 0, ways, waysHint: !ways.length && found.length ? 'The last scan found ' + portList + ' open.' : '', canAddFound: found.length > 0, addFoundLabel: found.length === 1 ? 'Add it as a way to access it' : 'Add them as ways to access it',
+      addFound: () => act('PUT', '/api/components/' + c.id + '/access', { access: toAccess((c.access || []).concat(found)) }, nOf(found.length, 'way to access it', 'ways to access it') + ' added to ' + c.name) };
+    const netNodes = S.elements.filter((x) => x.part === c.id && (x.net || []).length);
+    return { canNet: S.role === 'Admin' && netNodes.length > 0, editNet: () => { S.netOf = c.id; },
       ...wayVals, has: true, name: c.name, icon: icon(c.kind, 28), sub: [c.kind, c.env, c.restricted ? 'admins only' : ''].filter(Boolean).join(', '), desc: c.desc, see: () => {}, seeHref: mapHref(c.id), edit: () => { S.compEdit = c.id; S.compBack = 'CompPage'; },
       hasAround: near.size > 1, around: h(MapView, { key: c.id, plain: true, list: list.filter((x) => near.has(x.id)).map((x) => ({ ...x, all: '' })), links: own.filter((l) => l.a === c.id || l.b === c.id), sel: c.id, onSel: () => {}, onOpen: (id) => go(compHref(id)) }),
       hasNeeds: mine.length > 0, noNeeds: !mine.length && !(c.net || []).length, needs: mine.map((l) => ({ name: by.get(l.b).name, kind: by.get(l.b).kind + (l.all ? ', everything depends on it' : ''), how: l.g && l.size > l.need ? 'Works with limits without it, needs ' + l.need + ' of ' + l.size : l.k === 'stop' ? 'Stops without it' : 'Works with limits', open: openComp(l.b), href: compHref(l.b) })),
@@ -1113,7 +1158,42 @@ class CompAdmin extends Base {
   }
 }
 class CompEdit extends Base {
-  // Ways in: web page, SSH, RDP, VNC, Telnet, or any other link
+  // 1.6: how to access the parts of a cluster. It is the same for every part of a kind (every node: SSH and IPMI over HTTPS; every CVM:
+  // Prism over HTTPS, SSH, SCP if wanted): set once per kind, and each part gets it with its own address (its name, or its address for a role).
+  partsAccess() {
+    const s = this.state, parts = this.old ? S.elements.filter((x) => x.part === this.id).sort(byName) : [];
+    if (!parts.length) { this.paBad = false; this.paSave = null; return { on: false }; }
+    const kindsOf = uniq(parts.map((x) => x.kind)), of = (k) => parts.filter((x) => x.kind === k), nameOf = (x) => (x.fqdns || [])[0] || x.ips[0] || '';
+    const viaOf = (x, host) => (host && host === nameOf(x)) || host === x.name ? 'name' : (x.roles || {})[host] || (host.includes(x.name) ? 'pat:' + host.split(x.name).join('{name}') : host ? 'fix:' + host : 'name');
+    const hostOf = (x, via) => (via === 'name' ? nameOf(x) : via.startsWith('pat:') ? via.slice(4).split('{name}').join(x.name) : via.startsWith('fix:') ? via.slice(4) : Object.keys(x.roles || {}).find((ip) => x.roles[ip] === via) || '');
+    const first = (k) => (of(k)[0].access || []).filter((w) => w.kind !== 'other').map((w) => ({ kind: w.kind, label: w.label || '', via: viaOf(of(k)[0], (w.host || '').trim()), port: w.port == null ? '' : String(w.port), extra: w.extra || '' }));
+    const T = s.paT || Object.fromEntries(kindsOf.map((k) => [k, first(k)])), setT = (k, f) => this.setState((z) => ({ paT: { ...(z.paT || T), [k]: f((z.paT || T)[k].map((r) => ({ ...r }))) }, del: false }));
+    const res = (x, r) => ({ kind: r.kind, label: r.label, host: hostOf(x, r.via), port: r.port, extra: r.extra, url: '' });
+    const norm = (l) => JSON.stringify((l || []).filter((w) => w.kind !== 'other').map((w) => [w.kind, (w.label || '').trim(), (w.host || '').trim(), String(w.port == null ? '' : w.port), (w.extra || '').trim()]));
+    let bad = false;
+    const PRE = { Node: [['SSH as root', { kind: 'ssh', label: '', via: 'name', port: '', extra: 'root' }], ['IPMI over HTTPS', { kind: 'web', label: 'IPMI', via: '*oob', port: '', extra: '' }]],
+      CVM: [['Prism over HTTPS', { kind: 'web', label: 'Prism Element', via: 'name', port: '9440', extra: '' }], ['SSH as nutanix', { kind: 'ssh', label: '', via: 'name', port: '', extra: 'nutanix' }], ['SCP as nutanix', { kind: 'scp', label: '', via: 'name', port: '', extra: 'nutanix' }]] };
+    const groups = kindsOf.map((k) => {
+      const xs = of(k), roles = uniq(xs.flatMap((x) => Object.values(x.roles || {}))), oob = roles.find((r) => /IPMI|iDRAC|iLO|BMC/i.test(r));
+      const vias = [{ v: 'name', t: 'Its name' }].concat(roles.map((r) => ({ v: r, t: 'Its ' + r + ' address' })), uniq(T[k].map((r) => r.via).filter((v) => /^(pat|fix):/.test(v))).map((v) => ({ v, t: v.startsWith('pat:') ? v.slice(4).replace('{name}', '<name>') : v.slice(4) + ' (the same for all)' })));
+      const rows = T[k].map((r, i) => { const pb = r.port !== '' && !(+r.port >= 1 && +r.port <= 65535), miss = xs.filter((x) => !hostOf(x, r.via)).map((x) => x.name); if (pb) bad = true;
+        const ex = xs.slice(0, 2).map((x) => { const w = res(x, r); return x.name + ': ' + (wayCmd(w) || wayLink(w) || 'no address'); }).join('   ·   ') + (xs.length > 2 ? '   ·   …' : '');
+        return { al: 'Every ' + k + ', ' + wayName(r), kind: r.kind, onKind: (e) => setT(k, (l) => { l[i] = { ...l[i], kind: e.target.value, port: '', extra: WAYS[e.target.value][3] || '' }; return l; }),
+          label: r.label, labelPh: WAYS[r.kind][0], onLabel: (e) => setT(k, (l) => { l[i].label = e.target.value.slice(0, 40); return l; }), via: r.via, onVia: (e) => setT(k, (l) => { l[i].via = e.target.value; return l; }),
+          port: r.port, portPh: String(WAYS[r.kind][1] || ''), onPort: (e) => setT(k, (l) => { l[i].port = e.target.value.replace(/\D/g, '').slice(0, 5); return l; }),
+          extra: r.extra, extraPh: WAYS[r.kind][3] || '', extraLabel: WAYS[r.kind][2] || 'nothing else', extraHead: WAYS[r.kind][2] || 'Nothing else', onExtra: (e) => setT(k, (l) => { l[i].extra = e.target.value.slice(0, 120); return l; }),
+          del: () => setT(k, (l) => l.filter((_, j) => j !== i)), preview: pb ? 'The port is from 1 to 65535.' : ex + (miss.length ? '. No address for ' + miss.join(', ') + ': left out for ' + (miss.length === 1 ? 'it' : 'them') + '.' : ''), fg: pb ? '#9b1219' : '#2a1210' }; });
+      const pre = (PRE[k] || [['SSH as root', { kind: 'ssh', label: '', via: 'name', port: '', extra: 'root' }]]).map(([label, r]) => { const rr = { ...r, via: r.via === '*oob' ? oob || 'name' : r.via }, has = T[k].some((x) => x.kind === rr.kind && x.via === rr.via && String(x.port) === String(rr.port));
+        return { label: 'Add ' + label, has, add: () => setT(k, (l) => l.concat(rr)) }; });
+      const differ = xs.filter((x) => norm(x.access) !== norm(T[k].map((r) => res(x, r)))).map((x) => x.name);
+      return { kind: k, title: 'Every ' + k + ' (' + xs.length + ')', vias, rows, none: rows.length ? '' : 'None yet.', pre, add: () => setT(k, (l) => l.concat({ kind: 'ssh', label: '', via: 'name', port: '', extra: 'root' })),
+        diff: s.paT && differ.length ? 'Saving gives ' + (differ.length === xs.length ? 'all of them' : differ.join(', ')) + ' exactly these. A link of another kind, set in a part itself, is kept.' : !s.paT && differ.length > 1 && differ.length < xs.length ? 'Today ' + differ.join(', ') + ' differ from ' + xs[0].name + ', shown here.' : '' };
+    });
+    this.paBad = bad;
+    this.paSave = s.paT ? () => Object.fromEntries(parts.map((x) => [x.id, T[x.kind].map((r) => res(x, r)).filter((w) => w.host).concat((x.access || []).filter((w) => w.kind === 'other'))])) : null;
+    return { on: true, types: WAY_KINDS.filter((o) => o.v !== 'other'), groups, help: 'The same for every part of a kind: set it once. Each part gets it with its own address: its name, or its address for a role such as IPMI. Saved with the cluster.' };
+  }
+  // How to access it: web page, SSH, SCP, RDP, VNC, Telnet, or any other link
   ways() {
     const d = this.state.d, list = d.access || [], setW = (f) => this.setState((z) => ({ d: { ...z.d, access: f(z.d.access || []) }, del: false }));
     const at = (i, o) => setW((l) => l.map((w, j) => (j === i ? { ...w, ...o } : w))), hosts = uniq((d.fqdns || []).concat(d.ips || []));
@@ -1121,12 +1201,12 @@ class CompEdit extends Base {
     return {
       kinds: WAY_KINDS, hosts,
       ways: list.map((w, i) => { const link = wayLink(w), cmd = wayCmd(w), bad = w.port !== '' && w.port != null && !(+w.port >= 1 && +w.port <= 65535);
-        return { hid: 'way' + i, gl: 'Way in ' + (i + 1) + ', ' + wayName(w), kind: w.kind, onKind: (e) => at(i, { kind: e.target.value, port: '', extra: '' }), label: w.label || '', labelPh: WAYS[w.kind][0], onLabel: (e) => at(i, { label: e.target.value.slice(0, 40) }),
+        return { hid: 'way' + i, gl: 'Access ' + (i + 1) + ', ' + wayName(w), kind: w.kind, onKind: (e) => at(i, { kind: e.target.value, port: '', extra: '' }), label: w.label || '', labelPh: WAYS[w.kind][0], onLabel: (e) => at(i, { label: e.target.value.slice(0, 40) }),
           isUrl: w.kind === 'other', notUrl: w.kind !== 'other', url: w.url || '', onUrl: (e) => at(i, { url: e.target.value.trim().slice(0, 300) }),
           host: w.host || '', onHost: (e) => at(i, { host: e.target.value.trim() }), port: w.port === '' || w.port == null ? '' : String(w.port), onPort: (e) => at(i, { port: e.target.value.replace(/\D/g, '').slice(0, 5) }),
           extraLabel: WAYS[w.kind][2] || 'Nothing else', extra: w.extra || '', extraPh: WAYS[w.kind][3] || '', onExtra: (e) => at(i, { extra: e.target.value.slice(0, 120) }),
           preview: bad ? 'The port is from 1 to 65535.' : link ? (cmd ? cmd : link) : w.kind === 'other' ? 'A link that starts with its kind, such as spice:// or https://.' : 'Give the address to open.', fg: link && !bad ? '#2a1210' : '#9b1219',
-          del: () => setW((l) => l.filter((_, j) => j !== i)), delAl: 'Remove the way in ' + wayName(w) };
+          del: () => setW((l) => l.filter((_, j) => j !== i)), delAl: 'Remove the access ' + wayName(w) };
       }),
       addWay: () => { setW((l) => l.concat({ kind: list.length ? 'ssh' : 'web', label: '', host: hosts[0] || '', port: '', extra: '', url: '' })); setTimeout(() => { const f = document.getElementById('way' + list.length + '-k'); if (f) f.focus(); }); },
       found: found.length > 0, foundText: 'The last scan found these open on its addresses:', foundWays: found.map((w) => ({ name: wayName(w) + (w.port ? ' ' + w.port : ''), add: () => setW((l) => l.concat(w)) })),
@@ -1141,12 +1221,17 @@ class CompEdit extends Base {
     const setG = (i, o) => this.setState((z) => ({ groups: z.groups.map((g, j) => (j === i ? { ...g, ...o } : g)), del: false }));
     const setNet = (f) => this.setState((z) => ({ d: { ...z.d, net: f(z.d.net) }, del: false })), setV = (i, o) => setNet((n) => n.map((v, j) => (j === i ? { ...v, ...o } : v))), setN = (i, k, o) => setNet((n) => n.map((v, j) => (j === i ? { ...v, nics: v.nics.map((x, m) => (m === k ? { ...x, ...o } : x)) } : v)));
     const switches = others.filter((x) => /switch|network|router|fabric/i.test(x.kind)).sort(byName);
+    // 1.6: a port used by another component, or twice in this form, is refused here too, as in New cluster and by the server
+    const busy = new Map(); others.forEach((x) => (x.net || []).forEach((v) => v.nics.forEach((n) => n.sw && n.port && busy.set(n.sw + '|' + n.port.trim().toLowerCase(), x.name + ' (' + n.nic + ')'))));
+    const here = {}; d.net.forEach((v) => v.nics.forEach((n) => { if (n.sw && n.port.trim()) { const key = n.sw + '|' + n.port.trim().toLowerCase(); here[key] = (here[key] || 0) + 1; } }));
+    const portErrOf = (n) => { if (!n.sw || !n.port.trim()) return ''; const key = n.sw + '|' + n.port.trim().toLowerCase(); return here[key] > 1 ? n.port.trim() + ' is used twice in this form' : busy.has(key) ? n.port.trim() + ' on ' + nm(n.sw) + ' is already used by ' + busy.get(key) : ''; };
+    this.portBad = d.net.some((v) => v.nics.some((n) => portErrOf(n)));
     return {
       partOpts: others.filter((x) => !x.part).sort(byName).map((x) => ({ id: x.id, name: x.name + ', ' + x.kind })), part: d.part, onPart: (e) => this.setState((z) => ({ d: { ...z.d, part: e.target.value }, del: false })),
       groups: s.groups.map((g, i) => ({
         hid: 'g' + i, title: 'Group ' + (i + 1), need: String(Math.min(g.need, Math.max(1, g.ids.length))), needs: Array.from({ length: Math.max(1, g.ids.length) }, (_, n) => String(n + 1)), onNeed: (e) => setG(i, { need: +e.target.value }), size: 'of these ' + g.ids.length,
         members: g.ids.map((id) => ({ name: nm(id), label: 'Remove ' + nm(id) + ' from group ' + (i + 1), remove: () => setG(i, { ids: g.ids.filter((x) => x !== id) }) })), hasMembers: g.ids.length > 0,
-        adds: others.filter((x) => !g.ids.includes(x.id)).sort(byName).map((x) => ({ id: x.id, name: x.name + ', ' + x.kind })), onAdd: (e) => e.target.value && setG(i, { ids: g.ids.concat(e.target.value) }),
+        ...this.adds(g, i, others, setG),
         k: g.k, onK: (e) => setG(i, { k: e.target.value }), say: g.ids.length ? (g.ids.length - Math.min(g.need, g.ids.length) ? 'With ' + (g.ids.length - Math.min(g.need, g.ids.length)) + ' down it works with limits. With more down it ' + (g.k === 'stop' ? 'stops.' : 'still works, with limits.') : 'With any one down it ' + (g.k === 'stop' ? 'stops.' : 'works with limits.')) : 'Add the members, such as the CVMs of a cluster.',
         rl: 'Remove group ' + (i + 1), remove: () => this.setState((z) => ({ groups: z.groups.filter((_, j) => j !== i) }))
       })),
@@ -1154,7 +1239,7 @@ class CompEdit extends Base {
       vs: d.net.map((v, i) => {
         const sw = [...new Set(v.nics.map((n) => n.sw).filter(Boolean))];
         return { hid: 'v' + i, name: v.name, onName: (e) => setV(i, { name: e.target.value.slice(0, 30) }), use: v.use, onUse: (e) => setV(i, { use: e.target.value.slice(0, 60) }), bond: v.bond, onBond: (e) => setV(i, { bond: e.target.value.slice(0, 30) }), mode: v.mode, onMode: (e) => setV(i, { mode: e.target.value }), k: v.stop ? 'stop' : 'limit', onK: (e) => setV(i, { stop: e.target.value === 'stop' }),
-          nics: v.nics.map((n, k) => ({ hid: 'v' + i + 'n' + k, nic: n.nic, onNic: (e) => setN(i, k, { nic: e.target.value.slice(0, 20) }), sw: n.sw, onSw: (e) => setN(i, k, { sw: e.target.value }), port: n.port, onPort: (e) => setN(i, k, { port: e.target.value.slice(0, 30) }), nl: 'NIC ' + (k + 1) + ' of ' + (v.name || 'this vswitch'), rl: 'Remove NIC ' + (k + 1) + ' of ' + (v.name || 'this vswitch'), remove: () => setV(i, { nics: v.nics.filter((_, m) => m !== k) }) })),
+          nics: v.nics.map((n, k) => ({ portErr: portErrOf(n), hid: 'v' + i + 'n' + k, nic: n.nic, onNic: (e) => setN(i, k, { nic: e.target.value.slice(0, 20) }), sw: n.sw, onSw: (e) => setN(i, k, { sw: e.target.value }), port: n.port, onPort: (e) => setN(i, k, { port: e.target.value.slice(0, 30) }), nl: 'NIC ' + (k + 1) + ' of ' + (v.name || 'this vswitch'), rl: 'Remove NIC ' + (k + 1) + ' of ' + (v.name || 'this vswitch'), remove: () => setV(i, { nics: v.nics.filter((_, m) => m !== k) }) })),
           switches: switches.map((x) => ({ id: x.id, name: x.name })), addNic: () => setV(i, { nics: v.nics.concat({ nic: 'eth' + v.nics.length, sw: '', port: '' }) }), rl: 'Remove vswitch ' + (v.name || i + 1), remove: () => setNet((n) => n.filter((_, j) => j !== i)),
           risk: !sw.length ? 'Choose the switch of each NIC.' : v.nics.length === 1 ? 'One NIC: this vswitch is down if ' + nm(sw[0]) + ' or its port fails.' : sw.length === 1 ? 'All NICs go to ' + nm(sw[0]) + ': that switch is a single point of failure.' : 'It survives the loss of one switch.', bg: sw.length > 1 && v.nics.length > 1 ? '#e2f4e8' : '#ffe2a3', fg: sw.length > 1 && v.nics.length > 1 ? '#0f4d27' : '#4a2f00' };
       }),
@@ -1168,6 +1253,22 @@ class CompEdit extends Base {
     this.first = { needs: { ...needs }, used: { ...used } }; this.state = { d: c ? { ...c, net: (c.net || []).map((v) => ({ ...v, nics: v.nics.map((n) => ({ ...n })) })), part: c.part || '' } : { name: '', kind: '', desc: '', env: '', fqdns: [], ips: [], restricted: false, all: '', deps: [], net: [], part: '' }, groups: c ? c.deps.filter((d) => d.ids).map((d) => ({ ...d, ids: [...d.ids] })) : [], needs, used, tab: 'needs', lq: '', add: null, aq: '', fqErr: '', ipErr: '', del: false, busy: false };
   }
   // every component as it would be once saved
+  // 1.6: who can be a member. An AHV cluster (Prism Element) keeps its nodes and CVMs in its own subnets; a vSphere cluster may stretch
+  // over two sites (vSphere Metro Storage Cluster), so other subnets are listed too, marked. Parts of another component are left out.
+  adds(g, i, others, setG) {
+    const s = this.state, d = s.d, subOf = (ip) => S.subnets.find((x) => { const c = cidrOf(x.cidr); return c && isV4(ip) && ip2n(ip) >= c.lo && ip2n(ip) <= c.hi; });
+    const mine = new Set(d.ips.concat(...g.ids.map((id) => (S.elements.find((x) => x.id === id) || { ips: [] }).ips)).map(subOf).filter(Boolean).map((x) => x.id));
+    const inMine = (x) => x.ips.some((ip) => { const n = subOf(ip); return n && mine.has(n.id); }), ahv = d.kind === 'AHV cluster', vmw = d.kind === 'VMware cluster', wide = (s.wide || {})[i];
+    // a cluster is never a member of another cluster's group
+    const base = others.filter((x) => !g.ids.includes(x.id) && (!x.part || x.part === this.id) && !((ahv || vmw) && mainIn(CFG.type, x.kind) === 'Clusters'));
+    const list = ahv && mine.size && !wide ? base.filter(inMine) : base, names = S.subnets.filter((x) => mine.has(x.id)).map((x) => x.name + ' ' + x.cidr).join(', ');
+    const hidden = base.length - list.length;
+    return { adds: list.sort((a, b) => (vmw ? (inMine(b) ? 1 : 0) - (inMine(a) ? 1 : 0) : 0) || byName(a, b)).map((x) => ({ id: x.id, name: x.name + ', ' + x.kind + (vmw && mine.size && !inMine(x) ? ', other subnet (Metro)' : '') })),
+      onAdd: (e) => e.target.value && setG(i, { ids: g.ids.concat(e.target.value) }),
+      addNote: ahv ? (!mine.size ? 'Give the cluster its address first: then only the components in its subnets are listed.' : wide ? 'All components are listed, also outside ' + names + '.' : 'Only the components in the subnets of this cluster: ' + names + '. An AHV cluster keeps its nodes and CVMs together.' + (hidden ? ' ' + nOf(hidden, 'other component is', 'other components are') + ' not listed.' : ''))
+        : vmw && mine.size ? 'Components of other subnets are listed too, marked “other subnet (Metro)”: a vSphere Metro Storage Cluster stretches over two sites.' : '',
+      canWiden: ahv && mine.size > 0, widenLabel: wide ? 'Only its subnets' : 'Show all components', widen: () => this.setState((z) => ({ wide: { ...(z.wide || {}), [i]: !wide } })) };
+  }
   draft() { const s = this.state, mine = { ...s.d, id: this.id, deps: Object.entries(s.needs).map(([id, k]) => ({ id, k })).concat(this.groups()), net: this.net() }, rest = S.elements.filter((x) => x.id !== this.id).map((x) => ({ ...x, deps: x.deps.filter((d) => d.id !== this.id).concat(s.used[x.id] ? { id: this.id, k: s.used[x.id] } : []) })); return rest.concat(mine); }
   renderVals() {
     const s = this.state, d = s.d, up = (o) => this.setState((z) => ({ d: { ...z.d, ...o }, del: false })), draft = this.draft(), links = linksOf(draft), side = s.tab, put = (o) => this.setState((z) => ({ [side]: { ...z[side], ...o }, del: false })), off = (id) => this.setState((z) => { const n = { ...z[side] }; delete n[id]; return { [side]: n, del: false }; });
@@ -1192,9 +1293,9 @@ class CompEdit extends Base {
       ...(() => { const n = others.filter((x) => x.part && !s[side][x.id] && !all(x.id)).length; return { hasParts: n > 0, showParts: !!s.showParts, onShowParts: () => this.setState({ showParts: !s.showParts }), partsLabel: 'Show the parts of clusters too (' + nOf(n, 'node, CVM or worker', 'nodes, CVMs and workers') + ')' }; })(),
       loop: loop ? loop.map(label).join(' and ') + ' need each other, so none of them can start first. Choose “Works with limits” for one of them if that is true.' : '',
       isAll: !!d.all, onAll: () => up({ all: d.all ? '' : 'limit' }), aStop: d.all === 'stop', aLimit: d.all === 'limit', setAStop: () => up({ all: 'stop' }), setALimit: () => up({ all: 'limit' }),
-      ...this.extra(others), ...this.ways(),
-      cantSave: !d.name.trim() || taken || s.busy || this.ways().waysBad, cancel: done,
-      save: async () => { this.setState({ busy: true }); const list = (k) => Object.entries(s[k]).map(([id, v]) => ({ id, k: v })), r = await act(this.old ? 'PUT' : 'POST', '/api/components' + (this.old ? '/' + this.id : ''), { access: toAccess(d.access), name: d.name.trim(), kind: d.kind.trim(), desc: d.desc.trim(), env: d.env, fqdns: d.fqdns, ips: d.ips, restricted: d.restricted, all: d.all, needs: list('needs'), used: list('used'), part: d.part, groups: this.groups(), net: this.net() }, 'Component saved'); if (!r) return this.setState({ busy: false }); S.compId = r.id; if (S.compBack === 'DepMap') S.mapSel = r.id; done(); },
+      ...this.extra(others), ...this.ways(), pa: this.partsAccess(),
+      cantSave: !d.name.trim() || taken || s.busy || this.ways().waysBad || this.portBad || this.paBad, cancel: done,
+      save: async () => { this.setState({ busy: true }); const list = (k) => Object.entries(s[k]).map(([id, v]) => ({ id, k: v })), r = await act(this.old ? 'PUT' : 'POST', '/api/components' + (this.old ? '/' + this.id : ''), { access: toAccess(d.access), name: d.name.trim(), kind: d.kind.trim(), desc: d.desc.trim(), env: d.env, fqdns: d.fqdns, ips: d.ips, restricted: d.restricted, all: d.all, needs: list('needs'), used: list('used'), part: d.part, groups: this.groups(), net: this.net() }, 'Component saved'); if (!r) return this.setState({ busy: false }); const pw = this.paSave ? this.paSave() : null; if (pw && !(await act('PUT', '/api/clusters/' + r.id + '/access', { parts: Object.fromEntries(Object.entries(pw).map(([k, l]) => [k, toAccess(l)])) }))) return this.setState({ busy: false }); S.compId = r.id; if (S.compBack === 'DepMap') S.mapSel = r.id; done(); },
       canDel: !!this.old, delErr: '', delLabel: s.del ? 'Click again to delete' + (count('used') ? ', ' + count('used') + (count('used') === 1 ? ' component uses it' : ' components use it') : '') : 'Delete component',
       del: async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/components/' + this.id, undefined, 'Component deleted')) { S.mapSel = null; done(); } else this.setState({ del: false }); }
     };
@@ -1360,7 +1461,7 @@ const MODES = ['Active-backup', 'LACP (802.3ad)', 'Balance-SLB', 'Balance-TCP', 
 const bump = (ip, i) => (isV4(ip) ? n2ip(ip2n(ip) + i) : ip);
 const portAt = (port, i) => (port || '').replace(/(\d+)(?!.*\d)/, (n) => String(+n + i));
 // switch port -> who uses it, from the components already in Adminbox
-const usedPorts = () => { const m = new Map(); S.elements.forEach((e) => (e.net || []).forEach((v) => v.nics.forEach((k) => k.sw && k.port && m.set(k.sw + '|' + k.port, e.name + ' (' + k.nic + ')')))); return m; };
+const usedPorts = (skip) => { const m = new Map(); S.elements.forEach((e) => (skip && skip.has(e.id)) || (e.net || []).forEach((v) => v.nics.forEach((k) => k.sw && k.port && m.set(k.sw + '|' + k.port, e.name + ' (' + k.nic + ')')))); return m; };
 // the first Ethernet1/N where N to N+count-1 are free on every switch given
 const freePort = (sws, count, also) => { const u = usedPorts(); for (let k = 1; k < 200; k++) { let free = true; for (const sw of sws) for (let i = 0; i < count; i++) if (u.has(sw + '|Ethernet1/' + (k + i)) || also.has(sw + '|Ethernet1/' + (k + i))) free = false; if (free) return 'Ethernet1/' + k; } return ''; };
 const formPorts = (vss, n) => { const o = new Set(); vss.forEach((v) => v.nics.forEach((k) => { for (let i = 0; i < n; i++) if (k.port) o.add(k.sw + '|' + portAt(k.port, i)); })); return o; };
@@ -1391,17 +1492,21 @@ class ClusterNew extends Base {
     const rangeName = (r, x) => (r.type === 'dhcp' ? 'the DHCP range of ' + x.name : r.type === 'ipam' ? 'the ' + (r.note ? r.note.toLowerCase() : 'address pool') + ' of ' + ((S.elements.find((e) => e.id === r.el) || {}).name || x.name) : 'a reserved range of ' + x.name + (r.note ? ' (' + r.note + ')' : ''));
     const subOf = (ip) => S.subnets.find((x) => { const c = cidrOf(x.cidr); return c && isV4(ip) && ip2n(ip) >= c.lo && ip2n(ip) <= c.hi; });
     const over = new Set(s.over || []);
+    // 1.6: components replaced by this cluster (from a scan); deleted at Create, once the name is typed. The same rule as the server for the name.
+    const rep = (s.replace || []).map((id) => S.elements.find((e) => e.id === id)).filter(Boolean), repIds = new Set(rep.map((e) => e.id)), repNames = new Set(rep.map((e) => e.name.toLowerCase()));
+    const rpNeed = (() => { const by = (l) => l.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)); const l = by(rep.filter((e) => rep.some((o) => o.part === e.id))); const top = l.length ? l : by(rep.filter((e) => !e.part)); return (top[0] || by([...rep])[0] || {}).name || ''; })();
+    const rpOk = !rep.length || (s.rpTyped || '').trim() === rpNeed;
     // addresses of the form taken in their subnet under another name: they can be taken over
-    const otherName = (ip) => { const x = subOf(ip), t = x && x.ips.find((k) => k.ip === ip); if (!t || S.elements.some((e) => e.ips.includes(ip)) || all.some((a) => a.v.trim() === ip && (t.host === a.who || t.fqdn === fq(a.who)))) return null; return { x, t }; };
+    const otherName = (ip) => { const x = subOf(ip), t = x && x.ips.find((k) => k.ip === ip); if (!t || S.elements.some((e) => !repIds.has(e.id) && e.ips.includes(ip)) || repNames.has((t.host || '').toLowerCase()) || all.some((a) => a.v.trim() === ip && (t.host === a.who || t.fqdn === fq(a.who)))) return null; return { x, t }; };
     const clash = (v) => {
       const ip = v.trim(); if (!ip) return ''; if (!isV4(ip)) return 'Not an IPv4 address'; if (count[ip] > 1) return 'Used twice in this form'; if (inLb(ip)) return 'In the load balancer pool of this cluster';
-      const e = S.elements.find((x) => x.ips.includes(ip)); if (e) return 'Already on ' + e.name;
+      const e = S.elements.find((x) => !repIds.has(x.id) && x.ips.includes(ip)); if (e) return 'Already on ' + e.name;
       const x = subOf(ip); if (!x) return ''; const c = cidrOf(x.cidr);
       if (ip2n(ip) === c.lo || ip2n(ip) === c.hi) return (ip2n(ip) === c.lo ? 'Network' : 'Broadcast') + ' address of ' + x.name;
       if (x.gw === ip) return 'Gateway of ' + x.name;
       // an address taken for the same name (found by a scan, or written before) is taken over by the new component
       // 1.5a: or, when the admin chose to, an address taken under another name
-      const t = x.ips.find((k) => k.ip === ip); if (t && !over.has(ip) && !all.some((a) => a.v.trim() === ip && (t.host === a.who || t.fqdn === fq(a.who)))) return 'Taken in ' + x.name + ' by ' + (t.host || t.owner);
+      const t = x.ips.find((k) => k.ip === ip); if (t && !over.has(ip) && !repNames.has((t.host || '').toLowerCase()) && !all.some((a) => a.v.trim() === ip && (t.host === a.who || t.fqdn === fq(a.who)))) return 'Taken in ' + x.name + ' by ' + (t.host || t.owner);
       if (t) return '';
       const r = (x.ranges || []).find((g) => isV4(g.from) && isV4(g.to) && ip2n(ip) >= ip2n(g.from) && ip2n(ip) <= ip2n(g.to)); return r ? 'In ' + rangeName(r, x) : '';
     };
@@ -1435,10 +1540,10 @@ class ClusterNew extends Base {
     const nodeRows = rows('nodes', P_.roles, nodeName, P_.word), ctlRows = P_.ctl ? rows('ctls', P_.ctl.roles, ctlName, P_.ctl.word) : [];
     const steps = [{ k: 1, label: 'Platform and name' }, { k: 2, label: P_.word === 'host' ? 'Hosts' : 'Nodes' }].concat(P_.ctl ? [{ k: 3, label: P_.ctl.word + 's' }] : [], [{ k: 4, label: 'Cluster' }, { k: 5, label: 'Check and create' }]);
     const order = steps.map((x) => x.k), at = order.indexOf(s.step);
-    const sameName = (x) => S.elements.find((e) => e.name.toLowerCase() === x.toLowerCase());
+    const sameName = (x) => S.elements.find((e) => !repIds.has(e.id) && e.name.toLowerCase() === x.toLowerCase());
     const showNet = !K || s.runOn === 'metal' || (s.runOn === null && !S.elements.some(isHost)), vss = s.vss || [], NW = NETW[P_.id], defUse = NW.use, swName = (id) => (S.elements.find((e) => e.id === id) || {}).name || '?';
     const useOf = (v, j) => (v.use === null ? (j === 0 ? defUse : '') : v.use);
-    const taken = usedPorts(), count2 = {}; vss.forEach((v) => v.nics.forEach((k) => { for (let i = 0; i < n; i++) if (k.port) { const key = k.sw + '|' + portAt(k.port, i); count2[key] = (count2[key] || 0) + 1; } }));
+    const taken = usedPorts(repIds), count2 = {}; vss.forEach((v) => v.nics.forEach((k) => { for (let i = 0; i < n; i++) if (k.port) { const key = k.sw + '|' + portAt(k.port, i); count2[key] = (count2[key] || 0) + 1; } }));
     const portErr = (k) => { if (!k.port) return ''; for (let i = 0; i < n; i++) { const pt = portAt(k.port, i), key = k.sw + '|' + pt; if (count2[key] > 1) return pt + ' on ' + swName(k.sw) + ' is used twice in this form'; if (taken.has(key)) return pt + ' on ' + swName(k.sw) + ' is already used by ' + taken.get(key); } return ''; };
     const nicCount = {}; vss.forEach((v) => v.nics.forEach((k) => { const x = k.nic.trim(); if (x) nicCount[x] = (nicCount[x] || 0) + 1; }));
     const nicErr = (k) => (!k.nic.trim() ? 'Give the NIC a name' : nicCount[k.nic.trim()] > 1 ? 'Used twice' : '');
@@ -1497,10 +1602,10 @@ class ClusterNew extends Base {
     ].concat(P_.ctl ? [{ title: nOf(n, P_.ctl.word, P_.ctl.word + 's'), items: ctlRows.map((r, i) => r.name + ': ' + ipText(r, P_.ctl.roles) + '. Runs on ' + nodeRows[i].name) }] : [],
       s.take ? [{ title: 'Addresses taken in Network', items: inSub.length || lbSub ? inSub.map((a) => a.ip + ' in ' + subOf(a.ip).name + ', for ' + a.who + ' (' + a.role + ')').concat(lbSub ? [lb.a + ' to ' + lb.b + ' in ' + lbSub.name + ', the load balancer pool of ' + base] : []) : ['None of these addresses is in one of your subnets.'] }] : [],
       outSub.length ? [{ title: 'Not in a subnet: only written on the components', items: outSub.map((a) => a.ip + ', ' + a.who + ' (' + a.role + ')') }] : [],
-      s.waysOn ? [{ title: 'Ways in', items: [].concat(usual.cl.map((w) => base + ': ' + wayText(w)), nodeRows.flatMap((r) => usual.node(r).map((w) => r.name + ': ' + wayText(w))), ctlRows.flatMap((r) => usual.ctl(r).map((w) => r.name + ': ' + wayText(w)))) }] : [],
+      s.waysOn ? [{ title: 'How to access them', items: [].concat(usual.cl.map((w) => base + ': ' + wayText(w)), nodeRows.flatMap((r) => usual.node(r).map((w) => r.name + ': ' + wayText(w))), ctlRows.flatMap((r) => usual.ctl(r).map((w) => r.name + ': ' + wayText(w)))) }] : [],
       envAll.length ? [{ title: 'Added in Environments', items: envNew.map((x, k) => (x === envCl ? 'One row: ' : 'Listed under it: ') + x.f + ', ' + x.ip + (x === envCl ? ', ' + s.env + (s.envCats.length ? ', ' + s.envCats.join(', ') : '') : '')).concat(envOld.map((x) => x.f + ' is already there: kept as it is, and listed under it')) }] : []);
     const create = async () => {
-      if (allIssues.length || s.busy) return;
+      if (allIssues.length || s.busy || !rpOk) return;
       const pairs = (r, roles) => r.cells.map((cell, k) => ({ role: roles[k], ip: cell.v }));
       const body = {
         platform: P_.id, name: base, kind: P_.cl, domain: dom, env: s.env, desc: (K ? DISTS.find((d) => d.id === s.dist).t : P_.label) + ' cluster of ' + nOf(n, P_.word, P_.word + 's'),
@@ -1510,12 +1615,13 @@ class ClusterNew extends Base {
         ctls: ctlRows.map((r, i) => ({ name: r.name, kind: P_.ctl.type, on: i, ips: pairs(r, P_.ctl.roles), access: toAccess(usual.ctl(r)) })),
         cp: K ? cpN : 0, need: needN, wneed: Math.max(1, wNeedN), deps: deps.filter((e) => s.deps[e.id]).map((e) => e.id), runs_on: onHost ? onHost.id : '',
         pool: K && lb.a ? { from: lb.a, to: lb.b } : null, nets: K ? [{ role: 'Pod network', cidr: s.pods.trim() }, { role: 'Service network', cidr: s.svc.trim() }] : [],
-        meta: K ? { dist: s.dist, cni: s.cni } : {}, take: s.take, takeover: [...over].filter((ip) => all.some((a) => a.v.trim() === ip)), servers: envNew.map((x) => x.name), cats: s.envCats
+        meta: K ? { dist: s.dist, cni: s.cni } : {}, take: s.take, takeover: [...over].filter((ip) => all.some((a) => a.v.trim() === ip)), servers: envNew.map((x) => x.name), cats: s.envCats, replace: rep.map((e) => e.id), confirm: rep.length ? (s.rpTyped || '').trim() : ''
       };
       this.setState({ busy: true });
       const d = await act('POST', '/api/clusters', body);
       if (!d) return this.setState({ busy: false });
       toast(base + ' created: ' + nOf(n, P_.word, P_.word + 's') + (P_.ctl ? ', ' + nOf(n, P_.ctl.word, P_.ctl.word + 's') : '') + (d.taken ? ', ' + nOf(d.taken, 'address', 'addresses') + ' taken' : '') + (d.servers ? ', ' + nOf(d.servers, 'server', 'servers') + ' added in Environments' : ''));
+      if (rep.length) setTimeout(() => toast(nOf(rep.length, 'component', 'components') + ' replaced: ' + rep.map((e) => e.name).join(', ')), 3200);
       go(compHref(d.id));
     };
     const c = (on) => (on ? { bg: '#2a1210', fg: '#ffffff', line: '#2a1210', dotBg: '#ffffff', dotFg: '#2a1210' } : { bg: '#ffffff', fg: '#2a1210', line: '#ecd9d7', dotBg: '#f8f0ef', dotFg: '#2a1210' });
@@ -1574,7 +1680,10 @@ class ClusterNew extends Base {
       imp: !!s.imp, impErr: s.imp && s.imp.err ? 'Could not read ' + s.imp.file + '. ' + s.imp.err : '', impOk: !!(s.imp && !s.imp.err),
       impText: s.imp && s.imp.text ? s.imp.text : s.imp && !s.imp.err ? 'Filled from ' + s.imp.file + ': ' + nOf(s.imp.used, 'line', 'lines') + ' used' + (s.imp.ignored.length ? ', ' + nOf(s.imp.ignored.length, 'line', 'lines') + ' ignored.' : '.') + ' Check every step, then create.' : '',
       impList: s.imp && !s.imp.err ? s.imp.ignored.concat(s.imp.notes) : [], impClose: () => this.setState({ imp: null }),
-      create, cantCreate: allIssues.length > 0 || s.busy, createLabel: 'Create ' + base + ' and its ' + nOf(n + (P_.ctl ? ctlRows.length : 0), 'part', 'parts')
+      create, cantCreate: allIssues.length > 0 || s.busy || !rpOk,
+      rp: { on: s.step === 5 && rep.length > 0, title: 'This cluster replaces ' + nOf(rep.length, 'component', 'components'), items: rep.map((e) => e.name + ' (' + e.kind + (e.ips.length ? ', ' + e.ips.join(', ') : '') + ')'),
+        keep: 'They are deleted from the map at Create. Their addresses stay taken in Network and go to the new components; what depended on them now depends on the new ones. Environments, accounts and passwords are not touched.',
+        label: 'Type ' + rpNeed + ' to confirm', typed: s.rpTyped || '', onTyped: (e) => up({ rpTyped: e.target.value }), help: rpOk ? 'Confirmed.' : 'Create stays grey until the name is typed exactly.' }, createLabel: 'Create ' + base + ' and its ' + nOf(n + (P_.ctl ? ctlRows.length : 0), 'part', 'parts')
     };
   }
   mark(n) { const o = {}; for (let i = 0; i < n; i++) { o['nodes' + i] = true; o['ctls' + i] = true; } return o; }
@@ -1814,11 +1923,23 @@ class Projects extends Base {
 
 // ---------- shell
 // ---------- Administration, Categories and Administration, Component types: one page for both lists
+// 1.6: the whole list behind "and 6 more", as a table to sort and filter: servers, accounts or components
+const POP_COLS = {
+  server: [['f', 'Server'], ['ip', 'IP address'], ['env', 'Environment'], ['cats', 'Categories']],
+  account: [['name', 'Account'], ['desc', 'Description'], ['srv', 'Servers'], ['cats', 'Categories']],
+  component: [['name', 'Component'], ['ips', 'Addresses'], ['env', 'Environment'], ['part', 'Part of']]
+};
+function popRows(kind, n, cfg) {
+  const elName = (id) => (S.elements.find((x) => x.id === id) || {}).name || '';
+  if (kind === 'server') return S.servers.filter((x) => x.cats.includes(n)).map((x) => ({ f: x.f, ip: x.ip, env: x.env, cats: x.cats.join(', ') }));
+  if (kind === 'account') return S.accounts.filter((a) => a.cats.includes(n)).map((a) => ({ name: a.name, desc: a.desc || '', srv: a.srv.map((id) => (S.servers.find((v) => v.id === id) || {}).f).filter(Boolean).join(', '), cats: a.cats.join(', ') }));
+  return S.elements.filter((c) => c.kind === n).map((c) => ({ name: c.name, ips: c.ips.concat(c.fqdns).join(', '), env: c.env || '', part: elName(c.part) }));
+}
 const few = (names) => (!names.length ? 'None' : names.length <= 4 ? names.join(', ') : names.slice(0, 4).join(', ') + ' and ' + (names.length - 4) + ' more');
 const nOf = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 const USUAL_CATS = ['Directory', 'DNS', 'Network', 'Databases', 'Storage', 'Backup', 'Web apps', 'Virtualization', 'Monitoring', 'Remote access'];
 class NameList extends Base {
-  state = { d: null, del: false, busy: false };
+  state = { d: null, del: false, busy: false, pop: null };
   renderVals() {
     const cfg = this.props.page === 'Types' ? CFG.type : CFG.cat, L = cfg.L(), N = cfg.noun, Ns = cfg.nouns, mainWord = cfg.icons ? 'main type' : 'main category', base = '/api/names/' + cfg.key;
     const s = this.state, d = s.d, names = cfg.all(), same = (a, b) => a.toLowerCase() === b.toLowerCase(), isCat = !!d && d.kind === 'cat', isMain = !!d && d.kind === 'main', own = L.mains || [];
@@ -1836,8 +1957,21 @@ class NameList extends Base {
       this.setState(r ? { d: null, busy: false } : { busy: false });
     };
     const openCat = (c) => this.setState({ d: { kind: 'cat', orig: c, name: c, main: mo(c), mainName: '', icon: (L.icons || {})[c] || '' }, del: false });
+    const P = s.pop, close = () => { const back = P && document.getElementById(P.from); this.setState({ pop: null }); if (back) setTimeout(() => back.focus()); };
+    const cell = (c, x, j) => { const kind = x[0], id = 'more-' + j + '-' + c.replace(/[^A-Za-z0-9]+/g, '-');
+      return { text: few(x[2]), more: x[2].length > 4, id, al: 'See all ' + nOf(x[2].length, x[0], x[1]) + ' in ' + c,
+        open: () => { this.setState({ pop: { n: c, kind, many: x[1], q: '', k: POP_COLS[kind][0][0], asc: true, from: id } }); setTimeout(() => { const f = document.getElementById('pop-q'); if (f) f.focus(); }); } }; };
+    const pop = (() => {
+      if (!P) return { on: false };
+      const cols = POP_COLS[P.kind], all = popRows(P.kind, P.n, cfg), q = P.q.trim().toLowerCase(), cmp = (a, b) => String(a[P.k]).localeCompare(String(b[P.k]), undefined, { numeric: true, sensitivity: 'base' });
+      const rows = all.filter((r) => !q || cols.some(([k]) => String(r[k]).toLowerCase().includes(q))).sort((a, b) => (P.asc ? cmp(a, b) : cmp(b, a)));
+      return { on: true, title: P.n + ': ' + nOf(all.length, P.many.replace(/s$/, ''), P.many), q: P.q, onQ: (e) => this.setState({ pop: { ...P, q: e.target.value.slice(0, 80) } }),
+        shown: q ? rows.length + ' of ' + all.length + ' shown' : 'Click a column title to sort by it.', none: !rows.length,
+        heads: cols.map(([k, label]) => ({ label, sort: P.k === k ? (P.asc ? 'ascending' : 'descending') : 'none', mark: P.k === k ? (P.asc ? ' ▲' : ' ▼') : '', al: 'Sort by ' + label.toLowerCase(), pick: () => this.setState({ pop: { ...P, k, asc: P.k === k ? !P.asc : true } }) })),
+        rows: rows.map((r) => ({ first: r[cols[0][0]], rest: cols.slice(1).map(([k]) => r[k] || '—') })), close, key: (e) => { if (e.key === 'Escape') close(); }, back: (e) => { if (e.target === e.currentTarget) close(); } };
+    })();
     return {
-      listing: !d, editing: !!d, isCat, icons: !!cfg.icons, isIcon: isCat && !!cfg.icons, heads: cfg.icons ? ['Used by'] : ['Servers', 'Accounts'], firstHead: cfg.Noun,
+      pop, listing: !d, editing: !!d, isCat, icons: !!cfg.icons, isIcon: isCat && !!cfg.icons, heads: cfg.icons ? ['Used by'] : ['Servers', 'Accounts'], firstHead: cfg.Noun,
       addLabel: 'Add a ' + N, addMainLabel: 'Add a ' + mainWord,
       title: !d ? cfg.page : isCat ? (isNew ? 'New ' + N : 'Edit ' + d.orig) : isNew ? 'New ' + mainWord : 'Edit ' + mainWord + ' ' + d.orig,
       subtitle: d ? '' : cfg.icons ? 'Types describe the components of the dependency map and choose their icon. Each one sits under a main type, so the menus stay short. Rename one here, and every component that has it follows.' : 'Categories sort the servers in Environments and the accounts in the Vault. Each one sits under a main category, so the menus stay short. Rename one here, and everything that has it follows.',
@@ -1846,7 +1980,7 @@ class NameList extends Base {
       add: () => this.setState({ d: { kind: 'cat', orig: '', name: '', main: own[0] || OTHER, mainName: '', icon: '' }, del: false }),
       addMain: () => this.setState({ d: { kind: 'main', orig: '', name: '' }, del: false }),
       groups: withOther.map((m) => { const list = inMain(m); return { name: m, count: list.length ? nOf(list.length, N, Ns) : 'Empty', canEdit: m !== OTHER, el: 'Rename the ' + mainWord + ' ' + m, edit: () => this.setState({ d: { kind: 'main', orig: m, name: m }, del: false }),
-        rows: list.map((c) => { const u = cfg.usedBy(c); return { name: c, ic: cfg.icons ? icon(c, 20) : null, unused: u.every((x) => !x[2].length), cols: u.map((x) => few(x[2])), el: 'Edit ' + c, edit: () => openCat(c) }; }) }; }),
+        rows: list.map((c) => { const u = cfg.usedBy(c); return { name: c, ic: cfg.icons ? icon(c, 20) : null, unused: u.every((x) => !x[2].length), cols: u.map((x, j) => cell(c, x, j)), el: 'Edit ' + c, edit: () => openCat(c) }; }) }; }),
       nameLabel: isMain ? 'Name of the ' + mainWord : 'Name', nameHelp: isMain ? (cfg.icons ? 'Such as Network, Compute or Storage.' : 'Such as Infrastructure, Data or Applications.') + ' At most 40 characters.' : (cfg.icons ? 'Such as Load balancer, NAS or Hypervisor.' : 'Such as Hypervisor, Backup or Monitoring.') + ' At most 40 characters.',
       mainLabel: cfg.icons ? 'Main type' : 'Main category', mainHelp: 'The menus show the ' + mainWord + 's first, then the ' + Ns + ' under the one you point at.', newMainLabel: 'Name of the new ' + mainWord,
       name: d ? d.name : '', onName: (e) => this.setState({ d: { ...d, name: e.target.value.slice(0, 40) }, del: false }), key: (e) => { if (e.key === 'Enter') save(); },
@@ -2508,7 +2642,86 @@ class Licences extends Base {
       pDel: async () => { if (used.length) return toast('Used by ' + nOf(used.length, 'licence', 'licences') + '. Delete them first.'); if (!s.pDel) return this.setState({ pDel: true }); if (await act('DELETE', '/api/licence-products/' + d.id, undefined, 'Product ' + d.name + ' deleted')) back(); } };
   }
 }
-const PAGES = { Bookings, Licences, Vpcs, Monitoring, MyCode, Code, ClusterNew, Updates, Categories: NameList, Types: NameList, SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
+// ---------- 1.6: the network of the nodes of a cluster: one layout for every node, then the ports of each; one layout for every CVM. PC page, no phone layout.
+class ClusterNet extends Base {
+  constructor(p) {
+    super(p); const c = S.elements.find((x) => x.id === S.netOf); this.c = c || null; if (!c || S.role !== 'Admin') setTimeout(() => go(c ? 'CompPage' : 'CompAdmin'));
+    const parts = c ? S.elements.filter((x) => x.part === c.id) : [], nodes = parts.filter((x) => (x.net || []).length).sort(byName), cvms = parts.filter((x) => x.kind === 'CVM').sort(byName);
+    this.nodes = nodes; this.cvms = cvms.map((x) => ({ x, host: nodes.find((n) => (x.deps || []).some((d) => d.id === n.id)) || null }));
+    const base = nodes[0] ? nodes[0].net : [], key = (v, n) => v.name + '|' + n.nic;
+    const layout = base.map((v) => ({ name: v.name, use: v.use || '', mode: v.mode, stop: v.stop, bond: v.bond || '', nics: v.nics.map((n) => ({ nic: n.nic, sw: n.sw })) }));
+    const ports = Object.fromEntries(nodes.map((x) => [x.id, Object.fromEntries(x.net.flatMap((v) => v.nics.map((n) => [key(v, n), n.port || ''])))]));
+    const subOf = (ip) => S.subnets.find((s) => { const q = cidrOf(s.cidr); return q && isV4(ip) && ip2n(ip) >= q.lo && ip2n(ip) <= q.hi; });
+    const c0 = this.cvms[0], roleOf = (x, ip, i) => (x.roles || {})[ip] || (i === 0 ? 'CVM' : 'Backplane');
+    const guessVs = (back) => (layout.find((v) => back && /backplane/i.test(v.use)) || layout.find((v) => /cvm|management/i.test(v.use)) || layout[0] || {}).name || '';
+    const cvl = c0 ? ((c0.x.meta || {}).vnics ? c0.x.meta.vnics.map((v) => ({ nic: v.nic, role: v.role, subnet: v.subnet, vs: v.vs }))
+      : c0.x.ips.map((ip, i) => { const role = roleOf(c0.x, ip, i), back = /backplane/i.test(role); return { nic: back ? 'eth2' : 'eth' + i, role, subnet: (subOf(ip) || {}).id || '', vs: guessVs(back) }; })) : [];
+    // where the nodes differ today from the first one
+    const sig = (net) => JSON.stringify(net.map((v) => [v.name, v.mode, v.nics.map((n) => [n.nic, n.sw])]));
+    this.diffs = nodes.slice(1).filter((x) => sig(x.net) !== sig(base)).map((x) => x.name + ' differs from ' + nodes[0].name + ': ' + x.net.map((v) => v.name + ' ' + v.mode + ' (' + v.nics.map((n) => n.nic).join(', ') + ')').join('; '));
+    this.first = { layout: JSON.parse(JSON.stringify(layout)), ports: JSON.parse(JSON.stringify(ports)), cvl: JSON.parse(JSON.stringify(cvl)) };
+    this.state = { layout, ports, cvl };
+  }
+  renderVals() {
+    const c = this.c; if (!c) return { name: '', layout: [], cols: [], prows: [], modes: MODES, switches: [], cv: { on: false } };
+    const s = this.state, nodes = this.nodes, ids = new Set(nodes.map((x) => x.id)), name = (id) => (S.elements.find((x) => x.id === id) || {}).name || '', key = (v, n) => v.name + '|' + n.nic;
+    const switches = S.elements.filter((x) => /switch|network|router|fabric/i.test(x.kind) && !ids.has(x.id)).sort(byName).map((x) => ({ id: x.id, name: x.name }));
+    const L = s.layout, setL = (f) => this.setState((z) => ({ layout: f(JSON.parse(JSON.stringify(z.layout))) }));
+    const layout = L.map((v, j) => { const sws = uniq(v.nics.map((n) => n.sw).filter(Boolean));
+      return { al: 'vswitch ' + v.name, name: v.name, onName: (e) => setL((l) => { l[j].name = e.target.value.trim().slice(0, 20); return l; }), use: v.use, onUse: (e) => setL((l) => { l[j].use = e.target.value.slice(0, 60); return l; }),
+        mode: v.mode, onMode: (e) => setL((l) => { l[j].mode = e.target.value; return l; }), remove: () => setL((l) => l.filter((_, a) => a !== j)),
+        addNic: () => setL((l) => { const all = l.flatMap((w) => w.nics.map((n) => n.nic)); let i = 0; while (all.includes('eth' + i)) i++; l[j].nics.push({ nic: 'eth' + i, sw: '' }); return l; }),
+        note: /LACP/.test(v.mode) && sws.length > 1 ? 'LACP across ' + sws.map(name).join(' and ') + ': they must run as one MLAG pair (Arista MLAG, Cisco vPC), with the same port-channel on both.' : sws.length === 1 && v.nics.length > 1 ? 'Every NIC goes to ' + name(sws[0]) + ': that switch is a single point of failure.' : v.nics.length === 1 ? 'A single NIC: ' + v.name + ' stops when its port or switch fails.' : '',
+        nics: v.nics.map((n, q) => ({ nic: n.nic, nicAl: 'NIC ' + (q + 1) + ' of ' + v.name + ' on every node', onNic: (e) => setL((l) => { l[j].nics[q].nic = e.target.value.trim().slice(0, 20); return l; }),
+          sw: n.sw, swAl: 'Switch of ' + n.nic + ' on every node', onSw: (e) => setL((l) => { l[j].nics[q].sw = e.target.value; return l; }), rmAl: 'Remove ' + n.nic + ' from every node', remove: () => setL((l) => { l[j].nics.splice(q, 1); return l; }) })) }; });
+    // the ports, node by node
+    const cols = L.flatMap((v) => v.nics.map((n) => ({ k: key(v, n), nic: n.nic, sw: name(n.sw) || 'no switch', swId: n.sw, vs: v.name + ', ' + v.mode })));
+    const portOf = (x, k) => (s.ports[x.id] || {})[k] || '', setP = (id, k, v) => this.setState((z) => ({ ports: { ...z.ports, [id]: { ...z.ports[id], [k]: v } } }));
+    const busy = new Map(); S.elements.filter((x) => !ids.has(x.id)).forEach((x) => (x.net || []).forEach((v) => v.nics.forEach((n) => n.sw && n.port && busy.set(n.sw + '|' + n.port.trim().toLowerCase(), x.name + ' (' + n.nic + ')'))));
+    const count = {}; nodes.forEach((x) => cols.forEach((co) => { const p_ = portOf(x, co.k).trim(); if (co.swId && p_) { const kk = co.swId + '|' + p_.toLowerCase(); count[kk] = (count[kk] || 0) + 1; } }));
+    const changes = [], notes = [];
+    const prows = nodes.map((x, ni) => ({ node: x.name, cells: cols.map((co) => {
+      const p_ = portOf(x, co.k).trim(), kk = co.swId + '|' + p_.toLowerCase(), was = (this.first.ports[x.id] || {})[co.k], moved = was !== undefined && was.trim() !== p_ && !!was.trim();
+      const err = !p_ ? 'Give the port' : !co.swId ? 'Choose the switch above' : count[kk] > 1 ? p_ + ' on ' + co.sw + ' is used twice here' : busy.has(kk) ? 'Already used by ' + busy.get(kk) : '';
+      if (moved) changes.push(x.name + ' ' + co.nic + ': ' + was.trim() + ' → ' + p_);
+      return { port: portOf(x, co.k), on: (e) => setP(x.id, co.k, e.target.value.slice(0, 30)), al: 'Port of ' + co.nic + ' on ' + x.name, err, line: err ? '#9b1219' : moved ? '#2a1210' : '#a0827f', was: moved ? 'Was ' + was.trim() : '',
+        canFill: ni === 0 && nodes.length > 1 && !!p_, fillAl: 'Fill down the ports of ' + co.nic, fill: () => this.setState((z) => ({ ports: Object.fromEntries(nodes.map((y, yi) => [y.id, { ...z.ports[y.id], [co.k]: portAt(p_, yi) }])) })) }; }) }));
+    // what changed in the layout, for every node
+    const F = this.first.layout, fk = new Map(F.flatMap((v) => v.nics.map((n) => [key(v, n), { v, n }])));
+    L.forEach((v) => { const o = F.find((w) => w.name === v.name); if (!o) changes.push('Every node: new ' + v.name + ', ' + v.mode); else if (o.mode !== v.mode) changes.push('Every node, ' + v.name + ': ' + o.mode + ' → ' + v.mode); });
+    F.forEach((o) => { if (!L.some((v) => v.name === o.name)) changes.push('Every node: ' + o.name + ' removed'); });
+    cols.forEach((co) => { const o = fk.get(co.k); if (!o) changes.push('Every node: ' + co.nic + ' added on ' + co.vs.split(',')[0] + ', to ' + co.sw); else if (o.n.sw !== co.swId) changes.push('Every node, ' + co.nic + ': ' + (name(o.n.sw) || 'no switch') + ' → ' + co.sw); });
+    fk.forEach((o, k2) => { if (!cols.some((co) => co.k === k2)) changes.push('Every node: ' + o.n.nic + ' removed from ' + o.v.name); });
+    if (this.diffs.length) changes.push(nOf(this.diffs.length, 'node is', 'nodes are') + ' brought to the same layout as ' + nodes[0].name);
+    // the CVMs
+    const subOf = (ip) => S.subnets.find((x) => { const q = cidrOf(x.cidr); return q && isV4(ip) && ip2n(ip) >= q.lo && ip2n(ip) <= q.hi; }), subName = (id) => { const x = S.subnets.find((k2) => k2.id === id); return x ? x.name + ' ' + x.cidr : 'no subnet'; };
+    const setC = (k2, o) => this.setState((z) => ({ cvl: z.cvl.map((v, a) => (a === k2 ? { ...v, ...o } : v)) }));
+    const ipOf = (x, v, i) => Object.keys(x.roles || {}).find((ip) => x.roles[ip] === v.role) || x.ips[i] || '';
+    s.cvl.forEach((v, k2) => { const o = this.first.cvl[k2]; if (o && (o.subnet !== v.subnet || o.vs !== v.vs)) changes.push('Every CVM ' + v.nic + ': ' + subName(o.subnet) + ' on ' + o.vs + ' → ' + subName(v.subnet) + ' on ' + v.vs); });
+    s.cvl.forEach((v) => { const w = L.find((z) => z.name === v.vs); if (w && /backplane/i.test(v.role) && w.nics.length < 2) notes.push('The backplane (' + v.nic + ') goes through ' + v.vs + ', which has a single NIC.'); });
+    const addrs = this.cvms.map(({ x, host }) => { const bad = (host ? [] : [x.name + ' is linked to no node: link it to its node in its form first']).concat(s.cvl.map((v, i) => { const ip = ipOf(x, v, i), sb = subOf(ip); return !ip ? v.nic + ' has no ' + v.role + ' address' : v.subnet && (!sb || sb.id !== v.subnet) ? ip + ' is not in ' + subName(v.subnet) : ''; })).filter(Boolean);
+      return { cvm: x.name, host: host ? host.name : 'unknown node', text: s.cvl.map((v, i) => v.nic + ' ' + (ipOf(x, v, i) || '?')).join(', '), err: bad.join('. ') }; });
+    const cvBad = s.cvl.some((v) => !v.subnet || !v.vs || !L.some((w) => w.name === v.vs)) || addrs.some((a) => a.err);
+    const bad = prows.reduce((n, r) => n + r.cells.filter((x) => x.err).length, 0) + (L.some((v) => !v.name || v.nics.some((n) => !n.nic || !n.sw)) ? 1 : 0) + (cvBad ? 1 : 0);
+    return { name: c.name, back: () => { S.compId = c.id; }, hasNodes: nodes.length > 0, none: nodes.length ? '' : 'Its nodes have no network yet. Give one to a node, or make the cluster with New cluster.',
+      subtitle: 'The layout is the same on every node: set it once. Then only the ports differ. The CVMs share one layout too.',
+      layoutHelp: 'Its vswitches, their bond mode, and the switch of each NIC, for all ' + nOf(nodes.length, 'node', 'nodes') + ' at once.', layout, modes: MODES, switches,
+      addVs: () => setL((l) => { let i = 0; while (l.some((w) => w.name === 'vs' + i)) i++; const all = l.flatMap((w) => w.nics.map((n) => n.nic)); let e = 0; while (all.includes('eth' + e)) e++; l.push({ name: 'vs' + i, use: '', mode: 'Active-backup', stop: false, bond: 'br' + i + '-up', nics: [{ nic: 'eth' + e, sw: '' }, { nic: 'eth' + (e + 1), sw: '' }] }); return l; }),
+      cols, prows, hasDiff: this.diffs.length > 0, diffTitle: 'The nodes differ today. Saving gives them all the layout of ' + (nodes[0] || {}).name + ', shown below:', diffs: this.diffs,
+      cv: { on: this.cvms.length > 0, help: 'Each NIC of the CVMs goes to the same subnet, through the same vswitch of its node, on every CVM. Only their addresses differ.',
+        rows: s.cvl.map((v, k2) => ({ nic: v.nic, role: v.role, sub: v.subnet, onSub: (e) => setC(k2, { subnet: e.target.value }), subAl: 'Subnet of ' + v.nic + ' on every CVM', vs: v.vs, onVs: (e) => setC(k2, { vs: e.target.value }), vsAl: 'vswitch of ' + v.nic + ' on every CVM' })),
+        subnets: S.subnets.map((x) => ({ id: x.id, name: x.name + ' ' + x.cidr + (x.vlan ? ', VLAN ' + x.vlan : '') })), vss: L.map((w) => ({ v: w.name, t: w.name + (w.use ? ', ' + w.use : '') + ' (' + w.mode + ')' })), addrs },
+      notes, hasNotes: notes.length > 0, changes, hasChanges: changes.length > 0, changesTitle: nOf(changes.length, 'change', 'changes') + ' to save',
+      errText: bad ? 'Some fields need a fix before saving: they are in red.' : '', cantSave: !!bad || !changes.length, saveLabel: changes.length ? 'Save ' + nOf(changes.length, 'change', 'changes') : 'Nothing changed',
+      busy: !!s.busy,
+      save: async () => { if (readOnly()) return roToast(); if (bad || !changes.length || s.busy) return;
+        const net = (x) => L.map((v) => ({ name: v.name, use: v.use, bond: v.bond || '', mode: v.mode, stop: !!v.stop, nics: v.nics.map((n) => ({ nic: n.nic, sw: n.sw, port: portOf(x, key(v, n)).trim() })) }));
+        const body = { nodes: Object.fromEntries(nodes.map((x) => [x.id, net(x)])), cvms: Object.fromEntries(this.cvms.filter((k2) => k2.host).map(({ x }) => [x.id, s.cvl.map((v, i) => ({ nic: v.nic, role: v.role, ip: ipOf(x, v, i), subnet: v.subnet, vs: v.vs }))])) };
+        this.setState({ busy: true }); const d = await act('PUT', '/api/clusters/' + c.id + '/network', body, nOf(changes.length, 'change', 'changes') + ' saved on ' + c.name);
+        if (!d) return this.setState({ busy: false }); S.compId = c.id; go(compHref(c.id)); } };
+  }
+}
+const PAGES = { ClusterNet, Bookings, Licences, Vpcs, Monitoring, MyCode, Code, ClusterNew, Updates, Categories: NameList, Types: NameList, SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
 // why a sign-in through a provider such as Authentik did not work
 function cookieMessage() { const m = /(?:^|; )adminbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'adminbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
 class App extends React.Component {

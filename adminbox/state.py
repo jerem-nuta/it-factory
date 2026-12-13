@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from . import __version__, access, config, db, net, scanner
 from .core import Ctx, general, get_setting, maintenance, rules
 from .routes import names as name_lists
-from .routes import bookings, licences, vpcs
+from .routes import bookings, licences, network, vpcs
 from .routes.codes import my_code
 from .routes.look import look, look_admin
 from .tables import (AccessRequest, Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
@@ -255,6 +255,7 @@ def build(c: Ctx) -> dict:
             "db": database(here, kind_of(here)), "prevDb": database(before, kind_of(before)) if before else None,
             "totals": {"personal secret": s.scalar(select(func.count()).select_from(PersonalSecret))},
             "look": look_admin(s), "vpc": vpcs.everything(s), "lic": licences.everything(s),
+            "autoscan": network.autoscan_view(s),
         }
     return out
 
