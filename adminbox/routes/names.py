@@ -17,7 +17,7 @@ ICONS = ("net", "shield", "cube", "hub", "globe", "group", "db", "disk", "server
 TYPE_MAINS = ["Network", "Compute", "Clusters", "Management", "Services", "Storage"]
 TYPE_MAIN = {"Network": "Network", "Switch": "Network", "Firewall": "Network", "Node": "Compute", "CVM": "Compute", "Nodes": "Compute", "Server": "Compute",
              "AHV cluster": "Clusters", "VMware cluster": "Clusters", "Proxmox cluster": "Clusters", "Kubernetes": "Clusters", "Prism Central": "Management",
-             "Nutanix Central": "Management", "DNS service": "Services", "Directory": "Services", "Database service": "Services", "Application": "Services",
+             "Nutanix Central": "Management", "vCenter": "Management", "DNS service": "Services", "Directory": "Services", "Database service": "Services", "Application": "Services",
              "Storage": "Storage", "Object storage": "Storage", "Backup": "Storage"}
 TYPES = [*TYPE_MAIN, OTHER]
 USUAL_CATS = {"Directory": "Infrastructure", "DNS": "Infrastructure", "Network": "Infrastructure", "Databases": "Data", "Storage": "Data", "Backup": "Data",

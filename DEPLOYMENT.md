@@ -1,6 +1,6 @@
 # Adminbox: deployment, testing and migrations
 
-Version 1.3, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser). New in 1.1: [New cluster](#step-15-new-cluster-optional). New in 1.2: [Phone codes](#step-16-phone-codes-mfa-optional), [Logs and monitoring](#step-17-logs-and-monitoring-optional) (syslog, Prometheus and Grafana), ways into each component, and New cluster from a subnet scan. New in 1.3: [the sign-in page](#step-19-the-sign-in-page-optional) (picture, logo, notice to accept) and [VPCs and overlay](#step-20-vpcs-and-overlay-optional) (Nutanix Flow and VMware NSX, down to the switches).
+Version 1.4, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser). New in 1.1: [New cluster](#step-15-new-cluster-optional). New in 1.2: [Phone codes](#step-16-phone-codes-mfa-optional), [Logs and monitoring](#step-17-logs-and-monitoring-optional) (syslog, Prometheus and Grafana), ways into each component, and New cluster from a subnet scan. New in 1.3: [the sign-in page](#step-19-the-sign-in-page-optional) (picture, logo, notice to accept) and [VPCs and overlay](#step-20-vpcs-and-overlay-optional) (Nutanix Flow and VMware NSX, down to the switches). New in 1.4: [Licences](#step-21-licences-optional) (serial numbers and licence files, end dates and renewal contacts, admins only).
 
 | Part | What it does | Time |
 |---|---|---|
@@ -54,12 +54,13 @@ Version 1.3, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your
 | Prometheus and Grafana | Off. When on: `/metrics` answers only with a token, shown once. Prometheus and Grafana are optional containers next to Adminbox, Grafana over HTTPS only, with no call home. | Numbers and sign-ins in Grafana, without opening the database. | [Step 17](#step-17-logs-and-monitoring-optional) |
 | Sign-in page | The usual characters (1.3). An admin can put a picture (PNG, JPEG or WebP, up to 2 MB), a logo (up to 300 KB), a welcome text and a notice that people must accept before signing in. | Your own look, and the system use notice that banks and the military ask for (NIST 800-53 AC-8). The pictures are kept in the database and served by Adminbox itself: the page still loads nothing from outside. Adminbox reads them from their bytes, refuses SVG, and removes the photo details (EXIF, XMP). | **General settings, Sign-in page** |
 | VPCs and overlay | Admins only (1.3). Each VPC (Nutanix Flow) or Tier-1 gateway (NSX) is an address space of its own; the subnets of **Network** are the physical network. Adminbox refuses a routed range announced twice, a routed range on top of the physical network, and a floating IP outside its network or used twice. | The same range may live in two VPCs behind NAT, as in real overlays. | **Administration, VPCs and overlay** |
+| Licences | Admins only (1.4). Seven usual products are there: Windows Server 2022 and 2025, Standard and Datacenter (each attached to every server of its category, such as `w2k22ServerStd`), VMware vCenter Server, VMware vSphere ESXi (clusters of a vCenter), Nutanix Cloud Infrastructure (a licence file linked to a Prism Central). | The serial number, the file, the renewal contact and the note are encrypted; the serial is never in the page data, and each **Show**, **Copy** and download is in **Activity**. | **Administration, Licences** |
 
 ## What is tested, and what is not
 
 | Tested | Not tested yet |
 |---|---|
-| The application, with 438 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, phone codes (set up, recovery codes, wrong codes, reset), Logs and monitoring (syslog to a real listener, /metrics with its token, Grafana and Prometheus files), ways in, New cluster from a scan, component types and categories, teams, approvals, projects, critical projects, subnet import and scan, the sign-in page and VPCs (1.3). A database made by the real 1.2 then opened by 1.3: nothing changed. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| The application, with 454 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, phone codes (set up, recovery codes, wrong codes, reset), Logs and monitoring (syslog to a real listener, /metrics with its token, Grafana and Prometheus files), ways in, New cluster from a scan, component types and categories, teams, approvals, projects, critical projects, subnet import and scan, the sign-in page and VPCs (1.3), licences (1.4). A database made by the real 1.3 then opened by 1.4: nothing changed but the type vCenter, added to the component types. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
 | Every Docker command of this guide: install, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:18`. My workspace cannot download them, so I used equivalents. PostgreSQL 18 itself: run Part 2 on your server |
 | SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux. The updater building and restarting real containers. The Prometheus and Grafana containers of `scripts/setup-monitoring.sh` and the Helm ServiceMonitor: their files were checked, not run. A real phone app: codes were computed as the apps do (RFC 6238 test values) |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
@@ -658,6 +659,19 @@ The pictures are checked on the server too: Adminbox reads their first bytes, no
 4. **Checks:** what often breaks an overlay: MTU, size of the TEP pool, the same range announced twice, a stretched subnet announced by both sites, a routed VPC with a single BGP gateway, floating IPs outside their network.
 5. **Import:** paste the answers of Prism Central (`GET /api/networking/v4.0/config/vpcs`, `/subnets`, `/floating-ips`) or of NSX Manager (`GET /policy/api/v1/infra/tier-1s` and `/infra/segments`), together, as JSON, then **Read it** and **Import**. VPCs already here, by name, are kept as they are. Adminbox does not call Prism Central or NSX itself.
 
+## Step 21. Licences (optional)
+
+**Where:** your browser, as an admin: **Administration, Licences**. From 1.4. Users do not see this page.
+
+1. **Windows:** put each Windows server in the category of its edition, in **Environments**: `w2k22ServerStd`, `w2k22ServerDc`, `w2k25ServerStd` or `w2k25ServerDc`. Then **Licences, Add a licence**, the product (for example **Windows Server 2022 Standard**), the serial number, the quantity bought (optional), the end date and the renewal contact. The licence covers every server of the category, now and later.
+2. **VMware:** put the vCenter in **Components** with the type **vCenter**, and make the VMware clusters depend on it (a cluster made with **New cluster** and its vCenter address is found too). **VMware vCenter Server**: choose the vCenter. **VMware vSphere ESXi**: choose the vCenter, then tick its clusters.
+3. **Nutanix:** **Nutanix Cloud Infrastructure**, choose the Prism Central, then the licence file (up to 1 MB). It is kept encrypted; **Download** gives it back.
+4. **End date:** typed as MM/DD/YYYY or picked in the calendar, or **No end date**. **Renewal contact:** a name or an email at least; **Write to …** opens an email with the subject filled in.
+5. **What needs you**, at the top: licences ended or ending within 90 days, more servers than bought, and servers, vCenters, VMware clusters and Prism Centrals with no licence.
+6. **Products, Add a product** for anything else, such as Veeam attached to the components of type Backup, with a serial number, a file or both. A product with licences cannot be deleted.
+
+Changing a licence without typing a serial number keeps the one it has: the list shows only its last 5 characters.
+
 Deployment is finished. Go to Part 2.
 
 ---
@@ -674,7 +688,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `438 passed`. If the test container cannot reach the Debian mirror to install Git, you see `430 passed, 8 skipped`: the 8 tests of the updater need Git. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `454 passed`. If the test container cannot reach the Debian mirror to install Git, you see `446 passed, 8 skipped`: the 8 tests of the updater need Git. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 ## Test 2. The installation
 
@@ -719,7 +733,7 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 | 27 | User: on the map, Ctrl+click a component. Then select a component, **Focus**, and open **Open this view in a new tab** in a private window | Its page opens in a new tab. The private window asks to sign in, then shows the same focused view |
 | 28 | Admin: **Administration, Component types**, rename `Switch` to `Leaf switch` | Every switch says `Leaf switch`, in **Components** and on the map |
 | 29 | Admin: **Administration, Categories**, **Add the usual ones**. In **Environments**, add a category to a server | A menu of main categories; pointing at one shows its categories |
-| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `adminbox-1.3-update.bundle` | `It is not an Adminbox update`, and nothing changes |
+| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `adminbox-1.4-update.bundle` | `It is not an Adminbox update`, and nothing changes |
 | 31 | Admin: **Administration, Components, New cluster**, Nutanix AHV, 3 nodes, as in [Step 15](#step-15-new-cluster-optional). On the Nodes step, type an address of the DHCP range | Red: `In the DHCP range of …`, and **Next** says what to fix |
 | 32 | Admin: finish and **Create** | The cluster's page, each address with what it is for. In **Network**, the addresses are taken, such as `Cluster virtual IP, ahv-dr` |
 | 33 | User: **Environments** | One row for the cluster, `3 nodes, 3 CVMs`. Select it: its nodes and CVMs are listed. There is no **New cluster** for a user |
@@ -734,6 +748,9 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 | 42 | Admin: a JPEG photo, a logo, a notice, **People must accept the notice before they sign in**, **Save settings**. Sign out | The picture and the logo; **Sign in** stays grey until **I have read and accept this notice** is ticked |
 | 43 | Admin: on the server, `curl -sk https://adminbox.myhomelab.local/look/pic \| strings \| grep -ci exif` | `0`: the photo details were removed |
 | 44 | Admin: **VPCs and overlay**, a No-NAT VPC with the range of a subnet of **Network** | `… overlaps … of the physical network, and this VPC is routed.`, and **Save** stays grey |
+| 45 | Admin: **Licences, Add a licence**, **Windows Server 2022 Standard**, a serial number, quantity 1, with two servers in `w2k22ServerStd` | `There are 2 servers in w2k22ServerStd, more than the 1 bought.` After **Save**, the list shows only the last 5 characters and **2 servers, 1 bought** |
+| 46 | Admin: **Show** on that licence, then **Activity** | The serial number; **Activity** says `Licence serial shown` |
+| 47 | User: open `https://adminbox.myhomelab.local/#Licences` | The vault: there is no **Licences** for a user |
 
 ## Test 4. API forms
 
@@ -748,10 +765,11 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 
 1. Add an account named `svc-find-me` whose password is `Find-Me-123`.
 2. Add a file to a project, and take an IP address.
-3. Look for them, and for your own login, in the whole database:
+3. Add a licence whose serial number is `FIND-ME-LICENCE`.
+4. Look for them, and for your own login, in the whole database:
 
 ```bash
-sudo docker compose exec -T db pg_dump -U adminbox adminbox | grep -c -e 'Find-Me-123' -e 'svc-find-me' -e 'jeremie.moreau'
+sudo docker compose exec -T db pg_dump -U adminbox adminbox | grep -c -e 'Find-Me-123' -e 'svc-find-me' -e 'FIND-ME-LICENCE' -e 'jeremie.moreau'
 ```
 
 **Expected:** `0`.
@@ -789,11 +807,11 @@ There are two ways. **From the browser**, once the updater is set up ([below](#i
 
 Each version comes as two files: the complete folder (`.zip`), and the update (`.bundle`) for the folder you already have. **Use the bundle, not the zip:** replacing your folder with a new zip loses the address of your GitLab ([Keep the copies in step](#keep-the-copies-in-step)).
 
-**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.3, for example:
+**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.4, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.3-update.bundle" main
-git push origin main v1.3
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.4-update.bundle" main
+git push origin main v1.4
 ```
 
 **2. On the server,** make a backup, then install:
@@ -843,17 +861,17 @@ sudo bash scripts/check.sh
 
 ### Each new version
 
-**1. On your PC,** pull the bundle as usual, sign it, and keep GitLab in step. For version 1.3, for example:
+**1. On your PC,** pull the bundle as usual, sign it, and keep GitLab in step. For version 1.4, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.3-update.bundle" main
-bash scripts/sign-update.sh 1.3
-git push origin main v1.3 release-1.3
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.4-update.bundle" main
+bash scripts/sign-update.sh 1.4
+git push origin main v1.4 release-1.4
 ```
 
-The second line writes `adminbox-1.3-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
+The second line writes `adminbox-1.4-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
 
-**2. In Adminbox:** **Administration, Updates**, **Update file**, choose `adminbox-1.3-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
+**2. In Adminbox:** **Administration, Updates**, **Update file**, choose `adminbox-1.4-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
 
 | Check | Refused when |
 |---|---|
@@ -862,7 +880,7 @@ The second line writes `adminbox-1.3-signed.bundle` in your Downloads folder. Th
 | Signed by an allowed key | It is not signed, or by a key that is not in `/etc/adminbox/update-signers` |
 | Version | The signed tag and the code inside say different versions |
 
-When all four pass, the page shows what is new. Press **Install 1.3**. The updater makes a backup, moves the code to the signed version, builds it, restarts Adminbox and runs `check.sh`. The page follows each step, and goes on by itself while Adminbox restarts. Then press **Open the new version**.
+When all four pass, the page shows what is new. Press **Install 1.4**. The updater makes a backup, moves the code to the signed version, builds it, restarts Adminbox and runs `check.sh`. The page follows each step, and goes on by itself while Adminbox restarts. Then press **Open the new version**.
 
 **If the new version fails its checks,** the updater goes back by itself: the code of before, and the backup made just before. The page says so. Nothing is lost.
 

@@ -203,14 +203,14 @@ def test_a_1_2_database_is_upgraded_without_losing_anything(admin, user, ext):
     assert user.post("/api/code/start").status_code == 200
     assert admin.post("/api/vpcs", json=vpc("prod-vpc", ext["ext-nat"])).status_code == 200
     assert save(admin, {"pic": ("p.png", png(), "image/png")}, side="mine", notice="Authorized use only.").status_code == 200
-    keep = lambda st: {k: v for k, v in st.items() if k not in ("vpc", "look")}  # noqa: E731
+    keep = lambda st: {k: v for k, v in st.items() if k not in ("vpc", "look", "lic")}  # noqa: E731
     before, before_user = keep(admin.state()), user.state()
     engine = db.db.engine
     with engine.begin() as c:
         command.downgrade(db._alembic(c), "0008")
     assert db.revision(engine) == "0008" and not {"look_file", "vpc", "vpc_external"} & set(inspect(engine).get_table_names())
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0009"
+    assert db.revision(engine) == db.newest_revision() == "0010"
     after = admin.state()
     assert keep(after) == before and user.state()["accounts"] == before_user["accounts"]
     assert after["vpc"]["list"] == [] and after["look"]["pic"] == "" and after["rules"] == {"mfa": "choose", "idle": 30, "pause": 60}

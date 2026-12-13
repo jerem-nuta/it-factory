@@ -531,3 +531,46 @@ class Vpc(Base):
 
 
 CONTENT += [LookFile, VpcExternal, Vpc]
+
+
+# ---------- 1.4: licences, seen by admins only
+
+class LicenceProduct(Base):
+    """What a licence is for, and what it attaches to: every server of a category (Windows editions), a vCenter,
+    clusters of a vCenter (ESXi), a Prism Central (Nutanix licence file), components of a type, or nothing."""
+    __tablename__ = "licence_product"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    vendor: Mapped[str] = mapped_column(String(60), default="")
+    rule: Mapped[str] = mapped_column(String(4))  # cat, vc, vcc, pc, type or none
+    cat: Mapped[str] = mapped_column(String(80), default="")  # rule cat: the category of servers
+    type: Mapped[str] = mapped_column(String(80), default="")  # rule type: the component type
+    keep: Mapped[str] = mapped_column(String(6), default="serial")  # serial, file or both
+    unit: Mapped[str] = mapped_column(String(30), default="")  # what the quantity counts: servers, CPU cores...
+    changed: Mapped[dt.datetime] = When()
+
+
+class Licence(Base):
+    """One licence: its serial number and its file are encrypted, and so are the renewal contact and the note.
+    Only the last 5 characters of the serial stay readable, to tell licences apart in the list."""
+    __tablename__ = "licence"
+    id: Mapped[str] = Id()
+    # No foreign keys, as for VPCs: deleting a product that has licences is refused.
+    product: Mapped[str] = mapped_column(String(32), index=True)
+    serial: Mapped[str] = mapped_column(Sealed("licence.serial"), default="")
+    tail: Mapped[str] = mapped_column(String(5), default="")
+    file_name: Mapped[str] = mapped_column(Sealed("licence.file_name"), default="")
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    file_data: Mapped[bytes | None] = mapped_column(LargeBinary)  # encrypted, tied to "licence file:<id>"
+    qty: Mapped[str] = mapped_column(String(7), default="")
+    end: Mapped[dt.date | None] = mapped_column(Date)  # none: it never ends
+    vc: Mapped[str] = mapped_column(String(48), default="")  # a vCenter: a component, or ip:<address> taken from a VMware cluster
+    pc: Mapped[str] = mapped_column(String(32), default="")  # a Prism Central
+    comps: Mapped[list] = mapped_column(Json, default=list)  # the clusters of the vCenter, or the components of the type
+    contact: Mapped[str] = mapped_column(Sealed("licence.contact"), default="{}")  # {"name", "company", "email", "phone"}
+    note: Mapped[str] = mapped_column(Sealed("licence.note"), default="")
+    by: Mapped[str] = mapped_column(Name())
+    changed: Mapped[dt.datetime] = When()
+
+
+CONTENT += [LicenceProduct, Licence]

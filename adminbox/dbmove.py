@@ -25,6 +25,7 @@ def _raw(t: Table) -> Table:
 
 
 TABLES = [_raw(m.__table__) for m in CONTENT]
+SEEDED_PRODUCTS = ("w22std", "w22dc", "w25std", "w25dc", "vcenter", "esxi", "nutanix")
 
 
 def _plain(v):
@@ -67,6 +68,8 @@ def empty(connection) -> bool:
         n = connection.scalar(select(func.count()).select_from(t))
         if t.name == "setting":
             n -= connection.scalar(select(func.count()).select_from(t).where(t.c.key == "keycheck"))
+        if t.name == "licence_product":  # the usual products, put there by the 1.4 migration
+            n -= connection.scalar(select(func.count()).select_from(t).where(t.c.id.in_(SEEDED_PRODUCTS)))
         if n:
             return False
     return True
@@ -212,6 +215,7 @@ PLACES = {  # how each encrypted value is tied to the place it is stored in
     "account": lambda r: f"account key:{r['id']}",
     "account_password": lambda r: f"account password:{r['account_id']}:{r['env']}",
     "personal_secret": lambda r: f"personal secret:{r['id']}",
+    "pending_sign_in": lambda r: "pending_sign_in.secret",
 }
 
 
@@ -228,11 +232,16 @@ def _again(t: Table, row: dict, old: crypto.Box, new: crypto.Box) -> dict:
             out[col.name] = [new.name(old.unname(x)) for x in v]
         elif isinstance(typ, Sealed):
             out[col.name] = new.seal(old.unseal(v, typ.place), typ.place)
-    if "secret" in t.c and row.get("secret") is not None:
+    if t.name == "person_code":  # tied to the person, whose name is itself encrypted (1.2)
+        who = old.unname(row["person"])
+        for col, place in (("secret", f"person_code:{who}"), ("next", f"person_code.next:{who}")):
+            if row.get(col) is not None:
+                out[col] = new.seal(old.unseal(row[col], place), place)
+    elif "secret" in t.c and row.get("secret") is not None:
         out["secret"] = new.seal(old.unseal(row["secret"], PLACES[t.name](row)), PLACES[t.name](row))
-    for table, place in (("project_file", "project file"), ("project_request_file", "request file")):
-        if t.name == table:
-            out["data"] = new.seal_bytes(old.unseal_bytes(row["data"], f"{place}:{row['id']}"), f"{place}:{row['id']}")
+    for table, col, place in (("project_file", "data", "project file"), ("project_request_file", "data", "request file"), ("licence", "file_data", "licence file")):
+        if t.name == table and row.get(col) is not None:
+            out[col] = new.seal_bytes(old.unseal_bytes(row[col], f"{place}:{row['id']}"), f"{place}:{row['id']}")
     if t.name == "audit":
         out["words"] = new.words(old.unname(row["who"]), row["action"], old.unseal(row["target"], "audit.target"), old.unseal(row["detail"], "audit.detail"), row["ip"])
     return out
@@ -274,7 +283,7 @@ def change_key(engine: Engine, old: crypto.Box, new: crypto.Box) -> int:
     with engine.begin() as c:
         for model in Base.metadata.sorted_tables:
             raw = _raw(model)
-            encrypted = [x for x in model.columns if isinstance(x.type, (Name, Names, Sealed))] or model.name in ("project_file", "project_request_file", "audit") or "secret" in model.c
+            encrypted = [x for x in model.columns if isinstance(x.type, (Name, Names, Sealed))] or model.name in ("project_file", "project_request_file", "audit", "licence") or "secret" in model.c
             if not encrypted:
                 continue
             for row in c.execute(select(raw)).mappings().all():

@@ -8,8 +8,8 @@ import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from
 import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS } from './map.js';
 const h = React.createElement;
-const RED = ['Vpcs', 'Monitoring', 'ClusterNew', 'Categories', 'Types', 'Updates', 'SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
-const TITLES = { Vpcs: 'VPCs and overlay', Monitoring: 'Logs and monitoring', MyCode: 'Phone code', Code: 'Sign in', ClusterNew: 'New cluster', Categories: 'Categories', Types: 'Component types', Updates: 'Updates', Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
+const RED = ['Licences', 'Vpcs', 'Monitoring', 'ClusterNew', 'Categories', 'Types', 'Updates', 'SubnetImport', 'Teams', 'CompAdmin', 'CompEdit', 'Export', 'NetAdmin', 'SubnetEdit', 'Maintenance', 'Database', 'General', 'Settings', 'Connection', 'Groups', 'CertAdmin', 'EditAccount', 'Activity'];
+const TITLES = { Licences: 'Licences', Vpcs: 'VPCs and overlay', Monitoring: 'Logs and monitoring', MyCode: 'Phone code', Code: 'Sign in', ClusterNew: 'New cluster', Categories: 'Categories', Types: 'Component types', Updates: 'Updates', Main: 'Vault', Environments: 'Environments', Certificates: 'Certificates', MySecrets: 'My secrets', Login: 'Sign in', Settings: 'Directories', Connection: 'Directory connection', Groups: 'Groups and rights', CertAdmin: 'Certificate requests', EditAccount: 'Edit account', General: 'General settings', Database: 'Database', Maintenance: 'Maintenance', Closed: 'Maintenance', Network: 'Network', NetAdmin: 'Network', SubnetEdit: 'Subnet', MySubnet: 'Subnet', Export: 'Export', ApiForms: 'API forms', FormEdit: 'Form', FormRun: 'Form', Activity: 'Activity', DepMap: 'Dependency map', CompPage: 'Component', CompAdmin: 'Components', CompEdit: 'Component', Approvals: 'Approvals', Teams: 'Teams', Projects: 'Projects', SubnetImport: 'Import subnets' };
 
 // ---------- what this browser knows
 const NOBODY = () => ({
@@ -2201,7 +2201,174 @@ class Vpcs extends Base {
       imDoLabel: fresh.length ? 'Import ' + nOf(fresh.length, 'VPC', 'VPCs') : 'Nothing new', imDo: async () => { if (!fresh.length) return; const r = await act('POST', '/api/vpcs/import', { vpcs: fresh.map(vpcBody) }); if (r) { this.setState({ imRead: null, imText: '', tab: 'list' }); toast(nOf(r.added.length, 'VPC', 'VPCs') + ' imported. Check them in Checks.'); } } };
   }
 }
-const PAGES = { Vpcs, Monitoring, MyCode, Code, ClusterNew, Updates, Categories: NameList, Types: NameList, SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
+// ---------- 1.4 licences: admins only. A product says what its licences attach to; a licence keeps a serial, a file or both.
+// The serial number never comes with the page data: Show and Copy ask the server, which writes it in Activity.
+const LIC_RULE = { cat: 'Every server of a category', vc: 'A vCenter', vcc: 'Clusters of a vCenter', pc: 'A Prism Central', type: 'Components of a type', none: 'Nothing, kept on its own' };
+const LIC_KEEP = { serial: 'Serial number', file: 'Licence file', both: 'Serial number and file' };
+const LIC_LVL = { bad: ['#fde8e6', '#7a0f15'], warn: ['#fff4d6', '#4a2f00'], ok: ['#e6f6ee', '#07452f'] };
+const LIC = () => S.lic || { products: [], list: [], vcenters: [] };
+const licProd = (id) => LIC().products.find((p) => p.id === id) || { id: '', name: 'Choose a product', vendor: '', rule: 'none', keep: 'serial', unit: '' };
+const licVc = (id) => LIC().vcenters.find((v) => v.id === id);
+const elName = (id) => { const e = S.elements.find((x) => x.id === id), v = licVc(id); return e ? e.name : v ? v.name : 'a deleted component'; };
+const ofKind = (k) => S.elements.filter((e) => e.kind === k);
+const vcClusters = (vc) => ((licVc(vc) || {}).clusters || []).map((id) => S.elements.find((e) => e.id === id)).filter(Boolean);
+// clusters that depend on the Prism Central; if none, the cluster it runs on (a Prism Central of the management cluster)
+const pcClusters = (pc) => { const p = S.elements.find((e) => e.id === pc), ahv = ofKind('AHV cluster'), m = ahv.filter((e) => e.deps.some((d) => d.id === pc)); return m.length ? m : ahv.filter((e) => p && p.deps.some((d) => d.id === e.id)); };
+const catServers = (c) => S.servers.filter((x) => (x.cats || []).includes(c));
+const hostOf = (x) => x.f.split('.')[0];
+const longDay = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+const daysTo = (iso) => Math.round((fromIso(iso) - day0()) / DAY);
+const ruleText = (p) => (p.rule === 'cat' ? 'Servers in ' + p.cat : p.rule === 'type' ? p.type + ' components' : LIC_RULE[p.rule]);
+function licCovers(l) {
+  const p = licProd(l.prod);
+  if (p.rule === 'cat') { const n = catServers(p.cat).length; return n ? nOf(n, 'server', 'servers') + ' in ' + p.cat : 'No server in ' + p.cat + ' yet'; }
+  if (p.rule === 'vc') return l.vc ? elName(l.vc) : 'No vCenter chosen';
+  if (p.rule === 'vcc') return (l.vc ? elName(l.vc) : 'No vCenter') + ': ' + (l.comps.map(elName).join(', ') || 'no cluster');
+  if (p.rule === 'pc') { const cl = pcClusters(l.pc).map((e) => e.name); return l.pc ? elName(l.pc) + (cl.length ? ', which manages ' + cl.join(', ') : '') : 'No Prism Central chosen'; }
+  if (p.rule === 'type') return l.comps.map(elName).join(', ') || 'Nothing ticked';
+  return 'Nothing linked';
+}
+// all licences in date of a category product together, against the servers in the category
+function licOver(p) {
+  if (p.rule !== 'cat') return null;
+  const ls = LIC().list.filter((l) => l.prod === p.id && (!l.end || daysTo(l.end) >= 0));
+  if (!ls.length || ls.some((l) => !l.qty)) return null;
+  const bought = ls.reduce((a, l) => a + +l.qty, 0), n = catServers(p.cat).length;
+  return n > bought ? { n, bought } : null;
+}
+function licStatus(l) {
+  const p = licProd(l.prod), d = l.end ? daysTo(l.end) : null, o = licOver(p);
+  if (d !== null && d < 0) return ['Ended ' + nOf(-d, 'day', 'days') + ' ago', 'bad'];
+  if (o) return [o.n + ' servers, ' + o.bought + ' bought', 'bad'];
+  if (d !== null && d <= 90) return ['Ends in ' + nOf(d, 'day', 'days'), 'warn'];
+  return ['OK', 'ok'];
+}
+function licNeeds() {
+  const L = LIC(), out = [], P = L.products, rule = (l) => licProd(l.prod).rule, lic = (r) => L.list.filter((l) => rule(l) === r);
+  L.list.forEach((l) => { const p = licProd(l.prod), [st, lvl] = licStatus(l), c = l.contact; if (lvl !== 'ok') out.push({ t: p.name + ':', d: st.charAt(0).toLowerCase() + st.slice(1) + (c.name || c.email ? '. Renewal: ' + (c.name || c.email) + (c.company ? ', ' + c.company : '') + '.' : '.'), lvl }); });
+  uniq(P.filter((p) => p.rule === 'cat').map((p) => p.cat)).forEach((c) => { const xs = catServers(c); if (xs.length && !L.list.some((l) => rule(l) === 'cat' && licProd(l.prod).cat === c)) out.push({ t: 'No licence for ' + c + ':', d: xs.map(hostOf).join(', ') + '.', lvl: 'bad' }); });
+  const miss = (r, got, what) => { if (P.some((p) => p.rule === r) && got.length) out.push({ t: what + ':', d: got.map((e) => e.name).join(', ') + '.', lvl: 'bad' }); };
+  miss('vc', L.vcenters.filter((v) => !lic('vc').some((l) => l.vc === v.id)), 'vCenter without a licence');
+  miss('vcc', ofKind('VMware cluster').filter((e) => !lic('vcc').some((l) => l.comps.includes(e.id))), 'VMware cluster without an ESXi licence');
+  miss('pc', ofKind('Prism Central').filter((e) => !lic('pc').some((l) => l.pc === e.id)), 'Prism Central without a licence file');
+  P.filter((p) => p.rule === 'type' && p.type).forEach((p) => { const gap = ofKind(p.type).filter((e) => !L.list.some((l) => l.prod === p.id && l.comps.includes(e.id))); if (gap.length) out.push({ t: 'No ' + p.name + ' licence for:', d: gap.map((e) => e.name).join(', ') + '.', lvl: 'bad' }); });
+  return out.sort((a, b) => (a.lvl === 'bad' ? 0 : 1) - (b.lvl === 'bad' ? 0 : 1));
+}
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// the shared calendar is blue; on an admin page it is red
+const redCal = (f) => ({ ...f, weeks: f.weeks.map((w) => ({ days: w.days.map((c) => ({ ...c, bg: c.bg === '#2346e8' ? '#b3161f' : c.bg, fg: c.fg === '#101a3a' ? '#2a1210' : c.fg === '#8a94b3' ? '#a0827f' : c.fg, bd: c.bd.replace('#2346e8', '#b3161f') })) })) });
+class Licences extends Base {
+  state = { tab: 'list', d: null, isNew: false, del: false, busy: false, q: '', shown: {}, showKey: false, pd: null, pIsNew: false, pDel: false, cal: null, calM: 0, typed: {} };
+  edit(l) {
+    const p = l ? licProd(l.prod) : null, empty = { name: '', company: '', email: '', phone: '' };
+    this.setState({ tab: 'edit', isNew: !l, del: false, showKey: false, cal: null, typed: {},
+      d: l ? { id: l.id, prod: l.prod, serial: '', tail: l.tail, hasSerial: l.hasSerial, file: l.file, newFile: null, qty: l.qty, end: l.end, noEnd: !l.end, vc: l.vc, pc: l.pc,
+        clusters: p.rule === 'vcc' ? l.comps.slice() : [], comps: p.rule === 'type' ? l.comps.slice() : [], contact: { ...empty, ...l.contact }, note: l.note }
+        : { id: '', prod: '', serial: '', tail: '', hasSerial: false, file: null, newFile: null, qty: '', end: '', noEnd: false, vc: '', pc: '', clusters: [], comps: [], contact: empty, note: '' } });
+  }
+  pedit(p) { this.setState({ tab: 'pedit', pIsNew: !p, pDel: false, pd: { ...(p || { id: '', name: '', vendor: '', rule: 'cat', cat: '', type: '', keep: 'serial', unit: 'servers' }) } }); }
+  async serial(l, how) { try { const v = (await call('POST', '/api/licences/' + l.id + '/serial', { how })).value; return v; } catch (e) { toast(e.message); return null; } }
+  renderVals() {
+    const s = this.state, t = s.tab;
+    const tabs = [['list', 'Licences'], ['prods', 'Products']].map(([k, name]) => { const on = t === k || (k === 'list' && t === 'edit') || (k === 'prods' && t === 'pedit');
+      return { name, on, bg: on ? '#ffffff' : 'transparent', fw: on ? 700 : 500, pick: () => this.setState({ tab: k, d: null, pd: null }) }; });
+    const out = { title: 'Licences', subtitle: 'Serial numbers and licence files: what they cover, when they end and who renews them. Only admins see this page.', tabs,
+      tList: t === 'list', tEdit: t === 'edit' && !!s.d, tProds: t === 'prods', tPedit: t === 'pedit' && !!s.pd };
+    if (t === 'list') Object.assign(out, this.listVals());
+    if (t === 'edit' && s.d) Object.assign(out, this.editVals());
+    if (t === 'prods') Object.assign(out, this.prodsVals());
+    if (t === 'pedit' && s.pd) Object.assign(out, this.peditVals());
+    return out;
+  }
+  listVals() {
+    const s = this.state, q = s.q.trim().toLowerCase(), needs = licNeeds();
+    const rows = LIC().list.map((l) => { const p = licProd(l.prod), c = l.contact, [st, lvl] = licStatus(l), cov = licCovers(l), shown = s.shown[l.id];
+      const hay = [p.name, p.vendor, cov, c.name, c.company, c.email, l.tail, l.file ? l.file.name : '', p.rule === 'cat' ? catServers(p.cat).map(hostOf).join(' ') : ''].join(' ').toLowerCase();
+      return { hay, prod: p.name, vendor: p.vendor, open: () => this.edit(l), hasSerial: l.hasSerial, key: shown || '•••••-•••••-' + l.tail,
+        showLabel: shown ? 'Hide' : 'Show', showAria: (shown ? 'Hide' : 'Show') + ' the serial number of ' + p.name,
+        show: async () => { if (shown) return this.setState({ shown: { ...s.shown, [l.id]: '' } }); const v = await this.serial(l, 'show'); if (v) this.setState({ shown: { ...this.state.shown, [l.id]: v } }); },
+        copyAria: 'Copy the serial number of ' + p.name, copy: async () => { const v = await this.serial(l, 'copy'); if (v) copyText(v, 'Serial number'); },
+        hasFile: !!l.file, fileName: l.file ? l.file.name : '', dlAria: 'Download ' + (l.file ? l.file.name : ''), dl: () => saveFrom('GET', '/api/licences/' + l.id + '/file'),
+        covers: cov, ends: l.end ? longDay(l.end) : 'No end date', cName: c.name, cCompany: c.company, cEmail: c.email,
+        mailto: c.email ? 'mailto:' + c.email + '?subject=' + encodeURIComponent('Renewal of ' + p.name + (l.end ? ', ending ' + longDay(l.end) : '')) : '',
+        st, stBg: LIC_LVL[lvl][0], stFg: LIC_LVL[lvl][1] }; }).filter((r) => !q || r.hay.includes(q)).sort((a, b) => a.prod.localeCompare(b.prod));
+    return { needs: needs.map((n) => ({ t: n.t, d: n.d, bg: LIC_LVL[n.lvl][0], fg: LIC_LVL[n.lvl][1] })), allGood: !needs.length,
+      addLic: () => this.edit(null), q: s.q, onQ: (e) => this.setState({ q: e.target.value }), rows,
+      noRows: rows.length ? '' : LIC().list.length ? 'No licence matches.' : 'No licence yet. Add the first one.' };
+  }
+  editVals() {
+    const s = this.state, d = s.d, p = licProd(d.prod), up = (o) => this.setState({ d: { ...this.state.d, ...o }, del: false }), upC = (o) => up({ contact: { ...d.contact, ...o } });
+    const tick = (k, id) => up({ [k]: d[k].includes(id) ? d[k].filter((x) => x !== id) : d[k].concat(id) });
+    const vcs = LIC().vcenters, pcs = ofKind('Prism Central'), cls = d.vc ? vcClusters(d.vc) : [], tys = p.rule === 'type' ? ofKind(p.type) : [];
+    const xs = p.rule === 'cat' ? catServers(p.cat) : [], wantS = p.keep !== 'file', wantF = p.keep !== 'serial', dd = d.end ? daysTo(d.end) : null;
+    const hasS = !!d.serial.trim() || d.hasSerial, hasF = !!d.newFile || !!d.file, c = d.contact;
+    const err = !d.prod ? 'Choose a product.' : p.keep === 'serial' && !hasS ? 'Give the serial number.' : p.keep === 'file' && !hasF ? 'Add the licence file.'
+      : p.keep === 'both' && !hasS && !hasF ? 'Give the serial number, the file or both.'
+      : (p.rule === 'vc' || p.rule === 'vcc') && !d.vc ? 'Choose the vCenter.' : p.rule === 'vcc' && !d.clusters.length ? 'Tick at least one cluster.' : p.rule === 'pc' && !d.pc ? 'Choose the Prism Central.'
+      : p.rule === 'type' && !d.comps.length ? 'Tick at least one component.' : !d.noEnd && !d.end ? 'Give the end date, or tick No end date.'
+      : !c.name.trim() && !c.email.trim() ? 'Give the renewal contact: a name or an email.' : c.email.trim() && !EMAIL.test(c.email.trim()) ? 'The email is not valid, such as anne@reseller.example.' : '';
+    const n = xs.length, qty = +d.qty || 0, others = p.rule === 'cat' ? LIC().list.filter((l) => l.id !== d.id && l.prod === p.id && l.qty && (!l.end || daysTo(l.end) >= 0)).reduce((a, l) => a + +l.qty, 0) : 0;
+    const file = d.newFile ? { name: d.newFile.name, size: d.newFile.size } : d.file, back = () => this.setState({ tab: 'list', d: null });
+    const body = () => ({ prod: d.prod, serial: wantS ? d.serial.trim() : '', qty: d.qty, end: d.noEnd ? '' : d.end, vc: d.vc, clusters: p.rule === 'vcc' ? d.clusters : [], pc: d.pc,
+      comps: p.rule === 'type' ? d.comps : [], contact: { name: c.name.trim(), company: c.company.trim(), email: c.email.trim(), phone: c.phone.trim() }, note: d.note });
+    return { edTitle: s.isNew ? 'New licence' : p.name, back,
+      prod: d.prod, prodOpts: (d.prod ? [] : [{ id: '', name: 'Choose a product' }]).concat(LIC().products), onProd: (e) => up({ prod: e.target.value, vc: '', clusters: [], pc: '', comps: [] }),
+      ruleHelp: !d.prod ? 'Missing one? Add it in Products.' : (p.vendor ? p.vendor + '. ' : '') + 'Attached to: ' + ruleText(p).charAt(0).toLowerCase() + ruleText(p).slice(1) + '.',
+      isCat: p.rule === 'cat', catTitle: 'Attached by itself to the ' + nOf(n, 'server', 'servers') + ' in ' + p.cat, catList: xs.map((x) => x.f).join(', ') || 'None yet. Put a server in ' + p.cat + ' in Environments.',
+      isVc: p.rule === 'vc', isVcc: p.rule === 'vcc', vc: d.vc, vcOpts: (d.vc ? [] : [{ id: '', name: 'Choose a vCenter' }]).concat(vcs.map((v) => ({ id: v.id, name: v.name }))), onVc: (e) => up({ vc: e.target.value, clusters: [] }),
+      noVc: vcs.length ? '' : 'No vCenter in Components yet. Add it there with the type vCenter, or make the VMware cluster with New cluster and its vCenter address.',
+      clRows: cls.map((e) => ({ id: 'lc-' + e.id, name: e.name, on: d.clusters.includes(e.id), toggle: () => tick('clusters', e.id) })), noCl: d.vc && !cls.length ? 'No VMware cluster of this vCenter in Components.' : '',
+      isPc: p.rule === 'pc', pc: d.pc, pcOpts: (d.pc ? [] : [{ id: '', name: 'Choose a Prism Central' }]).concat(pcs.map((e) => ({ id: e.id, name: e.name }))), onPc: (e) => up({ pc: e.target.value }),
+      pcHelp: d.pc ? (pcClusters(d.pc).length ? 'It manages ' + pcClusters(d.pc).map((e) => e.name).join(', ') + '.' : 'It manages no cluster in Components.') : pcs.length ? 'The file is linked to it, as in Prism Central > Licensing.' : 'No Prism Central in Components yet.',
+      isType: p.rule === 'type', typeLegend: p.type + ' components it covers', tyRows: tys.map((e) => ({ id: 'lt-' + e.id, name: e.name, on: d.comps.includes(e.id), toggle: () => tick('comps', e.id) })), noTy: p.rule === 'type' && !tys.length ? 'No ' + p.type + ' component yet.' : '',
+      hasSerialField: !!d.prod && wantS, serialLabel: d.hasSerial ? 'New serial number (empty keeps the one ending ' + d.tail + ')' : p.keep === 'both' ? 'Serial number (optional with a file)' : 'Serial number',
+      serial: d.serial, onSerial: (e) => up({ serial: e.target.value.replace(/^\s+/, '').slice(0, 120) }),
+      keyType: s.showKey ? 'text' : 'password', showKey: () => this.setState({ showKey: !s.showKey }), showKeyLabel: s.showKey ? 'Hide' : 'Show', showKeyAria: (s.showKey ? 'Hide' : 'Show') + ' the serial number you type',
+      hasFileField: !!d.prod && wantF, fileLabel: file ? 'Replace the licence file' : 'Licence file', hasFile: !!d.file && !d.newFile,
+      fileText: file ? (d.newFile ? 'To send: ' : 'Kept: ') + file.name + ', ' + (file.size < 1024 ? file.size + ' bytes' : kbText(file.size)) + '. Encrypted like the passwords.' : 'Up to 1 MB. Encrypted like the passwords.',
+      onFile: (e) => { const f = e.target.files && e.target.files[0]; if (!f) return; if (f.size > 1048576) { e.target.value = ''; return toast('A licence file is up to 1 MB'); } up({ newFile: f }); },
+      dlFile: () => saveFrom('GET', '/api/licences/' + d.id + '/file'),
+      qty: d.qty, onQty: (e) => up({ qty: e.target.value.replace(/\D/g, '').slice(0, 7) }), qtyLabel: 'Quantity bought' + (p.unit ? ', in ' + p.unit : '') + ' (optional)',
+      qtyWarn: p.rule === 'cat' && qty && n > qty + others ? 'There are ' + n + ' servers in ' + p.cat + (others ? ', and ' + (qty + others) + ' bought with the other licences of this product.' : ', more than the ' + qty + ' bought.') : '',
+      hasEnd: !d.noEnd, endF: redCal(dateField(this, 'end', 'End date', d.end, (v) => up({ end: v }))), noEnd: !!d.noEnd, onNoEnd: () => { up({ noEnd: !d.noEnd, end: '' }); this.setState({ cal: null, typed: {} }); },
+      endInfo: d.noEnd ? 'Perpetual: it never ends.' : dd === null ? '' : dd < 0 ? 'Ended ' + nOf(-dd, 'day', 'days') + ' ago.' : dd <= 90 ? 'Ends in ' + nOf(dd, 'day', 'days') + '. Time to ask for the renewal.' : 'Ends in ' + nOf(dd, 'day', 'days') + '.',
+      endBg: dd !== null && dd < 0 ? '#fde8e6' : dd !== null && dd <= 90 ? '#fff4d6' : '#eef1f8', endFg: dd !== null && dd < 0 ? '#7a0f15' : dd !== null && dd <= 90 ? '#4a2f00' : '#10237a',
+      cName: c.name, onCName: (e) => upC({ name: e.target.value.slice(0, 80) }), cCompany: c.company, onCCompany: (e) => upC({ company: e.target.value.slice(0, 80) }),
+      cEmail: c.email, onCEmail: (e) => upC({ email: e.target.value.trim().slice(0, 120) }), cPhone: c.phone, onCPhone: (e) => upC({ phone: e.target.value.replace(/[^\d+ ().-]/g, '').slice(0, 30) }),
+      mailto: EMAIL.test(c.email.trim()) && d.prod ? 'mailto:' + c.email.trim() + '?subject=' + encodeURIComponent('Renewal of ' + p.name + (d.end && !d.noEnd ? ', ending ' + longDay(d.end) : '')) : '', mailLabel: 'Write to ' + (c.name.trim() || c.email.trim()),
+      note: d.note, onNote: (e) => up({ note: e.target.value.slice(0, 1000) }),
+      edErr: err, cantSave: !!err || s.busy,
+      save: async () => { this.setState({ busy: true }); const r = await act(s.isNew ? 'POST' : 'PUT', '/api/licences' + (s.isNew ? '' : '/' + d.id), form({ data: JSON.stringify(body()), file: wantF ? d.newFile : null }), 'Licence of ' + p.name + ' saved');
+        this.setState(r ? { busy: false, tab: 'list', d: null, shown: {} } : { busy: false }); },
+      canDel: !s.isNew, delLabel: s.del ? 'Click again to delete' : 'Delete',
+      del: async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/licences/' + d.id, undefined, 'Licence of ' + p.name + ' deleted')) back(); } };
+  }
+  prodsVals() {
+    return { addProd: () => this.pedit(null),
+      prodRows: LIC().products.map((p) => ({ name: p.name, vendor: p.vendor || 'None', rule: ruleText(p), keep: LIC_KEEP[p.keep], n: LIC().list.filter((l) => l.prod === p.id).length || 'None', edit: () => this.pedit(p) })) };
+  }
+  peditVals() {
+    const s = this.state, d = s.pd, up = (o) => this.setState({ pd: { ...this.state.pd, ...o }, pDel: false }), used = LIC().list.filter((l) => l.prod === d.id);
+    const same = LIC().products.find((p) => p.id !== d.id && p.name.trim().toLowerCase() === d.name.trim().replace(/\s+/g, ' ').toLowerCase());
+    const err = !d.name.trim() ? 'Give it a name.' : same ? 'There is already a product called ' + same.name + '.' : d.rule === 'cat' && !d.cat ? 'Choose the category.' : d.rule === 'type' && !d.type ? 'Choose the component type.' : '';
+    const ruleHelp = { cat: 'Each licence covers every server put in this category, now and later. Windows: one category per edition, such as w2k22ServerStd.', vc: 'Each licence is for one vCenter you choose.', vcc: 'Each licence: you choose a vCenter, then which of its clusters.', pc: 'Each licence is linked to one Prism Central you choose, usually with its licence file.', type: 'Each licence: you tick which components of this type it covers.', none: 'The licence is kept with its end date and contact, linked to nothing.' };
+    const back = () => this.setState({ tab: 'prods', pd: null });
+    return { pTitle: s.pIsNew ? 'New product' : d.name || 'Product', pBack: back,
+      pName: d.name, onPName: (e) => up({ name: e.target.value.slice(0, 80) }), pVendor: d.vendor, onPVendor: (e) => up({ vendor: e.target.value.slice(0, 60) }),
+      pRule: d.rule, ruleOpts: Object.entries(LIC_RULE).map(([id, name]) => ({ id, name })), pRuleHelp: ruleHelp[d.rule] + (used.length ? ' Changing it clears what the ' + nOf(used.length, 'licence', 'licences') + ' of this product are attached to.' : ''),
+      onPRule: (e) => up({ rule: e.target.value, unit: e.target.value === 'cat' ? 'servers' : d.unit === 'servers' ? '' : d.unit }),
+      isCatP: d.rule === 'cat', pCat: d.cat, catOpts: (d.cat ? [] : [{ id: '', name: 'Choose a category' }]).concat(CFG.cat.all().map((c) => ({ id: c, name: c }))), onPCat: (e) => up({ cat: e.target.value }),
+      isTypeP: d.rule === 'type', pType: d.type, typeOpts: (d.type ? [] : [{ id: '', name: 'Choose a type' }]).concat(CFG.type.all().map((x) => ({ id: x, name: x }))), onPType: (e) => up({ type: e.target.value }),
+      keeps: Object.entries(LIC_KEEP).map(([id, name]) => ({ id: 'lk-' + id, name, on: d.keep === id, pick: () => up({ keep: id }) })),
+      hasUnit: d.rule !== 'cat', pUnit: d.unit, onPUnit: (e) => up({ unit: e.target.value.slice(0, 30) }),
+      pErr: err, pCant: !!err || s.busy,
+      pSave: async () => { this.setState({ busy: true }); const r = await act(s.pIsNew ? 'POST' : 'PUT', '/api/licence-products' + (s.pIsNew ? '' : '/' + d.id), { name: d.name, vendor: d.vendor, rule: d.rule, cat: d.cat, type: d.type, keep: d.keep, unit: d.unit }, 'Product ' + d.name.trim() + ' saved');
+        this.setState({ busy: false }); if (r) back(); },
+      pCanDel: !s.pIsNew, pDelLabel: s.pDel ? 'Click again to delete' : 'Delete',
+      pDel: async () => { if (used.length) return toast('Used by ' + nOf(used.length, 'licence', 'licences') + '. Delete them first.'); if (!s.pDel) return this.setState({ pDel: true }); if (await act('DELETE', '/api/licence-products/' + d.id, undefined, 'Product ' + d.name + ' deleted')) back(); } };
+  }
+}
+const PAGES = { Licences, Vpcs, Monitoring, MyCode, Code, ClusterNew, Updates, Categories: NameList, Types: NameList, SubnetImport, Approvals, Teams, Projects, DepMap, CompPage, CompAdmin, CompEdit, Export, ApiForms, FormEdit, FormRun, Network, NetAdmin, SubnetEdit, MySubnet: SubnetEdit, Maintenance, Database, General, Main, Environments, Certificates, MySecrets, Login, Settings, Connection, Groups, CertAdmin, EditAccount, Activity };
 // why a sign-in through a provider such as Authentik did not work
 function cookieMessage() { const m = /(?:^|; )adminbox_message="?([^;"]*)/.exec(document.cookie); if (!m) return ''; document.cookie = 'adminbox_message=; max-age=0; path=/'; try { return decodeURIComponent(m[1]); } catch (e) { return ''; } }
 class App extends React.Component {
