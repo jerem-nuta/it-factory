@@ -7,7 +7,7 @@ import zoneinfo
 
 from sqlalchemy import func, select
 
-from . import __version__, access, config, db, net, scanner
+from . import __version__, access, config, db, net, replication, scanner
 from .core import Ctx, general, get_setting, maintenance, rules
 from .routes import names as name_lists
 from .routes import bookings, demands, licences, network, vpcs
@@ -270,6 +270,7 @@ def build(c: Ctx) -> dict:
             "totals": {"personal secret": s.scalar(select(func.count()).select_from(PersonalSecret))},
             "look": look_admin(s), "vpc": vpcs.everything(s), "lic": licences.everything(s),
             "autoscan": network.autoscan_view(s),
+            "copies": replication.copies(s),  # 2.0: the copies of the app on this database, for Updates and Replication
         }
     return out
 

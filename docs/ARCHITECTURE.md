@@ -1,6 +1,6 @@
 # Adminbox architecture, in TOGAF views
 
-Version 1.9b, 14 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.0, 14 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "Adminbox design register" in Claude, kept up to date with each version.
 
@@ -161,7 +161,6 @@ flowchart TB
 | When | What | Register |
 |---|---|---|
 | After 1.9 | **AI add-ons**, designed below; built in the next version | ROADMAP |
-| 2.0 | **Replication to another Docker server**, designed below | ROADMAP |
 | Each version | Docstrings for the remaining core modules (listed in `ruff.toml`); the UML document and the guides | ROADMAP |
 
 ### AI add-ons (designed in 1.9, built later)
@@ -182,13 +181,33 @@ flowchart LR
 - **Recorded:** every call in Activity (who, add-on, size), never the full prompt.
 - **First add-ons:** IT demands helper (describe the need in words: the form is chosen and filled, the person checks and sends); form designer helper (describe a form: fields, lists and rules are drafted); automation mapping (read a Swagger file, map the form's fields to the inputs); Ask the lab (questions on components, networks, versions and dependencies, answered from what the person may see).
 
-### Replication to another Docker server (planned for 2.0)
+### Replication and copies (built in 2.0)
 
-1. **Standby copy:** a timer on server A copies each backup to server B over SSH; B checks it and restores it, its app stopped. Failover: start B's app, move the DNS name or a VIP.
-2. **Two app servers, one external HA PostgreSQL** (such as the NDB PostgreSQL 18 image with Patroni, etcd, HAProxy and Keepalived), one app active. To change first: the updater (one server), the syslog queue, a test of the scheduler lock with two copies.
-3. **Streaming replication of the built-in database** over a dedicated network with TLS.
+```mermaid
+flowchart LR
+  subgraph A[Server A, in use]
+    APP_A[Adminbox] --> DB_A[(PostgreSQL)]
+  end
+  subgraph B[Server B, standby: Adminbox stopped]
+    DB_B[(PostgreSQL, read-only)]
+    CP[copies, last 7]
+  end
+  DB_A -->|2. streaming over TLS, verify-full, slot| DB_B
+  A -->|1. backup over SSH, forced command| CP
+  CP -->|restored when B is not a replica| DB_B
+  APP_A -->|S3 export: locked file, scheduled| OBJ[(Nutanix Objects)]
+  LB[HAProxy + Keepalived VIP] -.->|4. two app servers| APP_A
+  LB -.-> APP_C[Adminbox on server C]
+  APP_C -.-> PAT[(PostgreSQL with Patroni)]
+```
 
-In every option: the same master key and the same version on both servers, and a failover tested once.
+1. **Standby from backups** (`scripts/standby.sh`): A sends each backup over SSH with a key whose only right is `standby.sh receive` on B; B checks it, restores it into a new database, and swaps it in only when it worked. RPO: the interval (an hour by default).
+2. **Streaming replica** (`scripts/replica.sh`): PostgreSQL physical replication over TLS, B checking A's certificate (`verify-full`), the `replicator` role allowed from B's address only, a slot capped at 10 GB. RPO about a second. B's app is held by a Compose profile (`promoted`) until the failover.
+3. **Both:** the replica, plus the copies kept as files on B.
+4. **Two app servers on HA PostgreSQL:** sessions, pauses and locks are already in the database; each copy writes a heartbeat (setting `copies`); the scheduler takes each slot under a row lock; updates are rolled one server after the other (migrations only add).
+5. **Encrypted export to S3:** the `.adminbox` backup file (password-locked, secrets still under the master key), sent by a scheduler slot on one copy only; Signature Version 4 written in Adminbox, checked against AWS's own library.
+
+Failover: `standby.sh failover` on B (promotes when streaming, starts the app, runs `check.sh`); the DNS name or the VIP moves to B. In every option: the same master key and version on both servers, and a failover tested once.
 
 ## 7. Governance (phase G and H)
 
@@ -221,3 +240,16 @@ In every option: the same master key and the same version on both servers, and a
 | Each form chooses: the team presses Run, or it runs by itself after approval; optionally marks the demand done | Some actions need a person's eye, others are routine |
 | Calls run in a thread; a run is marked started in the request, so two never overlap; a run older than 15 minutes without an end is shown as stopped | Long calls (an AWX job) never hold a page or a database lock |
 | What was sent and answered is kept with the demand, encrypted, for the team and admins; the person who asked sees results only | Troubleshooting without exposing internal answers to everyone |
+
+## 10. Decisions of 2.0
+
+| Decision | Why |
+|---|---|
+| Replication is done by PostgreSQL and by two scripts on the servers, not by the app | The app container cannot change the host (read-only, no root); PostgreSQL's own replication is proven and fast |
+| On server A, the database is published on one address, for server B only (`pg_hba.conf`), over TLS with `verify-full` on B | The database network stays internal for Adminbox; replication cannot be used by anyone else, nor faked |
+| The copy over SSH uses a key restricted to one command (`restrict,command=`) and a sudo rule for that command only | Server A can hand over a copy, and nothing else, even if its key is stolen |
+| B restores into a new database and swaps it in only when the restore worked | A damaged copy never replaces a good one |
+| Adminbox on B is held by a Compose profile until the failover | An update or a `docker compose up` on B never starts it against a read-only database |
+| The S3 export is the existing backup file, locked with an export password kept in the vault's settings (encrypted) | Two keys are needed to read it: the export password and the master key; neither is in the bucket |
+| S3 signing (Signature Version 4) is written in Adminbox, with no new dependency, and tested against vectors made by botocore | One less package to watch; the same signature as AWS |
+| Each copy of the app writes a heartbeat; the Updates and Replication pages warn while versions differ | Two app servers are updated one after the other, and nobody forgets the second |

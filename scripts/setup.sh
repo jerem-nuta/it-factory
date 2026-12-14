@@ -27,7 +27,7 @@ else
   if [ -z "$HOST" ]; then read -rp "Name people will type in their browser, such as adminbox.myhomelab.local: " HOST; fi
   if ! [[ "$HOST" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then echo "This name is not valid: $HOST" >&2; exit 1; fi
   PASSWORD=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
-  (umask 077 && sed -e "s/^ADMINBOX_HOST=.*/ADMINBOX_HOST=$HOST/" -e "s/^DB_PASSWORD=.*/DB_PASSWORD=$PASSWORD/" .env.example > .env)
+  (umask 077 && sed -e "s/^ADMINBOX_HOST=.*/ADMINBOX_HOST=$HOST/" -e "s/^DB_PASSWORD=.*/DB_PASSWORD=$PASSWORD/" -e "s/^ADMINBOX_COPY_NAME=.*/ADMINBOX_COPY_NAME=$(hostname -s)/" .env.example > .env)
   echo "Settings:    created ($PWD/.env)"
 fi
 chmod 600 .env

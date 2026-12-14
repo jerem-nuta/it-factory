@@ -1,6 +1,6 @@
 # Adminbox: deployment, testing and migrations
 
-Version 1.9b, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser). New in 1.1: [New cluster](#step-15-new-cluster-optional). New in 1.2: [Phone codes](#step-16-phone-codes-mfa-optional), [Logs and monitoring](#step-17-logs-and-monitoring-optional) (syslog, Prometheus and Grafana), ways into each component, and New cluster from a subnet scan. New in 1.3: [the sign-in page](#step-19-the-sign-in-page-optional) (picture, logo, notice to accept) and [VPCs and overlay](#step-20-vpcs-and-overlay-optional) (Nutanix Flow and VMware NSX, down to the switches). New in 1.4: [Licences](#step-21-licences-optional) (serial numbers and licence files, end dates and renewal contacts, admins only). New in 1.5: [Cluster booking](#step-22-cluster-booking-optional) (one or two AHV clusters for some days, an admin answers only when dates cross). New in 1.5a: New cluster can take over an address taken under another name ([Step 15](#step-15-new-cluster-optional)). New in 1.5b: in a component's **It depends on** and **It is used by**, the nodes, CVMs and workers of clusters are hidden unless you tick **Show the parts of clusters too**, search for them, or they are already ticked. New in 1.6: **Scan all the subnets now** and automatic scans (Administration, Network), replacing components with a cluster made from a scan, **Network of the nodes** and **How to access its parts** for a cluster, SCP, and the **+** list in Categories and Component types. No database change. New in 1.7: **Edit the whole cluster** (add or remove nodes too), network cards in subnets for virtual machines, **Text size and font** under your name, column widths you drag, sort and filter in **Export**, and removing an account from a server in Environments. No database change. New in 1.8: the AHV bond modes and OVS bridges for Nutanix nodes, the internal 192.168.5.0/24 network on CVM pages, trunk network cards, and **Versions** of each component with a **Versions in use** view in Components. No database change. New in 1.8a: the network of the nodes and the port of each node in **Edit the whole cluster**, and a cluster that depends on the switches its nodes use. No database change. New in 1.9: [IT demands](#step-23-it-demands-optional) (forms that admins design and publish, a manager approves, a team answers), [Versions from Prism](#step-24-versions-from-prism-optional), [the address of Adminbox](#step-25-change-the-address-of-adminbox) changed from General settings, a component listed in Environments from its own form, and code quality checks in CI. One new migration (0012) that only adds two tables. New in 1.9a: [Trust the CA of a server](#step-26-trust-the-ca-of-a-server-optional) in Certificates, and a server of Environments that is an **Admins only** component is hidden from users. No database change. New in 1.9b: [automation of IT demands](#step-27-automation-of-it-demands-optional): after approval, a form calls other systems with the answers (Swagger actions, calls written by hand or pasted from curl, webhooks, AWX job templates). One new migration (0013) that only adds columns.
+Version 2.0, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser). New in 1.1: [New cluster](#step-15-new-cluster-optional). New in 1.2: [Phone codes](#step-16-phone-codes-mfa-optional), [Logs and monitoring](#step-17-logs-and-monitoring-optional) (syslog, Prometheus and Grafana), ways into each component, and New cluster from a subnet scan. New in 1.3: [the sign-in page](#step-19-the-sign-in-page-optional) (picture, logo, notice to accept) and [VPCs and overlay](#step-20-vpcs-and-overlay-optional) (Nutanix Flow and VMware NSX, down to the switches). New in 1.4: [Licences](#step-21-licences-optional) (serial numbers and licence files, end dates and renewal contacts, admins only). New in 1.5: [Cluster booking](#step-22-cluster-booking-optional) (one or two AHV clusters for some days, an admin answers only when dates cross). New in 1.5a: New cluster can take over an address taken under another name ([Step 15](#step-15-new-cluster-optional)). New in 1.5b: in a component's **It depends on** and **It is used by**, the nodes, CVMs and workers of clusters are hidden unless you tick **Show the parts of clusters too**, search for them, or they are already ticked. New in 1.6: **Scan all the subnets now** and automatic scans (Administration, Network), replacing components with a cluster made from a scan, **Network of the nodes** and **How to access its parts** for a cluster, SCP, and the **+** list in Categories and Component types. No database change. New in 1.7: **Edit the whole cluster** (add or remove nodes too), network cards in subnets for virtual machines, **Text size and font** under your name, column widths you drag, sort and filter in **Export**, and removing an account from a server in Environments. No database change. New in 1.8: the AHV bond modes and OVS bridges for Nutanix nodes, the internal 192.168.5.0/24 network on CVM pages, trunk network cards, and **Versions** of each component with a **Versions in use** view in Components. No database change. New in 1.8a: the network of the nodes and the port of each node in **Edit the whole cluster**, and a cluster that depends on the switches its nodes use. No database change. New in 1.9: [IT demands](#step-23-it-demands-optional) (forms that admins design and publish, a manager approves, a team answers), [Versions from Prism](#step-24-versions-from-prism-optional), [the address of Adminbox](#step-25-change-the-address-of-adminbox) changed from General settings, a component listed in Environments from its own form, and code quality checks in CI. One new migration (0012) that only adds two tables. New in 1.9a: [Trust the CA of a server](#step-26-trust-the-ca-of-a-server-optional) in Certificates, and a server of Environments that is an **Admins only** component is hidden from users. No database change. New in 1.9b: [automation of IT demands](#step-27-automation-of-it-demands-optional): after approval, a form calls other systems with the answers (Swagger actions, calls written by hand or pasted from curl, webhooks, AWX job templates). One new migration (0013) that only adds columns. New in 2.0: [Part 5. Replication and copies](#part-5-replication-and-copies): a streaming replica, a standby from backups, two app servers on one highly available PostgreSQL, and encrypted exports to S3, with **Administration, Replication** to follow them. No database change.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -9,6 +9,7 @@ Version 1.9b, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on you
 | [Part 2. Testing](#part-2-testing) | Proves that it works and that it is safe | 45 min |
 | [Part 3. Updates](#part-3-updates) | Install a new version from the browser or with `git pull`, or go back to the old one | 10 min |
 | [Part 4. Migrations](#part-4-migrations) | To your own PostgreSQL, another server, or Kubernetes | 20 to 60 min |
+| [Part 5. Replication and copies](#part-5-replication-and-copies) | Keep Adminbox when its server is lost: a second server, two app servers, exports to S3 | 30 min to 2 h |
 | [Git](#git-keys-projects-and-copies) | SSH keys, a new GitLab project, keeping your PC, GitLab and the server in step, deleting | |
 | [Help](#help) | Problems and their solutions | |
 
@@ -61,7 +62,7 @@ Version 1.9b, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on you
 
 | Tested | Not tested yet |
 |---|---|
-| The application, with 546 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, phone codes (set up, recovery codes, wrong codes, reset), Logs and monitoring (syslog to a real listener, /metrics with its token, Grafana and Prometheus files), ways in, New cluster from a scan, component types and categories, teams, approvals, projects, critical projects, subnet import and scan, the sign-in page and VPCs (1.3), licences (1.4), cluster booking (1.5), scans of every subnet, Network of the nodes, How to access its parts and the Categories list (1.6), Edit the whole cluster, network cards, text size and font, column widths and Export filters (1.7), the AHV bond modes, trunk network cards and Versions (1.8), the network of the nodes in Edit the whole cluster and the switches that follow it (1.8a), IT demands from the designer to done, Versions from Prism (with Prism's answers played from its official client), the address of Adminbox, and code quality checks (1.9), and trusting the CA of a server, from a Prism error too (1.9a), and the automation of IT demands against a stand-in Prism Central and AWX over HTTPS (1.9b). A database made by the real 1.4 then opened by 1.5: nothing changed, the bookings start empty. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| The application, with 558 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, phone codes (set up, recovery codes, wrong codes, reset), Logs and monitoring (syslog to a real listener, /metrics with its token, Grafana and Prometheus files), ways in, New cluster from a scan, component types and categories, teams, approvals, projects, critical projects, subnet import and scan, the sign-in page and VPCs (1.3), licences (1.4), cluster booking (1.5), scans of every subnet, Network of the nodes, How to access its parts and the Categories list (1.6), Edit the whole cluster, network cards, text size and font, column widths and Export filters (1.7), the AHV bond modes, trunk network cards and Versions (1.8), the network of the nodes in Edit the whole cluster and the switches that follow it (1.8a), IT demands from the designer to done, Versions from Prism (with Prism's answers played from its official client), the address of Adminbox, and code quality checks (1.9), and trusting the CA of a server, from a Prism error too (1.9a), and the automation of IT demands against a stand-in Prism Central and AWX over HTTPS (1.9b), the Replication page and the exports to a stand-in S3 endpoint that checks every signature (2.0). Streaming replication was played on PostgreSQL 16 with the same certificate, pg_hba.conf, role, slot and pg_basebackup options as the script: TLS only, live changes, a read-only standby, promotion. A database made by the real 1.4 then opened by 1.5: nothing changed, the bookings start empty. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
 | Every Docker command of this guide: install, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:18`. My workspace cannot download them, so I used equivalents. PostgreSQL 18 itself: run Part 2 on your server |
 | SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux. The updater building and restarting real containers. The Prometheus and Grafana containers of `scripts/setup-monitoring.sh` and the Helm ServiceMonitor: their files were checked, not run. A real phone app: codes were computed as the apps do (RFC 6238 test values) |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
@@ -770,7 +771,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `546 passed`. If the test container cannot reach the Debian mirror to install Git, you see `538 passed, 8 skipped`: the 8 tests of the updater need Git. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `558 passed`. If the test container cannot reach the Debian mirror to install Git, you see `550 passed, 8 skipped`: the 8 tests of the updater need Git. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 From 1.9, GitLab and GitHub first check the code quality: `ruff check .` for Python (rules in `ruff.toml`: errors, likely bugs, security, docstrings) and, in `frontend`, `npm run lint` (ESLint) and `npm run format` (Prettier). To run them on your PC, in the folder of the code:
 
@@ -888,6 +889,11 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 | 93 | Admin: **Publish**. User: send a demand. Manager: open it | **Automation** lists what it will call; after **Approve**, the page follows the run: ✓ for each step, then **Done** |
 | 94 | Team member: open the run, **What was sent and what came back** | The call and the answer, with the password masked; the person who asked sees only the results |
 | 95 | Admin: a form with **The team presses Run** and a wrong address; team member: **Run the automation** | **Failed** with the reason, the next steps **Not run**, **Run again** (click twice) |
+| 96 | Admin: **Administration, Replication** | **Copies of Adminbox on this database**: this server, running, version 2.0; the streaming replica and the standby from backups, with their state |
+| 97 | Admin: **Encrypted export to S3**, your Objects bucket and keys, an export password, **Save**, **Test the bucket**, **Export now**, **List the exports** | `The bucket works`; the export listed; the keys are never shown again (**Kept**); **Activity**: `Export sent to S3` |
+| 98 | Server: `sudo docker compose exec app python -m adminbox s3-list`, then `s3-get` of one export and `restore … --replace` on a test server with the same master key | The content of server A, after typing the export password |
+| 99 | Servers A and B: 5.2 or 5.3; then on B `sudo bash scripts/check.sh` | `this server receives the changes of server A` (5.3) or `a copy of server A came in the last 25 hours` (5.2); on A, the Replication page shows server B |
+| 100 | A clone of server B, cut off from A: `sudo bash scripts/standby.sh failover` | Adminbox starts on the clone with the data of A; sign in with the emergency account and open one password |
 
 ## Test 4. API forms
 
@@ -1294,6 +1300,115 @@ sudo docker compose up -d --force-recreate app
 
 ---
 
+# Part 5. Replication and copies
+
+From 2.0. Adminbox holds the passwords that repair the lab: it must not live only on the server it protects. Choose one design or combine them. **Administration, Replication** shows where each one stands, and `/metrics` gives the same to Prometheus.
+
+| Design | What you get | Data lost when server A dies | Back in service | Section |
+|---|---|---|---|---|
+| 1. Standby from backups | Server B restores each copy of server A, every hour or more often | Since the last copy (an hour by default) | Minutes: one command on B, then the DNS name | [5.2](#52-standby-from-backups) |
+| 2. Streaming replica | Server B receives every change of server A within a second, over TLS | A second at most | Minutes: one command on B, then the DNS name | [5.3](#53-streaming-replica) |
+| 3. Both | 2, plus the copies of 1 kept on B as files: a second safety net if the replica is damaged | As 2 | As 2 | [5.4](#54-both-streaming-and-copies) |
+| 4. Two app servers on HA PostgreSQL | Two servers answer at once behind a VIP, on your PostgreSQL with Patroni | None (Patroni) | Nothing to do: the VIP moves | [5.5](#55-two-app-servers-on-one-highly-available-postgresql) |
+| Encrypted export to S3 | A locked copy in Nutanix Objects (or MinIO, AWS) on a schedule, kept away from the lab | Since the last export | A new server, then a restore | [5.1](#51-encrypted-export-to-s3) |
+
+In every design the **master key** of server A is needed to open the data: copy it once to server B as in [Migration 2](#migration-2-to-another-docker-server), step 2, and keep it apart from the copies. Test a failover once, before you need it ([5.6](#56-failover-and-the-test-you-do-once)).
+
+## 5.1 Encrypted export to S3
+
+**Where:** Nutanix Objects (or any S3), then your browser: **Administration, Replication**.
+
+1. In Objects, make a bucket such as `adminbox-exports`, and an access key that can only write, list and delete in it. Turn on **versioning** or **WORM** on the bucket if you want copies nobody can change.
+2. Publish the certificate authority of Objects in **Certificates** ([Step 26](#step-26-trust-the-ca-of-a-server-optional) reads it for you).
+3. **Encrypted export to S3:** the endpoint (`https://objects.emeagso2026.local`), the bucket, a folder, the access key and the secret key, and an **export password** of 12 characters or more. Choose how often and how many to keep, tick **Send an export on a schedule**, then **Save**.
+4. **Test the bucket** writes, lists and deletes a small file. **Export now** sends one at once; **List the exports** shows them.
+
+Each export is the backup file of the **Database** page: locked with the export password, and every secret inside still encrypted with the master key. Nobody opens it with only one of the two. Keep the export password in your password manager or safe, **not** next to the master key. With two app servers, only one of them sends each export.
+
+**Restore an export** on a server with the same master key (a new one: Part 1 up to step 5, with the old key as in Migration 2):
+
+```bash
+cd /opt/adminbox
+sudo docker compose exec app python -m adminbox s3-list
+read -rp "Name of the export: " NAME
+sudo docker compose exec app python -m adminbox s3-get "$NAME" /tmp/export.adminbox
+sudo docker compose exec -it app python -m adminbox restore /tmp/export.adminbox --replace
+```
+
+On a new server whose Adminbox is still empty, give the bucket in the command instead, before `s3-list`: `sudo docker compose exec -e S3_ENDPOINT=https://objects.emeagso2026.local -e S3_BUCKET=adminbox-exports -e S3_PREFIX=adminbox/ -e S3_ACCESS_KEY=… -e S3_SECRET_KEY=… app python -m adminbox s3-list` (and the same for `s3-get`); the CA of Objects must be published, or given with `-e S3_CA_FILE=`.
+
+## 5.2 Standby from backups
+
+**Where:** two Rocky Linux servers: A, the one in use, and B, installed the same way (Part 1, steps 1 to 5, the same version) with the master key of A in `/etc/adminbox/master.key`.
+
+1. **On server B:**
+   ```bash
+   cd /opt/adminbox
+   sudo bash scripts/standby.sh receiver
+   ```
+   Answer `r` to restore each copy as it comes. It asks for a line that server A prints in the next step: run step 2 in another window, then paste it. It ends with the SSH key of server B.
+2. **On server A:**
+   ```bash
+   cd /opt/adminbox
+   sudo bash scripts/standby.sh sender
+   ```
+   Give the address of server B, paste the printed `ssh-ed25519` line on B, press Enter, check that the key of server B is the one B showed, and choose how often (every hour by default). The first copy is sent at once.
+
+Server A makes a backup (`scripts/backup.sh`) and sends it over SSH with its own key, which can only hand a copy to `standby.sh receive` on B: no shell, no forwarding. Server B checks the copy, restores it into a new database and swaps it in only when everything worked, and keeps the last 7. Its Adminbox stays stopped. Each copy is written in **Activity** (`Standby copy sent` or `Standby copy failed`) and shown in **Administration, Replication**.
+
+`sudo bash scripts/standby.sh status` shows the next copy and the last ones, on either server. `sudo bash scripts/check.sh` on B says whether a copy came in the last 25 hours. To stop: `sudo bash scripts/standby.sh off` on A.
+
+## 5.3 Streaming replica
+
+**Where:** server A, the one in use, and server B, installed as in 5.2 (same version, master key of A). Both use the built-in database.
+
+1. **On server A:**
+   ```bash
+   cd /opt/adminbox
+   sudo bash scripts/replica.sh primary
+   ```
+   Give the IP address of server B, and the address of A that B reaches. Adminbox restarts once (a few seconds). It prints a block to paste on B, the address of A, a replication password and the database password of A, shown only now.
+2. **On server B:** paste the block (the certificate of server A), then:
+   ```bash
+   cd /opt/adminbox
+   sudo bash scripts/replica.sh standby
+   ```
+   Give the address of A and the two passwords, and type `yes`. It replaces the database of B with a live copy of A, then says `Server B follows server A`.
+
+How it is protected: the database of A is published on the address of A only, for server B only (`pg_hba.conf`: the `replicator` role, from B's address, over TLS, with SCRAM). B checks A's certificate (`verify-full`): nobody can stand in for A. Adminbox on A keeps its own internal network. A replication slot keeps the changes B has not received yet, up to 10 GB; after that, run step 2 again. The database of B is read-only and its Adminbox stays stopped.
+
+**Administration, Replication** shows the replica and how far behind it is; `sudo bash scripts/replica.sh status` shows it on either server; `check.sh` checks it on both. To stop: `sudo bash scripts/replica.sh off` on A.
+
+## 5.4 Both: streaming and copies
+
+Do 5.3, then 5.2. On B, `standby.sh receiver` sees the replica and keeps the copies as files instead of restoring them. If the replica is ever damaged, restore the last good copy: `sudo bash scripts/restore.sh /var/lib/adminbox-standby/copies/THE-FILE.dump` after a failover.
+
+## 5.5 Two app servers on one highly available PostgreSQL
+
+**Where:** your PostgreSQL with Patroni (such as the NDB PostgreSQL 18 golden image: etcd, Patroni, HAProxy, Keepalived), two Adminbox servers A and B, and two small load balancers with HAProxy and Keepalived. Examples: `deploy/ha/`.
+
+1. On server A, move the database to the Patroni cluster: [Migration 1](#migration-1-to-your-own-postgresql-server), with the address of its HAProxy on the port that always leads to the primary (5000 in the golden image). Then, as a superuser of that PostgreSQL: `GRANT pg_monitor TO adminbox;` (the Replication page then shows its replicas).
+2. Install server B as in [Migration 2](#migration-2-to-another-docker-server), steps 2 and 3, with the master key of A, but **without** a restore: in its `.env`, the same `DATABASE_URL` as A, no `COMPOSE_PROFILES=builtin-db`, the same `ADMINBOX_HOST`, and `ADMINBOX_COPY_NAME` set to its own short name (`setup.sh` writes the host name there). Then `sudo docker compose up -d --build`.
+3. On the two load balancers: `deploy/ha/haproxy.cfg` and `deploy/ha/keepalived.conf`, with your addresses. Point the DNS name of Adminbox to the VIP.
+4. **Administration, Replication** lists both copies, running, with their version.
+
+Both servers answer at once: sign-ins are kept in the database, so any server can answer any request. Scans, Prism readings and S3 exports start on one server only (each slot is taken under a lock in the database). Your own HTTPS certificate is kept in the database, so both servers show it. **Updates:** each server is updated on its own (its Updates page or `git pull`); update the second one right after the first. The Updates page warns while more than one copy runs. Migrations only add columns and tables, so the copy not yet updated keeps working for those minutes.
+
+## 5.6 Failover, and the test you do once
+
+**When server A is lost** (designs 1, 2 and 3), on server B:
+
+```bash
+cd /opt/adminbox
+sudo bash scripts/standby.sh failover
+```
+
+Make sure first that server A is stopped or cut off for good: Adminbox must never run on both. The command promotes the database of B (streaming), starts Adminbox, runs `check.sh`, and tells you to move the DNS name (A and PTR records) or the VIP to B. Everyone signs in again. Later, protect server B in turn: reinstall the old A as its standby, with 5.2 or 5.3 in the other direction.
+
+**Test it once**, before you need it: on a copy of server B (a clone of the VM, on a network that cannot reach server A), run the failover, sign in with the emergency account, and open one password. Then delete the clone. Write down how long it took.
+
+---
+
 # Option B. The image comes from a registry
 
 Instead of building on the server, GitLab or GitHub builds the image at each push. Use it when several servers, or Kubernetes, need the same image.
@@ -1536,6 +1651,14 @@ sudo docker compose logs --tail 50 app
 | `sign-update.sh`: `Your folder has no version 1.1` | Pull its bundle into your folder first |
 | `sign-update.sh`: `error: Load key … incorrect passphrase` | The passphrase of your signing key. If it is lost, make a new key ([Your signing key](#your-signing-key)) |
 | `the database cannot connect out` is a PROBLEM in check.sh | Docker is too old to remove the server's address from the internal network. Update Docker, then `sudo docker compose down` and `sudo docker compose up -d` |
+| `standby.sh send`: `Not sent: Permission denied (publickey)` | On server B, `standby.sh receiver` was not run with the line of this server A, or it was run again since. Run it again on B and paste the line of `sudo cat /root/.ssh/adminbox-standby.pub` |
+| `standby.sh send`: `Host key verification failed` | Server B was reinstalled. On A: `sudo bash scripts/standby.sh sender` again, and check the key |
+| `replica.sh standby`: `could not connect … no pg_hba.conf entry` | The address of server B given on A is not the one B uses to reach A. On A: `sudo bash scripts/replica.sh primary` again, with the address B really has |
+| `replica.sh standby`: `certificate verify failed` | The block pasted on B is not the certificate of A, or the address of A given on B differs from the one in it. Paste the block again, and use the same address |
+| `replica.sh status` on A: `slot … waiting for server B`, and check.sh: `no replica connected` | Server B is stopped, or was away longer than 10 GB of changes. Start it; if it does not catch up: on B, `sudo bash scripts/replica.sh standby` again |
+| Replication page: `PostgreSQL hides the details from the adminbox user` | With your own PostgreSQL: `GRANT pg_monitor TO adminbox;` as a superuser |
+| `Export to S3 failed: The clock of this server and the clock of the S3 endpoint differ` | Set the time with NTP on the server ([Step 16](#step-16-phone-codes-mfa-optional)) |
+| `Export to S3 failed: … not signed by a trusted CA` | Publish the CA of Objects in **Certificates**: [Step 26](#step-26-trust-the-ca-of-a-server-optional) |
 
 ## Docker does not start
 

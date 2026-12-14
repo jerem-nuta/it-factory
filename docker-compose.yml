@@ -19,6 +19,7 @@ services:
       ADMINBOX_HOST: ${ADMINBOX_HOST:?Run scripts/setup.sh first}
       ADMINBOX_DATABASE_URL: ${DATABASE_URL:-postgresql://adminbox:${DB_PASSWORD}@db:5432/adminbox}
       ADMINBOX_PLATFORM: docker
+      ADMINBOX_COPY_NAME: ${ADMINBOX_COPY_NAME:-adminbox}  # 2.0: the name of this copy in Administration, Replication (two servers: one name each)
       HTTP_PORT: ${HTTP_PORT:-80}
       HTTPS_PORT: ${HTTPS_PORT:-443}
       TZ: ${TZ:-Europe/Paris}

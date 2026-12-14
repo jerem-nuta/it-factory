@@ -239,11 +239,14 @@ def tick(t: dt.datetime | None = None) -> int:
 
 def scheduler() -> None:
     """The background loop of the server: one tick a minute. Not started by the tests."""
+    from . import replication
+
     def loop() -> None:
         while True:
-            try:
-                tick()
-            except Exception:  # noqa: BLE001, S110  a database that is moving or down: try again in a minute
-                pass
+            for job in (tick, replication.tick):  # scans and Prism readings; this copy is alive, S3 export
+                try:
+                    job()
+                except Exception:  # noqa: BLE001, S110  a database that is moving or down: try again in a minute
+                    pass
             time.sleep(60)
     threading.Thread(target=loop, name="autoscan", daemon=True).start()

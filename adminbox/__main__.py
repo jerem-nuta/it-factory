@@ -147,6 +147,63 @@ def host(_):
         print(get_setting(s, "host", {}).get("name") or config.HOST)
 
 
+def standby_note(a):
+    """Called by scripts/standby.sh after each copy sent to server B (2.0): shown in Administration, Replication."""
+    from . import replication
+    _ready()
+    with db.session() as s:
+        replication.standby_note(s, a.ok, a.to, a.mode, a.detail)
+        s.commit()
+
+
+def s3_export(_):
+    """Send an encrypted export to S3 now, with the settings of Administration, Replication."""
+    from . import replication
+    _ready()
+    r = replication.export_now("server administrator")
+    print(f"Sent {r['key']}, {r['size']} bytes" + (f"; {r['deleted']} older deleted." if r["deleted"] else "."))
+
+
+def _bucket():
+    """The bucket of the settings, or of S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY (a new server, still empty)."""
+    from . import replication, s3, web
+    if os.environ.get("S3_ENDPOINT"):
+        db.connect()
+        with db.session() as s:
+            cas = web.published_cas(s) if not os.environ.get("S3_CA_FILE") else open(os.environ["S3_CA_FILE"]).read()
+        return s3.Bucket(os.environ["S3_ENDPOINT"], os.environ.get("S3_BUCKET", ""), os.environ.get("S3_ACCESS_KEY", ""), os.environ.get("S3_SECRET_KEY", ""),
+                         os.environ.get("S3_REGION", "us-east-1"), cas), os.environ.get("S3_PREFIX", "")
+    _ready()
+    with db.session() as s:
+        cfg, _ = replication.s3_settings(s)
+        return replication.bucket(s), replication.prefix(cfg)
+
+
+def s3_list(_):
+    """List the exports in the bucket, oldest first."""
+    b, pre = _bucket()
+    for o in b.list(pre + "adminbox-"):
+        print(f"{o['at']}  {o['size']:>12}  {o['key']}")
+
+
+def s3_get(a):
+    """Download one export, to restore it with: adminbox restore FILE --replace."""
+    b, _ = _bucket()
+    data = b.get(a.name)
+    with os.fdopen(os.open(a.file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+        f.write(data)
+    print(f"Saved in {a.file}, {len(data)} bytes. Restore it with: python -m adminbox restore {a.file} --replace")
+
+
+def copies(_):
+    """The copies of Adminbox that use this database, and their versions."""
+    from . import replication
+    db.connect()
+    with db.session() as s:
+        for x in replication.copies(s):
+            print(f"{x['name']:<30} {x['v']:<8} {'alive' if x['alive'] else 'stopped'}, last seen {x['seen']}{'  (this one)' if x['me'] else ''}")
+
+
 def main():
     p = argparse.ArgumentParser(prog="adminbox", description=f"Adminbox {__version__}")
     sub = p.add_subparsers(required=True, metavar="command")
@@ -174,6 +231,17 @@ def main():
     x.add_argument("old_key_file", help="the master key of Strongbox, such as /etc/strongbox/master.key")
     add("host", host, "print the address of Adminbox, as General settings has it")
     add("healthcheck", healthcheck, "used by Docker")
+    x = add("standby-note", standby_note, "used by scripts/standby.sh: keep what happened to the last copy sent to the standby server")
+    x.add_argument("--ok", action="store_true")
+    x.add_argument("--to", default="")
+    x.add_argument("--mode", default="restore", choices=["restore", "keep"])
+    x.add_argument("--detail", default="")
+    add("s3-export", s3_export, "send an encrypted export to S3 now")
+    add("s3-list", s3_list, "list the exports in the S3 bucket")
+    x = add("s3-get", s3_get, "download one export from the S3 bucket")
+    x.add_argument("name", help="its name, as s3-list shows it")
+    x.add_argument("file", help="file to write")
+    add("copies", copies, "list the copies of Adminbox that use this database")
     a = p.parse_args()
     try:
         a.run(a)

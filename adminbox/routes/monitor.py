@@ -271,6 +271,23 @@ def numbers(s) -> str:
         metric("adminbox_syslog_sent_total", "counter", "Lines sent since Adminbox started.", [({}, st["sent"])])
         metric("adminbox_syslog_waiting", "gauge", "Lines waiting for the syslog server.", [({}, st["waiting"])])
         metric("adminbox_syslog_dropped_total", "counter", "Lines dropped because too many were waiting.", [({}, st["dropped"])])
+    # 2.0: replication and copies, so that Grafana or Alertmanager can warn before a copy is too old
+    from .. import replication
+    cps = replication.copies(s)
+    metric("adminbox_copies", "gauge", "Copies of Adminbox on this database, by state.",
+           [({"state": "running"}, sum(x["alive"] for x in cps)), ({"state": "stopped"}, sum(not x["alive"] for x in cps))])
+    s3c, _ = replication.s3_settings(s)
+    metric("adminbox_s3_export_enabled", "gauge", "1 when encrypted exports are sent to S3 on a schedule.", [({}, int(bool(s3c["on"])))])
+    if s3c["lastOk"]:
+        metric("adminbox_s3_export_last_success_timestamp_seconds", "gauge", "Last export that reached the bucket.",
+               [({}, round(dt.datetime.fromisoformat(s3c["lastOk"]).timestamp(), 3))])
+    sb = get_setting(s, "standby")
+    if sb.get("at"):
+        metric("adminbox_standby_last_copy_timestamp_seconds", "gauge", "Last copy sent to the standby server, and whether it worked.",
+               [({"ok": "true" if sb.get("ok") else "false"}, round(dt.datetime.fromisoformat(sb["at"]).timestamp(), 3))])
+    reps = replication.streaming(s)["replicas"]
+    if reps:
+        metric("adminbox_replica_lag_bytes", "gauge", "How far behind each streaming replica is.", [({"replica": r["name"] or r["addr"]}, r["lagBytes"] or 0) for r in reps])
     metric("adminbox_activity_total", "counter", "Lines of Activity, by action.",
            [({"action": a}, n) for a, n in s.execute(select(Audit.action, func.count()).group_by(Audit.action).order_by(Audit.action))])
     return "\n".join(out) + "\n"

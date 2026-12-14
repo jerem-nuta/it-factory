@@ -13,6 +13,23 @@ CURL=(curl -s --noproxy '*' -m 10 --resolve "$HOST:$HTTPS:127.0.0.1" --resolve "
 [ -s "$KEY" ] && say "master key exists" ok || say "master key exists" no "$KEY"
 [ "$(stat -c '%a %u' "$KEY" 2>/dev/null)" = "400 10001" ] && say "only Adminbox and root can read the master key" ok || say "only Adminbox and root can read the master key" no "$(stat -c 'mode %a, owner %u' "$KEY" 2>/dev/null)"
 [ "$(stat -c %a .env 2>/dev/null)" = 600 ] && say "only root can read .env" ok || say "only root can read .env" no
+# 2.0: a standby server B (streaming or from backups) keeps Adminbox stopped until a failover; server A publishes its
+# database to server B only. See DEPLOYMENT.md, Part 5.
+REPL=$(cat /etc/adminbox/replication/role 2>/dev/null); STANDBY=$(grep -E '^ROLE=' /etc/adminbox/standby.conf 2>/dev/null | cut -d= -f2)
+if [ "$REPL" = standby ] || [ "$STANDBY" = receiver ]; then
+  echo "INFO    this is a standby server: Adminbox stays stopped here until sudo bash scripts/standby.sh failover"
+  H=$(docker compose ps --format '{{.Health}}' db 2>/dev/null); [ "$H" = healthy ] && say "container db is healthy" ok || say "container db is healthy" no "${H:-not running}"
+  if [ "$REPL" = standby ]; then
+    R=$(docker compose exec -T db psql -U adminbox -d adminbox -Atc "SELECT status FROM pg_stat_wal_receiver" 2>/dev/null)
+    [ "$R" = streaming ] && say "this server receives the changes of server A" ok || say "this server receives the changes of server A" no "${R:-not receiving}. See: sudo bash scripts/replica.sh status"
+  fi
+  if [ "$STANDBY" = receiver ]; then
+    N=$(find /var/lib/adminbox-standby/copies -maxdepth 1 -name 'adminbox-*.dump' -mmin -1500 2>/dev/null | wc -l)
+    [ "$N" -gt 0 ] && say "a copy of server A came in the last 25 hours" ok || say "a copy of server A came in the last 25 hours" no "none. On server A: sudo bash scripts/standby.sh status"
+  fi
+  [ "$BAD" = 0 ] && echo "Everything is fine." || echo "Look at the problems above."
+  exit "$BAD"
+fi
 for S in $(docker compose ps --services 2>/dev/null); do
   H=$(docker compose ps --format '{{.Health}}' "$S" 2>/dev/null)
   [ "$H" = healthy ] && say "container $S is healthy" ok || say "container $S is healthy" no "${H:-not running}"
@@ -21,9 +38,19 @@ R=$("${CURL[@]}" -k "https://$HOST:$HTTPS/health"); [[ "$R" == *'"ok"'* ]] && sa
 R=$("${CURL[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' "http://$HOST:$HTTP/"); [[ "$R" == "308 https://"* ]] && say "HTTP is sent to HTTPS" ok || say "HTTP is sent to HTTPS" no "$R (normal if you chose HTTP in General settings)"
 R=$("${CURL[@]}" -k -o /dev/null -w '%{http_code}' "https://$HOST:$HTTPS/api/state"); [ "$R" = 401 ] && say "nothing is shown without signing in" ok || say "nothing is shown without signing in" no "$R"
 R=$(echo | openssl s_client -connect "127.0.0.1:$HTTPS" -servername "$HOST" 2>/dev/null | openssl x509 -noout -enddate -checkend 1209600 2>/dev/null); [[ "$R" == *"will not expire"* ]] && say "the certificate is valid for more than 14 days" ok || say "the certificate is valid for more than 14 days" no "$R"
-R=$(docker compose port db 5432 2>/dev/null); [ -z "$R" ] || [ "$R" = ":0" ] && say "the database is not reachable from the network" ok || say "the database is not reachable from the network" no "$R"
 DBC=$(docker compose ps -q db 2>/dev/null)
-if [ -n "$DBC" ]; then
+if [ "$REPL" = primary ] && [ -n "$DBC" ]; then
+  PEER=$(cat /etc/adminbox/replication/peer 2>/dev/null)
+  echo "INFO    the database sends its changes to server B ($PEER): it is published for replication only, over TLS"
+  R=$(docker compose exec -T db psql -U adminbox -d adminbox -Atc "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'" 2>/dev/null)
+  [ "${R:-0}" -gt 0 ] && say "server B receives the changes" ok || say "server B receives the changes" no "no replica connected. See: sudo bash scripts/replica.sh status"
+  R=$(grep -cvE '^\s*(#|$)|^(local|host\s+all\s+all\s+127\.0\.0\.1/32\s+trust)|^host\s+all\s+adminbox\s|^hostssl\s+replication\s+replicator\s' /etc/adminbox/replication/pg_hba.conf 2>/dev/null)
+  [ "$R" = 0 ] && say "only Adminbox and server B may connect to the database" ok || say "only Adminbox and server B may connect to the database" no "check /etc/adminbox/replication/pg_hba.conf"
+  DBC=""   # the checks of an internal-only database do not apply here
+else
+  R=$(docker compose port db 5432 2>/dev/null); [ -z "$R" ] || [ "$R" = ":0" ] && say "the database is not reachable from the network" ok || say "the database is not reachable from the network" no "$R"
+fi
+if [ -n "$DBC" ] && [ "$REPL" != promoted ]; then
   # The database must be only on internal networks, alone with Adminbox, and unable to connect to anything, even this server.
   NETS=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$DBC" 2>/dev/null)
   APPC=$(docker compose ps -q app 2>/dev/null); R=""; OTHERS=""; TARGETS=$(hostname -I 2>/dev/null | awk '{print $1}')

@@ -27,6 +27,7 @@ const RED = [
   'SubnetEdit',
   'Maintenance',
   'Database',
+  'Replication',
   'General',
   'Settings',
   'Connection',
@@ -62,6 +63,7 @@ const TITLES = {
   EditAccount: 'Edit account',
   General: 'General settings',
   Database: 'Database',
+  Replication: 'Replication',
   Maintenance: 'Maintenance',
   Closed: 'Maintenance',
   Network: 'Network',
@@ -9908,7 +9910,15 @@ class Updates extends Base {
                 : st.state === 'rolledback'
                   ? st.error + ' ' + (st.from || '') + ' is in use again, with the data of just before.'
                   : st.error || 'It did not work.';
+    const alive = (S.copies || []).filter((x) => x.alive);
     return {
+      copiesWarn:
+        alive.length > 1
+          ? nOf(alive.length, 'copy', 'copies') +
+            ' of Adminbox use this database (' +
+            alive.map((x) => x.name + ' ' + x.v).join(', ') +
+            '). This page updates this one only: update the others right after, with their own Updates page or git pull.'
+          : '',
       title: 'Updates',
       subtitle: 'Install a new version of Adminbox from its signed update file, and go back if needed.',
       ver: v,
@@ -13880,6 +13890,110 @@ class DemandForms extends Base {
   }
 }
 
+// ---------- replication and copies (2.0): see adminbox/replication.py
+const bytesText = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : n + ' bytes');
+const isoWhen = (iso) => (iso ? demWhen(Date.parse(iso)) : '');
+class Replication extends Base {
+  state = { v: null, f: null, busy: false, objs: null, err: '' };
+  componentDidMount() {
+    this.load();
+  }
+  async load() {
+    try {
+      const v = await call('GET', '/api/replication');
+      this.setState({ v, f: this.state.f || this.form(v.s3), err: '' });
+    } catch (e) {
+      this.setState({ err: e.message });
+    }
+  }
+  form(x) {
+    return { on: x.on, endpoint: x.endpoint, bucket: x.bucket, prefix: x.prefix, region: x.region, access: x.access, secret: '', password: '', every: String(x.every), at: x.at, keep: String(x.keep) };
+  }
+  renderVals() {
+    const s = this.state,
+      v = s.v,
+      f = s.f || { on: false, endpoint: '', bucket: '', prefix: 'adminbox/', region: 'us-east-1', access: '', secret: '', password: '', every: '24', at: '02', keep: '14' };
+    const up = (k) => (e) => this.setState({ f: { ...this.state.f, [k]: e.target.value } });
+    const run = async (method, path, body, ok, after) => {
+      this.setState({ busy: true });
+      const r = await act(method, path, body, ok);
+      this.setState({ busy: false });
+      if (r && r.repl) this.setState({ v: r.repl });
+      if (r && after) after(r);
+      return r;
+    };
+    const out = {
+      err: s.err,
+      f,
+      busy: s.busy,
+      on: Object.fromEntries(['endpoint', 'bucket', 'prefix', 'region', 'access', 'secret', 'password', 'every', 'at', 'keep'].map((k) => [k, up(k)])),
+      toggleOn: () => this.setState({ f: { ...f, on: !f.on } }),
+      everyOpts: [1, 2, 3, 4, 6, 8, 12, 24, 48, 168].map((h) => ({ v: String(h), t: h === 1 ? 'hour' : h === 24 ? 'day' : h === 48 ? '2 days' : h === 168 ? 'week' : h + ' hours' })),
+      atOpts: Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0')).map((h) => ({ v: h, t: h + ':00' })),
+      save: () => run('PUT', '/api/replication/s3', { ...f, every: +f.every || 24, keep: +f.keep || 14 }, 'Saved', () => this.setState({ f: { ...this.state.f, secret: '', password: '' } })),
+      test: () => run('POST', '/api/replication/s3/test', undefined, 'The bucket works: a test file was written, listed and deleted'),
+      exportNow: () => run('POST', '/api/replication/s3/export', undefined, null, (r) => toast('Sent: ' + r.key + ', ' + bytesText(r.size) + (r.deleted ? '; ' + r.deleted + ' older deleted' : ''))),
+      exportLabel: s.busy ? 'Working…' : 'Export now',
+      list: async () => {
+        try {
+          const r = await call('POST', '/api/replication/s3/list');
+          this.setState({ objs: r.objects });
+        } catch (e) {
+          toast(e.message);
+        }
+      },
+      hasObjs: !!(s.objs && s.objs.length),
+      noObjs: !!(s.objs && !s.objs.length),
+      objs: (s.objs || []).map((o) => ({ key: o.key, size: bytesText(o.size), at: isoWhen(o.at) })),
+    };
+    if (!v) return { ...out, copies: [], mixed: '', stText: 'Reading…', stFg: '#6b5552', reps: [], sbText: '', s3Text: '', noTest: true, skPh: '', pwPh: '' };
+    const vers = uniq(v.copies.filter((x) => x.alive).map((x) => x.v));
+    const st = v.streaming;
+    const sb = v.standby || {},
+      x3 = v.s3;
+    return {
+      ...out,
+      copies: v.copies.map((x) => ({
+        name: x.name + (x.me ? ' (this one)' : ''),
+        v: x.v,
+        st: x.alive ? 'Running' : 'Stopped',
+        fg: x.alive ? '#0b6b4a' : '#8a4b00',
+        seen: isoWhen(x.seen),
+      })),
+      mixed: vers.length > 1 ? 'Copies of different versions run on the same database (' + vers.join(', ') + '): update the others now, with their Updates page or git pull.' : '',
+      stText:
+        st.role === 'primary'
+          ? 'This database sends its changes to ' + nOf(st.replicas.length, 'replica', 'replicas') + '.'
+          : st.role === 'replica'
+            ? 'This database is a read-only replica.'
+            : st.role === 'alone'
+              ? 'No replica receives the changes of this database.'
+              : 'The replication status is not known.',
+      stFg: st.role === 'primary' ? '#0b6b4a' : '#6b5552',
+      hasReps: st.replicas.length > 0,
+      reps: st.replicas.map((r) => ({
+        who: (r.name || 'replica') + (r.addr ? ', ' + r.addr : ''),
+        state: (r.state || 'unknown') + (r.sync ? ', ' + r.sync : ''),
+        lag: r.lagBytes == null ? '' : bytesText(r.lagBytes) + (r.lagSeconds != null ? ', ' + r.lagSeconds.toFixed(1) + ' s' : ''),
+      })),
+      stErr: st.error,
+      sbText: !sb.at
+        ? 'No copy sent to a standby server yet.'
+        : (sb.ok ? 'Last copy ' + (sb.mode === 'keep' ? 'kept' : 'restored') + ' on ' : 'Last copy failed, to ') + sb.to + ', ' + isoWhen(sb.at) + '.',
+      sbFg: !sb.at ? '#6b5552' : sb.ok ? '#0b6b4a' : '#9b1219',
+      sbDetail: sb.detail || '',
+      s3Text: !x3.on
+        ? 'Off.' + (x3.lastOk ? ' Last export ' + isoWhen(x3.lastOk) + '.' : '')
+        : (x3.lastOk ? 'Last export ' + isoWhen(x3.lastOk) + ', ' + bytesText(x3.lastSize) + '. ' : 'No export sent yet. ') + (x3.next ? 'Next: ' + isoWhen(x3.next) + '.' : ''),
+      s3Fg: x3.on && x3.lastOk && !x3.lastErr ? '#0b6b4a' : '#6b5552',
+      s3Err: x3.lastErr ? 'Last try ' + isoWhen(x3.lastTry) + ': ' + x3.lastErr : '',
+      noTest: s.busy || !x3.endpoint || !x3.hasSecret,
+      skPh: x3.hasSecret ? 'Kept: type a new one to change it' : '',
+      pwPh: x3.hasPassword ? 'Kept: type a new one to change it' : '',
+    };
+  }
+}
+
 const PAGES = {
   Demands,
   DemandForms,
@@ -13913,6 +14027,7 @@ const PAGES = {
   MySubnet: SubnetEdit,
   Maintenance,
   Database,
+  Replication,
   General,
   Main,
   Environments,
