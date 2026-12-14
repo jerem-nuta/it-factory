@@ -6,7 +6,7 @@ import qrcode from 'qrcode-generator';
 import * as T from './templates.js';
 import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from './models.js';
 import { workbook } from './xlsx.js';
-import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS } from './map.js';
+import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS, shapeOf } from './map.js';
 const h = React.createElement;
 const RED = [
   'DemandForms',
@@ -146,6 +146,7 @@ const NOBODY = () => ({
   mapQ: '',
   mapOnly: [],
   mapEvery: false, // 2.0b: the map draws the links that other links already imply
+  mapDrill: null, // 2.0b: looking inside, step by step: { steps: [{ id, kind }] }
   focus: null,
   compId: null,
   compEdit: null,
@@ -4734,7 +4735,26 @@ class DepMap extends Base {
       near = f ? around(links, f.id, f.lv === 'all' ? 0 : +f.lv) : null;
     const kinds = [...new Set(list.map((c) => c.kind))].sort((a, b) => (TYPES.indexOf(a) + 1 || 99) - (TYPES.indexOf(b) + 1 || 99) || a.localeCompare(b)),
       only = S.mapOnly.filter((k) => kinds.includes(k));
-    const shown = list.filter((c) => (!near || near.has(c.id)) && (!only.length || only.includes(c.kind) || (f && c.id === f.id))),
+    // 2.0b: looking inside, step by step: a cluster, then its CVMs, then one CVM, its node, then the node's network attachment.
+    // Each step is a component and the kind of what is shown under it: its parts and what it needs directly, of that kind.
+    const partsAll = new Map();
+    list.forEach((c) => {
+      if (c.part && by.has(c.part) && c.part !== c.id) partsAll.set(c.part, (partsAll.get(c.part) || []).concat(c.id));
+    });
+    const under = (id) => {
+      const out = new Map(),
+        add = (x) => {
+          const c = by.get(x);
+          if (c && x !== id) out.set(c.kind, uniq((out.get(c.kind) || []).concat(x)));
+        };
+      (partsAll.get(id) || []).forEach(add);
+      links.forEach((l) => l.a === id && !l.all && add(l.b));
+      return out;
+    };
+    const drill = ((S.mapDrill && S.mapDrill.steps) || []).filter((st) => by.has(st.id)),
+      last = drill[drill.length - 1],
+      drillIds = drill.length ? new Set(drill.map((st) => st.id).concat((under(last.id).get(last.kind) || []).filter((x) => !drill.some((st) => st.id === x)))) : null;
+    const shown = drillIds ? list.filter((c) => drillIds.has(c.id)) : list.filter((c) => (!near || near.has(c.id)) && (!only.length || only.includes(c.kind) || (f && c.id === f.id))),
       ids = new Set(shown.map((c) => c.id)),
       part = shown.length < list.length;
     const q = S.mapQ.trim().toLowerCase(),
@@ -4758,11 +4778,11 @@ class DepMap extends Base {
     });
     const foldOf = new Map();
     partsOf.forEach((m, cl) => {
-      if (!S.unfold.includes(cl)) m.forEach((x) => foldOf.set(x, 'fold:' + cl));
+      if (!S.unfold.includes(cl) && !drillIds) m.forEach((x) => foldOf.set(x, 'fold:' + cl));
     });
     const disp = (x) => foldOf.get(x) || x,
       real = (x) => (x.startsWith('fold:') ? partsOf.get(x.slice(5)) : [x]);
-    const plural = (k) => (/s$/.test(k) ? k : k + 's'),
+    const plural = (k) => (/s$/i.test(k) ? k : /(x|ch|sh)$/i.test(k) ? k + 'es' : k + 's'),
       noteOf = (c) =>
         (c.deps || [])
           .filter((d) => d.ids && d.ids.length)
@@ -4851,13 +4871,47 @@ class DepMap extends Base {
     };
     const selD = S.mapSel && ids.has(S.mapSel) ? disp(S.mapSel) : S.mapSel && S.mapSel.startsWith('fold:') && boxes.some((b) => b.id === S.mapSel) ? S.mapSel : null;
     const fold = (cl, open) => set({ unfold: open ? S.unfold.concat(cl) : S.unfold.filter((x) => x !== cl), mapSel: open ? S.mapSel : 'fold:' + cl, mapAlso: [] });
+    // what to look at inside the selected one: View its CVMs (4), View its node, View its network attachment (2 switches)
+    const words = (k) => {
+        const p = plural(k);
+        return /^[A-Z][a-z]/.test(p) ? p[0].toLowerCase() + p.slice(1) : p;
+      },
+      viewLabel = (c, k, n) =>
+        ['net', 'shield'].includes(shapeOf(k)) && (c.net || []).length
+          ? 'View its network attachment (' + n + ' ' + (n === 1 ? (/^[A-Z][a-z]/.test(k) ? k.toLowerCase() : k) : words(k)) + ')'
+          : 'View its ' + (n === 1 ? (/^[A-Z][a-z]/.test(k) ? k.toLowerCase() : k) : words(k) + ' (' + n + ')'),
+      inside = (id) => {
+        const c = by.get(id);
+        if (!c) return [];
+        return [...under(id).entries()].map(([k, xs]) => [
+          viewLabel(c, k, xs.length),
+          () => {
+            const at = drill.findIndex((st) => st.id === id),
+              steps = (at >= 0 ? drill.slice(0, at) : drill.length && drillIds.has(id) ? drill : []).concat({ id, kind: k });
+            set({ mapDrill: { steps }, mapSel: id, mapAlso: [] });
+          },
+        ]);
+      };
     const actions = (id) => {
       const c = by.get(id),
         cl = id.startsWith('fold:') ? id.slice(5) : c && partsOf.has(id) ? id : c && c.part && partsOf.has(c.part) ? c.part : null;
-      if (!cl) return [];
+      const more = id.startsWith('fold:') ? [] : inside(id);
+      if (!cl || drillIds) return more;
       const open = S.unfold.includes(cl);
-      return [[open ? 'Fold ' + by.get(cl).name : id.startsWith('fold:') ? 'Unfold' : 'Unfold ' + by.get(cl).name, () => fold(cl, !open)]];
+      return [[open ? 'Fold ' + by.get(cl).name : id.startsWith('fold:') ? 'Unfold' : 'Unfold ' + by.get(cl).name, () => fold(cl, !open)]].concat(more);
     };
+    // the network attachment of the last one looked at: each vswitch, its bond mode, each card on its switch and port
+    const lastC = last && by.get(last.id),
+      attach =
+        lastC && ['net', 'shield'].includes(shapeOf(last.kind)) && (lastC.net || []).length
+          ? lastC.net.map(
+              (v) =>
+                v.name +
+                (v.mode ? ' · ' + v.mode : '') +
+                ': ' +
+                (v.nics.length ? v.nics.map((n) => n.nic + ' → ' + (by.has(n.sw) ? by.get(n.sw).name : 'a switch') + (n.port ? ' ' + n.port : '')).join('; ') : 'no card on a known switch'),
+            )
+          : [];
     return {
       add: () => {
         S.compEdit = null;
@@ -4900,18 +4954,34 @@ class DepMap extends Base {
         )
         .map((t) => ({ ...t, bg: t.on ? '#101a3a' : '#ffffff', fg: t.on ? '#ffffff' : '#101a3a', label: t.name + ', ' + t.n })),
       showing: part ? 'Showing ' + shown.length + ' of ' + list.length + ' components.' : list.length + ' components.',
-      isPart: part,
+      isPart: part && !drillIds,
+      drill: !!drillIds,
+      crumbs: drill.map((st, i) => ({
+        name: by.get(st.id).name,
+        what:
+          '› ' +
+          (['net', 'shield'].includes(shapeOf(st.kind)) && (by.get(st.id).net || []).length
+            ? 'its network attachment'
+            : 'its ' +
+              ((under(st.id).get(st.kind) || []).length === 1 && /^[A-Z][a-z]/.test(st.kind) ? st.kind.toLowerCase() : (under(st.id).get(st.kind) || []).length === 1 ? st.kind : words(st.kind))) +
+          (i < drill.length - 1 ? ' ›' : ''),
+        go: () => set({ mapDrill: { steps: drill.slice(0, i + 1) }, mapSel: st.id, mapAlso: [] }),
+        cur: i === drill.length - 1,
+      })),
+      leaveDrill: () => set({ mapDrill: null, mapSel: last ? last.id : S.mapSel }),
+      hasAttach: attach.length > 0,
+      attach,
       hasImplied: view === 'map' && !only.length && (implied.length > 0 || !!S.mapEvery),
       everyLink: !!S.mapEvery,
       implied: S.mapEvery ? 'Every link is drawn.' : nOf(implied.length, 'link is', 'links are') + ' not drawn: other links already lead there.',
       impliedBtn: S.mapEvery ? 'Only the direct ones' : 'Show them',
       toggleImplied: () => set({ mapEvery: !S.mapEvery }),
       showAll: () => {
-        set({ mapOnly: [] });
+        set({ mapOnly: [], mapDrill: null });
         if (f) go('DepMap');
       },
       mapView: h(MapView, {
-        key: (f ? f.id + f.lv : 'all') + only.join(),
+        key: (f ? f.id + f.lv : 'all') + only.join() + (drillIds ? '|' + drill.map((st) => st.id + st.kind).join() : ''),
         list: boxes,
         links: [...drawn.values()],
         impactOf,
@@ -5484,7 +5554,7 @@ class CompAdmin extends Base {
 // A component shows in the folder of its type; the parts of a cluster (nodes, CVMs) show under their cluster, sorted by type
 // when there are several. The same folders show in the Tree of the Dependency map, with only the components this person may see.
 const NO_FOLDER = 'Not in a folder';
-const plural = (k) => (/s$/i.test(k) ? k : k + 's');
+const plural = (k) => (/s$/i.test(k) ? k : /(x|ch|sh)$/i.test(k) ? k + 'es' : k + 's'); // Switch, Switches; CVM, CVMs; Nodes stays
 const nKind = (n, k) => n + ' ' + (n === 1 ? k : plural(k));
 const treeFolders = () => (S.tree && S.tree.folders) || [];
 // The rows of the tree, flattened, as the page shows them. isOpen(key) says if a folder, a cluster or a group of parts is open;

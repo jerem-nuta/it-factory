@@ -1,6 +1,6 @@
 # Adminbox architecture, in TOGAF views
 
-Version 2.0b, 14 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.0c, 14 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "Adminbox design register" in Claude, kept up to date with each version.
 
@@ -266,4 +266,5 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | Nothing from Prism removes anything; the automatic scan only adds what is new | A node missing from Prism may be in maintenance or a read may be partial: removal stays a human decision. |
 | A card from Prism is kept only with its switch; a switch found by LLDP is added | The network of the nodes needs a switch for each card (failures follow switches). LLDP gives the switch's name and management address. |
 | The full map draws a transitive reduction of the links | The cluster depends on its switches and its nodes, but through its CVMs and nodes already: drawing every link hid the structure. The links still count for what stops. |
-
+| Looking inside is a path of steps (component, kind shown under it), computed in the page from the links already there (2.0c) | No new data or route: the parts of a component and what it needs directly, by type, give every step (cluster, CVMs, node, switches) |
+| Switches, networks and firewalls are kept on the bottom row of the map (2.0c) | They are what everything else stands on; an unused switch at the top read as if it depended on the clusters |

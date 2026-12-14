@@ -231,14 +231,17 @@ function rowsOf(list, links) {
   const up = new Map(ids.map((id) => [id, []]));
   down.forEach((set, a) => set.forEach((b) => up.get(b).push(a)));
   const top = Math.max(0, ...row.values());
+  // 2.0b: a switch, a network or a firewall stays at the bottom, also when nothing shown is linked to it
+  const kindOf = new Map(list.map((c) => [c.id, c.kind])),
+    low = (id) => ['net', 'shield'].includes(shapeOf(kindOf.get(id)));
   ids.forEach((id) => {
-    if (!down.get(id).size) row.set(id, up.get(id).length ? Math.min(...up.get(id).map((a) => row.get(a))) - 1 : links.some((l) => l.a === id || l.b === id) ? row.get(id) : top);
+    if (!down.get(id).size) row.set(id, up.get(id).length ? Math.min(...up.get(id).map((a) => row.get(a))) - 1 : links.some((l) => l.a === id || l.b === id) || low(id) ? row.get(id) : top);
   });
-  // no row gets too wide: what nothing depends on moves up
+  // no row gets too wide: what nothing depends on moves up (not the switches)
   const most = Math.max(5, Math.ceil(Math.sqrt(list.length) * 1.2));
   for (let r = 0; r < 200; r++) {
     const here = ids.filter((id) => row.get(id) === r),
-      free = here.filter((id) => !up.get(id).length);
+      free = here.filter((id) => !up.get(id).length && !low(id));
     if (!here.length && r > Math.max(...row.values())) break;
     free.slice(0, Math.max(0, here.length - most)).forEach((id) => row.set(id, r + 1));
   }
