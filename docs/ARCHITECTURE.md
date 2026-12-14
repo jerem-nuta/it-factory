@@ -1,6 +1,6 @@
 # Adminbox architecture, in TOGAF views
 
-Version 1.9, 14 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 1.9b, 14 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "Adminbox design register" in Claude, kept up to date with each version.
 
@@ -30,7 +30,7 @@ The **design register** holds the details that change often: requirements (R-xx)
 | P6. Only signed code runs | Nobody can put code on the server through Adminbox | Updates are Git bundles signed with a key that never leaves the PC; checked before anything changes |
 | P7. Data between versions is only added | Any backup restores into a newer version | Migrations add tables and columns, never rename or drop; a test per version upgrades a full database of the previous one |
 | P8. Plain words | People act on what they read | Pages, messages, comments and this document say what happens, in plain English |
-| P9. Read before write with outside systems | Adminbox must not break what it describes | Prism, scans and imports only read; actions on other systems come only from forms a person sends (API forms, IT demand automation later) |
+| P9. Read before write with outside systems | Adminbox must not break what it describes | Prism, scans and imports only read; actions on other systems come only from forms a person sends: API forms, and the automation of IT demands once a demand is approved (1.9b) |
 
 ## 2. Business architecture (phase B)
 
@@ -134,6 +134,8 @@ flowchart TB
   W --> SSO[sso.py: SAML, OpenID Connect, Authentik]
   W --> API[apiforms.py: API forms, person's own account]
   PZ -->|GET only, Viewer account| PRISM[Prism Central v4 / Prism Element v2.0]
+  W --> AU[automation.py: IT demand steps, in a thread]
+  AU -->|vault account without approval, HTTPS, published CAs| EXT2[Prism Central, AWX, webhooks]
   W --> SY[syslog.py: RFC 5424 over TLS]
   W --> M[/metrics for Prometheus/]
   U[Updater service on the host] -->|signed bundle, git, docker compose| W
@@ -158,7 +160,6 @@ flowchart TB
 
 | When | What | Register |
 |---|---|---|
-| After 1.9 | Automation of IT demands: after approval, call an API (from a Swagger file, a call written by hand, a pasted curl, an AWX job or a webhook), with an account of the vault | ROADMAP |
 | After 1.9 | **AI add-ons**, designed below; built in the next version | ROADMAP |
 | 2.0 | **Replication to another Docker server**, designed below | ROADMAP |
 | Each version | Docstrings for the remaining core modules (listed in `ruff.toml`); the UML document and the guides | ROADMAP |
@@ -208,3 +209,15 @@ In every option: the same master key and the same version on both servers, and a
 | A version typed by hand forgets that it came from Prism | The page never claims a source that is no longer true |
 | The address of Adminbox lives in the database | Changed from the page; `ADMINBOX_HOST` is only the first name |
 | ruff, ESLint and Prettier gate CI; Prettier formats `app.js` | Readable code, the same style everywhere, mistakes found before tests |
+
+## 9. Decisions of 1.9a and 1.9b
+
+| Decision | Why |
+|---|---|
+| Admins read a server's certificates and publish one of its CAs after comparing the fingerprint; a server's own certificate is refused | Trust stays explicit and checked against the PKI, never "accept this certificate" |
+| The automation of a demand is copied into the demand when it is sent (`demand.auto`) | The manager approves what will run; a later change of the form does not change it |
+| The address of each step is fixed by the admin; answers only fill the path (URL-encoded), headers and JSON body | A person cannot send Adminbox to another host through a demand (no SSRF through answers) |
+| Steps sign in with a vault account that opens without approval, never a password typed in the form; secrets in Swagger inputs come only from the vault | Secrets stay in the vault; Adminbox can run by itself, and Activity names the account |
+| Each form chooses: the team presses Run, or it runs by itself after approval; optionally marks the demand done | Some actions need a person's eye, others are routine |
+| Calls run in a thread; a run is marked started in the request, so two never overlap; a run older than 15 minutes without an end is shown as stopped | Long calls (an AWX job) never hold a page or a database lock |
+| What was sent and answered is kept with the demand, encrypted, for the team and admins; the person who asked sees results only | Troubleshooting without exposing internal answers to everyone |

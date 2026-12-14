@@ -12714,10 +12714,23 @@ class Demands extends Base {
       }),
     };
   }
+  // While its automation runs, the open demand is read again every 2 seconds.
+  follow(on) {
+    if (!on || this.timer) return;
+    this.timer = setTimeout(async () => {
+      this.timer = null;
+      await load();
+    }, 2000);
+  }
+  componentWillUnmount() {
+    clearTimeout(this.timer);
+    this.timer = null;
+  }
   oneVals(guard) {
     const s = this.state,
       d = DEM().list.find((x) => x.id === s.open);
     if (!d) return { tOne: false, tLists: true };
+    this.follow(d.running);
     const [st, bg, fg] = DEM_ST[d.st] || DEM_ST.wait,
       live = ['wait', 'todo', 'doing'].includes(d.st);
     const refusedByMgr = d.st === 'refused' && d.log.some((e) => e[2].startsWith('Refused by the manager'));
@@ -12789,6 +12802,7 @@ class Demands extends Base {
         canTake: d.canWork && d.st === 'todo',
         teamTitle: d.team || 'The admins',
         canCancel: d.mine && live,
+        ...demAutoVals(d, s.rerun === d.id),
       },
       note: s.note,
       onNote: (e) => this.setState({ note: e.target.value }),
@@ -12804,6 +12818,11 @@ class Demands extends Base {
         if (await post('refuse', { text: note }, 'Refused')) this.setState({ note: '' });
       }),
       take: guard(() => post('take', undefined, 'It is yours')),
+      run: guard(async () => {
+        if (d.runs.length && s.rerun !== d.id) return this.setState({ rerun: d.id });
+        this.setState({ rerun: '' });
+        await post('run', undefined, 'Automation started');
+      }),
       done: guard(async () => {
         if (await post('done', { text: note }, 'Marked done')) this.setState({ note: '' });
       }),
@@ -12819,6 +12838,49 @@ class Demands extends Base {
       }),
     };
   }
+}
+
+// The automation of a demand (1.9b): what it calls, the Run button, and each run with its steps.
+function demAutoVals(d, again) {
+  if (!d.auto) return { auto: false };
+  const when =
+    d.autoWhen === 'approved'
+      ? 'Runs by itself ' +
+        (d.approve ? 'once a manager approves' : 'as soon as it is sent') +
+        (d.autoDone ? ', and marks the demand done when every step succeeds.' : '. The team checks the result and marks it done.')
+      : 'The team runs it with the button below' + (d.autoDone ? '; the demand is marked done when every step succeeds.' : ', checks the result and marks it done.');
+  const st = { ok: ['Succeeded', '#dff3e4', '#14532d'], failed: ['Failed', '#fde2e1', '#7a1712'], running: ['Running', '#eef1f8', '#101a3a'] };
+  return {
+    auto: true,
+    autoWhen: when,
+    plan: d.plan || [],
+    running: d.running,
+    canRun: d.canRun,
+    runLabel: again ? 'Click again to run it again' : d.runs.length ? 'Run again' : 'Run the automation',
+    runs: d.runs
+      .slice()
+      .reverse()
+      .map((r) => {
+        const [w, bg, fg] = st[r.state === 'running' && !d.running ? 'failed' : r.state] || st.failed;
+        return {
+          title: (r.state === 'running' && !d.running ? 'Stopped (Adminbox restarted)' : w) + ', ' + demWhen(Date.parse(r.at)) + (r.by ? ', ' + r.by : ''),
+          bg,
+          fg,
+          error: r.error || '',
+          steps: (r.steps || []).map((x) => ({
+            name: x.name,
+            result: x.result.replace(/\.$/, ''),
+            mark: x.ok ? '✓' : '✕',
+            fg: x.ok ? '#14532d' : '#7a1712',
+            keptText: Object.entries(x.kept || {})
+              .map(([k, v]) => k + ' = ' + v)
+              .join(', '),
+            req: x.req || '',
+            answer: x.answer || '',
+          })),
+        };
+      }),
+  };
 }
 
 // Examples an admin starts from. Each opens as a draft.
@@ -12965,7 +13027,117 @@ const DEM_EX = [
   },
 ];
 
-const demBlank = () => ({ id: '', name: 'New form', cat: '', descr: '', icon: 'other', fields: [], who: { mode: 'all', teams: [] }, approve: true, team: '', time: '' });
+// A form field for an input of an API action that no field fills yet.
+function demFieldFromSpec(fields, f) {
+  const base =
+    String(f.key.split('.').pop() || 'f')
+      .replace(/([a-z])([A-Z])/g, '$1_$2')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .toLowerCase()
+      .replace(/^[^a-z]+/, '')
+      .slice(0, 20) || 'f';
+  let id = base,
+    n = 2;
+  while (fields.some((x) => x.id === id)) id = base + n++;
+  const x = { id, label: String(f.label || f.key).slice(0, 80), help: String(f.desc || '').slice(0, 600), req: !!f.required };
+  if (f.type === 'bool') return { ...x, kind: 'yesno' };
+  if (f.type === 'number') return { ...x, kind: 'number', min: f.min ?? null, max: f.max ?? null };
+  if (f.type === 'enum' && (f.enum || []).length) return { ...x, kind: 'list', src: 'own', opts: f.enum.slice(0, 200).map(String), new: false };
+  return { ...x, kind: 'text' };
+}
+// Make a field of the form for each value of a JSON body, and put {{field}} in its place.
+function demFieldsFromBody(fields, body) {
+  let doc;
+  try {
+    doc = JSON.parse(body);
+  } catch (e) {
+    return { error: 'The body must be JSON without placeholders yet, such as one read from a curl command.' };
+  }
+  const made = [],
+    marks = [];
+  const walk = (x, key) => {
+    if (Array.isArray(x)) return x.map((y, i) => walk(y, key));
+    if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, walk(y, k)]));
+    if (made.length >= 30 || x === null) return x;
+    const f = demFieldFromSpec(fields.concat(made), {
+      key: key || 'value',
+      label: String(key || 'Value')
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
+        .replace(/_/g, ' '),
+      type: typeof x === 'number' ? 'number' : typeof x === 'boolean' ? 'bool' : 'text',
+    });
+    f.label = f.label.charAt(0).toUpperCase() + f.label.slice(1);
+    if (typeof x !== 'boolean') f.default = String(x);
+    made.push(f);
+    marks.push([f.id, typeof x === 'string']);
+    return '@@F' + (marks.length - 1) + '@@';
+  };
+  let text = JSON.stringify(walk(doc, ''), null, 2);
+  marks.forEach(([id, str], i) => {
+    text = text.replace('"@@F' + i + '@@"', str ? '"{{' + id + '}}"' : '{{' + id + '}}');
+  });
+  return made.length ? { fields: made, body: text } : { error: 'The body has no value to make a field from.' };
+}
+// Read a curl command, as Prism Central's API explorer, Postman or a browser give it.
+function curlRead(text) {
+  const words = [];
+  let cur = null,
+    q = '';
+  const src = text.replace(/\\\r?\n/g, ' ').replace(/\^\r?\n/g, ' ');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (q) {
+      if (ch === q) q = '';
+      else if (ch === '\\' && q === '"' && i + 1 < src.length) cur += src[++i];
+      else cur += ch;
+    } else if (ch === "'" || ch === '"') {
+      q = ch;
+      cur = cur ?? '';
+    } else if (/\s/.test(ch)) {
+      if (cur !== null) words.push(cur);
+      cur = null;
+    } else if (ch === '\\' && i + 1 < src.length) cur = (cur ?? '') + src[++i];
+    else cur = (cur ?? '') + ch;
+  }
+  if (cur !== null) words.push(cur);
+  if (words[0] !== 'curl') return { error: 'Paste a command that starts with curl.' };
+  let method = '',
+    url = '',
+    body = '';
+  const headers = [],
+    dropped = [];
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (w === '-X' || w === '--request') method = (words[++i] || '').toUpperCase();
+    else if (w === '-H' || w === '--header') {
+      const h = words[++i] || '',
+        k = h.split(':')[0].trim(),
+        v = h.slice(h.indexOf(':') + 1).trim();
+      if (/^(authorization|cookie|content-length|host)$/i.test(k)) dropped.push(k);
+      else if (/^(ntnx-request-id|x-request-id|idempotency-key)$/i.test(k)) headers.push({ k, v: '{{demand.uuid}}' });
+      else if (!/^(content-type|accept)$/i.test(k) && k) headers.push({ k, v });
+    } else if (/^(-d|--data|--data-raw|--data-binary|--json)$/.test(w)) body = words[++i] || '';
+    else if (w === '-u' || w === '--user') {
+      i++;
+      dropped.push('the user name and password');
+    } else if (w === '--url') url = words[++i] || '';
+    else if (/^https?:\/\//i.test(w)) url = w;
+  }
+  let u;
+  try {
+    u = new URL(url);
+  } catch (e) {
+    return { error: 'No https address in this command.' };
+  }
+  if (u.protocol !== 'https:') return { error: 'Adminbox calls https addresses only.' };
+  try {
+    body = body ? JSON.stringify(JSON.parse(body), null, 2) : '';
+  } catch (e) {
+    /* not JSON: kept as it is, the check on saving says so */
+  }
+  return { method: method || (body ? 'POST' : 'GET'), base: u.origin, path: (u.pathname || '/') + u.search, headers, body, dropped };
+}
+const demBlank = () => ({ id: '', name: 'New form', cat: '', descr: '', icon: 'other', fields: [], who: { mode: 'all', teams: [] }, approve: true, team: '', time: '', auto: {} });
 function demNewField(fields, kind, data) {
   let n = 1;
   while (fields.some((f) => f.id === 'f' + n)) n++;
@@ -13021,8 +13193,265 @@ const demWhenText = (f, all) => {
 const demNum = (v) => (v === '' || v === null || v === undefined || isNaN(+v) ? null : +v);
 
 class DemandForms extends Base {
-  state = { d: null, sel: null, tab: 'fields', ptab: 'look', over: -1, preview: false, pans: {}, del: false, busy: false, err: '', dirty: false };
+  state = { d: null, sel: null, tab: 'fields', ptab: 'look', over: -1, preview: false, pans: {}, del: false, busy: false, err: '', dirty: false, curl: {}, allIn: {}, calls: null };
   dragging = null;
+  ops = {}; // the actions of each API model, read once
+  // Automation (1.9b): after approval, call other systems with the answers. See adminbox/automation.py.
+  opsOf(mid) {
+    if (!mid || this.ops[mid]) return this.ops[mid] || [];
+    this.ops[mid] = [];
+    call('GET', '/api/models/' + mid).then(
+      (m) => {
+        this.ops[mid] = m.ops;
+        this.setState({});
+      },
+      () => {},
+    );
+    return [];
+  }
+  autoVals(d) {
+    const s = this.state,
+      au = d.auto && d.auto.steps ? d.auto : { on: !!(d.auto && d.auto.on), when: 'team', done: false, steps: [] },
+      upA = (o) => this.up({ auto: { ...au, ...o } }),
+      upS = (i, o) => upA({ steps: au.steps.map((x, j) => (j === i ? { ...x, ...o } : x)) }),
+      inputs = d.fields.filter((f) => DEM_INPUTS.includes(f.kind)),
+      accs = S.accounts.filter((a) => !a.approval && a.has.length);
+    const parts = { subnets: ['cidr', 'network', 'prefix', 'vlan', 'gateway'], kind: ['fqdn', 'ip'], comps: ['fqdn', 'ip'], ahv: ['fqdn', 'ip'], servers: ['fqdn', 'ip'] };
+    const chips = inputs
+      .flatMap((f) =>
+        [{ t: '{{' + f.id + '}}', l: f.label }].concat(
+          (f.src === 'ado' && f.kind === 'list' ? parts[f.data] || [] : []).map((p) => ({ t: '{{' + f.id + '.' + p + '}}', l: f.label + ', ' + p })),
+          f.kind === 'multi' || f.kind === 'table' ? [{ t: '{{' + f.id + '.json}}', l: f.label + ', as JSON' }] : [],
+        ),
+      )
+      .concat([
+        { t: '{{demand.num}}', l: 'the number, DEM-0012' },
+        { t: '{{demand.whoName}}', l: 'who asked' },
+        { t: '{{demand.needed}}', l: 'needed by' },
+        { t: '{{demand.uuid}}', l: 'a new UUID for each call, for NTNX-Request-Id' },
+      ])
+      .concat(au.steps.flatMap((st, i) => (st.keep || []).filter((k) => k.name).map((k) => ({ t: '{{s' + (i + 1) + '.' + k.name + '}}', l: 'kept by step ' + (i + 1) }))));
+    const newStep = (n) => ({ name: 'Step ' + n, how: 'http', base: '', auth: 'basic', acc: '', env: '', login: 'full', method: 'POST', path: '/', headers: [], body: '', ok: '200-299', keep: [] });
+    const opt = (pairs) => pairs.map(([v, t]) => ({ v, t }));
+    const steps = au.steps.map((st, i) => {
+      const acc = accs.find((a) => a.id === st.acc),
+        envs = acc ? acc.has.map((e) => ({ v: e, t: e || 'The same in every environment' })) : [],
+        hid = 'au-' + i,
+        move = (j) => {
+          const x = au.steps.slice();
+          const [y] = x.splice(i, 1);
+          x.splice(j, 0, y);
+          upA({ steps: x });
+        };
+      const v = {
+        hid,
+        n: i + 1,
+        gl: 'Step ' + (i + 1) + ', ' + (st.name || ''),
+        name: st.name,
+        onName: (e) => upS(i, { name: e.target.value }),
+        how: st.how,
+        hows: opt([
+          ['http', 'A call written by hand, a pasted curl, or a webhook'],
+          ['model', 'An action of an API model (Swagger)'],
+          ['awx', 'An Ansible AWX job template'],
+        ]),
+        onHow: (e) => {
+          const h = e.target.value;
+          upS(
+            i,
+            h === 'model'
+              ? { how: h, auth: st.auth === 'none' ? 'basic' : st.auth, model: st.model || '', op: st.op || '', map: st.map || {} }
+              : h === 'awx'
+                ? { how: h, tpl: st.tpl || '', vars: st.vars || '', wait: st.wait ?? true }
+                : { how: h, method: st.method || 'POST', path: st.path || '/', headers: st.headers || [], body: st.body || '' },
+          );
+        },
+        base: st.base,
+        onBase: (e) => upS(i, { base: e.target.value }),
+        basePh: st.how === 'awx' ? 'https://awx.emeagso2026.local' : 'https://pc-anna.emeagso2026.local:9440',
+        auth: st.auth,
+        auths: opt(
+          [
+            ['basic', 'User name and password'],
+            ['bearer', 'A token (Bearer)'],
+          ].concat(st.how === 'model' ? [] : [['none', 'No sign-in (a webhook)']]),
+        ),
+        onAuth: (e) => upS(i, { auth: e.target.value }),
+        needAcc: st.auth !== 'none',
+        acc: st.acc,
+        accOpts: [{ v: '', t: accs.length ? 'Choose an account' : 'No account without approval has a password' }].concat(accs.map((a) => ({ v: a.id, t: a.name + (a.desc ? ', ' + a.desc : '') }))),
+        onAcc: (e) => {
+          const a = accs.find((x) => x.id === e.target.value);
+          upS(i, { acc: e.target.value, env: a ? a.has[0] : '' });
+        },
+        accHelp: st.auth === 'bearer' ? 'The token is the password of this account in the vault.' : '',
+        hasEnvs: envs.length > 1,
+        env: st.env,
+        envs,
+        onEnv: (e) => upS(i, { env: e.target.value }),
+        isBasic: st.auth === 'basic',
+        short: st.login === 'short',
+        toggleShort: () => upS(i, { login: st.login === 'short' ? 'full' : 'short' }),
+        isModel: st.how === 'model',
+        isHttp: st.how === 'http',
+        isAwx: st.how === 'awx',
+        ok: st.ok || '200-299',
+        onOk: (e) => upS(i, { ok: e.target.value }),
+        keep: (st.keep || []).map((k, j) => ({
+          hid: hid + '-k' + j,
+          name: k.name,
+          path: k.path,
+          onName: (e) => upS(i, { keep: st.keep.map((x, m) => (m === j ? { ...x, name: e.target.value } : x)) }),
+          onPath: (e) => upS(i, { keep: st.keep.map((x, m) => (m === j ? { ...x, path: e.target.value } : x)) }),
+          del: () => upS(i, { keep: st.keep.filter((x, m) => m !== j) }),
+        })),
+        addKeep: () => upS(i, { keep: (st.keep || []).concat({ name: '', path: '$.' }) }),
+        canUp: i > 0,
+        canDown: i < au.steps.length - 1,
+        moveUp: () => move(i - 1),
+        moveDown: () => move(i + 1),
+        del: () => upA({ steps: au.steps.filter((x, j) => j !== i) }),
+      };
+      if (st.how === 'http') {
+        const pasted = s.curl[i] || '';
+        Object.assign(v, {
+          method: st.method,
+          methods: opt(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => [m, m])),
+          onMethod: (e) => upS(i, { method: e.target.value }),
+          path: st.path,
+          onPath: (e) => upS(i, { path: e.target.value }),
+          headers: (st.headers || []).map((h, j) => ({
+            hid: hid + '-h' + j,
+            k: h.k,
+            v: h.v,
+            onK: (e) => upS(i, { headers: st.headers.map((x, m) => (m === j ? { ...x, k: e.target.value } : x)) }),
+            onV: (e) => upS(i, { headers: st.headers.map((x, m) => (m === j ? { ...x, v: e.target.value } : x)) }),
+            del: () => upS(i, { headers: st.headers.filter((x, m) => m !== j) }),
+          })),
+          addHeader: () => upS(i, { headers: (st.headers || []).concat({ k: '', v: '' }) }),
+          body: st.body,
+          onBody: (e) => upS(i, { body: e.target.value }),
+          curl: pasted,
+          onCurl: (e) => this.setState({ curl: { ...this.state.curl, [i]: e.target.value } }),
+          noCurl: !pasted.trim(),
+          readCurl: () => {
+            const c = curlRead(pasted);
+            if (c.error) return toast(c.error);
+            upS(i, { method: c.method, base: c.base, path: c.path, headers: c.headers, body: c.body });
+            this.setState({ curl: { ...this.state.curl, [i]: '' } });
+            toast('Read' + (c.dropped.length ? '. Not kept: ' + c.dropped.join(', ') + ' (the sign-in comes from the vault account)' : ''));
+          },
+          fromBody: () => {
+            const r = demFieldsFromBody(d.fields, st.body);
+            if (r.error) return toast(r.error);
+            this.up({ fields: d.fields.concat(r.fields), auto: { ...au, steps: au.steps.map((x, j) => (j === i ? { ...x, body: r.body } : x)) } });
+            toast(nOf(r.fields.length, 'field', 'fields') + ' added to the form, at the end');
+          },
+        });
+      }
+      if (st.how === 'awx')
+        Object.assign(v, {
+          tpl: st.tpl === undefined || st.tpl === null ? '' : String(st.tpl),
+          onTpl: (e) => upS(i, { tpl: e.target.value.replace(/\D/g, '') }),
+          vars: st.vars || '',
+          onVars: (e) => upS(i, { vars: e.target.value }),
+          wait: st.wait !== false,
+          toggleWait: () => upS(i, { wait: st.wait === false }),
+          awxHelp: 'Adminbox launches /api/v2/job_templates/' + (st.tpl || 'N') + '/launch/ with these extra vars, and keeps the job number as {{s' + (i + 1) + '.job}}.',
+        });
+      if (st.how === 'model') {
+        const ops = this.opsOf(st.model),
+          op = ops.find((o) => o.id === st.op),
+          specs = op ? op.fields.filter((f) => !f.when) : [],
+          mp = st.map || {},
+          shownSpecs = s.allIn[i] ? specs : specs.filter((f) => f.required || mp[f.id]);
+        const setMap = (nm) => upS(i, { map: nm });
+        Object.assign(v, {
+          model: st.model || '',
+          models: [{ v: '', t: S.models.length ? 'Choose a model' : 'No API model yet: add one in API forms' }].concat(S.models.map((m) => ({ v: m.id, t: m.name }))),
+          onModel: (e) => upS(i, { model: e.target.value, op: '', map: {} }),
+          op: st.op || '',
+          opOpts: [{ v: '', t: op || !st.model ? 'Choose an action' : ops.length ? 'Choose an action' : 'Reading the model…' }].concat(ops.map((o) => ({ v: o.id, t: o.title + ' · ' + o.path }))),
+          onOp: (e) => upS(i, { op: e.target.value, map: {} }),
+          hasOp: !!op,
+          inputs: shownSpecs.slice(0, 200).map((f, j) => {
+            const m = mp[f.id] || { m: '', v: '' };
+            return {
+              hid: hid + '-i' + j,
+              label: f.label + (f.required ? ' (needed)' : ''),
+              key: f.key + ', ' + f.in + (f.secret ? ', secret' : ''),
+              sel: m.m === 'field' ? 'f:' + m.v : m.m,
+              opts: [{ v: '', t: f.required ? 'Not filled yet' : 'Not sent' }]
+                .concat(inputs.map((x) => ({ v: 'f:' + x.id, t: 'Field: ' + x.label })))
+                .concat([
+                  { v: 'fixed', t: 'A fixed value' },
+                  { v: 'text', t: 'A text with placeholders' },
+                ])
+                .concat(f.secret ? [{ v: 'vault', t: 'The password of the vault account' }] : []),
+              onSel: (e) => {
+                const x = e.target.value,
+                  nm = { ...mp };
+                if (!x) delete nm[f.id];
+                else nm[f.id] = x.startsWith('f:') ? { m: 'field', v: x.slice(2) } : { m: x, v: m.m === x ? m.v : '' };
+                setMap(nm);
+              },
+              hasV: m.m === 'fixed' || m.m === 'text',
+              v: m.v,
+              onV: (e) => setMap({ ...mp, [f.id]: { ...m, v: e.target.value } }),
+              miss: f.required && !mp[f.id],
+              bg: f.required && !mp[f.id] ? '#fff4d6' : '#ffffff',
+            };
+          }),
+          moreIn: specs.length > shownSpecs.length ? 'Show all ' + specs.length + ' inputs' : s.allIn[i] && specs.length ? 'Only the needed and filled inputs' : '',
+          toggleIn: () => this.setState({ allIn: { ...s.allIn, [i]: !s.allIn[i] } }),
+          makeFields: () => {
+            const todo = specs.filter((f) => f.required && !mp[f.id] && !f.secret);
+            if (!todo.length) return toast('Every needed input is filled');
+            const made = [],
+              nm = { ...mp };
+            todo.forEach((f) => {
+              const x = demFieldFromSpec(d.fields.concat(made), f);
+              made.push(x);
+              nm[f.id] = { m: 'field', v: x.id };
+            });
+            this.up({ fields: d.fields.concat(made), auto: { ...au, steps: au.steps.map((x, j) => (j === i ? { ...x, map: nm } : x)) } });
+            toast(nOf(made.length, 'field', 'fields') + ' added to the form, at the end');
+          },
+        });
+      }
+      return v;
+    });
+    return {
+      au: {
+        on: !!au.on,
+        toggleOn: () => upA({ on: !au.on, steps: au.steps.length || au.on ? au.steps : [newStep(1)] }),
+        teamRuns: au.when !== 'approved',
+        selfRuns: au.when === 'approved',
+        pickTeam: () => upA({ when: 'team' }),
+        pickSelf: () => upA({ when: 'approved' }),
+        bdTeam: au.when !== 'approved' ? '2px solid #2a1210' : '1px solid #ecd9d7',
+        bdSelf: au.when === 'approved' ? '2px solid #2a1210' : '1px solid #ecd9d7',
+        selfHelp: d.approve ? 'Once a manager approves the demand.' : 'Nobody approves this form: as soon as a demand is sent.',
+        done: !!au.done,
+        toggleDone: () => upA({ done: !au.done }),
+        chips,
+        steps,
+        canAdd: au.steps.length < 5,
+        add: () => upA({ steps: au.steps.concat(newStep(au.steps.length + 1)) }),
+        noAccs: !accs.length,
+        calls: (s.calls || []).map((c) => ({ ...c, ok: !c.error })),
+        hasCalls: !!s.calls,
+        preview: async () => {
+          try {
+            const r = await call('POST', '/api/demand-forms/automation/preview', { fields: d.fields, auto: au, answers: demAnswers(d.fields, s.pans).out });
+            this.setState({ calls: r.calls, err: '' });
+          } catch (e) {
+            this.setState({ err: e.message, calls: null });
+          }
+        },
+      },
+    };
+  }
   edit(d) {
     this.setState({ d: JSON.parse(JSON.stringify(d)), sel: null, tab: 'fields', ptab: 'look', over: -1, preview: false, pans: demStart(d.fields), del: false, err: '', dirty: false });
   }
@@ -13056,7 +13485,7 @@ class DemandForms extends Base {
   }
   async save(quiet) {
     const d = this.state.d,
-      body = { name: d.name, cat: d.cat, descr: d.descr, icon: d.icon, fields: d.fields, who: d.who, approve: d.approve, team: d.team, time: d.time };
+      body = { name: d.name, cat: d.cat, descr: d.descr, icon: d.icon, fields: d.fields, who: d.who, approve: d.approve, team: d.team, time: d.time, auto: d.auto || {} };
     this.setState({ busy: true });
     try {
       const r = await call(d.id ? 'PUT' : 'POST', '/api/demand-forms' + (d.id ? '/' + d.id : ''), body);
@@ -13141,7 +13570,7 @@ class DemandForms extends Base {
       ['fields', 'Fields'],
       ['who', 'Who can ask'],
       ['appr', 'Approval and team'],
-      ['auto', 'Automation (planned)'],
+      ['auto', 'Automation'],
     ];
     const out = {
       tEdit: true,
@@ -13188,6 +13617,7 @@ class DemandForms extends Base {
     };
     if (s.preview) out.pitems = demFieldVals('df-p-', fs, s.pans, (id, v) => this.setState({ pans: { ...this.state.pans, [id]: v } }), {});
     if (out.tFields) Object.assign(out, this.fieldVals(d, fs));
+    if (out.tAuto) Object.assign(out, this.autoVals(d));
     if (out.tWho) {
       const m = d.who.mode;
       Object.assign(out, {

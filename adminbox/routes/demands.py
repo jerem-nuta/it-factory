@@ -23,8 +23,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import access, config, net
-from ..core import Ctx, Stop, admin, get_setting, signed_in
+from .. import access, automation, config, net
+from ..core import Ctx, Stop, admin, client_ip, get_setting, signed_in
+from ..net import Refused
 from ..tables import Demand, DemandForm, Element, GroupRight, Project, Server, Subnet, Team, now
 
 router = APIRouter(prefix="/api")
@@ -95,6 +96,7 @@ class FormIn(BaseModel):
     approve: bool = True
     team: str = Field("", max_length=32)
     time: str = Field("", max_length=40)
+    auto: dict = Field(default_factory=dict)  # see automation.py
 
 
 def _clean_opts(opts: list[str], where: str) -> list[str]:
@@ -182,12 +184,24 @@ def _store(c: Ctx, x: DemandForm, body: FormIn) -> None:
     x.fields = _check_fields(c, body.fields)
     x.who = {"mode": body.who.mode, "teams": teams if body.who.mode == "teams" else []}
     x.approve, x.team, x.time = body.approve, body.team, body.time.strip()
+    if len(json.dumps(body.auto)) > 200_000:
+        raise Stop(413, "This automation is too long.")
+    try:
+        x.auto = automation.clean(body.auto, x.fields, c.s)
+    except Refused as e:
+        raise Stop(400, str(e)) from None
     x.by, x.changed = c.me, now()
 
 
 def _draft(x: DemandForm) -> dict:
     """The parts of a form that publishing copies to people."""
-    return {"name": x.name, "cat": x.cat, "descr": x.descr, "icon": x.icon, "fields": x.fields, "who": x.who, "approve": x.approve, "team": x.team, "time": x.time}
+    return {"name": x.name, "cat": x.cat, "descr": x.descr, "icon": x.icon, "fields": x.fields, "who": x.who, "approve": x.approve, "team": x.team, "time": x.time,
+            "auto": x.auto or {}}
+
+
+def _changed_since(x: DemandForm) -> bool:
+    """The draft differs from what is published. Forms published before 1.9b have no automation in their copy."""
+    return bool(x.live) and {"auto": {}, **x.live} != _draft(x)
 
 
 def _get_form(c: Ctx, form_id: str) -> DemandForm:
@@ -240,6 +254,10 @@ def publish(form_id: str, c: Ctx = Depends(admin)):
         raise Stop(400, "Nobody can approve yet: give a group the Manager right in Groups and rights, or untick \"A manager approves\".")
     if x.team and c.s.get(Team, x.team) is None:
         raise Stop(400, "The team that answers does not exist any more. Choose another one.")
+    try:
+        x.auto = automation.clean(x.auto, x.fields, c.s, strict=True)
+    except Refused as e:
+        raise Stop(400, f"Automation: {e}") from None
     first = x.live is None
     x.live, x.on, x.changed = _draft(x), True, now()
     c.audit("IT demand form published", x.name, "first time" if first else "new version")
@@ -523,7 +541,11 @@ def send(body: DemandIn, c: Ctx = Depends(signed_in)):
     d = Demand(num=num, form_id=x.id, form_name=live["name"], icon=live.get("icon", "other"), who=c.me, who_name=c.name, answers=json.dumps(answers),
                needed=body.needed, project=body.project, approve=bool(live.get("approve")), team=team.id if team else "", tname=team.name if team else "",
                st="wait" if live.get("approve") else "todo")
+    auto = live.get("auto") or {}
+    if auto.get("on"):
+        d.auto = {**auto, "fields": [{"id": f["id"], "kind": f["kind"], "src": f.get("src", "own"), "data": f.get("data", "")} for f in live["fields"]]}
     _note(c, d, "Sent" + ("; a manager approves first" if d.approve else ""))
+    now_ = _auto_now(c, d, "by itself, when sent")
     c.s.add(d)
     if new:
         x.offers = json.dumps(_offers(x) + [{"id": secrets.token_hex(4), "f": f, "v": v, "num": num} for f, v in new])
@@ -532,7 +554,19 @@ def send(body: DemandIn, c: Ctx = Depends(signed_in)):
     except IntegrityError:
         raise Stop(409, "Someone sent a demand at the same moment. Send it again.") from None
     c.audit("IT demand sent", f"{label(d)} {d.form_name}", "waits for a manager" if d.approve else f"to {d.tname or 'the admins'}")
-    return c.done(id=d.id, num=label(d))
+    out = c.done(id=d.id, num=label(d))
+    if now_:
+        automation.start(d.id, automation.SYSTEM, automation.SYSTEM, client_ip(c.request))
+    return out
+
+
+def _auto_now(c: Ctx, d: Demand, how: str) -> bool:
+    """When the form runs its automation by itself and the demand is ready for the team: mark the run as started."""
+    if not (d.auto or {}).get("on") or d.auto.get("when") != "approved" or d.st != "todo":
+        return False
+    automation.begin(d, automation.SYSTEM, how)
+    _note(c, d, "Automation started by itself")
+    return True
 
 
 def _get(c: Ctx, demand_id: str) -> Demand:
@@ -558,8 +592,12 @@ def approve(demand_id: str, c: Ctx = Depends(signed_in)):
         raise Stop(403 if d.st == "wait" else 409, "Only a manager who did not ask can approve it." if d.st == "wait" else "Someone already answered this demand.")
     d.st, d.mgr = "todo", c.me
     _note(c, d, "Approved; " + (f"to the {d.tname}" if d.tname else "to the admins"))
+    now_ = _auto_now(c, d, f"by itself, after approval by {c.name}")
     c.audit("IT demand approved", f"{label(d)} {d.form_name}")
-    return c.done()
+    out = c.done()
+    if now_:
+        automation.start(d.id, automation.SYSTEM, automation.SYSTEM, client_ip(c.request))
+    return out
 
 
 @router.post("/demands/{demand_id}/refuse")
@@ -632,6 +670,63 @@ def cancel(demand_id: str, c: Ctx = Depends(signed_in)):
     return c.done()
 
 
+@router.post("/demands/{demand_id}/run")
+def run(demand_id: str, c: Ctx = Depends(signed_in)):
+    """Run the automation of the form now: the team that answers, or the admins, once approved.
+
+    The calls are made in a thread; the page follows the run. Activity: "IT demand automation started", then
+    "IT demand automation ran" or "IT demand automation failed".
+    """
+    d = _get(c, demand_id)
+    if not can_work(c, d):
+        raise Stop(403, "Only the team that answers can run it.")
+    if not (d.auto or {}).get("on"):
+        raise Stop(400, "This form has no automation.")
+    if d.st not in ("todo", "doing"):
+        raise Stop(409, "This demand is not waiting for the team.")
+    if automation.running(d):
+        raise Stop(409, "The automation is already running.")
+    if d.st == "todo":
+        d.st, d.taker = "doing", c.me
+    automation.begin(d, c.me, c.name)
+    _note(c, d, f"Automation started by {c.name}")
+    c.audit("IT demand automation started", f"{label(d)} {d.form_name}", f"{len(d.auto.get('steps', []))} steps")
+    out = c.done()
+    automation.start(d.id, c.me, c.name, client_ip(c.request))
+    return out
+
+
+class PreviewIn(BaseModel):
+    """What the browser sends to POST /api/demand-forms/automation/preview: the design as it is on the screen."""
+    fields: list[FieldIn] = Field(default_factory=list, max_length=MAX_FIELDS)
+    auto: dict = Field(default_factory=dict)
+    answers: dict = Field(default_factory=dict)
+
+
+@router.post("/demand-forms/automation/preview")
+def preview(body: PreviewIn, c: Ctx = Depends(admin)):
+    """Show the calls a demand with these answers would make. Nothing is sent. Admins only."""
+    fields = _check_fields(c, body.fields)
+    try:
+        auto = automation.clean(body.auto, fields, c.s)
+    except Refused as e:
+        raise Stop(400, str(e)) from None
+    answers = []
+    for f in fields:
+        if f["kind"] not in INPUTS or not shown(f, {a["f"]: a["v"] for a in answers}):
+            continue
+        v = body.answers.get(f["id"], f.get("default", ""))
+        if v in (None, "", []):
+            continue
+        show = v
+        if f["kind"] in ("list", "multi") and f.get("src") == "ado":
+            labels = dict(choices(c, f.get("data", ""), f.get("of", "")))
+            show = ", ".join(labels.get(x, x) for x in (v if isinstance(v, list) else [v]))
+        answers.append({"f": f["id"], "label": f["label"], "kind": f["kind"], "show": show if isinstance(show, str) else json.dumps(show), "v": v})
+    demand = {"num": "DEM-0000", "who": c.me, "whoName": c.name, "needed": "", "project": "", "form": "Preview"}
+    return {"calls": automation.preview(c.s, fields, auto, answers, demand) if auto else []}
+
+
 class MessageIn(BaseModel):
     """What the browser sends to POST /api/demands/{demand_id}/messages."""
     text: str = Field(min_length=1, max_length=1000)
@@ -649,6 +744,19 @@ def message(demand_id: str, body: MessageIn, c: Ctx = Depends(signed_in)):
 
 
 # ---------- what the pages see
+
+def _automation_view(c: Ctx, d: Demand) -> dict:
+    """The automation of a demand: what it calls for the manager, the team and admins; what was sent and answered for the team and admins only."""
+    auto = d.auto or {}
+    if not auto.get("on"):
+        return {"auto": False}
+    full = can_work(c, d)
+    runs = automation.runs_of(d)
+    if not full:
+        runs = [{k: v for k, v in r.items() if k != "steps"} | {"steps": [{"name": x["name"], "ok": x["ok"], "result": x["result"]} for x in r.get("steps", [])]} for r in runs]
+    return {"auto": True, "autoWhen": auto.get("when", "team"), "autoDone": bool(auto.get("done")), "plan": automation.plan(auto) if (full or can_approve(c, d) or c.is_manager) else [],
+            "runs": runs, "running": automation.running(d), "canRun": full and d.st in ("todo", "doing") and not automation.running(d)}
+
 
 def everything(c: Ctx) -> dict:
     """The forms this person can ask with, the demands they may see, and for admins the drafts and new choices."""
@@ -668,11 +776,11 @@ def everything(c: Ctx) -> dict:
                     "team": d.tname, "st": d.st, "mgrName": access.name_of(s, d.mgr, names) if d.mgr else "", "takerName": access.name_of(s, d.taker, names) if d.taker else "",
                     "reason": d.reason, "log": _history(d), "at": access.ms(d.at), "changed": access.ms(d.changed),
                     "mine": d.who == c.me, "canApprove": can_approve(c, d), "canWork": can_work(c, d) and d.st in ("todo", "doing"),
-                    "myTeam": bool(d.team) and d.team in mine_teams})
+                    "myTeam": bool(d.team) and d.team in mine_teams} | _automation_view(c, d))
     res = {"forms": offered, "list": out}
     if c.is_admin:
         counts = dict(s.execute(select(Demand.form_id, func.count()).group_by(Demand.form_id)).all())
         res["admin"] = {"managers": _managers_exist(c),
-                        "forms": [{"id": x.id, **_draft(x), "on": x.on, "published": x.live is not None, "changedSince": bool(x.live) and x.live != _draft(x),
+                        "forms": [{"id": x.id, **_draft(x), "on": x.on, "published": x.live is not None, "changedSince": _changed_since(x),
                                    "offers": _offers(x), "n": counts.get(x.id, 0), "changed": access.ms(x.changed)} for x in forms]}
     return res

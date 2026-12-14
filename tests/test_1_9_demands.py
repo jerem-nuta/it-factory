@@ -197,7 +197,7 @@ def test_a_1_8_database_is_upgraded_without_losing_anything(admin, user):
         command.downgrade(db._alembic(c), "0011")
     assert db.revision(engine) == "0011" and "demand" not in inspect(engine).get_table_names()
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0012"
+    assert db.revision(engine) == db.newest_revision() == "0013"
     assert keep(admin.state()) == before and keep(user.state()) == before_user
     assert user.state()["dem"] == {"forms": [], "list": []}
     assert sql("SELECT count(*) FROM demand_form")[0][0] == 0

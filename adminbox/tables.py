@@ -641,6 +641,7 @@ class DemandForm(Base):
     live: Mapped[dict | None] = mapped_column(Json)  # the published copy; None until the first publish
     on: Mapped[bool] = mapped_column(Boolean, default=False)  # published and shown in IT demands
     offers: Mapped[str] = mapped_column(Sealed("demand_form.offers"), default="[]")  # [{"id", "f", "v", "num"}]: new choices to keep or not
+    auto: Mapped[dict] = mapped_column(Json, default=dict)  # automation (1.9b): {"on", "when", "done", "steps"}; see automation.py. No secret: accounts by id
     by: Mapped[str] = mapped_column(Name(), default="")
     at: Mapped[dt.datetime] = When()
     changed: Mapped[dt.datetime] = When()
@@ -671,6 +672,8 @@ class Demand(Base):
     taker: Mapped[str] = mapped_column(Name(), default="")  # the team member who took it
     reason: Mapped[str] = mapped_column(Sealed("demand.reason"), default="")  # why it was refused, or the note when done
     log: Mapped[str] = mapped_column(Sealed("demand.log"), default="[]")  # [[ISO time, name, text, "msg" | "event"]]
+    auto: Mapped[dict] = mapped_column(Json, default=dict)  # the automation of the form when it was sent, with its fields: what the manager approves
+    runs: Mapped[str | None] = mapped_column(Sealed("demand.runs"))  # [{"state", "at", "by", "steps": [{"name", "req", "status", "ok", "result", "answer", "kept"}]}]
     at: Mapped[dt.datetime] = When()
     changed: Mapped[dt.datetime] = When()
 
