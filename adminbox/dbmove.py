@@ -33,6 +33,8 @@ def _plain(v):
         return {"b64": base64.b64encode(bytes(v)).decode()}
     if isinstance(v, dt.datetime):
         return {"time": v.astimezone(dt.timezone.utc).isoformat()}
+    if isinstance(v, dt.date):  # project and booking dates; after datetime, which is a date too
+        return {"date": v.isoformat()}
     return v
 
 
@@ -41,6 +43,8 @@ def _back(v):
         return base64.b64decode(v["b64"])
     if isinstance(v, dict) and set(v) == {"time"}:
         return dt.datetime.fromisoformat(v["time"])
+    if isinstance(v, dict) and set(v) == {"date"}:
+        return dt.date.fromisoformat(v["date"])
     return v
 
 

@@ -147,3 +147,37 @@ def test_requests_with_strange_names_are_ignored(lab):
     (lab.up / "requests" / "x.json").write_text(json.dumps({"id": "../../etc/passwd", "action": "install"}))
     lab.ask("check", lab.sign("1.0f"))
     assert os.listdir(lab.up / "requests") == [] and sorted(os.listdir(lab.up / "status")) == ["0123456789abcdef.json"]
+
+
+def test_one_file_skips_versions(lab):
+    """2.0a: a bundle made from an older version installs on that version and on any version after it."""
+    st = lab.ask("check", lab.sign("1.0g", prev="1.0e"))
+    assert st["state"] == "checked" and labels(st)[1] == (True, "It continues from 1.0e, the version in use"), st
+    assert lab.ask("install", lab.sign("1.0g", prev="1.0e"), job="00000000000000bb")["state"] == "done"
+    assert lab.head() == lab.at("1.0g")
+
+
+def test_sign_update_from(tmp_path):
+    """2.0a: scripts/sign-update.sh VERSION --from OLDER, on a copy of the PC folder."""
+    pc, keys, out = tmp_path / "pc", tmp_path / "keys", tmp_path / "out"
+    for d in (pc, keys):
+        d.mkdir()
+    sh(pc, "git", "init", "-q", "-b", "main")
+    for v in ("1.8a", "1.9", "1.9b", "2.0a"):
+        commit(pc, v)
+    (pc / "scripts").mkdir()
+    shutil.copyfile(f"{HERE}/scripts/sign-update.sh", pc / "scripts" / "sign-update.sh")
+    sh(keys, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "k", "-f", str(keys / "k"))
+    env = {"ADMINBOX_SIGNING_KEY": str(keys / "k"), "ADMINBOX_OUT": str(out), "GIT_COMMITTER_NAME": "J", "GIT_COMMITTER_EMAIL": "j@j"}
+    run = lambda *a: subprocess.run([shutil.which("bash"), "scripts/sign-update.sh", *a], cwd=pc, capture_output=True, text=True, env={**os.environ, **env})  # noqa: E731
+    r = run("2.0a", "--from", "1.8a")
+    assert r.returncode == 0 and "for a server on 1.8a, or on any version after it" in r.stdout, r.stderr
+    heads = sh(pc, "git", "bundle", "list-heads", str(out / "adminbox-2.0a-signed.bundle"))
+    assert "refs/tags/release-2.0a" in heads
+    for v in ("1.8a", "1.9b"):  # a server on 1.8a or on 1.9b has what the file needs
+        sh(tmp_path, "git", "clone", "-q", "-b", f"v{v}", str(pc), str(tmp_path / v))
+        sh(tmp_path / v, "git", "bundle", "verify", str(out / "adminbox-2.0a-signed.bundle"))
+    assert "(for a server on 1.9b" in run("2.0a").stdout  # without --from: the version just before
+    for bad, says in ((("--from", "2.0a"), "does not come before"), (("--from", "1.7"), "no version 1.7"), (("--from",), "Give the version"), (("--since", "1.8a"), "Unknown option")):
+        r = run("2.0a", *bad)
+        assert r.returncode == 1 and says in r.stderr, (bad, r.stderr)

@@ -174,3 +174,16 @@ def test_bringing_over_the_data_of_strongbox(admin, user):
     st = b.state()
     assert [s["f"] for s in st["servers"]] == ["web01.lab.test"] and [s["name"] for s in st["subnets"]] == ["N"]
     assert sql("SELECT value->>'name' FROM setting WHERE key = 'general'")[0][0] == "Adminbox" and b.get("/api/public").json()["app"] == "Adminbox"
+
+
+def test_backup_and_fingerprint_with_dates(admin, user):
+    """2.0: projects and bookings hold dates (not times). The backup file, the S3 export and the move must carry them."""
+    import datetime as dt
+    from test_encryption import project_body
+    content(admin, user)
+    pid = admin.post("/api/projects", json=project_body()).json()["id"]
+    before, data = prints(), dbmove.backup(db.db.engine, "a long password")  # failed before 2.0: "date is not JSON serializable"
+    admin.delete(f"/api/projects/{pid}")
+    dbmove.restore(db.db.engine, data, "a long password")
+    assert prints() == before
+    assert sql("SELECT start FROM project WHERE id = :i", i=pid)[0][0] == dt.date.fromisoformat(project_body()["start"])
