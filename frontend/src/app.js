@@ -1082,7 +1082,7 @@ function netOf(c, list, by) {
   return { hasGroups: groups.length > 0, groups, hasParts: parts.length > 0, parts, partsTitle: 'Made of ' + parts.length, hasHost: !!host, host: host || {}, hasVs: vs.length > 0, vs, hasPlugged: plugged.length > 0, plugged, pluggedTitle: 'Plugged into it, ' + plugged.length + (plugged.length === 1 ? ' port' : ' ports') };
 }
 // ---------- how to access it (1.2, ways in before 1.6): how to open a component
-const WAYS = { web: ['Web page', 443, 'Path', '/ui'], ssh: ['SSH', 22, 'User', 'root'], scp: ['SCP', 22, 'User', 'nutanix'], rdp: ['RDP', 3389, 'User', 'MYHOMELAB\\admin'], vnc: ['VNC', 5900, '', ''], telnet: ['Telnet', 23, '', ''], other: ['Other link', '', '', ''] };
+const WAYS = { web: ['Web page', 443, 'Path, optional', '/'], ssh: ['SSH', 22, 'User', 'root'], scp: ['SCP', 22, 'User', 'nutanix'], rdp: ['RDP', 3389, 'User', 'MYHOMELAB\\admin'], vnc: ['VNC', 5900, '', ''], telnet: ['Telnet', 23, '', ''], other: ['Other link', '', '', ''] };
 const WAY_KINDS = Object.entries(WAYS).map(([v, w]) => ({ v, t: w[0] }));
 // what the usual open ports of a scan are
 const PORT_WAYS = { 443: ['web', ''], 8443: ['web', ''], 80: ['web', ''], 8080: ['web', ''], 9440: ['web', 'Prism'], 8006: ['web', 'Proxmox'], 5480: ['web', 'Appliance'], 22: ['ssh', ''], 3389: ['rdp', ''], 5900: ['vnc', ''], 5901: ['vnc', ''], 23: ['telnet', ''] };
@@ -1113,7 +1113,7 @@ const wayName = (w) => (w.label || '').trim() || WAYS[w.kind][0];
 const wayButtons = (c) => (c.access || []).filter((w) => wayLink(w)).map((w) => {
   const href = wayLink(w), cmd = wayCmd(w), name = wayName(w), web = w.kind === 'web' || (w.kind === 'other' && /^https?:/i.test(href));
   const rdp = w.kind === 'rdp' ? 'full address:s:' + bracket(w.host.trim()) + ':' + wayPort(w) + '\r\n' + ((w.extra || '').trim() ? 'username:s:' + w.extra.trim() + '\r\n' : '') + 'prompt for credentials:i:1\r\n' : '';
-  return { name, sub: w.kind === 'web' || w.kind === 'other' ? href.replace(/^https?:\/\//, '') : cmd, href, target: web ? '_blank' : '_self', al: 'Open ' + c.name + ' with ' + name + (web ? ', in a new tab' : ''),
+  return { name, sub: (w.kind === 'web' || w.kind === 'other' ? href.replace(/^https?:\/\//, '') : cmd) + (w.kind === 'web' && (w.user || '').trim() ? '  ·  user ' + w.user.trim() : ''), href, target: web ? '_blank' : '_self', al: 'Open ' + c.name + ' with ' + name + (web ? ', in a new tab' : ''),
     go: rdp ? (e) => { e.preventDefault(); download(((w.host || '').trim().split('.')[0] || c.name).replace(/[^A-Za-z0-9._-]+/g, '-') + '.rdp', rdp); } : () => {}, cmd, copy: () => copyText(cmd, 'Command'), cl: 'Copy the command ' + cmd };
 });
 // what the last scans found open on its addresses, and is not a way to access it yet
@@ -1126,7 +1126,7 @@ const foundWays = (c) => {
 };
 
 // what the server keeps: a port is a number, or none for the usual one
-const toAccess = (list) => (list || []).map((w) => ({ kind: w.kind, label: (w.label || '').trim(), host: (w.host || '').trim(), port: w.port === '' || w.port == null ? null : +w.port, extra: (w.extra || '').trim(), url: (w.url || '').trim() }));
+const toAccess = (list) => (list || []).map((w) => ({ kind: w.kind, label: (w.label || '').trim(), host: (w.host || '').trim(), port: w.port === '' || w.port == null ? null : +w.port, extra: (w.extra || '').trim(), url: (w.url || '').trim(), user: w.kind === 'web' ? (w.user || '').trim() : '' }));
 
 class CompPage extends Base {
   state = {};
@@ -1146,8 +1146,8 @@ class CompPage extends Base {
     const wayVals = { hasWays: ways.length > 0, ways, waysHint: !ways.length && found.length ? 'The last scan found ' + portList + ' open.' : '', canAddFound: found.length > 0, addFoundLabel: found.length === 1 ? 'Add it as a way to access it' : 'Add them as ways to access it',
       addFound: () => act('PUT', '/api/components/' + c.id + '/access', { access: toAccess((c.access || []).concat(found)) }, nOf(found.length, 'way to access it', 'ways to access it') + ' added to ' + c.name) };
     const netNodes = S.elements.filter((x) => x.part === c.id && (x.net || []).length);
-    return { canNet: S.role === 'Admin' && netNodes.length > 0, editNet: () => { S.netOf = c.id; }, canAll: S.role === 'Admin' && S.elements.some((x) => x.part === c.id) && !c.part, ...(() => { const l = (c.meta || {}).vnics || [], sub = (id) => S.subnets.find((k) => k.id === id); return { hasCards: l.length > 0, cards: l.map((x) => { const n = sub(x.subnet); return { nic: x.nic, sub: n ? n.name + ' ' + n.cidr + (n.vlan ? ', VLAN ' + n.vlan : '') : 'In none of the subnets', ip: x.ip ? x.ip + (x.role ? ' (' + x.role + ')' : '') : 'No address of its own', vs: x.vs ? 'through ' + x.vs + ' of its node' : '', href: n ? '#Network' : '', open: () => { if (n) { S.netOpen = n.id; S.netIp = x.ip || ''; } } }; }) }; })(), editAll: () => { S.clusterDraft = clusterDraftOf(c); },
-      ...wayVals, has: true, name: c.name, icon: icon(c.kind, 28), sub: [c.kind, c.env, c.restricted ? 'admins only' : ''].filter(Boolean).join(', '), desc: c.desc, see: () => {}, seeHref: mapHref(c.id), edit: () => { S.compEdit = c.id; S.compBack = 'CompPage'; },
+    return { canNet: S.role === 'Admin' && netNodes.length > 0, editNet: () => { S.netOf = c.id; }, canAll: S.role === 'Admin' && isClusterRoot(c), editMain: isClusterRoot(c) ? '#ClusterNew' : '#CompEdit', ...(() => { const l = (c.meta || {}).vnics || [], sub = (id) => S.subnets.find((k) => k.id === id); return { hasCards: l.length > 0, cards: l.map((x) => { const n = sub(x.subnet); return { nic: x.nic, sub: n ? n.name + ' ' + n.cidr + (n.vlan ? ', VLAN ' + n.vlan : '') : 'In none of the subnets', ip: x.ip ? x.ip + (x.role ? ' (' + x.role + ')' : '') : 'No address of its own', vs: x.vs ? 'through ' + x.vs + ' of its node' : '', href: n ? '#Network' : '', open: () => { if (n) { S.netOpen = n.id; S.netIp = x.ip || ''; } } }; }) }; })(), editAll: () => { S.compEdit = c.id; S.compBack = 'CompPage'; },
+      ...wayVals, has: true, name: c.name, icon: icon(c.kind, 28), sub: [c.kind, c.env, c.restricted ? 'admins only' : ''].filter(Boolean).join(', '), desc: c.desc, see: () => {}, seeHref: mapHref(c.id), edit: () => { if (isClusterRoot(c)) S.clusterDraft = clusterDraftOf(c); else { S.compEdit = c.id; S.compBack = 'CompPage'; } },
       hasAround: near.size > 1, around: h(MapView, { key: c.id, plain: true, list: list.filter((x) => near.has(x.id)).map((x) => ({ ...x, all: '' })), links: own.filter((l) => l.a === c.id || l.b === c.id), sel: c.id, onSel: () => {}, onOpen: (id) => go(compHref(id)) }),
       hasNeeds: mine.length > 0, noNeeds: !mine.length && !(c.net || []).length, needs: mine.map((l) => ({ name: by.get(l.b).name, kind: by.get(l.b).kind + (l.all ? ', everything depends on it' : ''), how: l.g && l.size > l.need ? 'Works with limits without it, needs ' + l.need + ' of ' + l.size : l.k === 'stop' ? 'Stops without it' : 'Works with limits', open: openComp(l.b), href: compHref(l.b) })),
       stops: refs(hit.stop), limits: refs(hit.limit), hasStops: hit.stop.size > 0, hasLimits: hit.limit.size > 0, safe: !hit.stop.size && !hit.limit.size,
@@ -1166,10 +1166,14 @@ class CompAdmin extends Base {
     return {
       add: edit(null), many: S.elements.length > 8, q: this.state.q, onQ: (e) => this.setState({ q: e.target.value }), hasLoops: loops.length > 0, loops: loops.map((g) => g.map((id) => S.elements.find((c) => c.id === id).name).join(' and ')),
       none: !found.length, noneText: q ? 'Nothing matches this search.' : 'No component yet. Add the first one, such as your network.',
-      rows: found.slice().sort(byName).map((c) => ({ name: c.name, kind: c.kind, icon: icon(c.kind), fq: c.fqdns.join('\n'), ip: c.ips.join('\n'), needs: needText(c) || 'Nothing', who: c.restricted ? 'Admins only' : 'Everyone', el: 'Edit ' + c.name, ol: 'Open ' + c.name, edit: edit(c.id), open: openComp(c.id), href: compHref(c.id) }))
+      rows: found.slice().sort(byName).map((c) => { const cl = isClusterRoot(c);
+        return { name: c.name, kind: c.kind, icon: icon(c.kind), fq: c.fqdns.join('\n'), ip: c.ips.join('\n'), needs: needText(c) || 'Nothing', who: c.restricted ? 'Admins only' : 'Everyone', el: (cl ? 'Edit the whole cluster ' : 'Edit ') + c.name, ol: 'Open ' + c.name,
+          edit: cl ? () => { S.clusterDraft = clusterDraftOf(c); } : edit(c.id), editHref: cl ? '#ClusterNew' : '#CompEdit', open: openComp(c.id), href: compHref(c.id) }; })
     };
   }
 }
+// 1.7a: a cluster with parts opens Edit the whole cluster: every setting of the cluster and its nodes in one form
+const isClusterRoot = (c) => !c.part && !(c.net || []).length && S.elements.some((x) => x.part === c.id) && PLATS.some((p) => p.cl === c.kind || p.id === (c.meta || {}).platform);
 // 1.7: how a component reaches the network. A physical server: NICs on switch ports. A virtual machine or an appliance (Prism Central,
 // vCenter, NDB, a CVM...): network cards, each in a subnet, with its address there. Chosen by its type, and the admin can change it.
 const PHYSICAL = /^(node|esxi host|hyper-v host|rac node|server|physical server|bare metal|switch|router|firewall|storage|nas|san)/i;
@@ -1184,22 +1188,22 @@ class CompEdit extends Base {
     const kindsOf = uniq(parts.map((x) => x.kind)), of = (k) => parts.filter((x) => x.kind === k), nameOf = (x) => (x.fqdns || [])[0] || x.ips[0] || '';
     const viaOf = (x, host) => (host && host === nameOf(x)) || host === x.name ? 'name' : (x.roles || {})[host] || (host.includes(x.name) ? 'pat:' + host.split(x.name).join('{name}') : host ? 'fix:' + host : 'name');
     const hostOf = (x, via) => (via === 'name' ? nameOf(x) : via.startsWith('pat:') ? via.slice(4).split('{name}').join(x.name) : via.startsWith('fix:') ? via.slice(4) : Object.keys(x.roles || {}).find((ip) => x.roles[ip] === via) || '');
-    const first = (k) => (of(k)[0].access || []).filter((w) => w.kind !== 'other').map((w) => ({ kind: w.kind, label: w.label || '', via: viaOf(of(k)[0], (w.host || '').trim()), port: w.port == null ? '' : String(w.port), extra: w.extra || '' }));
+    const first = (k) => (of(k)[0].access || []).filter((w) => w.kind !== 'other').map((w) => ({ kind: w.kind, label: w.label || '', via: viaOf(of(k)[0], (w.host || '').trim()), port: w.port == null ? '' : String(w.port), extra: w.extra || '', user: w.user || '' }));
     const T = s.paT || Object.fromEntries(kindsOf.map((k) => [k, first(k)])), setT = (k, f) => this.setState((z) => ({ paT: { ...(z.paT || T), [k]: f((z.paT || T)[k].map((r) => ({ ...r }))) }, del: false }));
-    const res = (x, r) => ({ kind: r.kind, label: r.label, host: hostOf(x, r.via), port: r.port, extra: r.extra, url: '' });
-    const norm = (l) => JSON.stringify((l || []).filter((w) => w.kind !== 'other').map((w) => [w.kind, (w.label || '').trim(), (w.host || '').trim(), String(w.port == null ? '' : w.port), (w.extra || '').trim()]));
+    const res = (x, r) => ({ kind: r.kind, label: r.label, host: hostOf(x, r.via), port: r.port, extra: r.extra, user: r.kind === 'web' ? (r.user || '').trim() : '', url: '' });
+    const norm = (l) => JSON.stringify((l || []).filter((w) => w.kind !== 'other').map((w) => [w.kind, (w.label || '').trim(), (w.host || '').trim(), String(w.port == null ? '' : w.port), (w.extra || '').trim(), (w.user || '').trim()]));
     let bad = false;
-    const PRE = { Node: [['SSH as root', { kind: 'ssh', label: '', via: 'name', port: '', extra: 'root' }], ['IPMI over HTTPS', { kind: 'web', label: 'IPMI', via: '*oob', port: '', extra: '' }]],
-      CVM: [['Prism over HTTPS', { kind: 'web', label: 'Prism Element', via: 'name', port: '9440', extra: '' }], ['SSH as nutanix', { kind: 'ssh', label: '', via: 'name', port: '', extra: 'nutanix' }], ['SCP as nutanix', { kind: 'scp', label: '', via: 'name', port: '', extra: 'nutanix' }]] };
+    const PRE = { Node: [['SSH as root', { kind: 'ssh', label: '', via: 'name', port: '', extra: 'root' }], ['IPMI over HTTPS', { kind: 'web', label: 'IPMI', via: '*oob', port: '', extra: '', user: 'ADMIN' }]],
+      CVM: [['Prism over HTTPS', { kind: 'web', label: 'Prism Element', via: 'name', port: '9440', extra: '', user: 'admin' }], ['SSH as nutanix', { kind: 'ssh', label: '', via: 'name', port: '', extra: 'nutanix' }], ['SCP as nutanix', { kind: 'scp', label: '', via: 'name', port: '', extra: 'nutanix' }]] };
     const groups = kindsOf.map((k) => {
       const xs = of(k), roles = uniq(xs.flatMap((x) => Object.values(x.roles || {}))), oob = roles.find((r) => /IPMI|iDRAC|iLO|BMC/i.test(r));
       const vias = [{ v: 'name', t: 'Its name' }].concat(roles.map((r) => ({ v: r, t: 'Its ' + r + ' address' })), uniq(T[k].map((r) => r.via).filter((v) => /^(pat|fix):/.test(v))).map((v) => ({ v, t: v.startsWith('pat:') ? v.slice(4).replace('{name}', '<name>') : v.slice(4) + ' (the same for all)' })));
       const rows = T[k].map((r, i) => { const pb = r.port !== '' && !(+r.port >= 1 && +r.port <= 65535), miss = xs.filter((x) => !hostOf(x, r.via)).map((x) => x.name); if (pb) bad = true;
-        const ex = xs.slice(0, 2).map((x) => { const w = res(x, r); return x.name + ': ' + (wayCmd(w) || wayLink(w) || 'no address'); }).join('   ·   ') + (xs.length > 2 ? '   ·   …' : '');
+        const ex = xs.slice(0, 2).map((x) => { const w = res(x, r); return x.name + ': ' + (wayCmd(w) || wayLink(w) || 'no address') + (w.user ? ' as ' + w.user : ''); }).join('   ·   ') + (xs.length > 2 ? '   ·   …' : '');
         return { al: 'Every ' + k + ', ' + wayName(r), kind: r.kind, onKind: (e) => setT(k, (l) => { l[i] = { ...l[i], kind: e.target.value, port: '', extra: WAYS[e.target.value][3] || '' }; return l; }),
           label: r.label, labelPh: WAYS[r.kind][0], onLabel: (e) => setT(k, (l) => { l[i].label = e.target.value.slice(0, 40); return l; }), via: r.via, onVia: (e) => setT(k, (l) => { l[i].via = e.target.value; return l; }),
           port: r.port, portPh: String(WAYS[r.kind][1] || ''), onPort: (e) => setT(k, (l) => { l[i].port = e.target.value.replace(/\D/g, '').slice(0, 5); return l; }),
-          extra: r.extra, extraPh: WAYS[r.kind][3] || '', extraLabel: WAYS[r.kind][2] || 'nothing else', extraHead: WAYS[r.kind][2] || 'Nothing else', onExtra: (e) => setT(k, (l) => { l[i].extra = e.target.value.slice(0, 120); return l; }),
+          extra: r.extra, extraPh: WAYS[r.kind][3] || '', extraLabel: WAYS[r.kind][2] || 'nothing else', extraHead: WAYS[r.kind][2] || 'Nothing else', onExtra: (e) => setT(k, (l) => { l[i].extra = e.target.value.slice(0, 120); return l; }), hasUser: r.kind === 'web', user: r.user || '', onUser: (e) => setT(k, (l) => { l[i].user = e.target.value.slice(0, 120); return l; }),
           del: () => setT(k, (l) => l.filter((_, j) => j !== i)), preview: pb ? 'The port is from 1 to 65535.' : ex + (miss.length ? '. No address for ' + miss.join(', ') + ': left out for ' + (miss.length === 1 ? 'it' : 'them') + '.' : ''), fg: pb ? '#9b1219' : '#2a1210' }; });
       const pre = (PRE[k] || [['SSH as root', { kind: 'ssh', label: '', via: 'name', port: '', extra: 'root' }]]).map(([label, r]) => { const rr = { ...r, via: r.via === '*oob' ? oob || 'name' : r.via }, has = T[k].some((x) => x.kind === rr.kind && x.via === rr.via && String(x.port) === String(rr.port));
         return { label: 'Add ' + label, has, add: () => setT(k, (l) => l.concat(rr)) }; });
@@ -1222,7 +1226,7 @@ class CompEdit extends Base {
         return { hid: 'way' + i, gl: 'Access ' + (i + 1) + ', ' + wayName(w), kind: w.kind, onKind: (e) => at(i, { kind: e.target.value, port: '', extra: '' }), label: w.label || '', labelPh: WAYS[w.kind][0], onLabel: (e) => at(i, { label: e.target.value.slice(0, 40) }),
           isUrl: w.kind === 'other', notUrl: w.kind !== 'other', url: w.url || '', onUrl: (e) => at(i, { url: e.target.value.trim().slice(0, 300) }),
           host: w.host || '', onHost: (e) => at(i, { host: e.target.value.trim() }), port: w.port === '' || w.port == null ? '' : String(w.port), onPort: (e) => at(i, { port: e.target.value.replace(/\D/g, '').slice(0, 5) }),
-          extraLabel: WAYS[w.kind][2] || 'Nothing else', extra: w.extra || '', extraPh: WAYS[w.kind][3] || '', onExtra: (e) => at(i, { extra: e.target.value.slice(0, 120) }),
+          extraLabel: WAYS[w.kind][2] || 'Nothing else', extra: w.extra || '', extraPh: WAYS[w.kind][3] || '', onExtra: (e) => at(i, { extra: e.target.value.slice(0, 120) }), hasUser: w.kind === 'web', user: w.user || '', onUser: (e) => at(i, { user: e.target.value.slice(0, 120) }),
           preview: bad ? 'The port is from 1 to 65535.' : link ? (cmd ? cmd : link) : w.kind === 'other' ? 'A link that starts with its kind, such as spice:// or https://.' : 'Give the address to open.', fg: link && !bad ? '#2a1210' : '#9b1219',
           del: () => setW((l) => l.filter((_, j) => j !== i)), delAl: 'Remove the access ' + wayName(w) };
       }),
@@ -1273,8 +1277,14 @@ class CompEdit extends Base {
     const subName = (id) => { const x = S.subnets.find((k) => k.id === id); return x ? x.name + ' ' + x.cidr + (x.vlan ? ', VLAN ' + x.vlan : '') : ''; };
     const nics = list.map((x) => x.nic.trim().toLowerCase());
     const errOf = (x, i) => (!x.nic.trim() ? 'Give the card a name, such as eth0' : nics.indexOf(x.nic.trim().toLowerCase()) !== i ? x.nic.trim() + ' is there twice' : x.ip && !d.ips.includes(x.ip) ? x.ip + ' is no longer one of its addresses' : x.ip && x.subnet && (subOfIp(x.ip) || {}).id !== x.subnet ? x.ip + ' is not in ' + subName(x.subnet) : '');
-    this.cardBad = mode === 'cards' && list.some((x, i) => errOf(x, i));
-    return { netCards: mode === 'cards', netPorts: mode === 'ports', pickCards: () => this.setState({ netMode: 'cards' }), pickPorts: () => this.setState({ netMode: 'ports' }),
+    // a cluster has no network of its own: the network of its nodes, edited on Network of the nodes
+    const nodes = S.elements.filter((x) => x.part === this.id && (x.net || []).length).sort(byName), isCl = S.elements.some((x) => x.part === this.id) && !(d.net || []).length;
+    const swName = (id) => (S.elements.find((x) => x.id === id) || {}).name || 'unknown switch';
+    const clNet = !nodes.length ? [] : nodes[0].net.map((v) => ({ name: v.name + (v.use ? ', ' + v.use : ''), how: (v.mode || 'No bond') + (v.bond ? ', bond ' + v.bond : ''),
+      nics: v.nics.map((k) => k.nic + ' → ' + swName(k.sw) + ': ' + nodes.map((x) => { const w = (x.net || []).find((y) => y.name === v.name), n = w && w.nics.find((z) => z.nic === k.nic); return (n && n.port) || '—'; }).join(', ')) }));
+    this.cardBad = !isCl && mode === 'cards' && list.some((x, i) => errOf(x, i));
+    return { isCl, notCl: !isCl, clNet, clNone: isCl && !nodes.length, clNetHelp: nodes.length ? 'The same on its ' + nOf(nodes.length, 'node', 'nodes') + ' (' + nodes.map((x) => x.name).join(', ') + '); the ports are listed node by node, in that order.' : '',
+      editNodesNet: () => { S.netOf = this.id; }, netCards: mode === 'cards', netPorts: mode === 'ports', pickCards: () => this.setState({ netMode: 'cards' }), pickPorts: () => this.setState({ netMode: 'ports' }),
       cardsHelp: 'A virtual machine or an appliance, such as Prism Central, vCenter, NDB or a CVM: each network card is in a subnet, with its address there.',
       portsHelp: 'A physical server, such as a node or a host: each vswitch, its bond, and the switch port of each NIC.',
       crows: list.map((x, i) => ({ hid: 'card' + i, nic: x.nic, onNic: (e) => setC((l) => { l[i].nic = e.target.value.trim().slice(0, 20); return l; }), nl: 'Name of network card ' + (i + 1),
@@ -1334,7 +1344,7 @@ class CompEdit extends Base {
       isAll: !!d.all, onAll: () => up({ all: d.all ? '' : 'limit' }), aStop: d.all === 'stop', aLimit: d.all === 'limit', setAStop: () => up({ all: 'stop' }), setALimit: () => up({ all: 'limit' }),
       ...this.extra(others), ...this.ways(), pa: this.partsAccess(),
       cantSave: !d.name.trim() || taken || s.busy || this.ways().waysBad || (this.netMode() === 'ports' && this.portBad) || this.cardBad || this.paBad, cancel: done,
-      save: async () => { this.setState({ busy: true }); const list = (k) => Object.entries(s[k]).map(([id, v]) => ({ id, k: v })), r = await act(this.old ? 'PUT' : 'POST', '/api/components' + (this.old ? '/' + this.id : ''), { access: toAccess(d.access), name: d.name.trim(), kind: d.kind.trim(), desc: d.desc.trim(), env: d.env, fqdns: d.fqdns, ips: d.ips, restricted: d.restricted, all: d.all, needs: list('needs'), used: list('used'), part: d.part, groups: this.groups(), net: this.netMode() === 'ports' ? this.net() : [], vnics: this.netMode() === 'cards' ? this.cardList().map((x) => ({ nic: x.nic.trim(), role: x.role || '', ip: x.ip || '', subnet: x.subnet || '', vs: x.vs || '' })) : [] }, 'Component saved'); if (!r) return this.setState({ busy: false }); const pw = this.paSave ? this.paSave() : null; if (pw && !(await act('PUT', '/api/clusters/' + r.id + '/access', { parts: Object.fromEntries(Object.entries(pw).map(([k, l]) => [k, toAccess(l)])) }))) return this.setState({ busy: false }); S.compId = r.id; if (S.compBack === 'DepMap') S.mapSel = r.id; done(); },
+      save: async () => { this.setState({ busy: true }); const list = (k) => Object.entries(s[k]).map(([id, v]) => ({ id, k: v })), r = await act(this.old ? 'PUT' : 'POST', '/api/components' + (this.old ? '/' + this.id : ''), { access: toAccess(d.access), name: d.name.trim(), kind: d.kind.trim(), desc: d.desc.trim(), env: d.env, fqdns: d.fqdns, ips: d.ips, restricted: d.restricted, all: d.all, needs: list('needs'), used: list('used'), part: d.part, groups: this.groups(), net: S.elements.some((x) => x.part === this.id) && !(d.net || []).length ? [] : this.netMode() === 'ports' ? this.net() : [], vnics: S.elements.some((x) => x.part === this.id) && !(d.net || []).length ? null : this.netMode() === 'cards' ? (s.cards === null && !s.netMode && S.elements.some((x) => x.part === this.id) ? null : this.cardList().map((x) => ({ nic: x.nic.trim(), role: x.role || '', ip: x.ip || '', subnet: x.subnet || '', vs: x.vs || '' }))) : [] }, 'Component saved'); if (!r) return this.setState({ busy: false }); const pw = this.paSave ? this.paSave() : null; if (pw && !(await act('PUT', '/api/clusters/' + r.id + '/access', { parts: Object.fromEntries(Object.entries(pw).map(([k, l]) => [k, toAccess(l)])) }))) return this.setState({ busy: false }); S.compId = r.id; if (S.compBack === 'DepMap') S.mapSel = r.id; done(); },
       canDel: !!this.old, delErr: '', delLabel: s.del ? 'Click again to delete' + (count('used') ? ', ' + count('used') + (count('used') === 1 ? ' component uses it' : ' components use it') : '') : 'Delete component',
       del: async () => { if (!s.del) return this.setState({ del: true }); if (await act('DELETE', '/api/components/' + this.id, undefined, 'Component deleted')) { S.mapSel = null; done(); } else this.setState({ del: false }); }
     };
@@ -1505,8 +1515,8 @@ const usedPorts = (skip) => { const m = new Map(); S.elements.forEach((e) => (sk
 const freePort = (sws, count, also) => { const u = usedPorts(); for (let k = 1; k < 200; k++) { let free = true; for (const sw of sws) for (let i = 0; i < count; i++) if (u.has(sw + '|Ethernet1/' + (k + i)) || also.has(sw + '|Ethernet1/' + (k + i))) free = false; if (free) return 'Ethernet1/' + k; } return ''; };
 const formPorts = (vss, n) => { const o = new Set(); vss.forEach((v) => v.nics.forEach((k) => { for (let i = 0; i < n; i++) if (k.port) o.add(k.sw + '|' + portAt(k.port, i)); })); return o; };
 const USUAL_WAYS = {
-  nutanix: { cl: [['web', 'Prism Element', '9440', '']], node: [['ssh', '', '', 'root']], ctl: [['ssh', '', '', 'nutanix']], oob: [['web', 'IPMI', '', '']] },
-  vmware: { vc: [['web', 'vCenter', '', '/ui']], node: [['web', 'Host client', '', '/ui'], ['ssh', '', '', 'root']], oob: [['web', 'iDRAC / iLO', '', '']] },
+  nutanix: { cl: [['web', 'Prism Element', '9440', '', 'admin']], node: [['ssh', '', '', 'root']], ctl: [['ssh', '', '', 'nutanix']], oob: [['web', 'IPMI', '', '', 'ADMIN']] },
+  vmware: { vc: [['web', 'vCenter', '', '/ui', 'administrator@vsphere.local']], node: [['web', 'Host client', '', '/ui'], ['ssh', '', '', 'root']], oob: [['web', 'iDRAC / iLO', '', '']] },
   microsoft: { node: [['rdp', '', '', '']], oob: [['web', 'BMC', '', '']] },
   oracle: { node: [['ssh', '', '', 'oracle']] },
   k8s: { node: [['ssh', '', '', '']] },
@@ -1660,13 +1670,13 @@ class ClusterNew extends Base {
     const wasIn = (x) => { const e = x.id && S.elements.find((k) => k.id === x.id); return !!(e && (e.fqdns || [])[0] && inEnv(e.fqdns[0])); };
     const envNew = envAll.filter((x) => !inEnv(x.f) && !wasIn(x)), envOld = envAll.filter((x) => inEnv(x.f) || wasIn(x));
     const UW = USUAL_WAYS[P_.id] || {}, oobRole = P_.roles.find((r) => /IPMI|iDRAC|iLO|BMC/.test(r));
-    const mkWays = (list, host) => (host ? (list || []).map(([kind, label, port, extra]) => ({ kind, label, host, port, extra, url: '' })) : []);
+    const mkWays = (list, host) => (host ? (list || []).map(([kind, label, port, extra, user]) => ({ kind, label, host, port, extra, user: user || '', url: '' })) : []);
     const vcIp = (clIps.find((c) => c.role === 'vCenter' && c.v) || {}).v;
     const usual = !s.waysOn ? { cl: [], node: () => [], ctl: () => [] } : {
       cl: P_.id === 'vmware' ? mkWays(UW.vc, vcIp) : mkWays(UW.cl, dom ? fq(base) : clIp),
       node: (r) => mkWays(UW.node, dom ? r.fqdn : r.cells[0].v).concat(oobRole ? mkWays(UW.oob, (r.cells[P_.roles.indexOf(oobRole)] || {}).v) : []),
       ctl: (r) => mkWays(UW.ctl, dom ? r.fqdn : r.cells[0].v) };
-    const wayText = (w) => wayName(w) + ' ' + (wayCmd(w) || wayLink(w));
+    const wayText = (w) => wayName(w) + ' ' + (wayCmd(w) || wayLink(w)) + (w.user ? ' as ' + w.user : '');
     const usualText = [usual.cl.length ? usual.cl.map(wayName).join(', ') + ' on the cluster' : '', (UW.node || []).length ? (UW.node || []).map(([k, l, , x]) => (l || WAYS[k][0]) + (x && k === 'ssh' ? ' ' + x : '')).join(' and ') + ' on each ' + P_.word : '',
       (UW.ctl || []).length && P_.ctl ? (UW.ctl || []).map(([k, l, , x]) => (l || WAYS[k][0]) + (x ? ' ' + x : '')).join(', ') + ' on each ' + P_.ctl.word : '', oobRole && UW.oob ? 'the ' + oobRole + ' page of each ' + P_.word + ' that has one' : ''].filter(Boolean).join(', ');
     const review = [
@@ -1730,7 +1740,7 @@ class ClusterNew extends Base {
     };
     const c = (on) => (on ? { bg: '#2a1210', fg: '#ffffff', line: '#2a1210', dotBg: '#ffffff', dotFg: '#2a1210' } : { bg: '#ffffff', fg: '#2a1210', line: '#ecd9d7', dotBg: '#f8f0ef', dotFg: '#2a1210' });
     return {
-      s5Title: ED ? 'Check and save' : 'Check and create', notEdit: !ED, edNet: ED && s.step === 2 ? 'The network of the ' + P_.word + 's stays as it is: change it on the cluster\'s page, Network of the nodes (one layout for every ' + P_.word + ', then the ports). ' + (nodeRows.some((r) => !r.id) ? 'New ' + P_.word + 's get the same layout, without ports: give them there after saving.' : '') : '',
+      s5Title: ED ? 'Check and save' : 'Check and create', notEdit: !ED, isEd: !!ED, edAlone: () => { S.compEdit = ED.id; S.compBack = 'CompPage'; }, edNet: ED && s.step === 2 ? 'The network of the ' + P_.word + 's stays as it is: change it on the cluster\'s page, Network of the nodes (one layout for every ' + P_.word + ', then the ports). ' + (nodeRows.some((r) => !r.id) ? 'New ' + P_.word + 's get the same layout, without ports: give them there after saving.' : '') : '',
       title: ED ? 'Edit ' + ED.name : 'New cluster', subtitle: ED ? 'Every part keeps what depends on it, its accounts and its history. Check the changes in the last step before saving.' :  'Creates its ' + P_.word + 's' + (P_.ctl ? ', their ' + P_.ctl.word + 's' : '') + ' and the cluster in one go, with what each address is for. You can change everything later in Components.',
       steps: steps.map((x, i) => ({ ...c(x.k === s.step), label: x.label, mark: i < at ? '✓' : String(i + 1), cur: x.k === s.step ? 'step' : 'false', off: false, go: () => goTo(x.k) })),
       s1: s.step === 1, s2: s.step === 2, s3: s.step === 3, s4: s.step === 4, s5: s.step === 5,

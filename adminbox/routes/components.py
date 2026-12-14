@@ -56,14 +56,15 @@ class WayIn(BaseModel):
     port: int | None = Field(None, ge=1, le=65535)
     extra: str = Field("", max_length=120)  # the path of a web page, the user of SSH or RDP
     url: str = Field("", max_length=300)
+    user: str = Field("", max_length=120)  # 1.7a: who signs in to a web page, such as admin for Prism
 
 
 def ways(rows: list[WayIn], what: str) -> list[dict]:
     """How to access it, checked: a link that opens a program, never a script."""
     out = []
     for i, w in enumerate(rows, 1):
-        label, extra = " ".join(w.label.split()), w.extra.strip()
-        if any(ch in extra + label for ch in '"<>`\r\n\t'):
+        label, extra, user = " ".join(w.label.split()), w.extra.strip(), w.user.strip() if w.kind == "web" else ""
+        if any(ch in extra + label + user for ch in '"<>`\r\n\t'):
             raise Stop(400, f"{what}, access {i}: remove the quotes and angle brackets.")
         if w.kind == "other":
             url = w.url.strip()
@@ -75,7 +76,7 @@ def ways(rows: list[WayIn], what: str) -> list[dict]:
         host = w.host.strip().lower().strip("[]")
         if not (net.is_ip(host) or net.is_fqdn(host) or (host.replace("-", "").isalnum() and len(host) <= 63)):
             raise Stop(400, f"{what}, access {i}: {host[:60] or 'the address'} is not a name or an address.")
-        out.append({"kind": w.kind, "label": label, "host": host, "port": w.port, "extra": extra})
+        out.append({"kind": w.kind, "label": label, "host": host, "port": w.port, "extra": extra, **({"user": user} if user else {})})
     return out
 
 

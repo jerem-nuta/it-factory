@@ -170,3 +170,15 @@ def test_remove_an_account_from_a_server(admin, user):
     s = admin.state()
     assert next(a for a in s["accounts"] if a["id"] == aid)["srv"] == [] and any(x["id"] == sid for x in s["servers"])  # only the link goes
     assert any("Account changed svc-unlink server pc01.lab.test removed" in x for x in audit())
+
+
+def test_a_web_page_has_a_user(admin, user):
+    from test_components import change
+    i = add(admin, "pc-workloads", kind="Prism Central", ips=["10.1.0.43"])
+    ways = [{"kind": "web", "label": "Prism Central", "host": "10.1.0.43", "port": 9440, "extra": "", "user": "admin"},
+            {"kind": "ssh", "host": "10.1.0.43", "extra": "nutanix", "user": "ignored"}]
+    assert change(admin, i, access=ways).status_code == 200
+    seen = parts(user)["pc-workloads"]["access"]
+    assert seen[0]["user"] == "admin" and seen[0]["extra"] == "" and "user" not in seen[1]
+    r = change(admin, i, access=[{"kind": "web", "host": "10.1.0.43", "user": 'ad"min'}])
+    assert r.status_code == 400 and "quotes" in r.json()["error"]
