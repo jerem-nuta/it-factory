@@ -76,8 +76,7 @@ def create() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def invalid(_, e: RequestValidationError):
-        where = e.errors()[0].get("loc", ["", ""])[-1] if e.errors() else ""
-        return JSONResponse({"error": f"This value is not valid: {where}."}, status_code=400)
+        return JSONResponse({"error": invalid_words(e.errors()[0] if e.errors() else {}, e.body)}, status_code=400)
 
     @app.exception_handler(crypto.KeyProblem)
     async def key_problem(_, e: crypto.KeyProblem):
@@ -118,3 +117,35 @@ def create() -> FastAPI:
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
+
+
+WORDS = {"nodes": "", "ctls": "", "net": "network", "nics": "NIC", "access": "access", "ips": "address", "headers": "header", "steps": "step", "fields": "field"}
+SECRET = ("password", "secret", "key", "token", "pem", "pfx", "cert")
+
+
+def invalid_words(err: dict, body) -> str:
+    """A refused value, in words: where it is (a node by its name, then network 1, NIC 2, port), why, and the value.
+
+    1.x said only "This value is not valid: port.", which did not tell which of 26 changes was refused. A value that
+    may be a secret is never repeated.
+    """
+    loc = [x for x in err.get("loc", []) if x != "body"]
+    parts, node = [], body
+    for i, x in enumerate(loc):
+        nxt = node[x] if isinstance(node, dict) and isinstance(x, str) and x in node else node[x] if isinstance(node, list) and isinstance(x, int) and x < len(node) else None
+        if isinstance(x, int):
+            name = next((nxt[k] for k in ("name", "nic", "label") if isinstance(nxt, dict) and isinstance(nxt.get(k), str) and nxt[k].strip()), "")
+            word = WORDS.get(str(loc[i - 1]), str(loc[i - 1])) if i else ""
+            parts.append(name or (f"{word} {x + 1}".strip() if word else f"item {x + 1}"))
+        elif i + 1 < len(loc) and isinstance(loc[i + 1], int):
+            pass  # the list name is said with its index, or by the name of the item
+        else:
+            parts.append(str(x))
+        node = nxt
+    where = ", ".join(p for p in parts if p) or "a value"
+    msg = str(err.get("msg", "")).replace("Input should be ", "it should be ").replace("String should have ", "it should have ").replace("Value error, ", "")
+    value = err.get("input")
+    shown = ""
+    if isinstance(value, (str, int, float)) and not isinstance(value, bool) and not any(s in where.lower() for s in SECRET):
+        shown = f' ("{str(value)[:60]}")'
+    return f"This value is not valid: {where}" + (f": {msg}" if msg else "") + shown + "."

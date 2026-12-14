@@ -17,10 +17,23 @@ Rules that matter:
 - What was sent and what came back is kept with the demand, encrypted, for the team and the admins.
 - A form says when it runs: when a person of the team presses Run, or by itself once the demand is approved (or
   sent, when nobody approves). It can also mark the demand done when every step succeeded.
+
+Dry runs and tests (2.0b):
+- A dry run sends only what reads. A GET step is sent. A step that writes (POST, PUT, PATCH, DELETE, an action of a
+  model) is not: by default Adminbox sends a GET to the same address instead, which proves the address, the
+  certificate, the sign-in and that the thing exists; a step can say "send nothing" (a webhook) or "send it: it only
+  reads" (a POST that lists, such as Prism's v3 .../list). An AWX template runs in check mode (job_type "check",
+  Ansible --check) only when it asks for the job type at launch; otherwise AWX would run it for real, so it is not
+  launched. A dry run never marks a demand done.
+- The team (on a demand) and the admins (in the form designer) may sign in with an account typed for that run
+  instead of the vault accounts: a Company ID (a directory account, user@domain) or a Nutanix local account. It is
+  kept in memory for that run only, never saved, and masked in what is kept.
+- Tests from the designer run in a thread too; their results are kept, encrypted, in a setting for a day.
 """
 
 import json
 import re
+import secrets
 import threading
 import time
 import uuid
@@ -30,14 +43,18 @@ import httpx
 from sqlalchemy import select
 
 from . import apiforms, crypto, db, web
-from .core import Stop, record
+from .core import Stop, put_setting, record, secret_setting
 from .net import Refused
-from .tables import Account, AccountPassword, ApiModel, Demand, Element, Project, Server, Subnet, Team, now
+from .tables import Account, AccountPassword, ApiModel, Demand, Element, Project, Server, Setting, Subnet, Team, now
 
 SYSTEM = "IT demand automation"
 HOWS = ("model", "http", "awx")
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 AUTHS = ("basic", "bearer", "none")
+DRYS = ("check", "skip", "send")  # what a step does in a dry run: a GET to its address instead, nothing, or the call itself (it only reads)
+KINDS = ("directory", "local")  # an account typed for one run: a Company ID (user@domain), or a Nutanix local account
+MARK = "\u2039"  # ‹: a value an earlier step would give, when that step was not sent
+TEST_KEEP = 20  # tests of the designer kept, for a day at most
 MAX_STEPS = 5
 MAX_RUNS = 10
 TIMEOUT = 30  # seconds for each call
@@ -201,6 +218,7 @@ def clean(auto: dict | None, fields: list[dict], s=None, strict: bool = False) -
             if vars_.strip() and not PH.sub("1", vars_).strip().startswith("{"):
                 raise Refused(f"{where}: the extra vars are a JSON object, such as {{\"vlan\": {{{{vlan}}}}}}.")
             x |= {"tpl": tpl, "vars": vars_, "wait": bool(st.get("wait", True))}
+        x["dry"] = _dry(x | {"dry": st.get("dry")})
         try:
             _ranges(str(st.get("ok", "")))
         except Refused as e:
@@ -245,6 +263,28 @@ def _op(s, st: dict) -> dict:
     return op
 
 
+def _dry(st: dict) -> str:
+    """What a step does in a dry run. A GET only reads: always sent. Forms of 1.9b and 2.0 have no choice: the default."""
+    if st["how"] == "http" and st.get("method") == "GET":
+        return "send"
+    d = st.get("dry")
+    if d in DRYS and not (d == "send" and st["how"] != "http"):
+        return d
+    return "skip" if st["how"] == "http" and st.get("auth") == "none" else "check"
+
+
+def kind(st: dict) -> str:
+    """What a step does to the other system, in a few words: the manager reads it before approving."""
+    if st["how"] == "awx":
+        return "runs a playbook"
+    if st["how"] == "model":
+        return "creates"
+    m = st.get("method", "POST")
+    if m == "GET" or _dry(st) == "send":
+        return "only reads"
+    return {"PUT": "changes", "PATCH": "changes", "DELETE": "deletes"}.get(m, "creates" if st.get("auth") != "none" else "sends a message")
+
+
 def plan(auto: dict | None) -> list[str]:
     """What the automation will call, in words, for the manager and the team."""
     out = []
@@ -255,8 +295,20 @@ def plan(auto: dict | None) -> list[str]:
             what = f"{st['method']} {st['base']}{st['path']}"
         else:
             what = f"AWX job template {st['tpl']} on {st['base']}" + (", followed until it ends" if st.get("wait") else "")
-        out.append(f"{st['name']}: {what}")
+        out.append(f"{st['name']}: {what} ({kind(st)})")
     return out
+
+
+def typed_account(kind_: str, login: str, password: str) -> tuple[str, str]:
+    """An account typed for one run. A Company ID is a directory account and needs its domain: user@domain."""
+    login, kind_ = (login or "").strip(), kind_ if kind_ in KINDS else "directory"
+    if not password:
+        raise Refused("Type the password (or the token) of the account.")
+    if len(login) > 200 or len(password) > 500 or re.search(r"[\s:]", login):
+        raise Refused("This user name cannot be used.")
+    if kind_ == "directory" and login and "@" not in login:
+        raise Refused(f"A Company ID is written with its domain, such as {login}@emeagso2026.local. For an account of Prism itself, such as admin, choose Nutanix local account.")
+    return login, password
 
 
 # ---------- the values of a demand
@@ -488,63 +540,116 @@ def running(d: Demand) -> bool:
     return r.get("state") == "running" and (time.time() - r.get("t", 0)) < 900
 
 
-def begin(d: Demand, by: str, by_name: str) -> None:
+def begin(d: Demand, by: str, by_name: str, dry: bool = False) -> None:
     """Mark a run as started, in the request that starts it, so two runs never overlap."""
     rs = runs_of(d)
-    rs.append({"state": "running", "at": now().isoformat(timespec="seconds"), "t": time.time(), "by": by_name, "steps": []})
+    rs.append({"state": "running", "at": now().isoformat(timespec="seconds"), "t": time.time(), "by": by_name, "steps": [], "dry": dry})
     d.runs = json.dumps(rs[-MAX_RUNS:])
 
 
-def start(demand_id: str, by: str, by_name: str, ip: str = "") -> None:
-    """Run the automation of a demand, in a thread (the call may take minutes), once the request has saved begin()."""
+def start(demand_id: str, by: str, by_name: str, ip: str = "", dry: bool = False, typed: tuple[str, str] | None = None) -> None:
+    """Run the automation of a demand, in a thread (the call may take minutes), once the request has saved begin().
+
+    typed: (user name, password) typed for this run instead of the vault accounts; kept in memory only.
+    """
     if INLINE:
-        work(demand_id, by, by_name, ip)
+        work(demand_id, by, by_name, ip, dry, typed)
         return
-    threading.Thread(target=_quiet, args=(demand_id, by, by_name, ip), name="demand-automation", daemon=True).start()
+    threading.Thread(target=_quiet, args=(demand_id, by, by_name, ip, dry, typed), name="demand-automation", daemon=True).start()
 
 
-def _quiet(*a) -> None:
+def _quiet(demand_id: str, by: str, by_name: str, ip: str, dry: bool, typed) -> None:
     try:
-        work(*a)
+        work(demand_id, by, by_name, ip, dry, typed)
     except Exception as e:  # noqa: BLE001  never lose a run silently: say it on the demand
-        _save(a[0], a[1], a[3], {"ok": False, "steps": [], "error": f"The automation stopped: {type(e).__name__}."})
+        _save(demand_id, by, ip, {"ok": False, "steps": [], "error": f"The automation stopped: {type(e).__name__}.", "dry": dry, "typed": _typed_name(typed)})
 
 
-def work(demand_id: str, by: str, by_name: str, ip: str = "") -> dict:
-    """Make the calls of a demand, one step after the other, and keep what happened."""
-    with db.session() as s:
-        d = s.get(Demand, demand_id)
-        auto = d.auto or {}
-        steps = auto.get("steps") or []
-        answers = json.loads(d.answers or "[]")
-        fields = auto.get("fields") or []  # the fields of the form when it was sent: which lists come from Adminbox data
-        values = snapshot(s, fields, answers, _demand_values(d))
-        cas = web.published_cas(s)
-        prepared, error = [], ""
-        for st in steps:
-            try:
-                login, password = _account(s, st) if st["auth"] != "none" else ("", "")
-                prepared.append((st, login, password, _op(s, st) if st["how"] == "model" else None))
-            except Refused as e:
-                error = str(e)
-                break
-        s.rollback()
+def _prepare(s, steps: list[dict], typed: tuple[str, str] | None) -> tuple[list[tuple], str]:
+    """The account of each step: the vault, or the one typed for this run. An error stops before any call."""
+    prepared = []
+    for st in steps:
+        try:
+            if st["auth"] == "none":
+                login, password = "", ""
+            elif typed:
+                login, password = typed
+                st = {**st, "login": "full"}  # sent as typed: a Company ID keeps its domain
+            else:
+                login, password = _account(s, st)
+            prepared.append((st, login, password))
+        except Refused as e:
+            return prepared, str(e)
+    return prepared, ""
+
+
+def _markers(st: dict) -> dict:
+    return {k["name"]: f"{MARK}{st['id']}.{k['name']}\u203a" for k in st.get("keep", [])}
+
+
+def _check_words(method: str, status: int, good: bool) -> str:
+    """What a GET sent instead of a call that writes tells, in a dry run."""
+    if status == 405:
+        return f"The address answers (405: it does not take a GET). {method} not sent: nothing was changed."
+    if good:
+        return f"Checked with a GET instead of {method}: {apiforms.WORDS.get(status, 'Done')} ({status}). {method} not sent: nothing was changed."
+    if status in (401, 403):
+        return f"Checked with a GET: the sign-in was refused ({status}). Check the account, its kind (Company ID or local account) and its rights."
+    if status == 404:
+        return "Checked with a GET: not found (404). " + ("What it would change or delete does not exist, or the path is wrong." if method in ("PUT", "PATCH", "DELETE") else "The path is wrong.")
+    return f"Checked with a GET: {_words(status, False)}."
+
+
+def _steps(prepared: list[tuple], values: dict, cas: str, dry: bool) -> tuple[bool, list[dict]]:
+    """Make the calls, one step after the other; the first that fails stops the others. dry: only what reads is sent."""
     out: list[dict] = []
     kept: dict[str, dict] = {}
-    ok = not error
-    for st, login, password, _ in prepared if ok else []:
-        one = {"name": st["name"], "how": st["how"], "req": "", "status": 0, "ok": False, "result": "", "answer": "", "kept": {}}
+    ok = True
+    for st, login, password in prepared:
+        one = {"name": st["name"], "how": st["how"], "req": "", "status": 0, "ok": False, "result": "", "answer": "", "kept": {}, "dry": ""}
         out.append(one)
         try:
             with db.session() as s:
                 req = _request(s, st, values, kept, password)
                 s.rollback()
             one["req"] = req["text"]
+            mode = _dry(st) if dry else "send"
+            if dry and (MARK in json.dumps(req["body"], ensure_ascii=False) or MARK in req["url"] or quote(MARK) in req["url"]):
+                one |= {"ok": True, "dry": "not sent", "result": "Not sent in this dry run: it needs a value that an earlier step, not sent, would give."}
+                kept[st["id"]] = _markers(st)
+                continue
+            if mode == "skip":
+                one |= {"ok": True, "dry": "not sent", "result": f"Not sent in this dry run: it {kind(st)}."}
+                kept[st["id"]] = _markers(st)
+                continue
+            if mode == "check" and st["how"] != "awx":
+                status, text, _ = _send(st, {**req, "method": "GET", "body": None}, login, password, cas)
+                good = 200 <= status < 300 or status == 405
+                one |= {"status": status, "ok": good, "dry": "checked", "answer": text, "result": _check_words(req["method"], status, good)}
+                kept[st["id"]] = _markers(st)
+                if not good:
+                    ok = False
+                    break
+                continue
+            if mode == "check":  # AWX: check mode, only when the template asks for the job type at launch
+                status, text, doc = _send(st, {**req, "method": "GET", "body": None}, login, password, cas)
+                if status >= 300:
+                    one |= {"status": status, "answer": text, "result": f"AWX, the template: {_words(status, False)}."}
+                    ok = False
+                    break
+                if not (isinstance(doc, dict) and doc.get("ask_job_type_on_launch")):
+                    one |= {"ok": True, "status": status, "answer": text, "dry": "not sent",
+                            "result": "AWX answers and the template exists. Not launched in this dry run: the template does not ask for the job type at launch, "
+                                      "so AWX would run it for real. To test it in check mode, tick Prompt on launch next to Job Type on the template in AWX."}
+                    kept[st["id"]] = _markers(st)
+                    continue
+                req = {**req, "body": {**(req["body"] or {}), "job_type": "check"}}
+                one |= {"dry": "check mode", "req": req["text"] + "\n\n(job_type: check: Ansible check mode, nothing is changed)"}
             status, text, doc = _send(st, req, login, password, cas)
             good = any(lo <= status <= hi for lo, hi in _ranges(st.get("ok", "")))
-            one |= {"status": status, "ok": good, "result": _words(status, good), "answer": text}
+            one |= {"status": status, "ok": good, "result": _words(status, good) + (", in check mode" if one["dry"] == "check mode" else ""), "answer": text}
+            got: dict = {}
             if good:
-                got = {}
                 for k in st.get("keep", []):
                     v = _find(doc, k["path"]) if doc is not None else None
                     if v is None:
@@ -562,36 +667,141 @@ def work(demand_id: str, by: str, by_name: str, ip: str = "") -> dict:
             ok = False
             break
     for st, *_ in prepared[len(out):] if not ok else []:
-        out.append({"name": st["name"], "how": st["how"], "ok": False, "result": "Not run: an earlier step failed.", "req": "", "answer": "", "status": 0, "kept": {}})
-    res = {"ok": ok, "steps": out, "error": error}
+        out.append({"name": st["name"], "how": st["how"], "ok": False, "result": "Not run: an earlier step failed.", "req": "", "answer": "", "status": 0, "kept": {}, "dry": ""})
+    return ok, out
+
+
+def work(demand_id: str, by: str, by_name: str, ip: str = "", dry: bool = False, typed: tuple[str, str] | None = None) -> dict:
+    """Make the calls of a demand, one step after the other, and keep what happened."""
+    with db.session() as s:
+        d = s.get(Demand, demand_id)
+        auto = d.auto or {}
+        answers = json.loads(d.answers or "[]")
+        fields = auto.get("fields") or []  # the fields of the form when it was sent: which lists come from Adminbox data
+        values = snapshot(s, fields, answers, _demand_values(d))
+        cas = web.published_cas(s)
+        prepared, error = _prepare(s, auto.get("steps") or [], typed)
+        s.rollback()
+    ok, out = _steps(prepared, values, cas, dry) if not error else (False, [])
+    res = {"ok": ok and not error, "steps": out, "error": error, "dry": dry, "typed": _typed_name(typed)}
     _save(demand_id, by, ip, res)
     return res
 
 
+def _typed_name(typed: tuple[str, str] | None) -> str:
+    """How Activity names an account typed for one run: its user name, never its password."""
+    return (typed[0] or "a token typed") if typed else ""
+
+
+def _as(s, steps: list[dict], typed: str | None) -> str:
+    """Which accounts signed in, for Activity."""
+    if typed is not None and typed != "":
+        return f"as {typed} (typed for this run)"
+    accounts = sorted({st.get("acc", "") for st in steps if st.get("auth") != "none"} - {""})
+    names = ", ".join(a.name for a in s.scalars(select(Account).where(Account.id.in_(accounts)))) if accounts else ""
+    return f"as {names}" if names else ""
+
+
 def _save(demand_id: str, by: str, ip: str, res: dict) -> None:
+    dry = bool(res.get("dry"))
     with db.session() as s:
         d = s.get(Demand, demand_id, with_for_update=True)
         if d is None:
             return
         rs = runs_of(d) or [{"by": by, "at": now().isoformat(timespec="seconds")}]
         last = rs[-1] if rs[-1].get("state") == "running" else {"by": by, "at": now().isoformat(timespec="seconds")}
-        last |= {"state": "ok" if res["ok"] else "failed", "end": now().isoformat(timespec="seconds"), "steps": res["steps"], "error": res.get("error", "")}
+        last |= {"state": "ok" if res["ok"] else "failed", "end": now().isoformat(timespec="seconds"), "steps": res["steps"], "error": res.get("error", ""), "dry": dry,
+                 "typed": res.get("typed", "")}
         if rs[-1] is not last:
             rs.append(last)
         d.runs = json.dumps(rs[-MAX_RUNS:])
         lines = [f"{x['name']}: {x['result']}" for x in res["steps"]] + ([res["error"]] if res.get("error") else [])
-        summary = ("Automation succeeded" if res["ok"] else "Automation failed") + (": " + "; ".join(lines) if lines else "")
+        head = ("Dry run succeeded" if res["ok"] else "Dry run failed") if dry else ("Automation succeeded" if res["ok"] else "Automation failed")
+        summary = head + (": " + "; ".join(lines) if lines else "")
         log = json.loads(d.log or "[]") + [[now().isoformat(timespec="seconds"), SYSTEM, summary[:1000], "event"]]
         auto = d.auto or {}
-        if res["ok"] and auto.get("done") and d.st in ("todo", "doing"):
+        if res["ok"] and not dry and auto.get("done") and d.st in ("todo", "doing"):
             d.st, d.reason = "done", "Done by the automation: " + "; ".join(lines)[:900]
             log.append([now().isoformat(timespec="seconds"), SYSTEM, "Done by the automation", "event"])
         d.log, d.changed = json.dumps(log[-200:]), now()
-        accounts = sorted({st.get("acc", "") for st in auto.get("steps", []) if st.get("auth") != "none"} - {""})
-        names = ", ".join(a.name for a in s.scalars(select(Account).where(Account.id.in_(accounts)))) if accounts else ""
-        record(s, by, ip, "IT demand automation ran" if res["ok"] else "IT demand automation failed", f"DEM-{d.num:04d} {d.form_name}",
-               "; ".join(lines)[:3500] + (f"; as {names}" if names else ""))
+        who = _as(s, auto.get("steps", []), res.get("typed", ""))
+        action = ("IT demand automation dry run" if res["ok"] else "IT demand automation dry run failed") if dry else ("IT demand automation ran" if res["ok"] else "IT demand automation failed")
+        record(s, by, ip, action, f"DEM-{d.num:04d} {d.form_name}", "; ".join(lines)[:3500] + (f"; {who}" if who else ""))
         s.commit()
+
+
+# ---------- tests from the form designer
+
+def _test_key(test_id: str) -> str:
+    return f"autotest:{test_id}"
+
+
+def test_begin(s, form: str, by_name: str, dry: bool) -> str:
+    """Keep a test as started, and forget tests older than a day (or beyond the last TEST_KEEP). Returns its id."""
+    old = s.scalars(select(Setting).where(Setting.key.like("autotest:%"))).all()
+    old.sort(key=lambda r: (r.value or {}).get("t", 0), reverse=True)
+    for i, r in enumerate(old):
+        if i >= TEST_KEEP - 1 or time.time() - (r.value or {}).get("t", 0) > 86400:
+            s.delete(r)
+    test_id = secrets.token_hex(8)
+    put_setting(s, _test_key(test_id), {"form": form[:120], "by": by_name, "at": now().isoformat(timespec="seconds"), "t": time.time(), "dry": dry, "state": "running"},
+                secret=json.dumps({"steps": [], "error": ""}))
+    return test_id
+
+
+def test_start(test_id: str, fields: list[dict], auto: dict, answers: list[dict], demand: dict, by: str, ip: str, dry: bool, typed: tuple[str, str] | None) -> None:
+    """Run a test of the designer in a thread; the page asks for its result."""
+    args = (test_id, fields, auto, answers, demand, by, ip, dry, typed)
+    if INLINE:
+        _test_work(*args)
+        return
+    threading.Thread(target=_test_quiet, args=args, name="demand-automation-test", daemon=True).start()
+
+
+def _test_quiet(*a) -> None:
+    try:
+        _test_work(*a)
+    except Exception as e:  # noqa: BLE001
+        _test_save(a[0], a[5], a[6], {"ok": False, "steps": [], "error": f"The test stopped: {type(e).__name__}."}, a[2], a[7], a[8])
+
+
+def _test_work(test_id, fields, auto, answers, demand, by, ip, dry, typed) -> None:
+    with db.session() as s:
+        values = snapshot(s, fields, answers, demand)
+        cas = web.published_cas(s)
+        prepared, error = _prepare(s, auto.get("steps") or [], typed)
+        s.rollback()
+    ok, out = _steps(prepared, values, cas, dry) if not error else (False, [])
+    _test_save(test_id, by, ip, {"ok": ok and not error, "steps": out, "error": error}, auto, dry, typed)
+
+
+def _test_save(test_id: str, by: str, ip: str, res: dict, auto: dict, dry: bool, typed) -> None:
+    with db.session() as s:
+        row = s.get(Setting, _test_key(test_id), with_for_update=True)
+        if row is None:
+            return
+        info = dict(row.value or {})
+        info |= {"state": "ok" if res["ok"] else "failed", "end": now().isoformat(timespec="seconds")}
+        put_setting(s, row.key, info, secret=json.dumps({"steps": res["steps"], "error": res.get("error", "")}))
+        lines = [f"{x['name']}: {x['result']}" for x in res["steps"]] + ([res["error"]] if res.get("error") else [])
+        who = _as(s, auto.get("steps", []), _typed_name(typed))
+        record(s, by, ip, "IT demand form tested", info.get("form", ""), ("dry run" if dry else "for real") + ("; " + "; ".join(lines) if lines else "")[:3400] + (f"; {who}" if who else ""))
+        s.commit()
+
+
+def test_result(s, test_id: str) -> dict | None:
+    """A test of the designer: its state and, once ended, its steps. None when it is not kept (any more)."""
+    row = s.get(Setting, _test_key(test_id)) if re.fullmatch(r"[0-9a-f]{16}", test_id or "") else None
+    if row is None:
+        return None
+    info = dict(row.value or {})
+    if info.get("state") == "running" and time.time() - info.get("t", 0) > 900:
+        info["state"] = "stopped"
+    try:
+        body = json.loads(secret_setting(s, row.key) or "{}")
+    except ValueError:
+        body = {}
+    return info | {"steps": body.get("steps", []), "error": body.get("error", "")}
 
 
 def preview(s, fields: list[dict], auto: dict, answers: list[dict], demand: dict) -> list[dict]:

@@ -2,6 +2,12 @@
 
 Servers, accounts and components keep only the name itself. The lists here add the main names and the icons, and keep
 names that nothing uses yet. Renaming a name here renames it everywhere it is used; renaming into an existing one joins them.
+
+The folders of the Components tree (2.0b) are here too: Administration, Components, Tree, and the Tree of the Dependency
+map. Admins build folders and subfolders (Nutanix, then Prism Central and Prism Element; Database, then Oracle, PostgreSQL...)
+and put component types in them. A component shows in the folder of its type, and the parts of a cluster (its nodes and
+CVMs) show under their cluster. A type sits in one folder at most; a type in no folder shows under "Not in a folder".
+Everyone sees the same folders, each with only the components they may see.
 """
 
 from fastapi import APIRouter, Depends
@@ -23,6 +29,37 @@ TYPES = [*TYPE_MAIN, OTHER]
 USUAL_CATS = {"Directory": "Infrastructure", "DNS": "Infrastructure", "Network": "Infrastructure", "Databases": "Data", "Storage": "Data", "Backup": "Data",
               "Web apps": "Applications", "Virtualization": "Platforms", "Monitoring": "Operations", "Remote access": "Operations"}
 WHAT = {"cat": ("category", "Category"), "type": ("type", "Type")}
+TREE_DEPTH, TREE_MAX = 4, 200  # folders in folders: at most 4 levels, and 200 folders in all
+
+
+def _folder(id_: str, name: str, parent: str = "", types: tuple = ()) -> dict:
+    return {"id": id_, "name": name, "parent": parent, "types": list(types)}
+
+
+# The usual folders, until an admin saves others. A parent always comes before its subfolders.
+TREE = [
+    _folder("nutanix", "Nutanix"),
+    _folder("nutanix-pc", "Prism Central", "nutanix", ("Prism Central", "Nutanix Central")),
+    _folder("nutanix-pe", "Prism Element", "nutanix", ("AHV cluster",)),
+    _folder("nutanix-ndb", "NDB", "nutanix", ("Database service",)),
+    _folder("vmware", "VMware"),
+    _folder("vmware-vc", "vCenter", "vmware", ("vCenter",)),
+    _folder("vmware-cl", "Clusters", "vmware", ("VMware cluster",)),
+    _folder("hyperv", "Microsoft Hyper-V", "", ("Windows failover cluster",)),
+    _folder("k8s", "Kubernetes", "", ("Kubernetes",)),
+    _folder("db", "Database"),
+    _folder("db-oracle", "Oracle", "db", ("Oracle RAC", "Oracle database")),
+    _folder("db-mssql", "Microsoft SQL Server", "db", ("SQL Server",)),
+    _folder("db-pg", "PostgreSQL", "db", ("PostgreSQL",)),
+    _folder("db-mysql", "MySQL", "db", ("MySQL",)),
+    _folder("db-mariadb", "MariaDB", "db", ("MariaDB",)),
+    _folder("db-mongo", "MongoDB", "db", ("MongoDB",)),
+    _folder("network", "Network", "", ("Network", "Switch", "Firewall")),
+    _folder("services", "Services", "", ("DNS service", "Directory", "Application")),
+    _folder("storage", "Storage", "", ("Storage", "Object storage", "Backup")),
+    _folder("servers", "Servers", "", ("Server", "Node", "Nodes", "CVM", "ESXi host", "Hyper-V host", "RAC node")),
+    _folder("clusters", "Other clusters", "", ("Proxmox cluster",)),
+]
 
 
 def lists(s, which: str) -> dict:
@@ -32,6 +69,29 @@ def lists(s, which: str) -> dict:
     """
     start = {"items": TYPES, "map": TYPE_MAIN, "mains": TYPE_MAINS, "icons": {}} if which == "type" else {"items": [], "map": {}, "mains": [], "icons": {}}
     return get_setting(s, "names." + which, start)
+
+
+def tree(s) -> dict:
+    """The folders of the Components tree: the ones an admin saved, else the usual ones. "usual" lets an admin go back to them."""
+    saved = get_setting(s, "tree").get("folders")
+    return {"folders": saved if saved is not None else TREE, "saved": saved is not None, "usual": TREE}
+
+
+def _tree_type(s, old: str, new: str | None) -> None:
+    """A type renamed (new), joined into another (new), or deleted (None): the folders follow. A joined type stays in the first folder."""
+    folders = [dict(f, types=list(f["types"])) for f in tree(s)["folders"]]
+    if not any(old in f["types"] for f in folders):
+        return
+    seen: set[str] = set()
+    for f in folders:
+        kept = []
+        for t in f["types"]:
+            t = new if t == old else t
+            if t and t not in seen:
+                seen.add(t)
+                kept.append(t)
+        f["types"] = kept
+    put_setting(s, "tree", {"folders": folders})
 
 
 def used(s, which: str) -> dict[str, int]:
@@ -120,6 +180,8 @@ def save_item(which: str, body: ItemIn, c: Ctx = Depends(admin)):
             items.append(to)
         mp.pop(body.orig, None)
         icon = icons.pop(body.orig, "")
+        if which == "type" and to != body.orig:
+            _tree_type(c.s, body.orig, to)
         if other:  # joined: the other one keeps its own main and icon
             c.audit(f"{What} joined", to, f"{body.orig} joined into it, on {n} things")
             put_setting(c.s, "names." + which, {"items": items, "map": mp, "mains": mains, "icons": icons})
@@ -155,6 +217,8 @@ def delete_item(which: str, name: str, c: Ctx = Depends(admin)):
     mp.pop(name, None)
     icons.pop(name, None)
     put_setting(c.s, "names." + which, {**L, "items": [i for i in L["items"] if i != name], "map": mp, "icons": icons})
+    if which == "type":
+        _tree_type(c.s, name, None)
     c.audit(f"{What} deleted", name)
     return c.done()
 
@@ -225,4 +289,65 @@ def usual_categories(c: Ctx = Depends(admin)):
             mains.append(m)
     put_setting(c.s, "names.cat", {**L, "items": items, "map": mp, "mains": mains})
     c.audit("Usual categories added", ", ".join(USUAL_CATS))
+    return c.done()
+
+
+class FolderIn(BaseModel):
+    """A folder of the Components tree. Its parent is "" at the top, else the id of a folder sent before it."""
+    id: str = Field(min_length=1, max_length=32, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    name: str = Field(max_length=60)
+    parent: str = Field("", max_length=32)
+    types: list[str] = Field(default_factory=list, max_length=60)
+
+
+class TreeIn(BaseModel):
+    """What the browser sends to PUT /api/names/tree: every folder, in order."""
+    folders: list[FolderIn] = Field(max_length=TREE_MAX)
+
+
+@router.put("/names/tree")
+def save_tree(body: TreeIn, c: Ctx = Depends(admin)):
+    """Save the folders of the Components tree: PUT /api/names/tree. Admins only.
+
+    A type typed here that does not exist yet joins Component types too, under Other.
+    Activity: "Components tree changed".
+    """
+    known = every(c.s, "type")
+    out: list[dict] = []
+    depth: dict[str, int] = {}
+    where: dict[str, tuple[str, str]] = {}  # type (lower case) -> the id and name of the folder it is in
+    for f in body.folders:
+        name = " ".join(f.name.split())
+        if not name:
+            raise Stop(400, "Give every folder a name.")
+        if f.id in depth:
+            raise Stop(400, f"Two folders have the same id: {f.id}.")
+        if f.parent and f.parent not in depth:
+            raise Stop(400, f"The folder above {name} is missing. Reload the page and try again.")
+        d = depth[f.parent] + 1 if f.parent else 1
+        if d > TREE_DEPTH:
+            raise Stop(400, f"{name} is {d} folders deep. Keep at most {TREE_DEPTH} levels.")
+        if _find([x["name"] for x in out if x["parent"] == f.parent], name):
+            raise Stop(409, f"Two folders are called {name} in the same place. Give them different names.")
+        types: list[str] = []
+        for t in f.types:
+            t = " ".join(t.split())
+            if not t:
+                continue
+            if len(t) > 40:
+                raise Stop(400, f"A type has at most 40 characters: {t[:40]}…")
+            t = _find(known, t) or _find(types, t) or t
+            if t.lower() in where and where[t.lower()][0] != f.id:
+                raise Stop(409, f"{t} is in two folders, {where[t.lower()][1]} and {name}. A type sits in one folder: remove it from one of them.")
+            where[t.lower()] = (f.id, name)
+            if t not in types:
+                types.append(t)
+        depth[f.id] = d
+        out.append({"id": f.id, "name": name, "parent": f.parent, "types": types})
+    new = [t for f in out for t in f["types"] if not _find(known, t)]
+    if new:
+        L = lists(c.s, "type")
+        put_setting(c.s, "names.type", {**L, "items": [*L["items"], *new]})
+    put_setting(c.s, "tree", {"folders": out})
+    c.audit("Components tree changed", f"{len(out)} folders", "New types: " + ", ".join(new) if new else "")
     return c.done()

@@ -133,6 +133,7 @@ class IpIn(BaseModel):
     fn: str = Field(min_length=1, max_length=60)
     owner: str = Field("", max_length=320)
     was: bool = False  # the person saw this address as already taken, and is changing it
+    net: bool = False  # 2.0b: a network address (a gateway, switch administration, BGP...): a name is optional
 
 
 @router.put("/subnets/{subnet_id}/ips")
@@ -148,8 +149,9 @@ def take(subnet_id: str, body: IpIn, c: Ctx = Depends(signed_in)):
     if fqdn and not net.is_fqdn(fqdn):
         raise Stop(400, "Enter the full name, such as web01.myhomelab.local.")
     host = host or fqdn.partition(".")[0]
-    if not host or not net.is_name(host) or "." in host:
-        raise Stop(400, "Enter a hostname, with letters, digits and hyphens only.")
+    if (host or not body.net) and (not host or not net.is_name(host) or "." in host):
+        raise Stop(400, "Enter a hostname, with letters, digits and hyphens only." if host or body.net else
+                   "Enter a hostname, or choose A network address for a gateway, switch administration or BGP.")
     if not body.fn.strip():
         raise Stop(400, "Say what this address is for.")
     manage = right == "manage"
@@ -181,7 +183,7 @@ def take(subnet_id: str, body: IpIn, c: Ctx = Depends(signed_in)):
         c.s.flush()
     except IntegrityError:
         raise Stop(409, f"Someone took {body.ip} just before you.") from None
-    c.audit(action, body.ip, f"{fqdn or host}, {row.fn}, for {row.owner}")
+    c.audit(action, body.ip, f"{fqdn or host or 'no name'}, {row.fn}, for {row.owner}")
     return c.done()
 
 

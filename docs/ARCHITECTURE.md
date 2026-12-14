@@ -1,6 +1,6 @@
 # Adminbox architecture, in TOGAF views
 
-Version 2.0a, 14 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.0b, 14 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "Adminbox design register" in Claude, kept up to date with each version.
 
@@ -253,3 +253,17 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | The S3 export is the existing backup file, locked with an export password kept in the vault's settings (encrypted) | Two keys are needed to read it: the export password and the master key; neither is in the bucket |
 | S3 signing (Signature Version 4) is written in Adminbox, with no new dependency, and tested against vectors made by botocore | One less package to watch; the same signature as AWS |
 | Each copy of the app writes a heartbeat; the Updates and Replication pages warn while versions differ | Two app servers are updated one after the other, and nobody forgets the second |
+
+## 11. Decisions of 2.0b
+
+| Decision | Why |
+|---|---|
+| A dry run sends GET in place of a change, per step, chosen by the admin (check, not sent, sent) | Most REST APIs answer a GET on the same address: it proves the address, the sign-in and the certificate without changing anything. A step that only reads can be sent for real. |
+| AWX runs in check mode only when its template allows the job type on launch | AWX ignores `job_type` otherwise and would run for real: Adminbox asks the template first and says what to tick. |
+| A typed user name and password live for one run only | Prism Central has two sign-in pages (a Company ID, a Nutanix local account): the API takes both with Basic auth. The password is never saved, never in Activity, masked in the results. |
+| The Components tree is folders of types, defined by admins, separate from the main types of the menus | Vendors and products (Nutanix, then Prism Central) do not match the main types (Clusters, Management). One type, one folder; parts of a cluster always under their cluster. |
+| Clusters from Prism go through New cluster and Edit the whole cluster, run in a savepoint to show them and undone | One set of checks for every path; what the admin sees is what will happen, problems included. |
+| Nothing from Prism removes anything; the automatic scan only adds what is new | A node missing from Prism may be in maintenance or a read may be partial: removal stays a human decision. |
+| A card from Prism is kept only with its switch; a switch found by LLDP is added | The network of the nodes needs a switch for each card (failures follow switches). LLDP gives the switch's name and management address. |
+| The full map draws a transitive reduction of the links | The cluster depends on its switches and its nodes, but through its CVMs and nodes already: drawing every link hid the structure. The links still count for what stops. |
+

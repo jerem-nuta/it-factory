@@ -41,7 +41,7 @@ def api(tmp_path, monkeypatch):
     leaf = _cert("api", lk, root.subject, rk, False)
     (tmp_path / "c.pem").write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
     (tmp_path / "k.pem").write_bytes(lk.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    box = {"seen": [], "fail": set(), "job": "successful"}
+    box = {"seen": [], "fail": set(), "job": "successful", "ask": False}
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -55,6 +55,14 @@ def api(tmp_path, monkeypatch):
                 code, out = 500, {"message": "internal error"}
             elif self.command == "POST" and self.path == "/api/networking/v4.0/config/subnets":
                 code, out = 202, {"data": {"extId": "task-123"}}
+            elif self.command == "GET" and self.path == "/api/networking/v4.0/config/subnets":  # 2.0b: what a dry run sends instead
+                code, out = 200, {"data": [{"name": "net-old"}]}
+            elif self.command == "GET" and self.path == "/api/v2/job_templates/7/launch/":  # 2.0b: may it run in check mode?
+                code, out = 200, {"ask_job_type_on_launch": box["ask"], "can_start_without_user_input": True}
+            elif self.command == "GET" and self.path == "/api/net/subnets":
+                code, out = 405, {"detail": "Method not allowed"}
+            elif self.command == "GET" and self.path == "/api/net/subnets/gone":
+                code, out = 404, {"detail": "no"}
             elif self.path.startswith("/api/prism/v4.0/config/tasks/"):
                 code, out = 200, {"data": {"status": "SUCCEEDED", "entity": "subnet-9"}}
             elif self.path == "/api/v2/job_templates/7/launch/":
@@ -162,7 +170,7 @@ def test_it_runs_by_itself_after_approval_and_marks_the_demand_done(admin, user,
     r = user.post("/api/demands", json={"form": fid, "answers": {"env": "Production", "name": 'net "a" / b', "vlan": 120}})
     did = r.json()["id"]
     d = demand(carol, did)
-    assert d["auto"] and d["plan"][0].endswith("POST " + api["base"] + "/api/networking/v4.0/config/subnets") and d["runs"] == []  # the manager sees what will run
+    assert d["auto"] and d["plan"][0].endswith("POST " + api["base"] + "/api/networking/v4.0/config/subnets (creates)") and d["runs"] == []  # the manager sees what will run
     assert user.post(f"/api/demands/{did}/run").status_code == 403
     assert api["seen"] == []
 

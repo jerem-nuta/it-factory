@@ -107,8 +107,9 @@ def test_prism_central_gives_the_versions_of_its_clusters_nodes_and_cvms(admin, 
     log = "\n".join(audit())
     assert "Versions read from Prism pc01" in log and "anna: AOS 6.10 → 7.0.1" in log and PW not in log
 
-    # read again: nothing changed
-    assert admin.post("/api/components/pc/prism/read").json()["lines"] == []
+    # read again: nothing changed (2.0b: what Prism has that Components has not is said)
+    assert admin.post("/api/components/pc/prism/read").json()["lines"] == [
+        "Not in Components yet: anna: node unknown-host; cluster not-in-adminbox (0 nodes). Look for clusters, nodes and CVMs to add them."]
     # typed by hand: no longer "from Prism", and the update offered goes too
     r = admin.put("/api/components/anna", json={**{k: comp(admin, "anna")[k] for k in ("name", "kind", "desc", "env", "fqdns", "ips", "restricted", "all", "access")},
                                                  "part": "", "deps": [], "groups": [], "net": [], "vers": [{"product": "AOS", "version": "7.0.2"}, {"product": "NCC", "version": "5.1.0"}]})

@@ -9,6 +9,11 @@ A Prism Element without a Prism Central answers the older v2.0 API:
     GET /PrismGateway/services/rest/v2.0/hosts     name, hypervisor_address, hypervisor_full_name
 Only GET: Adminbox never changes anything in Prism, and never starts an LCM inventory. An account with the Viewer role is enough.
 
+To add clusters, nodes and CVMs (2.0b, prism_import.py), the same answers give each cluster's virtual and data services IPs and each
+node's AHV, CVM and IPMI addresses. With deep=True, a Prism Central is also asked for the network of the nodes:
+    GET /api/clustermgmt/v4.0/config/clusters/{cluster}/hosts/{host}/host-nics   eth0...: its virtual switch, and by LLDP its switch and port
+    GET /api/networking/v4.0/config/virtual-switches                             vs0...: bond mode, MTU, the cards of each node
+
 What is read goes into the components of Adminbox, matched by name or address:
 the Prism Central, its AHV clusters, their nodes and CVMs. Each version keeps where it came from, and each change goes into Activity.
 """
@@ -78,8 +83,16 @@ def _pages(get, path: str) -> list[dict]:
     return out
 
 
-def read(url: str, login: str, password: str, cas: str) -> dict:
-    """Read one Prism. Gives {"kind": "pc" | "pe", "clusters", "hosts", "entities"} in a shape that does not depend on the API version."""
+def _ip(x) -> str:
+    """The IPv4 address of a v4 IPAddress object ({"ipv4": {"value": ...}}), or an empty text."""
+    return str(((x or {}).get("ipv4") or {}).get("value", "")) if isinstance(x, dict) else ""
+
+
+def read(url: str, login: str, password: str, cas: str, deep: bool = False) -> dict:
+    """Read one Prism. Gives {"kind": "pc" | "pe", "clusters", "hosts", "entities"} in a shape that does not depend on the API version.
+
+    deep: also the network cards of each node and the virtual switches ("vswitches"), from a Prism Central.
+    """
     web.check_target(url)
     base = url.rstrip("/")
     auth = httpx.BasicAuth(login, password)
@@ -90,7 +103,7 @@ def read(url: str, login: str, password: str, cas: str) -> dict:
             if st == 401:
                 raise Refused("Prism refused the user name or the password.")
             if st == 200:
-                return _v4(get)
+                return _v4(get, deep)
             st, body = get("/PrismGateway/services/rest/v2.0/cluster")
             if st == 401:
                 raise Refused("Prism refused the user name or the password.")
@@ -102,23 +115,49 @@ def read(url: str, login: str, password: str, cas: str) -> dict:
         raise Refused(f"Prism cannot be reached. {web.why(e)}") from None
 
 
-def _v4(get) -> dict:
+def _v4(get, deep: bool = False) -> dict:
     clusters = []
     for x in _pages(get, "/api/clustermgmt/v4.0/config/clusters"):
         cfg, netw = x.get("config") or {}, x.get("network") or {}
         soft = {s.get("softwareType"): s.get("version") for s in cfg.get("clusterSoftwareMap") or []}
-        ip = ((netw.get("externalAddress") or {}).get("ipv4") or {}).get("value", "")
-        clusters.append({"id": x.get("extId", ""), "name": x.get("name", ""), "ip": ip, "pc": "PRISM_CENTRAL" in (cfg.get("clusterFunction") or []),
+        clusters.append({"id": x.get("extId", ""), "name": x.get("name", ""), "ip": _ip(netw.get("externalAddress")), "pc": "PRISM_CENTRAL" in (cfg.get("clusterFunction") or []),
                          "aos": (cfg.get("buildInfo") or {}).get("version", ""), "ncc": soft.get("NCC", ""), "pcv": soft.get("PRISM_CENTRAL", ""),
-                         "hyp": cfg.get("hypervisorTypes") or []})
+                         "hyp": cfg.get("hypervisorTypes") or [], "dsip": _ip(netw.get("externalDataServiceIp")), "fqdn": str(netw.get("fqdn") or "")})
     hosts = []
     try:
         for h in _pages(get, "/api/clustermgmt/v4.0/config/hosts"):
             hyp = h.get("hypervisor") or {}
-            hosts.append({"name": h.get("hostName", ""), "ip": ((hyp.get("externalAddress") or {}).get("ipv4") or {}).get("value", ""),
-                          "cluster": (h.get("cluster") or {}).get("uuid", ""), "hyp": hyp.get("fullName", "")})
+            hosts.append({"id": h.get("extId", ""), "name": h.get("hostName", ""), "ip": _ip(hyp.get("externalAddress")),
+                          "cluster": (h.get("cluster") or {}).get("uuid", ""), "hyp": hyp.get("fullName", ""),
+                          "cvm": _ip((h.get("controllerVm") or {}).get("externalAddress")), "ipmi": _ip((h.get("ipmi") or {}).get("ip")), "nics": []})
     except Refused:
         pass  # older Prism Central: the clusters are enough
+    vswitches: list[dict] | None = None
+    if deep:
+        pcs = {c["id"] for c in clusters if c["pc"]}
+        for h in hosts:
+            if h["cluster"] in pcs or not h["id"]:
+                continue
+            try:
+                for n in _pages(get, f"/api/clustermgmt/v4.0/config/clusters/{h['cluster']}/hosts/{h['id']}/host-nics"):
+                    sw = (n.get("attachedSwitchInterfaceList") or [{}])[0] or {}
+                    h["nics"].append({"id": n.get("extId", ""), "name": str(n.get("name") or ""), "mac": str(n.get("macAddress") or ""),
+                                      "vs": str(n.get("virtualSwitchExtId") or ""), "sw": str(n.get("switchDeviceId") or ""),
+                                      "swip": _ip(n.get("switchManagementIp")) or _ip(sw.get("switchManagementAddress")),
+                                      "port": str(sw.get("switchInterfaceName") or n.get("switchPortId") or "")})
+            except Refused:
+                pass  # this node's cards: not this time
+        try:
+            vswitches = []
+            for v in _pages(get, "/api/networking/v4.0/config/virtual-switches"):
+                cards: dict[str, list[str]] = {}
+                for cl in v.get("clusters") or []:
+                    for h in cl.get("hosts") or []:
+                        cards[h.get("extId", "")] = [x if isinstance(x, str) else x.get("hostNicExtId", "") for x in h.get("hostNics") or []]
+                vswitches.append({"id": v.get("extId", ""), "name": str(v.get("name") or ""), "mode": str(v.get("bondMode") or ""), "mtu": v.get("mtu"),
+                                  "default": bool(v.get("isDefault")), "cards": cards})
+        except Refused:
+            vswitches = None  # no answer from the networking API: the network of the nodes stays as it is
     entities = []
     try:
         for e in _pages(get, "/api/lifecycle/v4.0/resources/entities"):
@@ -128,14 +167,16 @@ def _v4(get) -> dict:
                              "where": loc.get("locationType", ""), "place": loc.get("locationName", ""), "avail": avail, "stale": bool(e.get("hasPreviousInventoryFailed"))})
     except Refused:
         pass  # no LCM answer: the versions of the clusters and nodes still come
-    return {"kind": "pc", "clusters": clusters, "hosts": hosts, "entities": entities}
+    return {"kind": "pc", "clusters": clusters, "hosts": hosts, "entities": entities, "vswitches": vswitches}
 
 
 def _v2(c: dict, hosts: list) -> dict:
     cl = {"id": c.get("uuid", ""), "name": c.get("name", ""), "ip": c.get("cluster_external_ipaddress") or "", "pc": False,
-          "aos": c.get("version", ""), "ncc": c.get("ncc_version", ""), "pcv": "", "hyp": c.get("hypervisor_types") or []}
-    return {"kind": "pe", "clusters": [cl], "entities": [],
-            "hosts": [{"name": h.get("name", ""), "ip": h.get("hypervisor_address", ""), "cluster": cl["id"], "hyp": h.get("hypervisor_full_name", "")} for h in hosts]}
+          "aos": c.get("version", ""), "ncc": c.get("ncc_version", ""), "pcv": "", "hyp": c.get("hypervisor_types") or [],
+          "dsip": c.get("cluster_external_data_services_ipaddress") or "", "fqdn": c.get("cluster_fqdn") or ""}
+    return {"kind": "pe", "clusters": [cl], "entities": [], "vswitches": None,  # a Prism Element alone: nodes and CVMs, not their network
+            "hosts": [{"id": h.get("uuid", ""), "name": h.get("name", ""), "ip": h.get("hypervisor_address", ""), "cluster": cl["id"], "hyp": h.get("hypervisor_full_name", ""),
+                       "cvm": h.get("service_vmexternal_ip") or "", "ipmi": h.get("ipmi_address") or "", "nics": []} for h in hosts]}
 
 
 # ---------- what Adminbox does with it
@@ -246,18 +287,44 @@ def credentials(s, cfg: dict) -> tuple[str, str]:
     return a.name, crypto.box().unseal(row.secret, f"account password:{a.id}:{cfg['env']}")
 
 
-def run_one(s, e: Element, who: str, ip: str = "") -> list[str]:
-    """Read one Prism now and keep what it says. Errors are kept on the component, to be shown on its page."""
+def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[str]:
+    """Read one Prism now and keep what it says. Errors are kept on the component, to be shown on its page.
+
+    2.0b: what Prism has that Components has not (clusters, nodes) is said: in the lines of a reading by hand, in Activity once per
+    change at the automatic scan. At the automatic scan, a Prism set to "add" adds it (prism_import.py, only what is new).
+    """
+    from . import prism_import
+
     cfg = (e.meta or {}).get("prism") or {}
+    deep = auto and bool(cfg.get("add"))
     try:
         login, password = credentials(s, cfg)
-        got = read(cfg["url"], login, password, web.published_cas(s))
+        got = read(cfg["url"], login, password, web.published_cas(s), deep=deep)
     except (Refused, web.Refused) as x:
         e.meta = {**(e.meta or {}), "prism": {**cfg, "err": str(x), "tried": now().isoformat(timespec="minutes")}}
         record(s, who, ip, "Versions not read from Prism", e.name, str(x))
         raise Refused(str(x)) from None
     lines = apply(s, e, got)
     record(s, who, ip, "Versions read from Prism", e.name, "; ".join(lines) or "no change")
+    if deep:
+        res = prism_import.run(prism_import.Auto(s, who), e, got, pick={x["id"] or x["name"] for x in got["clusters"]}, only_new=True)
+        done = [f"{r['as'] or r['name']}: " + "; ".join(r["changes"]) for r in res if r["done"]]
+        bad = [f"{r['name']}: {r['problem']}" for r in res if r["problem"]]
+        if done:
+            record(s, who, ip, "Clusters added from Prism", e.name, " | ".join(done)[:3000])
+        if bad:
+            record(s, who, ip, "Clusters not added from Prism", e.name, " | ".join(bad)[:3000])
+        return lines
+    found = prism_import.news(s, e, got)
+    meta = dict(e.meta or {})
+    sig = " | ".join(found)
+    if auto and found and sig != meta.get("prism", {}).get("news", ""):
+        record(s, who, ip, "Prism has what Components has not", e.name, "; ".join(found) + ". Open it in Components, Edit, Look for clusters, to add them.")
+    if auto:  # said once in Activity, until it changes
+        meta["prism"] = {**meta.get("prism", {}), "news": sig}
+        e.meta = meta
+    if found and not auto:
+        lines.append("Not in Components yet: " + "; ".join(found) + ". Look for clusters, nodes and CVMs to add them.")
     return lines
 
 
@@ -275,7 +342,7 @@ def run_all() -> int:
         with db.session() as s:
             e = s.get(Element, i)
             try:
-                run_one(s, e, SYSTEM)
+                run_one(s, e, SYSTEM, auto=True)
                 n += 1
             except Refused:
                 pass

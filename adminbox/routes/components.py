@@ -4,10 +4,10 @@ import ipaddress
 import re
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, or_, select
 
-from .. import config, net, prism
+from .. import config, net, prism, web
 from ..core import Ctx, Stop, admin, client_ip
 from ..tables import Dependency, Element, Server, Subnet, new_id
 
@@ -35,7 +35,7 @@ class NicIn(BaseModel):
     """Part of what the browser sends."""
     nic: str = Field("", max_length=20)
     sw: str = Field("", max_length=32)  # the switch it is plugged into
-    port: str = Field("", max_length=30)
+    port: str = Field("", max_length=60)  # 60 from 2.0b: names such as Ethernet1/49/1 to vortirgen-1 eth2
 
 
 class VswitchIn(BaseModel):
@@ -59,6 +59,12 @@ class WayIn(BaseModel):
     host: str = Field("", max_length=253)
     port: int | None = Field(None, ge=1, le=65535)
     extra: str = Field("", max_length=120)  # the path of a web page, the user of SSH or RDP
+
+    @field_validator("port", mode="before")
+    @classmethod
+    def _no_port(cls, v):
+        """An empty port is the usual one (2.0b): a form may send "" instead of nothing."""
+        return None if v in ("", " ") else v
     url: str = Field("", max_length=300)
     user: str = Field("", max_length=120)  # Who signs in to a web page, such as admin for Prism
 
@@ -445,6 +451,7 @@ class PrismIn(BaseModel):
     acc: str = Field(max_length=32)
     env: str = Field(max_length=40)
     on: bool = True  # read again at each automatic scan
+    add: bool = False  # 2.0b: then also add the new clusters, nodes and CVMs (prism_import.py)
 
 
 @router.put("/components/{component_id}/prism")
@@ -456,13 +463,13 @@ def set_prism(component_id: str, body: PrismIn, c: Ctx = Depends(admin)):
     url = body.url.strip().rstrip("/")
     if not re.fullmatch(r"https://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?", url):
         raise Stop(400, "Give the address of Prism, such as https://prism.emeagso2026.local:9440")
-    cfg = {"url": url, "acc": body.acc, "env": body.env, "on": body.on}
+    cfg = {"url": url, "acc": body.acc, "env": body.env, "on": body.on, "add": body.on and body.add}
     try:
         prism.credentials(c.s, cfg)
     except prism.Refused as e:
         raise Stop(400, str(e)) from None
     x.meta = {**(x.meta or {}), "prism": {**((x.meta or {}).get("prism") or {}), **cfg}}
-    c.audit("Prism reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}")
+    c.audit("Prism reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}" + (", adding new clusters, nodes and CVMs" if cfg["add"] else ""))
     try:
         lines = prism.run_one(c.s, x, c.me, client_ip(c.request))
     except prism.Refused as e:
@@ -481,6 +488,55 @@ def read_prism(component_id: str, c: Ctx = Depends(admin)):
     except prism.Refused as e:
         return c.done(ok=False, error=str(e))
     return c.done(ok=True, lines=lines)
+
+
+class PickIn(BaseModel):
+    """What the browser sends to POST /api/components/{component_id}/prism/clusters/add: the clusters ticked."""
+    keys: list[str] = Field(default_factory=list, max_length=100)
+
+
+def _deep(c: Ctx, x: Element) -> dict:
+    """Read this Prism with the network of the nodes, for Look for clusters (2.0b)."""
+    cfg = (x.meta or {}).get("prism") or {}
+    if not cfg.get("url"):
+        raise Stop(400, "Choose first how to read this Prism.")
+    try:
+        login, password = prism.credentials(c.s, cfg)
+        return prism.read(cfg["url"], login, password, web.published_cas(c.s), deep=True)
+    except (prism.Refused, web.Refused) as e:
+        raise Stop(400, str(e)) from None
+
+
+@router.post("/components/{component_id}/prism/clusters")
+def prism_clusters(component_id: str, c: Ctx = Depends(admin)):
+    """Look for clusters: the AHV clusters, nodes and CVMs Prism has, compared with Components. Nothing changes. Admins only.
+
+    Each cluster: new, changes (in words), same, or the problem that would stop it, as Edit the whole cluster would say.
+    """
+    from .. import prism_import
+
+    x = _component(c, component_id)
+    got = _deep(c, x)
+    out = prism_import.run(c, x, got)
+    c.s.rollback()
+    return {"clusters": out, "net": got.get("vswitches") is not None, "kind": got["kind"]}
+
+
+@router.post("/components/{component_id}/prism/clusters/add")
+def prism_add(component_id: str, body: PickIn, c: Ctx = Depends(admin)):
+    """Add or update the clusters ticked, read again from Prism now. Admins only.
+
+    Activity: "Cluster created" or "Cluster changed" for each, and "Clusters added from Prism".
+    """
+    from .. import prism_import
+
+    x = _component(c, component_id)
+    got = _deep(c, x)
+    out = prism_import.run(c, x, got, pick=set(body.keys))
+    done = [r for r in out if r["done"]]
+    if done:
+        c.audit("Clusters added from Prism", x.name, "; ".join(f"{r['as'] or r['name']} {'added' if r['state'] == 'new' else 'changed'}" for r in done))
+    return c.done(clusters=out)
 
 
 @router.delete("/components/{component_id}/prism")

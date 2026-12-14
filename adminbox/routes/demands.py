@@ -670,29 +670,54 @@ def cancel(demand_id: str, c: Ctx = Depends(signed_in)):
     return c.done()
 
 
+class RunIn(BaseModel):
+    """What the browser may send to POST /api/demands/{demand_id}/run (2.0b). Nothing: a run with the vault accounts."""
+    dry: bool = False  # only what reads is sent; see automation.py
+    typed: bool = False  # sign in with the account below instead of the vault accounts, for this run only
+    kind: str = Field(default="directory", max_length=20)  # directory (a Company ID, user@domain) or local
+    login: str = Field(default="", max_length=200)
+    password: str = Field(default="", max_length=500)
+
+
+def _typed(body) -> tuple[str, str] | None:
+    """The account typed for one run, checked, or None for the vault accounts. Never saved."""
+    if not body or not body.typed:
+        return None
+    try:
+        return automation.typed_account(body.kind, body.login, body.password)
+    except Refused as e:
+        raise Stop(400, str(e)) from None
+
+
 @router.post("/demands/{demand_id}/run")
-def run(demand_id: str, c: Ctx = Depends(signed_in)):
+def run(demand_id: str, body: RunIn | None = None, c: Ctx = Depends(signed_in)):
     """Run the automation of the form now: the team that answers, or the admins, once approved.
 
+    A dry run (2.0b) sends only what reads, never marks the demand done, and is allowed before approval too. The team
+    may sign in with an account typed for this run instead of the vault accounts: it is never saved.
     The calls are made in a thread; the page follows the run. Activity: "IT demand automation started", then
-    "IT demand automation ran" or "IT demand automation failed".
+    "IT demand automation ran" or "IT demand automation failed" (a dry run: "IT demand automation dry run").
     """
+    body = body or RunIn()
     d = _get(c, demand_id)
     if not can_work(c, d):
         raise Stop(403, "Only the team that answers can run it.")
     if not (d.auto or {}).get("on"):
         raise Stop(400, "This form has no automation.")
-    if d.st not in ("todo", "doing"):
+    if d.st not in (("wait", "todo", "doing") if body.dry else ("todo", "doing")):
         raise Stop(409, "This demand is not waiting for the team.")
     if automation.running(d):
         raise Stop(409, "The automation is already running.")
-    if d.st == "todo":
+    typed = _typed(body)
+    if d.st == "todo" and not body.dry:
         d.st, d.taker = "doing", c.me
-    automation.begin(d, c.me, c.name)
-    _note(c, d, f"Automation started by {c.name}")
-    c.audit("IT demand automation started", f"{label(d)} {d.form_name}", f"{len(d.auto.get('steps', []))} steps")
+    automation.begin(d, c.me, c.name, body.dry)
+    what = "Dry run" if body.dry else "Automation"
+    _note(c, d, f"{what} started by {c.name}" + (f", as {typed[0] or 'a token typed'} (typed for this run)" if typed else ""))
+    c.audit("IT demand automation started", f"{label(d)} {d.form_name}", f"{len(d.auto.get('steps', []))} steps" + (", dry run" if body.dry else "")
+            + (f", as {typed[0] or 'a token typed'} (typed for this run)" if typed else ""))
     out = c.done()
-    automation.start(d.id, c.me, c.name, client_ip(c.request))
+    automation.start(d.id, c.me, c.name, client_ip(c.request), body.dry, typed)
     return out
 
 
@@ -703,6 +728,23 @@ class PreviewIn(BaseModel):
     answers: dict = Field(default_factory=dict)
 
 
+def _preview_answers(c: Ctx, fields: list[dict], given: dict) -> list[dict]:
+    """The answers typed in the designer's Preview, as a demand keeps them."""
+    answers = []
+    for f in fields:
+        if f["kind"] not in INPUTS or not shown(f, {a["f"]: a["v"] for a in answers}):
+            continue
+        v = given.get(f["id"], f.get("default", ""))
+        if v in (None, "", []):
+            continue
+        show = v
+        if f["kind"] in ("list", "multi") and f.get("src") == "ado":
+            labels = dict(choices(c, f.get("data", ""), f.get("of", "")))
+            show = ", ".join(labels.get(x, x) for x in (v if isinstance(v, list) else [v]))
+        answers.append({"f": f["id"], "label": f["label"], "kind": f["kind"], "show": show if isinstance(show, str) else json.dumps(show), "v": v})
+    return answers
+
+
 @router.post("/demand-forms/automation/preview")
 def preview(body: PreviewIn, c: Ctx = Depends(admin)):
     """Show the calls a demand with these answers would make. Nothing is sent. Admins only."""
@@ -711,20 +753,60 @@ def preview(body: PreviewIn, c: Ctx = Depends(admin)):
         auto = automation.clean(body.auto, fields, c.s)
     except Refused as e:
         raise Stop(400, str(e)) from None
-    answers = []
-    for f in fields:
-        if f["kind"] not in INPUTS or not shown(f, {a["f"]: a["v"] for a in answers}):
-            continue
-        v = body.answers.get(f["id"], f.get("default", ""))
-        if v in (None, "", []):
-            continue
-        show = v
-        if f["kind"] in ("list", "multi") and f.get("src") == "ado":
-            labels = dict(choices(c, f.get("data", ""), f.get("of", "")))
-            show = ", ".join(labels.get(x, x) for x in (v if isinstance(v, list) else [v]))
-        answers.append({"f": f["id"], "label": f["label"], "kind": f["kind"], "show": show if isinstance(show, str) else json.dumps(show), "v": v})
+    answers = _preview_answers(c, fields, body.answers)
     demand = {"num": "DEM-0000", "who": c.me, "whoName": c.name, "needed": "", "project": "", "form": "Preview"}
     return {"calls": automation.preview(c.s, fields, auto, answers, demand) if auto else []}
+
+
+class TestIn(PreviewIn):
+    """What the browser sends to POST /api/demand-forms/automation/test (2.0b).
+
+    The design, the answers of the preview, the mode, and the account to sign in with.
+    """
+    name: str = Field(default="", max_length=120)
+    dry: bool = True
+    sure: bool = False  # a test for real: the admin clicked twice
+    typed: bool = False
+    kind: str = Field(default="directory", max_length=20)
+    login: str = Field(default="", max_length=200)
+    password: str = Field(default="", max_length=500)
+
+
+@router.post("/demand-forms/automation/test")
+def test(body: TestIn, c: Ctx = Depends(admin)):
+    """Test the automation of the design on the screen with the answers of the preview. Admins only.
+
+    A dry run sends only what reads (see automation.py); a test for real sends every call and needs sure. It signs in
+    with the vault accounts of the steps, or with an account typed for this test, never saved. It runs in a thread:
+    the page asks GET /api/demand-forms/automation/test/{id}. Activity: "IT demand form tested".
+    """
+    fields = _check_fields(c, body.fields)
+    try:
+        auto = automation.clean(body.auto, fields, c.s)
+    except Refused as e:
+        raise Stop(400, str(e)) from None
+    if not auto or not auto.get("steps"):
+        raise Stop(400, "Add a step first.")
+    if not body.dry and not body.sure:
+        raise Stop(400, "A test for real sends every call: confirm it.")
+    typed = _typed(body)
+    answers = _preview_answers(c, fields, body.answers)
+    demand = {"num": "DEM-0000", "who": c.me, "whoName": c.name, "needed": "", "project": "", "form": body.name or "Test"}
+    test_id = automation.test_begin(c.s, body.name or "A form being designed", c.name, body.dry)
+    c.audit("IT demand form test started", body.name or "A form being designed", ("dry run" if body.dry else "for real")
+            + (f", as {typed[0] or 'a token typed'} (typed for this test)" if typed else ", with the vault accounts"))
+    c.s.commit()
+    automation.test_start(test_id, fields, auto, answers, demand, c.me, client_ip(c.request), body.dry, typed)
+    return {"id": test_id}
+
+
+@router.get("/demand-forms/automation/test/{test_id}")
+def test_result(test_id: str, c: Ctx = Depends(admin)):
+    """Where a test of the designer stands, and its steps once it ended. Admins only."""
+    out = automation.test_result(c.s, test_id)
+    if out is None:
+        raise Stop(404, "This test is not kept any more.")
+    return out
 
 
 class MessageIn(BaseModel):
@@ -755,7 +837,8 @@ def _automation_view(c: Ctx, d: Demand) -> dict:
     if not full:
         runs = [{k: v for k, v in r.items() if k != "steps"} | {"steps": [{"name": x["name"], "ok": x["ok"], "result": x["result"]} for x in r.get("steps", [])]} for r in runs]
     return {"auto": True, "autoWhen": auto.get("when", "team"), "autoDone": bool(auto.get("done")), "plan": automation.plan(auto) if (full or can_approve(c, d) or c.is_manager) else [],
-            "runs": runs, "running": automation.running(d), "canRun": full and d.st in ("todo", "doing") and not automation.running(d)}
+            "runs": runs, "running": automation.running(d), "canRun": full and d.st in ("todo", "doing") and not automation.running(d),
+            "canDry": full and d.st in ("wait", "todo", "doing") and not automation.running(d), "signs": any(st.get("auth") != "none" for st in auto.get("steps", []))}
 
 
 def everything(c: Ctx) -> dict:

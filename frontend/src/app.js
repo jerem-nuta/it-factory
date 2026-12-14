@@ -145,6 +145,7 @@ const NOBODY = () => ({
   unfold: [],
   mapQ: '',
   mapOnly: [],
+  mapEvery: false, // 2.0b: the map draws the links that other links already imply
   focus: null,
   compId: null,
   compEdit: null,
@@ -171,6 +172,36 @@ const compHref = (id) => '#CompPage/' + encodeURIComponent(id);
 const mapHref = (id, lv) => '#DepMap/' + encodeURIComponent(id) + (lv && lv !== '1' ? '/' + lv : '');
 const tabHref = (h_) => location.href.split('#')[0] + h_;
 const me = () => S.me.id;
+// 2.0b: what a person typed in a filter stays when they open an item, save it and come back (in this browser tab)
+const KEPT = {};
+const kept = (k, d) => {
+  if (k in KEPT) return KEPT[k];
+  try {
+    const v = sessionStorage.getItem('adminbox.keep.' + k);
+    if (v !== null) return (KEPT[k] = JSON.parse(v));
+  } catch {
+    // no storage here: kept in memory only
+  }
+  return d;
+};
+const forgetKept = () => {
+  Object.keys(KEPT).forEach((k) => delete KEPT[k]);
+  try {
+    Object.keys(sessionStorage)
+      .filter((k) => k.startsWith('adminbox.keep.'))
+      .forEach((k) => sessionStorage.removeItem(k));
+  } catch {
+    // no storage here
+  }
+};
+const keep = (k, v) => {
+  KEPT[k] = v;
+  try {
+    sessionStorage.setItem('adminbox.keep.' + k, JSON.stringify(v));
+  } catch {
+    // no storage here: kept in memory only
+  }
+};
 const uniq = (a) => [...new Set(a)];
 // Versions, what each component runs
 const VER_HINT = {
@@ -317,6 +348,7 @@ async function load() {
   }
 }
 function signedOut() {
+  forgetKept();
   const { app, pub, started } = S;
   Object.keys(S).forEach((k) => delete S[k]);
   Object.assign(S, NOBODY(), { app, pub, started, loginMsg: '' });
@@ -717,8 +749,8 @@ const ICON_NAMES = {
   app: 'Window',
   box: 'Box',
 };
-const BLUE = { ink: '#101a3a', soft: '#eef1f8', line: '#8a94b3', accent: '#2346e8', muted: '#55607f', pick: '#e3e9ff' },
-  RED_T = { ink: '#2a1210', soft: '#f8f0ef', line: '#a0827f', accent: '#b3161f', muted: '#6b5552', pick: '#fde8e6' };
+const BLUE = { ink: '#101a3a', soft: '#eef1f8', line: '#8a94b3', accent: '#2346e8', muted: '#55607f', pick: '#e3e9ff', rule: '#dce1ee' },
+  RED_T = { ink: '#2a1210', soft: '#f8f0ef', line: '#a0827f', accent: '#b3161f', muted: '#6b5552', pick: '#fde8e6', rule: '#ecd9d7' };
 // the cluster types offered in Network: the types under the main type Clusters, then Application and Other
 const netKinds = () => {
   const t = CFG.type,
@@ -3322,6 +3354,21 @@ const rightOn = (x) => x.my; // decided by the server
 const gName = (k) => k.split('|').slice(1).join('|');
 const whoText = (x) => (x.who === 'all' ? 'Everyone' : x.who === 'user' ? (x.user === me() && x.right === 'manage' ? 'You manage it' : short(x.user)) : x.groups.map(gName).join(', '));
 const elOf = (id) => S.elements.find((e) => e.id === id);
+// 2.0b: on Nutanix the cluster FQDN is a DNS round-robin on every CVM (vortirgen.emeagso2026.local answers with each CVM address).
+const isCvm = (e) => !!e && (e.kind === 'CVM' || Object.values(e.roles || {}).includes('CVM'));
+const cvmsOf = (cl) => S.elements.filter((e) => e.part === cl.id && isCvm(e));
+const rrNames = (cl) => uniq((cl.fqdns || []).concat([cl.name]).map((x) => x.toLowerCase()));
+// the cluster whose FQDN is this DNS name, when the address is one of its CVMs; else null
+const rrCluster = (ip, name) => {
+  const n = String(name || '')
+    .toLowerCase()
+    .replace(/\.$/, '');
+  if (!n) return null;
+  const el = S.elements.find((e) => isCvm(e) && e.part && (e.ips || []).includes(ip)),
+    cl = el && elOf(el.part);
+  if (!cl) return null;
+  return rrNames(cl).some((f) => f === n || (!f.includes('.') && n.split('.')[0] === f)) ? cl : null;
+};
 const usedText = (x) =>
   x.els
     .map(elOf)
@@ -3369,7 +3416,18 @@ const COL = {
   ipam: ['#c3a6f0', '#c3a6f0', 'IPAM'],
   sys: ['#101a3a', '#101a3a', 'Not usable'],
 };
-const recName = (i) => i.fqdn || i.host;
+const recName = (i) => i.fqdn || i.host || (i.fn ? i.fn + ' (no name)' : '');
+// 2.0b: addresses of the network team, which need no host name; the kind fills the Function
+const NET_KINDS = [
+  'Gateway (VRRP, HSRP)',
+  'Switch administration',
+  'Router or firewall interface',
+  'BGP peering',
+  'Load balancer VIP',
+  'Anycast or service address',
+  'Out-of-band (console server)',
+  'Other network service',
+];
 const portName = (p) => (S.portNames[p] ? p + ' ' + S.portNames[p] : String(p));
 const foundText = (r) => [r.ping ? 'Ping' : '', ...r.ports.map(portName)].filter(Boolean).join(', ') || 'Something';
 const parsePorts = (v) => [
@@ -3523,6 +3581,8 @@ class Network extends Base {
         pick = { ...m.pick };
       let n = 0;
       const own = names.filter((x) => names.some((o) => o !== x && o.startsWith(x + '-'))).sort((a, b) => a.length - b.length)[0];
+      // 2.0b: on Nutanix the cluster FQDN is often a DNS round-robin on the CVMs: several addresses carry the cluster's name
+      const rr = !!MP.ctl && !!own && shown.filter((r) => short(r.ip) === own).length > 1;
       shown.forEach((r) => {
         const sh = short(r.ip);
         const v = oob.test(sh)
@@ -3532,7 +3592,9 @@ class Network extends Base {
           : MP.ctl && /cvm/.test(sh)
             ? 'c'
             : sh === own
-              ? 'cl:' + MP.clRoles[0]
+              ? rr
+                ? 'c'
+                : 'cl:' + MP.clRoles[0]
               : m.plat === 'vmware' && /vcenter|vcsa/.test(sh)
                 ? 'cl:vCenter'
                 : K
@@ -3544,7 +3606,10 @@ class Network extends Base {
         pick[r.ip] = v;
       });
       up({ pick });
-      toast(n ? nOf(shown.length, 'address', 'addresses') + ' sorted from their names. Check each one.' : 'Nothing to change.');
+      toast(
+        (n ? nOf(shown.length, 'address', 'addresses') + ' sorted from their names. Check each one.' : 'Nothing to change.') +
+          (rr ? ' Several addresses carry the name ' + own + ' (DNS round-robin): sorted as ' + MP.ctl.word + 's; pick the virtual IP among them if it is one.' : ''),
+      );
     };
     const open = () => {
       const MPn = MP.roles[0],
@@ -3695,7 +3760,12 @@ class Network extends Base {
   load(x, ip) {
     const i = x.ips.find((k) => k.ip === ip),
       c = cidrOf(x.cidr);
-    return { typed: ip, rel: false, blk: Math.floor((ip2n(ip) - c.lo) / 256), f: { fqdn: i ? i.fqdn : '', host: i ? i.host : '', fn: i ? i.fn : '', owner: i ? i.owner : me(), touched: !!i } };
+    return {
+      typed: ip,
+      rel: false,
+      blk: Math.floor((ip2n(ip) - c.lo) / 256),
+      f: { fqdn: i ? i.fqdn : '', host: i ? i.host : '', fn: i ? i.fn : '', owner: i ? i.owner : me(), touched: !!i, net: !!i && !i.fqdn && !i.host },
+    };
   }
   open(x, ip) {
     S.netOpen = x.id;
@@ -3813,16 +3883,23 @@ class Network extends Base {
       job = s.job,
       fams = S.scanFamilies || [];
     const answered = (sv ? sv.results : []).map((r) => {
-      const i = x.ips.find((v) => v.ip === r.ip),
-        srv = S.servers.find((v) => v.ip.split(/[\s,;]+/).includes(r.ip) || (r.name && v.f === r.name));
+      const rr = rrCluster(r.ip, r.name),
+        i = x.ips.find((v) => v.ip === r.ip),
+        srv = S.servers.find((v) => v.ip.split(/[\s,;]+/).includes(r.ip) || (!rr && r.name && v.f === r.name));
       const known = srv ? srv.f : i ? i.fqdn || '' : '',
-        same = !!r.name && r.name === known;
-      // the DNS has no name, or another name than the one Adminbox knows
-      const dnsNote = !r.name && known ? 'No reverse DNS (PTR) record for this address' : r.name && known && !same ? 'The DNS says ' + r.name : '';
+        same = !!r.name && (r.name === known || !!rr);
+      // the DNS has no name, or another name than the one Adminbox knows; the cluster FQDN on a CVM is a round-robin, not a disagreement
+      const dnsNote = rr
+        ? 'The DNS says ' + r.name + ': the cluster FQDN of ' + rr.name + ', a DNS round-robin on its CVMs'
+        : !r.name && known
+          ? 'No reverse DNS (PTR) record for this address'
+          : r.name && known && !same
+            ? 'The DNS says ' + r.name
+            : '';
       return {
         n: ip2n(r.ip),
         ip: r.ip,
-        name: r.name || known || 'No DNS name',
+        name: (rr && known) || r.name || known || 'No DNS name',
         dnsNote,
         found: foundText(r),
         inSb: i ? 'Taken by ' + (i.owner === me() ? 'you' : short(i.owner)) : srv ? 'Server ' + srv.f + ', ' + srv.env : 'Not known',
@@ -3830,7 +3907,7 @@ class Network extends Base {
         can: !i && !srv && admin,
         label: 'Add to Environments',
         al: 'Add ' + r.ip + (r.name ? ', ' + r.name + ',' : '') + ' to Environments',
-        note: !(i || srv) ? '' : same || !known ? 'Matches' : r.name ? 'Check the DNS' : 'Matches by IP',
+        note: !(i || srv) ? '' : rr ? 'Matches: cluster FQDN, DNS round-robin' : same || !known ? 'Matches' : r.name ? 'Check the DNS' : 'Matches by IP',
         go: () =>
           readOnly()
             ? roToast()
@@ -3954,7 +4031,7 @@ class Network extends Base {
       ].map(([id, name]) => ({ name, on: s.view === id, bg: s.view === id ? '#ffffff' : 'transparent', fw: s.view === id ? 600 : 500, pick: () => this.setState({ view: id }) })),
       rows: list.map((i) => ({
         ip: i.ip,
-        name: i.host ? recName(i) : i.fqdn || '',
+        name: i.host ? recName(i) : i.fqdn || (i.fn ? 'No name' : ''),
         fn: i.fn || '',
         owner: i.owner ? (i.owner === me() ? 'You' : short(i.owner)) : 'Free',
         on: i.ip === ip,
@@ -3992,7 +4069,16 @@ class Network extends Base {
       onOw: (e) => up({ owner: e.target.value }),
       fqErr,
       hoErr,
-      cantSave: !!fqErr || !!hoErr || (!fq && !ho) || !(f && f.fn.trim()),
+      isHost: !(f && f.net),
+      isNet: !!(f && f.net),
+      pickHost: () => up({ net: false }),
+      pickNet: () => up({ net: true, fn: f.fn.trim() ? f.fn : NET_KINDS[0] }),
+      netKind: f && NET_KINDS.includes(f.fn) ? f.fn : '',
+      netKinds: [{ v: '', t: 'Choose, or write the function below' }].concat(NET_KINDS.map((k) => ({ v: k, t: k }))),
+      onNetKind: (e) => e.target.value && up({ fn: e.target.value }),
+      nameOpt: f && f.net ? ' (optional)' : '',
+      fnHelp: f && f.net ? 'Such as Gateway VRRP vlan 175, or Switch administration sw-leaf-a.' : 'What it does, such as web server or database.',
+      cantSave: !!fqErr || !!hoErr || (!fq && !ho && !(f && f.net)) || !(f && f.fn.trim()),
       saveLabel: exists ? 'Save changes' : 'Take this address',
       save: async () => {
         if (readOnly()) return roToast();
@@ -4000,7 +4086,7 @@ class Network extends Base {
           r = await act(
             'PUT',
             at_,
-            { ip, fqdn: fq, host, fn: f.fn.trim(), owner: S.role === 'Admin' ? f.owner : '', was: exists },
+            { ip, fqdn: fq, host, fn: f.fn.trim(), owner: S.role === 'Admin' ? f.owner : '', was: exists, net: !!f.net },
             exists ? 'Changes saved' : ip + ' is now taken by ' + (f.owner === me() ? 'you' : short(f.owner)),
           );
         if (r) this.setState({ f: { ...f, host, touched: true } });
@@ -4011,7 +4097,7 @@ class Network extends Base {
         if (readOnly()) return roToast();
         if (!s.rel) return this.setState({ rel: true });
         act('DELETE', at_ + '/' + ip, undefined, ip + ' is free again').then((r) => {
-          if (r) this.setState({ rel: false, f: { fqdn: '', host: '', fn: '', owner: me(), touched: false } });
+          if (r) this.setState({ rel: false, f: { fqdn: '', host: '', fn: '', owner: me(), touched: false, net: false } });
         });
       },
       facts: exists && !canEdit,
@@ -4716,6 +4802,37 @@ class DepMap extends Base {
         was = dl.get(key);
       if (!was || (was.k === 'limit' && l.k === 'stop')) dl.set(key, { a, b, k: l.k, all: l.all });
     });
+    // 2.0b: with every type shown, a link is not drawn when its end is reached anyway through other links: the cluster to a
+    // node (through its CVM), the cluster to a switch (through its nodes). They still count for what stops. "Show them" draws them.
+    const drawn = new Map(dl),
+      implied = [];
+    if (!only.length && !S.mapEvery) {
+      const out = new Map();
+      drawn.forEach((l) => out.set(l.a, (out.get(l.a) || []).concat(l)));
+      const reach = (from, to, skip) => {
+        const seen = new Set([from]),
+          todo = [from];
+        while (todo.length) {
+          const x = todo.pop();
+          for (const l of out.get(x) || []) {
+            if (l === skip || seen.has(l.b)) continue;
+            if (l.b === to) return true;
+            seen.add(l.b);
+            todo.push(l.b);
+          }
+        }
+        return false;
+      };
+      [...drawn.entries()].forEach(([key, l]) => {
+        if (!reach(l.a, l.b, l)) return;
+        drawn.delete(key);
+        out.set(
+          l.a,
+          out.get(l.a).filter((x) => x !== l),
+        );
+        implied.push(l);
+      });
+    }
     const hiddenReal = hiddenNear(links, ids),
       hid = new Map();
     hiddenReal.forEach((n, x) => hid.set(disp(x), (hid.get(disp(x)) || 0) + n));
@@ -4750,6 +4867,7 @@ class DepMap extends Base {
       onQ,
       views: [
         ['map', 'Map'],
+        ['tree', 'Tree'],
         ['list', 'List'],
         ['order', 'Start order'],
       ].map(([id, n]) => ({ name: n, on: view === id, bg: view === id ? '#ffffff' : 'transparent', fw: view === id ? 600 : 500, pick: () => set({ mapView: id }) })),
@@ -4757,6 +4875,8 @@ class DepMap extends Base {
       none: !!q && !found.length && shown.length > 0,
       vMap: view === 'map' && shown.length > 0,
       vList: view === 'list' && found.length > 0,
+      vTree: view === 'tree' && found.length > 0,
+      treeView: h(CompTree, { list: shown, q: S.mapQ, t: BLUE, keepKey: 'map.open' }),
       vOrder: view === 'order' && list.length > 0,
       notOrder: view !== 'order' && list.length > 0,
       // focus
@@ -4781,6 +4901,11 @@ class DepMap extends Base {
         .map((t) => ({ ...t, bg: t.on ? '#101a3a' : '#ffffff', fg: t.on ? '#ffffff' : '#101a3a', label: t.name + ', ' + t.n })),
       showing: part ? 'Showing ' + shown.length + ' of ' + list.length + ' components.' : list.length + ' components.',
       isPart: part,
+      hasImplied: view === 'map' && !only.length && (implied.length > 0 || !!S.mapEvery),
+      everyLink: !!S.mapEvery,
+      implied: S.mapEvery ? 'Every link is drawn.' : nOf(implied.length, 'link is', 'links are') + ' not drawn: other links already lead there.',
+      impliedBtn: S.mapEvery ? 'Only the direct ones' : 'Show them',
+      toggleImplied: () => set({ mapEvery: !S.mapEvery }),
       showAll: () => {
         set({ mapOnly: [] });
         if (f) go('DepMap');
@@ -4788,7 +4913,7 @@ class DepMap extends Base {
       mapView: h(MapView, {
         key: (f ? f.id + f.lv : 'all') + only.join(),
         list: boxes,
-        links: [...dl.values()],
+        links: [...drawn.values()],
         impactOf,
         hidden: hid,
         sel: selD,
@@ -4908,6 +5033,27 @@ function netOf(c, list, by) {
   };
 }
 // ---------- how to access it (1.2, ways in before 1.6): how to open a component
+// The usual ways into Nutanix (2.0b): a CVM by its address, SSH as admin or nutanix; a cluster: Prism Element on its name or virtual IP,
+// and SSH on its virtual IP as admin or nutanix (it lands on the Prism leader CVM); a Prism Central: Prism on its name and on its address,
+// SSH as admin or nutanix. Who signs in to Prism: admin, a local account, or user@domain of the directory. The same as prism_import.py.
+const PRISM_USER = 'admin, a local account or user@domain';
+const usualWaysOf = (kind, fq, ip) => {
+  const w = (k, host, label = '', port = '', extra = '', user = '') => ({ kind: k, label, host, port, extra, user, url: '' }),
+    both = (host, label) => ['admin', 'nutanix'].map((u) => w('ssh', host, label, '', u));
+  const out =
+    kind === 'AHV cluster'
+      ? [w('web', fq || ip, 'Prism Element', '9440', '', PRISM_USER)].concat(ip ? both(ip, 'Prism leader') : [])
+      : kind === 'CVM'
+        ? ip
+          ? both(ip, '')
+          : []
+        : kind === 'Prism Central'
+          ? uniq([fq, ip].filter(Boolean))
+              .map((x) => w('web', x, 'Prism Central', '9440', '', PRISM_USER))
+              .concat(fq || ip ? both(fq || ip, '') : [])
+          : [];
+  return out.filter((x) => x.host);
+};
 const WAYS = {
   web: ['Web page', 443, 'Path, optional', '/'],
   ssh: ['SSH', 22, 'User', 'root'],
@@ -5230,8 +5376,23 @@ class CompPage extends Base {
       safe: !hit.stop.size && !hit.limit.size,
       ...netOf(c, list, by),
       addrs: c.fqdns
-        .map((v) => ({ v, t: 'FQDN', cl: 'Copy ' + v, copy: () => copyText(v, 'FQDN') }))
+        .map((v, k) => ({
+          v,
+          t: 'FQDN' + (!k && cvmsOf(c).length ? ', also a DNS round-robin on its ' + nOf(cvmsOf(c).length, 'CVM', 'CVMs') : ''),
+          cl: 'Copy ' + v,
+          copy: () => copyText(v, 'FQDN'),
+        }))
         .concat(
+          isCvm(c) && c.part && elOf(c.part) && (elOf(c.part).fqdns || [])[0]
+            ? [
+                {
+                  v: elOf(c.part).fqdns[0],
+                  t: 'Cluster FQDN of ' + elOf(c.part).name + ', DNS round-robin on its CVMs',
+                  cl: 'Copy ' + elOf(c.part).fqdns[0],
+                  copy: () => copyText(elOf(c.part).fqdns[0], 'FQDN'),
+                },
+              ]
+            : [],
           c.ips.map((v) => ({ v, t: ((c.roles || {})[v] ? c.roles[v] + ' · ' : '') + where(v), cl: 'Copy ' + v, copy: () => copyText(v, 'IP address') })),
           (c.ranges || []).map((r) => ({
             v: r.from + ' – ' + r.to,
@@ -5254,7 +5415,12 @@ class CompPage extends Base {
   }
 }
 class CompAdmin extends Base {
-  state = { q: '', view: 'list', prod: '' };
+  state = { q: kept('comp.q', ''), view: kept('comp.view', 'tree'), prod: kept('comp.prod', ''), arrange: false };
+  // keep the filter, the view and the product for the next visit of this page
+  setState(o, cb) {
+    for (const k of ['q', 'view', 'prod']) if (o && typeof o === 'object' && k in o) keep('comp.' + k, o[k]);
+    return super.setState(o, cb);
+  }
   renderVals() {
     const q = this.state.q.trim().toLowerCase(),
       found = S.elements.filter((c) => !q || compText(c).includes(q) || verText(c).toLowerCase().includes(q)),
@@ -5263,10 +5429,22 @@ class CompAdmin extends Base {
         S.compEdit = id;
         S.compBack = 'CompAdmin';
       };
+    // the Tree (2.0b): Edit opens the whole cluster for a cluster, as in the list
+    const editOf = (c) =>
+      isClusterRoot(c)
+        ? { href: '#ClusterNew', label: 'Edit the whole cluster ' + c.name, onClick: () => (S.clusterDraft = clusterDraftOf(c)) }
+        : { href: '#CompEdit', label: 'Edit ' + c.name, onClick: edit(c.id) };
+    const vals = this.versions(edit),
+      many = S.elements.length > 8 || !!this.state.q.trim(); // a kept filter stays visible, so it can be cleared
     return {
-      ...this.versions(edit),
+      ...vals,
+      tabTree: this.state.view === 'tree' && !this.state.arrange,
+      arranging: this.state.view === 'tree' && this.state.arrange,
+      treeView: h(CompTree, { list: S.elements, q: this.state.q, t: RED_T, keepKey: 'comp.open', edit: editOf, arrange: () => this.setState({ arrange: true }) }),
+      treeEdit: h(TreeEdit, { onDone: () => this.setState({ arrange: false }) }),
+      showQ: many && (vals.tabList || (this.state.view === 'tree' && !this.state.arrange)),
       add: edit(null),
-      many: S.elements.length > 8,
+      many,
       q: this.state.q,
       onQ: (e) => this.setState({ q: e.target.value }),
       hasLoops: loops.length > 0,
@@ -5300,6 +5478,619 @@ class CompAdmin extends Base {
           };
         }),
     };
+  }
+}
+// ---------- the Components tree (2.0b): folders an admin defines, each holding component types (Administration, Components, Tree)
+// A component shows in the folder of its type; the parts of a cluster (nodes, CVMs) show under their cluster, sorted by type
+// when there are several. The same folders show in the Tree of the Dependency map, with only the components this person may see.
+const NO_FOLDER = 'Not in a folder';
+const plural = (k) => (/s$/i.test(k) ? k : k + 's');
+const nKind = (n, k) => n + ' ' + (n === 1 ? k : plural(k));
+const treeFolders = () => (S.tree && S.tree.folders) || [];
+// The rows of the tree, flattened, as the page shows them. isOpen(key) says if a folder, a cluster or a group of parts is open;
+// a search opens everything that holds a match.
+function treeRows(list, folders, q, isOpen) {
+  const by = new Map(list.map((c) => [c.id, c])),
+    sub = new Map(),
+    typeAt = new Map();
+  folders.forEach((f) => {
+    sub.set(f.parent || '', (sub.get(f.parent || '') || []).concat(f));
+    (f.types || []).forEach((t) => typeAt.has(t.toLowerCase()) || typeAt.set(t.toLowerCase(), f.id));
+  });
+  const parts = new Map(),
+    tops = [];
+  list.forEach((c) => {
+    const up = c.part && c.part !== c.id ? by.get(c.part) : null;
+    if (up && !up.part) parts.set(up.id, (parts.get(up.id) || []).concat(c));
+    else tops.push(c);
+  });
+  const ql = (q || '').trim().toLowerCase(),
+    hit = (c) => !ql || compText(c).includes(ql) || verText(c).toLowerCase().includes(ql),
+    partsShown = (c) => (!ql || hit(c) ? parts.get(c.id) || [] : (parts.get(c.id) || []).filter(hit)),
+    shown = tops.filter((c) => hit(c) || partsShown(c).length > 0);
+  const inFolder = new Map();
+  shown.forEach((c) => {
+    const f = typeAt.get((c.kind || '').toLowerCase()) || '';
+    inFolder.set(f, (inFolder.get(f) || []).concat(c));
+  });
+  // the pseudo folder "Not in a folder" has no id: it holds no subfolder
+  const count = (id) => (inFolder.get(id) || []).length + (id ? sub.get(id) || [] : []).reduce((n, x) => n + count(x.id), 0);
+  const rows = [],
+    open = (k) => !!ql || isOpen(k),
+    sorted = (a) => a.slice().sort((x, y) => plainNum(x.name, y.name));
+  const comp = (c, depth) => {
+    const p = sorted(partsShown(c)),
+      key = 'c:' + c.id,
+      kinds = uniq(p.map((x) => x.kind));
+    rows.push({ t: 'comp', key, depth, c, n: p.length, sum: kinds.map((k) => nKind(p.filter((x) => x.kind === k).length, k)).join(', '), open: open(key) });
+    if (!p.length || !open(key)) return;
+    if (kinds.length < 2) return p.forEach((x) => rows.push({ t: 'comp', key: 'c:' + x.id, depth: depth + 1, c: x, n: 0 }));
+    kinds.forEach((k) => {
+      const gk = 'g:' + c.id + ':' + k,
+        of = p.filter((x) => x.kind === k);
+      rows.push({ t: 'group', key: gk, depth: depth + 1, name: plural(k), n: of.length, open: open(gk) });
+      if (open(gk)) of.forEach((x) => rows.push({ t: 'comp', key: 'c:' + x.id, depth: depth + 2, c: x, n: 0 }));
+    });
+  };
+  const folder = (f, depth) => {
+    const n = count(f.id),
+      key = 'f:' + f.id;
+    if (!n) return;
+    rows.push({ t: 'folder', key, depth, name: f.name, n, open: open(key) });
+    if (!open(key)) return;
+    (f.id ? sub.get(f.id) || [] : []).forEach((x) => folder(x, depth + 1));
+    sorted(inFolder.get(f.id) || []).forEach((c) => comp(c, depth + 1));
+  };
+  (sub.get('') || []).forEach((f) => folder(f, 0));
+  folder({ id: '', name: NO_FOLDER }, 0);
+  return { rows, total: shown.length, matched: ql ? list.filter(hit).length : list.length };
+}
+const FOLDER_SVG = h(
+  'svg',
+  {
+    'aria-hidden': true,
+    width: 20,
+    height: 20,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    style: { flex: 'none' },
+  },
+  h('path', { d: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }),
+);
+const chevron = (open) =>
+  h(
+    'svg',
+    {
+      'aria-hidden': true,
+      width: 18,
+      height: 18,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 2,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+      style: { flex: 'none', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' },
+    },
+    h('path', { d: 'M9 6l6 6-6 6' }),
+  );
+// The tree itself. props: list (the components shown), q (the search), t (colors), keepKey (where the open rows are kept for this tab),
+// edit(c) for admins ({ onClick, href, label }), arrange (admins: opens the folder editor)
+class CompTree extends React.Component {
+  state = { open: kept(this.props.keepKey, []) };
+  setOpen(open) {
+    keep(this.props.keepKey, open);
+    this.setState({ open });
+  }
+  render() {
+    const { list, q = '', t = RED_T, edit, arrange } = this.props,
+      on = new Set(this.state.open),
+      folders = treeFolders(),
+      { rows, total, matched } = treeRows(list, folders, q, (k) => on.has(k)),
+      every = treeRows(list, folders, '', () => true)
+        .rows.filter((r) => r.t !== 'comp' || r.n > 0)
+        .map((r) => r.key),
+      searching = !!q.trim(),
+      toggle = (k) => () => this.setOpen(on.has(k) ? this.state.open.filter((x) => x !== k) : this.state.open.concat(k)),
+      btn = {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        minHeight: 44,
+        padding: '0 16px',
+        borderRadius: 12,
+        border: '1px solid ' + t.line,
+        background: '#ffffff',
+        color: t.ink,
+        font: 'inherit',
+        fontWeight: 600,
+        textDecoration: 'none',
+        boxSizing: 'border-box',
+        cursor: 'pointer',
+      },
+      pad = (d) => 8 + d * 28;
+    const row = (r) => {
+      if (r.t === 'folder' || r.t === 'group') {
+        const inner = [
+          searching ? null : chevron(r.open),
+          r.t === 'folder' ? h('span', { style: { color: t.accent, display: 'flex' } }, FOLDER_SVG) : null,
+          h('span', { style: { fontWeight: r.t === 'folder' ? 650 : 600 } }, r.name),
+          h('span', { style: { marginLeft: 4, padding: '1px 9px', borderRadius: 8, background: '#ffffff', color: t.muted, fontSize: 14, fontWeight: 600 } }, r.n),
+        ];
+        const style = {
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          width: '100%',
+          minHeight: 48,
+          boxSizing: 'border-box',
+          padding: '0 12px 0 ' + pad(r.depth) + 'px',
+          border: 0,
+          borderRadius: 12,
+          background: r.t === 'folder' ? t.soft : 'transparent',
+          color: t.ink,
+          font: 'inherit',
+          textAlign: 'left',
+          cursor: searching ? 'default' : 'pointer',
+        };
+        return h('li', { key: r.key }, searching ? h('div', { style }, inner) : h('button', { type: 'button', 'aria-expanded': r.open, onClick: toggle(r.key), style }, inner));
+      }
+      const c = r.c,
+        e = edit && edit(c),
+        addr = [c.fqdns[0], c.ips[0]].filter(Boolean).join('  ·  ') + (c.fqdns.length + c.ips.length > 2 ? '  +' + (c.fqdns.length + c.ips.length - 2) : '');
+      return h(
+        'li',
+        {
+          key: r.key,
+          style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 12px', padding: '4px 8px 4px ' + pad(r.depth) + 'px', borderBottom: '1px solid ' + (t.rule || t.line) },
+        },
+        r.n
+          ? h(
+              'button',
+              {
+                type: 'button',
+                'aria-expanded': r.open,
+                'aria-label': (r.open ? 'Hide the parts of ' : 'Show the parts of ') + c.name,
+                onClick: searching ? undefined : toggle(r.key),
+                disabled: searching,
+                style: { ...btn, padding: 0, width: 44, border: 0, background: 'transparent' },
+              },
+              chevron(r.open),
+            )
+          : h('span', { style: { width: 44, flex: 'none' } }),
+        h(
+          'a',
+          {
+            href: compHref(c.id),
+            onClick: openComp(c.id),
+            style: { display: 'flex', alignItems: 'center', gap: 12, minHeight: 52, flex: '1 1 260px', minWidth: 0, color: t.ink, textDecoration: 'none' },
+          },
+          h(
+            'span',
+            { style: { flex: 'none', width: 38, height: 38, borderRadius: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', background: t.pick, color: t.accent } },
+            icon(c.kind),
+          ),
+          h(
+            'span',
+            { style: { minWidth: 0 } },
+            h('span', { style: { display: 'block', fontWeight: 600, color: t.accent, overflowWrap: 'anywhere', lineHeight: 1.3 } }, c.name),
+            h('span', { style: { display: 'block', fontSize: 15, color: t.muted } }, c.kind + (r.sum ? ' · ' + r.sum : '') + (c.restricted && edit ? ' · Admins only' : '')),
+          ),
+        ),
+        h('span', { style: { flex: '1 1 260px', minWidth: 0, fontFamily: "'JetBrains Mono', Consolas, monospace", fontSize: 13, color: t.ink, overflowWrap: 'anywhere' } }, addr),
+        e
+          ? h(
+              'span',
+              { style: { display: 'flex', gap: 8, flex: 'none' } },
+              h('a', { href: e.href, onClick: e.onClick, 'aria-label': e.label, style: btn }, 'Edit'),
+              h('a', { href: compHref(c.id), onClick: openComp(c.id), 'aria-label': 'Open ' + c.name, style: btn }, 'Open'),
+            )
+          : null,
+      );
+    };
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+      h(
+        'div',
+        { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
+        h(
+          'span',
+          { role: 'status', style: { color: t.muted, marginRight: 'auto' } },
+          searching
+            ? total
+              ? nOf(matched, 'component matches', 'components match') + ' this search, with the folders that hold them.'
+              : 'Nothing matches this search.'
+            : nOf(total, 'component', 'components') + ', each cluster with its parts under it.',
+        ),
+        searching ? null : h('button', { type: 'button', onClick: () => this.setOpen(every), style: btn }, 'Open all'),
+        searching ? null : h('button', { type: 'button', onClick: () => this.setOpen([]), style: btn }, 'Close all'),
+        arrange ? h('button', { type: 'button', onClick: arrange, style: btn }, FOLDER_SVG, 'Arrange the folders') : null,
+      ),
+      rows.length ? h('ul', { 'aria-label': 'Components by folder', style: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 } }, rows.map(row)) : null,
+    );
+  }
+}
+// The folder editor (admins): folders and subfolders, the types in each. Saved all at once.
+const newFolderId = (folders) => {
+  let id;
+  do id = 'f' + Math.random().toString(36).slice(2, 8);
+  while (folders.some((f) => f.id === id));
+  return id;
+};
+const treeFlat = (folders) => {
+  const sub = new Map(),
+    out = [];
+  folders.forEach((f) => sub.set(f.parent || '', (sub.get(f.parent || '') || []).concat(f)));
+  const walk = (p, d) => (sub.get(p) || []).forEach((f) => (out.push({ f, d }), walk(f.id, d + 1)));
+  walk('', 1);
+  return out;
+};
+const treeHeight = (folders, id) => 1 + Math.max(0, ...folders.filter((x) => x.parent === id).map((x) => treeHeight(folders, x.id)));
+const TREE_DEPTH = 4;
+class TreeEdit extends React.Component {
+  state = { folders: treeFolders().map((f) => ({ ...f, types: (f.types || []).slice() })), add: {}, err: '', note: '', busy: false };
+  change(fn, note = '') {
+    this.setState((z) => {
+      const folders = z.folders.map((f) => ({ ...f, types: f.types.slice() }));
+      const err = fn(folders) || '';
+      return err ? { err, note: '' } : { folders: treeFlat(folders).map((x) => x.f), err: '', note };
+    });
+  }
+  render() {
+    const t = RED_T,
+      { folders, add, err, note, busy } = this.state,
+      flat = treeFlat(folders),
+      depthOf = new Map(flat.map((x) => [x.f.id, x.d])),
+      inUse = (k) => S.elements.filter((c) => c.kind.toLowerCase() === k.toLowerCase()).length,
+      placed = new Map(folders.flatMap((f) => f.types.map((k) => [k.toLowerCase(), f]))),
+      known = uniq(CFG.type.all().concat(((S.tree && S.tree.usual) || []).flatMap((f) => f.types))),
+      loose = known.filter((k) => !placed.has(k.toLowerCase())),
+      looseUsed = loose.filter(inUse),
+      btn = {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        minHeight: 40,
+        minWidth: 40,
+        padding: '0 12px',
+        borderRadius: 10,
+        border: '1px solid ' + t.line,
+        background: '#ffffff',
+        color: t.ink,
+        font: 'inherit',
+        fontSize: 15,
+        fontWeight: 600,
+        cursor: 'pointer',
+        boxSizing: 'border-box',
+      },
+      field = { minHeight: 42, boxSizing: 'border-box', padding: '0 12px', font: 'inherit', color: t.ink, background: '#ffffff', border: '1px solid ' + t.line, borderRadius: 10 };
+    const sibs = (folders_, f) => folders_.filter((x) => (x.parent || '') === (f.parent || ''));
+    const ops = {
+      up: (id) =>
+        this.change((fs) => {
+          const f = fs.find((x) => x.id === id),
+            s = sibs(fs, f),
+            j = s.indexOf(f);
+          if (j < 1) return;
+          const a = fs.indexOf(f),
+            b = fs.indexOf(s[j - 1]);
+          [fs[a], fs[b]] = [fs[b], fs[a]];
+        }),
+      down: (id) =>
+        this.change((fs) => {
+          const f = fs.find((x) => x.id === id),
+            s = sibs(fs, f),
+            j = s.indexOf(f);
+          if (j < 0 || j >= s.length - 1) return;
+          const a = fs.indexOf(f),
+            b = fs.indexOf(s[j + 1]);
+          [fs[a], fs[b]] = [fs[b], fs[a]];
+        }),
+      into: (id) =>
+        this.change((fs) => {
+          const f = fs.find((x) => x.id === id),
+            s = sibs(fs, f),
+            j = s.indexOf(f);
+          if (j < 1) return 'There is no folder above it at the same level to move it into.';
+          const p = s[j - 1];
+          if (depthOf.get(p.id) + treeHeight(fs, f.id) > TREE_DEPTH) return 'Keep at most ' + TREE_DEPTH + ' levels of folders.';
+          f.parent = p.id;
+          fs.splice(fs.indexOf(f), 1);
+          fs.push(f);
+        }),
+      out: (id) =>
+        this.change((fs) => {
+          const f = fs.find((x) => x.id === id),
+            p = fs.find((x) => x.id === f.parent);
+          if (!p) return;
+          f.parent = p.parent || '';
+          fs.splice(fs.indexOf(f), 1);
+          fs.splice(fs.indexOf(p) + 1, 0, f);
+        }),
+      addSub: (id) =>
+        this.change((fs) => {
+          if (id && depthOf.get(id) >= TREE_DEPTH) return 'Keep at most ' + TREE_DEPTH + ' levels of folders.';
+          fs.push({ id: newFolderId(fs), name: 'New folder', parent: id || '', types: [] });
+        }),
+      del: (id) =>
+        this.change((fs) => {
+          const f = fs.find((x) => x.id === id),
+            kids = fs.filter((x) => x.parent === id);
+          kids.forEach((x) => {
+            x.parent = f.parent || '';
+            fs.splice(fs.indexOf(x), 1);
+          });
+          fs.splice(fs.indexOf(f), 1, ...kids);
+        }, 'Folder deleted. Its subfolders moved up one level, and its types are in no folder now.'),
+      name: (id, v) => this.change((fs) => void (fs.find((x) => x.id === id).name = v.slice(0, 60))),
+      addType: (id) => {
+        const k = (add[id] || '').trim().replace(/\s+/g, ' ');
+        if (!k) return;
+        if (k.length > 40) return this.setState({ err: 'A type has at most 40 characters.' });
+        const same = known.find((x) => x.toLowerCase() === k.toLowerCase()) || k,
+          was = placed.get(k.toLowerCase());
+        this.setState({ add: { ...add, [id]: '' } });
+        this.change(
+          (fs) => {
+            fs.forEach((x) => (x.types = x.types.filter((y) => y.toLowerCase() !== k.toLowerCase())));
+            fs.find((x) => x.id === id).types.push(same);
+          },
+          was && was.id !== id ? same + ' moved here from ' + was.name + '.' : known.includes(same) ? '' : same + ' is a new type: it joins Component types when you save.',
+        );
+      },
+      dropType: (id, k) => this.change((fs) => void (fs.find((x) => x.id === id).types = fs.find((x) => x.id === id).types.filter((y) => y !== k))),
+    };
+    const save = async () => {
+      if (flat.some((x) => !x.f.name.trim())) return this.setState({ err: 'Give every folder a name.' });
+      this.setState({ busy: true, err: '' });
+      try {
+        const d = await call('PUT', '/api/names/tree', { folders: flat.map(({ f }) => ({ id: f.id, name: f.name, parent: f.parent || '', types: f.types })) });
+        if (d.state) set(d.state);
+        toast('Folders saved');
+        this.props.onDone();
+      } catch (e) {
+        this.setState({ err: e.message, busy: false });
+      }
+    };
+    const icoBtn = (label, onClick, text, off) =>
+      h('button', { type: 'button', 'aria-label': label, title: label, onClick, disabled: !!off, style: { ...btn, opacity: off ? 0.4 : 1, cursor: off ? 'default' : 'pointer' } }, text);
+    return h(
+      'section',
+      { 'aria-label': 'Arrange the folders', style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+      h('h2', { style: { margin: 0, fontSize: 21, fontWeight: 650 } }, 'Arrange the folders'),
+      h(
+        'p',
+        { style: { margin: 0, color: t.muted, maxWidth: '80ch' } },
+        'Each folder holds component types. A component shows in the folder of its type, and the nodes and CVMs of a cluster show under their cluster. A type sits in one folder. Everyone sees these folders, each with only the components they may see. At most ' +
+          TREE_DEPTH +
+          ' levels.',
+      ),
+      h(
+        'ol',
+        { style: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 } },
+        flat.map(({ f, d }, i) => {
+          const s = sibs(folders, f),
+            j = s.indexOf(f),
+            listId = 'tt-' + f.id;
+          return h(
+            'li',
+            { key: f.id, style: { marginLeft: (d - 1) * 32, padding: 12, borderRadius: 14, background: t.soft, display: 'flex', flexDirection: 'column', gap: 10 } },
+            h(
+              'div',
+              { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
+              h('span', { style: { color: t.accent, display: 'flex' } }, FOLDER_SVG),
+              h('label', { htmlFor: 'tn-' + f.id, style: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' } }, 'Name of folder ' + (i + 1)),
+              h('input', { id: 'tn-' + f.id, value: f.name, maxLength: 60, onChange: (e) => ops.name(f.id, e.target.value), style: { ...field, flex: '1 1 220px', fontWeight: 600 } }),
+              icoBtn('Move ' + f.name + ' up', () => ops.up(f.id), '↑', j < 1),
+              icoBtn('Move ' + f.name + ' down', () => ops.down(f.id), '↓', j >= s.length - 1),
+              icoBtn('Move ' + f.name + ' out of its folder', () => ops.out(f.id), '←', !f.parent),
+              icoBtn('Move ' + f.name + ' into the folder above it', () => ops.into(f.id), '→', j < 1),
+              icoBtn('Add a subfolder to ' + f.name, () => ops.addSub(f.id), '+ Subfolder', d >= TREE_DEPTH),
+              icoBtn('Delete ' + f.name, () => ops.del(f.id), 'Delete'),
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 } },
+              f.types.length ? null : h('span', { style: { color: t.muted, fontSize: 15 } }, 'No type: only its subfolders show in it.'),
+              f.types.map((k) =>
+                h(
+                  'span',
+                  {
+                    key: k,
+                    style: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 4px 2px 10px', borderRadius: 10, background: '#ffffff', border: '1px solid ' + t.line, fontSize: 15 },
+                  },
+                  k,
+                  h('span', { style: { color: t.muted, fontSize: 13 } }, inUse(k) ? ' · ' + inUse(k) : ' · none yet'),
+                  h(
+                    'button',
+                    { type: 'button', 'aria-label': 'Take ' + k + ' out of ' + f.name, onClick: () => ops.dropType(f.id, k), style: { ...btn, minHeight: 30, minWidth: 30, padding: 0, border: 0 } },
+                    '×',
+                  ),
+                ),
+              ),
+              h('label', { htmlFor: 'ta-' + f.id, style: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' } }, 'Add a type to ' + f.name),
+              h('input', {
+                id: 'ta-' + f.id,
+                list: listId,
+                value: add[f.id] || '',
+                placeholder: 'Add a type',
+                maxLength: 40,
+                onChange: (e) => this.setState({ add: { ...add, [f.id]: e.target.value } }),
+                onKeyDown: (e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    ops.addType(f.id);
+                  }
+                },
+                style: { ...field, flex: '0 1 220px', minHeight: 38 },
+              }),
+              h(
+                'datalist',
+                { id: listId },
+                loose.map((k) => h('option', { key: k, value: k })),
+              ),
+              h('button', { type: 'button', onClick: () => ops.addType(f.id), style: btn }, 'Add'),
+            ),
+          );
+        }),
+      ),
+      h('div', null, h('button', { type: 'button', onClick: () => ops.addSub(''), style: btn }, '+ Add a folder')),
+      looseUsed.length ? h('p', { style: { margin: 0, color: t.muted } }, 'In no folder, so under “' + NO_FOLDER + '”: ' + looseUsed.join(', ') + '.') : null,
+      note ? h('p', { role: 'status', style: { margin: 0, color: '#1f5a33' } }, note) : null,
+      err ? h('p', { role: 'alert', style: { margin: 0, color: '#9b1219', fontWeight: 600 } }, err) : null,
+      h(
+        'div',
+        { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
+        h(
+          'button',
+          { type: 'button', onClick: save, disabled: busy, style: { ...btn, minHeight: 46, padding: '0 20px', background: t.ink, color: '#ffffff', border: 0 } },
+          busy ? 'Saving…' : 'Save the folders',
+        ),
+        h('button', { type: 'button', onClick: () => this.props.onDone(), style: { ...btn, minHeight: 46 } }, 'Cancel'),
+        h(
+          'button',
+          {
+            type: 'button',
+            onClick: () => this.setState({ folders: ((S.tree && S.tree.usual) || []).map((f) => ({ ...f, types: f.types.slice() })), note: 'The usual folders are back. Save to keep them.', err: '' }),
+            style: { ...btn, minHeight: 46 },
+          },
+          'Back to the usual folders',
+        ),
+      ),
+    );
+  }
+}
+// ---------- Look for clusters, nodes and CVMs (2.0b): what Prism has, compared with Components, then the clusters ticked are added or changed
+// The server runs every change and undoes it to show it, so what is listed is what would happen, problems included (prism_import.py).
+class PrismFound extends React.Component {
+  state = { busy: false, res: null, done: null, pick: [], err: '' };
+  async look() {
+    this.setState({ busy: true, err: '', done: null });
+    try {
+      const d = await call('POST', '/api/components/' + this.props.id + '/prism/clusters');
+      this.setState({ busy: false, res: d, pick: d.clusters.filter((x) => (x.state === 'new' || x.state === 'changes') && !x.problem).map((x) => x.key) });
+    } catch (e) {
+      this.setState({ busy: false, err: e.message });
+    }
+  }
+  async add() {
+    this.setState({ busy: true, err: '' });
+    try {
+      const d = await call('POST', '/api/components/' + this.props.id + '/prism/clusters/add', { keys: this.state.pick });
+      if (d.state) set(d.state);
+      const ok = d.clusters.filter((x) => x.done).length;
+      toast(ok ? nOf(ok, 'cluster', 'clusters') + ' added or changed from Prism' : 'Nothing changed');
+      this.setState({ busy: false, done: d.clusters, res: null, pick: [] });
+    } catch (e) {
+      this.setState({ busy: false, err: e.message });
+    }
+  }
+  render() {
+    const t = RED_T,
+      { busy, res, done, pick, err } = this.state,
+      btn = {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        minHeight: 46,
+        padding: '0 20px',
+        borderRadius: 12,
+        border: '1px solid ' + t.rule,
+        background: '#ffffff',
+        color: t.ink,
+        font: 'inherit',
+        fontWeight: 600,
+        cursor: 'pointer',
+      },
+      tag = (x) =>
+        x.problem
+          ? ['Cannot be added', '#fde0dd', '#8c0f16']
+          : x.state === 'new'
+            ? ['New', '#dff3e6', '#1f5a33']
+            : x.state === 'changes'
+              ? [nOf(x.changes.length, 'change', 'changes'), '#fff1cc', '#4a2f00']
+              : ['The same as in Components', t.soft, t.muted],
+      list = (items, color) =>
+        items.length
+          ? h(
+              'ul',
+              { style: { margin: 0, paddingLeft: 22, color, fontSize: 15, display: 'flex', flexDirection: 'column', gap: 2 } },
+              items.map((x, i) => h('li', { key: i, style: { overflowWrap: 'anywhere' } }, x)),
+            )
+          : null;
+    const card = (x) => {
+      const [tt, bg, fg] = tag(x),
+        can = (x.state === 'new' || x.state === 'changes') && !x.problem,
+        id = 'pf-' + x.key.replace(/[^a-zA-Z0-9-]/g, '');
+      return h(
+        'li',
+        { key: x.key, style: { padding: 14, borderRadius: 14, border: '1px solid ' + t.rule, display: 'flex', flexDirection: 'column', gap: 8 } },
+        h(
+          'div',
+          { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 } },
+          can
+            ? h('input', {
+                id,
+                type: 'checkbox',
+                checked: pick.includes(x.key),
+                onChange: () => this.setState({ pick: pick.includes(x.key) ? pick.filter((k) => k !== x.key) : pick.concat(x.key) }),
+                style: { width: 22, height: 22, margin: 0, accentColor: t.accent },
+              })
+            : null,
+          h('label', { htmlFor: can ? id : undefined, style: { fontWeight: 650, fontSize: 18 } }, x.as && x.as !== x.name ? x.as + ' (' + x.name + ' in Prism)' : x.name),
+          h('span', { style: { padding: '3px 10px', borderRadius: 8, fontSize: 14, fontWeight: 600, background: bg, color: fg } }, tt),
+        ),
+        x.problem ? h('p', { role: 'alert', style: { margin: 0, color: '#9b1219', fontWeight: 600 } }, x.problem) : null,
+        list(x.changes, t.ink),
+        list(x.notes, t.muted),
+      );
+    };
+    const shown = done || (res && res.clusters) || [];
+    return h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 8, borderTop: '1px solid ' + t.rule } },
+      h('h3', { style: { margin: 0, fontSize: 19, fontWeight: 650 } }, 'Clusters, nodes and CVMs in Prism'),
+      h(
+        'p',
+        { style: { margin: 0, color: t.muted, maxWidth: '80ch' } },
+        'Adminbox reads the AHV clusters, their nodes and CVMs, their addresses and the network of the nodes (virtual switches, bond mode, and the switch port of each card when LLDP is on), then compares them with Components. Nothing changes until you tick a cluster and add it. Nothing is ever removed.',
+      ),
+      h(
+        'div',
+        null,
+        h('button', { type: 'button', onClick: () => this.look(), disabled: busy, style: btn }, busy && !res ? 'Reading Prism…' : done || res ? 'Look again' : 'Look for clusters, nodes and CVMs'),
+      ),
+      err ? h('p', { role: 'alert', style: { margin: 0, color: '#9b1219', fontWeight: 600 } }, err) : null,
+      done
+        ? h(
+            'p',
+            { role: 'status', style: { margin: 0 } },
+            nOf(done.filter((x) => x.done).length, 'cluster was', 'clusters were') + ' added or changed.' + (done.some((x) => x.problem) ? ' The ones with a problem were not.' : ''),
+          )
+        : null,
+      res && !res.clusters.length ? h('p', { role: 'status', style: { margin: 0 } }, 'Prism has no AHV cluster.') : null,
+      shown.length ? h('ul', { 'aria-label': 'Clusters in Prism', style: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 } }, shown.map(card)) : null,
+      res && res.clusters.length
+        ? h(
+            'div',
+            { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 } },
+            h(
+              'button',
+              { type: 'button', onClick: () => this.add(), disabled: busy || !pick.length, style: { ...btn, border: 0, background: pick.length ? t.ink : '#b8a9a7', color: '#ffffff' } },
+              busy ? 'Adding…' : 'Add or change the ' + nOf(pick.length, 'cluster', 'clusters') + ' ticked',
+            ),
+            h('span', { style: { color: t.muted, fontSize: 15 } }, 'Prism is read again first: what it says then is what is kept.'),
+          )
+        : null,
+    );
   }
 }
 // A cluster with parts opens Edit the whole cluster: every setting of the cluster and its nodes in one form
@@ -5363,9 +6154,10 @@ CompAdmin.prototype.versions = function (edit) {
     tabList: s.view === 'list',
     tabVers: s.view === 'vers',
     views: [
+      ['tree', 'Tree'],
       ['list', 'List'],
       ['vers', 'Versions in use'],
-    ].map(([id, n]) => ({ name: n, on: s.view === id, bg: s.view === id ? '#ffffff' : 'transparent', fw: s.view === id ? 600 : 500, pick: () => this.setState({ view: id }) })),
+    ].map(([id, n]) => ({ name: n, on: s.view === id, bg: s.view === id ? '#ffffff' : 'transparent', fw: s.view === id ? 600 : 500, pick: () => this.setState({ view: id, arrange: false }) })),
     prod,
     prods: [{ v: '', t: 'Every product' }].concat(prods.map((p) => ({ v: p, t: p }))),
     onProd: (e) => this.setState({ prod: e.target.value }),
@@ -5413,7 +6205,13 @@ class CompEdit extends Base {
     if (!this.old) return { on: true, help, isNew: true };
     const now_ = S.elements.find((x) => x.id === this.old.id) || this.old,
       cfg = (now_.meta || {}).prism || {},
-      p = this.state.pr || { url: cfg.url || 'https://' + ((this.old.fqdns || [])[0] || (this.old.ips || [])[0] || 'prism') + ':9440', acc: cfg.acc || '', env: cfg.env || '', auto: cfg.on !== false };
+      p = this.state.pr || {
+        url: cfg.url || 'https://' + ((this.old.fqdns || [])[0] || (this.old.ips || [])[0] || 'prism') + ':9440',
+        acc: cfg.acc || '',
+        env: cfg.env || '',
+        auto: cfg.on !== false,
+        add: !!cfg.add,
+      };
     const up = (o) => this.setState({ pr: { ...p, ...o } });
     const accs = S.accounts.filter((a) => !a.approval && a.has.length),
       a = accs.find((x) => x.id === p.acc);
@@ -5438,6 +6236,9 @@ class CompEdit extends Base {
       onEnv: (e) => up({ env: e.target.value }),
       auto: p.auto,
       toggleAuto: () => up({ auto: !p.auto }),
+      add: p.add,
+      toggleAdd: () => up({ add: !p.add }),
+      found: cfg.url ? h(PrismFound, { id: this.old.id }) : null,
       has: !!cfg.url,
       cant: !a || !/^https:\/\//.test(p.url.trim()) || this.state.prBusy,
       status: cfg.at
@@ -5454,7 +6255,7 @@ class CompEdit extends Base {
       lines: res && res.ok ? (res.lines.length ? res.lines : ['Nothing changed.']) : [],
       save: async () => {
         this.setState({ prBusy: true, prRes: null });
-        const r = await act('PUT', '/api/components/' + this.old.id + '/prism', { url: p.url.trim(), acc: p.acc, env: p.env, on: p.auto });
+        const r = await act('PUT', '/api/components/' + this.old.id + '/prism', { url: p.url.trim(), acc: p.acc, env: p.env, on: p.auto, add: p.auto && p.add });
         this.setState({ prBusy: false, prRes: r, pr: null });
         if (r) toast(r.ok ? 'Versions read from Prism' : 'Saved, but Prism could not be read');
       },
@@ -5509,9 +6310,10 @@ class CompEdit extends Base {
         ['IPMI over HTTPS', { kind: 'web', label: 'IPMI', via: '*oob', port: '', extra: '', user: 'ADMIN' }],
       ],
       CVM: [
-        ['Prism over HTTPS', { kind: 'web', label: 'Prism Element', via: 'name', port: '9440', extra: '', user: 'admin' }],
-        ['SSH as nutanix', { kind: 'ssh', label: '', via: 'name', port: '', extra: 'nutanix' }],
-        ['SCP as nutanix', { kind: 'scp', label: '', via: 'name', port: '', extra: 'nutanix' }],
+        ['SSH as admin', { kind: 'ssh', label: '', via: 'CVM', port: '', extra: 'admin' }],
+        ['SSH as nutanix', { kind: 'ssh', label: '', via: 'CVM', port: '', extra: 'nutanix' }],
+        ['Prism over HTTPS', { kind: 'web', label: 'Prism Element', via: 'name', port: '9440', extra: '', user: PRISM_USER }],
+        ['SCP as nutanix', { kind: 'scp', label: '', via: 'CVM', port: '', extra: 'nutanix' }],
       ],
     };
     const groups = kindsOf.map((k) => {
@@ -5677,7 +6479,10 @@ class CompEdit extends Base {
       setW = (f) => this.setState((z) => ({ d: { ...z.d, access: f(z.d.access || []) }, del: false }));
     const at = (i, o) => setW((l) => l.map((w, j) => (j === i ? { ...w, ...o } : w))),
       hosts = uniq((d.fqdns || []).concat(d.ips || []));
-    const found = foundWays({ ...d, access: list, ips: d.ips || [], fqdns: d.fqdns || [] });
+    const found = foundWays({ ...d, access: list, ips: d.ips || [], fqdns: d.fqdns || [] }),
+      roleIp = (r) => Object.keys(d.roles || {}).find((ip) => d.roles[ip] === r && (d.ips || []).includes(ip)),
+      same = (a, b) => a.kind === b.kind && (a.host || '').trim() === b.host && wayPort(a) === wayPort(b) && (a.extra || '').trim() === b.extra,
+      usual = usualWaysOf(d.kind, (d.fqdns || [])[0] || '', roleIp(d.kind === 'CVM' ? 'CVM' : 'Cluster virtual IP') || (d.ips || [])[0] || '').filter((w) => !list.some((a) => same(a, w)));
     return {
       kinds: WAY_KINDS,
       hosts,
@@ -5729,9 +6534,11 @@ class CompEdit extends Base {
           if (f) f.focus();
         });
       },
-      found: found.length > 0,
-      foundText: 'The last scan found these open on its addresses:',
-      foundWays: found.map((w) => ({ name: wayName(w) + (w.port ? ' ' + w.port : ''), add: () => setW((l) => l.concat(w)) })),
+      found: found.length + usual.length > 0,
+      foundText: usual.length ? 'Usual for ' + d.kind + (found.length ? ', then open at the last scan:' : ':') : 'The last scan found these open on its addresses:',
+      foundWays: usual
+        .map((w) => ({ name: wayName(w) + (w.kind === 'ssh' ? ' ' + w.extra + '@' : ' ') + w.host + (w.port ? ':' + w.port : ''), add: () => setW((l) => l.concat(w)) }))
+        .concat(found.map((w) => ({ name: wayName(w) + (w.port ? ' ' + w.port : ''), add: () => setW((l) => l.concat(w)) }))),
       waysBad: list.some((w) => !wayLink(w) || (w.port !== '' && w.port != null && !(+w.port >= 1 && +w.port <= 65535))),
     };
   }
@@ -5823,7 +6630,7 @@ class CompEdit extends Base {
             sw: n.sw,
             onSw: (e) => setN(i, k, { sw: e.target.value }),
             port: n.port,
-            onPort: (e) => setN(i, k, { port: e.target.value.slice(0, 30) }),
+            onPort: (e) => setN(i, k, { port: e.target.value.slice(0, 60) }),
             nl: 'NIC ' + (k + 1) + ' of ' + (v.name || 'this vswitch'),
             rl: 'Remove NIC ' + (k + 1) + ' of ' + (v.name || 'this vswitch'),
             remove: () => setV(i, { nics: v.nics.filter((_, m) => m !== k) }),
@@ -6138,6 +6945,8 @@ class CompEdit extends Base {
     const all = (id) => (side === 'needs' ? links.find((l) => l.all && l.a === this.id && l.b === id) : links.find((l) => l.all && l.b === this.id && l.a === id)),
       others = S.elements.filter((x) => x.id !== this.id),
       lq = s.lq.trim().toLowerCase();
+    const usedF = new Set(others.flatMap((x) => (x.fqdns || []).map((f) => f.toLowerCase()))),
+      usedI = new Set(others.flatMap((x) => x.ips || []));
     const taken = others.some((x) => x.name.toLowerCase() === d.name.trim().toLowerCase()),
       loop = loopsOf(draft, links).find((g) => g.includes(this.id)),
       label = (id) => (id === this.id ? d.name.trim() || 'this component' : (draft.find((x) => x.id === id) || {}).name),
@@ -6223,9 +7032,10 @@ class CompEdit extends Base {
       ips: chipsOf('ips'),
       fqErr: s.fqErr,
       ipErr: s.ipErr,
+      // 2.0b: a server already on another component is not offered again
       cfqdn: this.combo(
         'cfqdn',
-        S.servers.filter((x) => !d.fqdns.includes(x.f)).map(srvOpt),
+        S.servers.filter((x) => !d.fqdns.includes(x.f) && !usedF.has(x.f.toLowerCase()) && !split(x.ip).some((i) => usedI.has(i))).map(srvOpt),
         (id) => {
           const x = S.servers.find((v) => v.id === id);
           up({ fqdns: uniq(d.fqdns.concat(x.f)), ips: uniq(d.ips.concat(split(x.ip).filter(isIp))) });
@@ -6243,7 +7053,7 @@ class CompEdit extends Base {
               .filter(isIp)
               .map((i) => ({ id: i, name: i, sub: x.f })),
           )
-          .filter((x) => !d.ips.includes(x.id)),
+          .filter((x) => !d.ips.includes(x.id) && !usedI.has(x.id) && !usedF.has(x.sub.toLowerCase())),
         addIp,
         addIp,
         '',
@@ -7142,8 +7952,21 @@ const formPorts = (vss, n) => {
   );
   return o;
 };
+// [kind, label, port, path or user, who signs in to a web page, 'ip' to use the address even when there is a name]
 const USUAL_WAYS = {
-  nutanix: { cl: [['web', 'Prism Element', '9440', '', 'admin']], node: [['ssh', '', '', 'root']], ctl: [['ssh', '', '', 'nutanix']], oob: [['web', 'IPMI', '', '', 'ADMIN']] },
+  nutanix: {
+    cl: [
+      ['web', 'Prism Element', '9440', '', PRISM_USER],
+      ['ssh', 'Prism leader', '', 'admin', '', 'ip'],
+      ['ssh', 'Prism leader', '', 'nutanix', '', 'ip'],
+    ],
+    node: [['ssh', '', '', 'root']],
+    ctl: [
+      ['ssh', '', '', 'admin', '', 'ip'],
+      ['ssh', '', '', 'nutanix', '', 'ip'],
+    ],
+    oob: [['web', 'IPMI', '', '', 'ADMIN']],
+  },
   vmware: {
     vc: [['web', 'vCenter', '', '/ui', 'administrator@vsphere.local']],
     node: [
@@ -7702,14 +8525,15 @@ class ClusterNew extends Base {
       envOld = envAll.filter((x) => inEnv(x.f) || wasIn(x));
     const UW = USUAL_WAYS[P_.id] || {},
       oobRole = P_.roles.find((r) => /IPMI|iDRAC|iLO|BMC/.test(r));
-    const mkWays = (list, host) => (host ? (list || []).map(([kind, label, port, extra, user]) => ({ kind, label, host, port, extra, user: user || '', url: '' })) : []);
+    const mkWays = (list, host, ip) =>
+      host ? (list || []).map(([kind, label, port, extra, user, via]) => ({ kind, label, host: via === 'ip' ? ip || host : host, port, extra, user: user || '', url: '' })) : [];
     const vcIp = (clIps.find((c) => c.role === 'vCenter' && c.v) || {}).v;
     const usual = !s.waysOn
       ? { cl: [], node: () => [], ctl: () => [] }
       : {
-          cl: P_.id === 'vmware' ? mkWays(UW.vc, vcIp) : mkWays(UW.cl, dom ? fq(base) : clIp),
-          node: (r) => mkWays(UW.node, dom ? r.fqdn : r.cells[0].v).concat(oobRole ? mkWays(UW.oob, (r.cells[P_.roles.indexOf(oobRole)] || {}).v) : []),
-          ctl: (r) => mkWays(UW.ctl, dom ? r.fqdn : r.cells[0].v),
+          cl: P_.id === 'vmware' ? mkWays(UW.vc, vcIp) : mkWays(UW.cl, dom ? fq(base) : clIp, clIp),
+          node: (r) => mkWays(UW.node, dom ? r.fqdn : r.cells[0].v, r.cells[0].v).concat(oobRole ? mkWays(UW.oob, (r.cells[P_.roles.indexOf(oobRole)] || {}).v) : []),
+          ctl: (r) => mkWays(UW.ctl, dom ? r.fqdn : r.cells[0].v, r.cells[0].v),
         };
     const wayText = (w) => wayName(w) + ' ' + (wayCmd(w) || wayLink(w)) + (w.user ? ' as ' + w.user : '');
     const usualText = [
@@ -12256,7 +13080,7 @@ class ClusterNet extends Base {
         if (moved) changes.push(x.name + ' ' + co.nic + ': ' + was.trim() + ' → ' + p_);
         return {
           port: portOf(x, co.k),
-          on: (e) => setP(x.id, co.k, e.target.value.slice(0, 30)),
+          on: (e) => setP(x.id, co.k, e.target.value.slice(0, 60)),
           al: 'Port of ' + co.nic + ' on ' + x.name,
           err,
           line: err ? '#9b1219' : moved ? '#2a1210' : '#a0827f',
@@ -12829,10 +13653,24 @@ class Demands extends Base {
       }),
       take: guard(() => post('take', undefined, 'It is yours')),
       run: guard(async () => {
-        if (d.runs.length && s.rerun !== d.id) return this.setState({ rerun: d.id });
+        if (d.runs.some((r) => !r.dry) && s.rerun !== d.id) return this.setState({ rerun: d.id });
         this.setState({ rerun: '' });
-        await post('run', undefined, 'Automation started');
+        if (await post('run', { dry: false, ...typedBody(s, 'd') }, 'Automation started')) this.setState({ dPass: '' });
       }),
+      dryRun: guard(async () => {
+        if (await post('run', { dry: true, ...typedBody(s, 'd') }, 'Dry run started: nothing that writes is sent')) this.setState({ dPass: '' });
+      }),
+      dVault: s.dSign !== 'typed',
+      dTyped: s.dSign === 'typed',
+      pickVault: () => this.setState({ dSign: 'vault', dPass: '' }),
+      pickTyped: () => this.setState({ dSign: 'typed' }),
+      dKind: s.dKind || 'directory',
+      onKind: (e) => this.setState({ dKind: e.target.value }),
+      dLogin: s.dLogin || '',
+      dLoginPh: typedPh(s.dKind),
+      onLogin: (e) => this.setState({ dLogin: e.target.value }),
+      dPass: s.dPass || '',
+      onPass: (e) => this.setState({ dPass: e.target.value }),
       done: guard(async () => {
         if (await post('done', { text: note }, 'Marked done')) this.setState({ note: '' });
       }),
@@ -12851,6 +13689,53 @@ class Demands extends Base {
 }
 
 // The automation of a demand (1.9b): what it calls, the Run button, and each run with its steps.
+// 2.0b: what a step of automation does to the other system, and what a dry run does with it (as automation.kind and automation._dry)
+const autoDry = (st) => {
+  if (st.how === 'http' && st.method === 'GET') return 'send';
+  if (['check', 'skip', 'send'].includes(st.dry) && !(st.dry === 'send' && st.how !== 'http')) return st.dry;
+  return st.how === 'http' && st.auth === 'none' ? 'skip' : 'check';
+};
+const autoKind = (st) => {
+  if (st.how === 'awx') return 'runs a playbook';
+  if (st.how === 'model') return 'creates';
+  const m = st.method || 'POST';
+  if (m === 'GET' || autoDry(st) === 'send') return 'only reads';
+  return { PUT: 'changes', PATCH: 'changes', DELETE: 'deletes' }[m] || (st.auth !== 'none' ? 'creates' : 'sends a message');
+};
+const KIND_COLORS = {
+  'only reads': ['#e3f3ea', '#07452f'],
+  creates: ['#e6eefc', '#1d3d99'],
+  'sends a message': ['#e6eefc', '#1d3d99'],
+  changes: ['#fff0cc', '#6b4300'],
+  deletes: ['#fde2e2', '#8f1d1d'],
+  'runs a playbook': ['#efe6fb', '#5b2a9a'],
+};
+// the steps of a run or a test, for the page: not sent in a dry run is neither a success nor a failure
+const runSteps = (list) =>
+  (list || []).map((x) => ({
+    name: x.name,
+    result: (x.result || '').replace(/\.$/, ''),
+    mark: x.dry === 'not sent' ? '–' : x.ok ? '✓' : '✕',
+    fg: x.dry === 'not sent' ? '#55607f' : x.ok ? '#14532d' : '#7a1712',
+    keptText: Object.entries(x.kept || {})
+      .map(([k, v]) => k + ' = ' + v)
+      .join(', '),
+    req: x.req || '',
+    answer: x.answer || '',
+  }));
+// an account typed for one run or test: what the server needs, and the example under the user name
+const typedBody = (s, pre) => {
+  const typed = s[pre + 'Sign'] === 'typed';
+  return { typed, kind: s[pre + 'Kind'] || 'directory', login: typed ? (s[pre + 'Login'] || '').trim() : '', password: typed ? s[pre + 'Pass'] || '' : '' };
+};
+const typedPh = (kind) => {
+  if (kind === 'local') return 'admin';
+  const id = String(me() || '')
+    .split('|')
+    .pop();
+  return id.includes('@') ? id : (id || 'jeremie.moreau') + '@emeagso2026.local';
+};
+
 function demAutoVals(d, again) {
   if (!d.auto) return { auto: false };
   const when =
@@ -12866,28 +13751,29 @@ function demAutoVals(d, again) {
     plan: d.plan || [],
     running: d.running,
     canRun: d.canRun,
-    runLabel: again ? 'Click again to run it again' : d.runs.length ? 'Run again' : 'Run the automation',
+    canDry: d.canDry,
+    signs: d.signs,
+    dryHelp:
+      'A dry run sends only what reads: a step that writes is checked with a GET to its address instead, or not sent, and an AWX template runs in check mode. It never marks the demand done.' +
+      (d.st === 'wait' ? ' It can be done before approval.' : ''),
+    runLabel: again ? 'Click again to run it again' : d.runs.filter((r) => !r.dry).length ? 'Run again' : 'Run the automation',
     runs: d.runs
       .slice()
       .reverse()
       .map((r) => {
         const [w, bg, fg] = st[r.state === 'running' && !d.running ? 'failed' : r.state] || st.failed;
         return {
-          title: (r.state === 'running' && !d.running ? 'Stopped (Adminbox restarted)' : w) + ', ' + demWhen(Date.parse(r.at)) + (r.by ? ', ' + r.by : ''),
-          bg,
+          title:
+            (r.dry ? 'Dry run, ' : '') +
+            (r.state === 'running' && !d.running ? 'Stopped (Adminbox restarted)' : r.dry ? w.toLowerCase() : w) +
+            ', ' +
+            demWhen(Date.parse(r.at)) +
+            (r.by ? ', ' + r.by : '') +
+            (r.typed ? ', as ' + r.typed : ''),
+          bg: r.dry && r.state === 'ok' ? '#eef1f8' : bg,
           fg,
           error: r.error || '',
-          steps: (r.steps || []).map((x) => ({
-            name: x.name,
-            result: x.result.replace(/\.$/, ''),
-            mark: x.ok ? '✓' : '✕',
-            fg: x.ok ? '#14532d' : '#7a1712',
-            keptText: Object.entries(x.kept || {})
-              .map(([k, v]) => k + ' = ' + v)
-              .join(', '),
-            req: x.req || '',
-            answer: x.answer || '',
-          })),
+          steps: runSteps(r.steps),
         };
       }),
   };
@@ -13219,6 +14105,85 @@ class DemandForms extends Base {
     );
     return [];
   }
+  // 2.0b: a dry run or a test for real of the design on the screen, with the answers of the preview
+  componentWillUnmount() {
+    clearTimeout(this._tt);
+    this._gone = true;
+  }
+  async followTest(id) {
+    clearTimeout(this._tt);
+    try {
+      const r = await call('GET', '/api/demand-forms/automation/test/' + id);
+      if (this._gone) return;
+      const ended = r.state !== 'running';
+      this.setState(ended ? { test: r, tBusy: false, tPass: '' } : { test: r });
+      if (!ended) this._tt = setTimeout(() => this.followTest(id), 1500);
+    } catch (e) {
+      if (!this._gone) this.setState({ err: e.message, tBusy: false });
+    }
+  }
+  testVals(d, au) {
+    const s = this.state,
+      T = s.test,
+      busy = !!s.tBusy;
+    const go = async (dry) => {
+      if (!dry && !s.tSure) return this.setState({ tSure: true });
+      this.setState({ tSure: false, tBusy: true, test: null, err: '' });
+      try {
+        const r = await call('POST', '/api/demand-forms/automation/test', {
+          fields: d.fields,
+          auto: au,
+          answers: demAnswers(d.fields, s.pans).out,
+          name: d.name || '',
+          dry,
+          sure: !dry,
+          ...typedBody(s, 't'),
+        });
+        this.followTest(r.id);
+      } catch (e) {
+        this.setState({ err: e.message, tBusy: false });
+        toast(e.message);
+      }
+    };
+    const head = !T
+      ? 'Starting…'
+      : T.state === 'running'
+        ? T.dry
+          ? 'Dry run running…'
+          : 'Running for real…'
+        : T.state === 'ok'
+          ? T.dry
+            ? 'The dry run succeeded: nothing was changed.'
+            : 'Every step succeeded.'
+          : T.state === 'stopped'
+            ? 'The test stopped without an end (Adminbox restarted).'
+            : T.dry
+              ? 'The dry run found a problem: the steps after it did not run.'
+              : 'A step failed: the steps after it did not run.';
+    return {
+      tVault: s.tSign !== 'typed',
+      tTyped: s.tSign === 'typed',
+      pickVault: () => this.setState({ tSign: 'vault', tPass: '' }),
+      pickTyped: () => this.setState({ tSign: 'typed' }),
+      tKind: s.tKind || 'directory',
+      onKind: (e) => this.setState({ tKind: e.target.value }),
+      tLogin: s.tLogin || '',
+      tLoginPh: typedPh(s.tKind),
+      onLogin: (e) => this.setState({ tLogin: e.target.value }),
+      tPass: s.tPass || '',
+      onPass: (e) => this.setState({ tPass: e.target.value }),
+      tBusy: busy,
+      dryRun: () => go(true),
+      realRun: () => go(false),
+      realSure: !!s.tSure,
+      realLabel: s.tSure ? 'Click again: run for real' : 'Run for real',
+      hasTest: busy || !!T,
+      tHead: head,
+      tColor: !T || T.state === 'running' ? '#2a1210' : T.state === 'ok' ? '#07452f' : '#9b1219',
+      tError: T ? T.error || '' : '',
+      tSteps: runSteps(T ? T.steps : []).map((x) => ({ ...x, color: x.fg, kept: x.keptText, more: !!(x.req || x.answer) })),
+    };
+  }
   autoVals(d) {
     const s = this.state,
       au = d.auto && d.auto.steps ? d.auto : { on: !!(d.auto && d.auto.on), when: 'team', done: false, steps: [] },
@@ -13321,6 +14286,29 @@ class DemandForms extends Base {
         moveUp: () => move(i - 1),
         moveDown: () => move(i + 1),
         del: () => upA({ steps: au.steps.filter((x, j) => j !== i) }),
+        kindTxt: autoKind(st),
+        kindBg: KIND_COLORS[autoKind(st)][0],
+        kindFg: KIND_COLORS[autoKind(st)][1],
+        dryNow: {
+          send: 'In a dry run it is sent: it only reads.',
+          skip: 'In a dry run it is not sent.',
+          check: st.how === 'awx' ? 'In a dry run the job runs in check mode, if the template asks for the job type at launch.' : 'In a dry run a GET to its address is sent instead.',
+        }[autoDry(st)],
+        dryCan: !(st.how === 'http' && st.method === 'GET'),
+        dry: autoDry(st),
+        dryOpts:
+          st.how === 'awx'
+            ? opt([
+                ['check', 'Run the job in check mode (Ansible --check), if the template asks for the job type at launch'],
+                ['skip', 'Launch nothing'],
+              ])
+            : opt(
+                [
+                  ['check', 'Send a GET to its address instead: checks the address, the sign-in, and that it exists'],
+                  ['skip', 'Send nothing (such as a webhook)'],
+                ].concat(st.how === 'http' ? [['send', 'Send it: this call only reads (such as a v3 …/list)']] : []),
+              ),
+        onDry: (e) => upS(i, { dry: e.target.value }),
       };
       if (st.how === 'http') {
         const pasted = s.curl[i] || '';
@@ -13449,6 +14437,19 @@ class DemandForms extends Base {
         canAdd: au.steps.length < 5,
         add: () => upA({ steps: au.steps.concat(newStep(au.steps.length + 1)) }),
         noAccs: !accs.length,
+        warn: (() => {
+          const risky = au.steps.map((st, i) => [i + 1, autoKind(st)]).filter(([, k]) => k === 'changes' || k === 'deletes');
+          if (au.when !== 'approved' || !risky.length) return '';
+          const parts = risky.map(([n, k], j) => (j ? 'step ' : 'Step ') + n + ' ' + k);
+          return (
+            'This form runs by itself as soon as ' +
+            (d.approve ? 'a manager approves' : 'a demand is sent') +
+            ', and ' +
+            (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0].toLowerCase()) +
+            ' existing things. Test it with a dry run first, or choose The team presses Run.'
+          );
+        })(),
+        ...this.testVals(d, au),
         calls: (s.calls || []).map((c) => ({ ...c, ok: !c.error })),
         hasCalls: !!s.calls,
         preview: async () => {

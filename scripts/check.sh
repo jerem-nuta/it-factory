@@ -2,7 +2,7 @@
 # Checks a running Adminbox, without changing anything.
 #   sudo bash scripts/check.sh
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 BAD=0
 say() { if [ "$2" = ok ]; then echo "OK      $1"; else echo "PROBLEM $1${3:+: $3}"; BAD=1; fi; }
 get() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2-; }

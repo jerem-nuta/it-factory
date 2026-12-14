@@ -307,6 +307,16 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
 
     Activity: "Cluster created", "Address taken over", "Components replaced".
     """
+    cl, taken, added = create(c, body)
+    return c.done(id=cl.id, taken=taken, servers=added)
+
+
+def create(c: Ctx, body: ClusterIn) -> tuple[Element, int, int]:
+    """Make a cluster, its nodes and its controllers, checked as a whole.
+
+    Gives the cluster, the addresses taken and the rows added in Environments. Also used by the clusters read from Prism (2.0b),
+    where c may be the automatic scan.
+    """
     p = Place(c)
     p.over = {ip.strip() for ip in body.takeover if net.is_v4(ip.strip())}
     before = {ip: (x.name, p.taken[(x.id, ip)].host or p.taken[(x.id, ip)].owner) for ip in p.over for x in [p.subnet_of(ip)] if x and (x.id, ip) in p.taken}
@@ -429,7 +439,7 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
     if rep:
         c.audit("Components replaced", cl.name, f"{len(rep)} replaced by the new cluster: " + ", ".join(sorted(e.name for e in rep)))
     c.audit("Cluster created", cl.name, ". ".join(words) + ". Parts: " + ", ".join(x.name for x in nodes + ctls) + ".")
-    return c.done(id=cl.id, taken=taken, servers=added)
+    return cl, taken, added
 
 
 # ---------- the network of the nodes of a cluster, and how to access its parts, in one save each
@@ -571,6 +581,15 @@ def edit_cluster(cluster_id: str, body: ClusterIn, c: Ctx = Depends(admin)):
     """Edit cluster: PUT /api/clusters/{cluster_id}. Admins only.
 
     Activity: "Cluster changed".
+    """
+    cl, changes, taken, added = change(c, cluster_id, body)
+    return c.done(id=cl.id, changes=changes, taken=taken, servers=added)
+
+
+def change(c: Ctx, cluster_id: str, body: ClusterIn) -> tuple[Element, int, int, int]:
+    """Edit the whole cluster, checked as a whole.
+
+    Gives the cluster, how many changes, the addresses taken and the rows added in Environments. Also used by the clusters read from Prism (2.0b).
     """
     cl = c.s.get(Element, cluster_id)
     if not cl:
@@ -745,4 +764,4 @@ def edit_cluster(cluster_id: str, body: ClusterIn, c: Ctx = Depends(admin)):
     if added:
         words.append(f"{added} added in Environments")
     c.audit("Cluster changed", cl.name, "; ".join(words)[:3000] or "nothing changed")
-    return c.done(id=cl.id, changes=len(words), taken=taken, servers=added)
+    return cl, len(words), taken, added
