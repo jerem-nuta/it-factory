@@ -565,6 +565,7 @@ const KINDS = [
 ];
 export const TYPES = [
   'Network',
+  'Switch fabric',
   'Switch',
   'Firewall',
   'Node',

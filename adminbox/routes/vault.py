@@ -278,9 +278,11 @@ def change_server(server_id: str, body: ServerIn, c: Ctx = Depends(admin)):
     x = c.s.get(Server, server_id)
     if x is None:
         raise Stop(404, "This server does not exist.")
-    before = x.f
+    before, cats = x.f, list(x.cats or [])
     _fill(c, x, body)
-    c.audit("Server changed", x.f, f"{x.ip}, {x.env}")
+    added, gone = [k for k in x.cats if k not in cats], [k for k in cats if k not in x.cats]
+    what = "".join([f"; categories added: {', '.join(added)}" if added else "", f"; categories removed: {', '.join(gone)}" if gone else ""])
+    c.audit("Server changed", x.f, f"{x.ip}, {x.env}{what}")
     # Its taken addresses in Network that carry the old name follow the new one
     if before != x.f:
         for row in c.s.scalars(select(IpAddress).where(IpAddress.fqdn == before, IpAddress.ip.in_(re.split(r"[\s,;]+", x.ip)))):

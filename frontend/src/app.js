@@ -151,6 +151,7 @@ const NOBODY = () => ({
   compId: null,
   compEdit: null,
   compBack: 'CompAdmin', // where this person is in the pages
+  fabEdit: null, // 2.0d: the switch fabric to open in Administration, Components
 });
 let S = { ...NOBODY(), app: 'Adminbox', pub: { dirs: [], maint: {}, emergency: false }, started: false, loginMsg: '' },
   root = null,
@@ -1502,6 +1503,13 @@ class Environments extends Base {
     const link = (n) => (isNew ? upd({ acc: cur.acc.concat(n) }) : act('POST', '/api/accounts/' + A.find((a) => a.name === n).id + '/add', { server: cur.id }, n + ' added to this server'));
     const names = uniq(this.catNames().concat(cur.cats)),
       addCat = (c) => (editing ? upd({ cats: uniq(cur.cats.concat(c)) }) : act('PUT', '/api/servers/' + cur.id, { ...body(cur), cats: uniq(cur.cats.concat(c)) }, 'Category added')),
+      // 2.0d: an admin takes a category off the server, as it was added
+      rmCat = (c) =>
+        readOnly()
+          ? roToast()
+          : editing
+            ? upd({ cats: cur.cats.filter((x) => x !== c) })
+            : act('PUT', '/api/servers/' + cur.id, { ...body(cur), cats: cur.cats.filter((x) => x !== c) }, 'Category ' + c + ' removed from ' + cur.f),
       linked = A.filter((a) => curAcc.includes(a.name));
     return {
       q: s.q,
@@ -1509,6 +1517,7 @@ class Environments extends Base {
       fcats: s.fc.map((name) => ({ name, label: 'Stop searching in ' + name, remove: () => this.setState({ fc: s.fc.filter((c) => c !== name) }) })),
       cf: this.combo('cf', names.filter((n) => !s.fc.includes(n)).map(catOpt), (c) => this.setState({ fc: s.fc.concat(c), add: null })),
       cc: { ...this.combo('cc', names.filter((n) => !cur.cats.includes(n)).map(catOpt), addCat, addCat), menu: h(CatMenu, { taken: cur.cats, pick: addCat, create: addCat }) },
+      catChips: (cur.cats || []).map((name) => ({ name, can: S.role === 'Admin', view: S.role !== 'Admin', label: 'Remove the category ' + name, remove: () => rmCat(name) })),
       ca: this.combo(
         'ca',
         A.filter((a) => !curAcc.includes(a.name)).map((a) => ({ id: a.name, name: a.name, sub: a.restricted ? 'Admins only' : a.desc })),
@@ -4754,6 +4763,12 @@ class DepMap extends Base {
     const drill = ((S.mapDrill && S.mapDrill.steps) || []).filter((st) => by.has(st.id)),
       last = drill[drill.length - 1],
       drillIds = drill.length ? new Set(drill.map((st) => st.id).concat((under(last.id).get(last.kind) || []).filter((x) => !drill.some((st) => st.id === x)))) : null;
+    // 2.0d: switches shown with their fabric
+    if (drillIds)
+      [...drillIds].forEach((x) => {
+        const c = by.get(x);
+        if (c && c.kind === 'Switch' && c.part && isFabric(by.get(c.part))) drillIds.add(c.part);
+      });
     const shown = drillIds ? list.filter((c) => drillIds.has(c.id)) : list.filter((c) => (!near || near.has(c.id)) && (!only.length || only.includes(c.kind) || (f && c.id === f.id))),
       ids = new Set(shown.map((c) => c.id)),
       part = shown.length < list.length;
@@ -4771,17 +4786,22 @@ class DepMap extends Base {
     const shared = f ? list.filter((c) => c.all && !near.has(c.id) && c.id !== f.id) : [],
       fc = f && by.get(f.id);
     const focus = (id) => go(mapHref(id.startsWith('fold:') ? id.slice(5) : id, f ? f.lv : '1'));
-    // Folding: the nodes and CVMs of a cluster show as one box until it is unfolded
+    // Folding: the nodes and CVMs of a cluster show as one box until it is unfolded. 2.0d: the switches of a fabric fold into
+    // the fabric's own box, when the fabric is shown.
     const partsOf = new Map();
     list.forEach((c) => {
       if (c.part && by.has(c.part) && c.part !== c.id) partsOf.set(c.part, (partsOf.get(c.part) || []).concat(c.id));
     });
     const foldOf = new Map();
     partsOf.forEach((m, cl) => {
-      if (!S.unfold.includes(cl) && !drillIds) m.forEach((x) => foldOf.set(x, 'fold:' + cl));
+      if (S.unfold.includes(cl) || drillIds) return;
+      const fab = isFabric(by.get(cl));
+      if (fab && !ids.has(cl)) return;
+      m.forEach((x) => foldOf.set(x, fab ? cl : 'fold:' + cl));
     });
-    const disp = (x) => foldOf.get(x) || x,
-      real = (x) => (x.startsWith('fold:') ? partsOf.get(x.slice(5)) : [x]);
+    const folded = (x) => partsOf.has(x) && foldOf.get(partsOf.get(x)[0]) === x, // a fabric with its switches in its box
+      disp = (x) => foldOf.get(x) || x,
+      real = (x) => (x.startsWith('fold:') ? partsOf.get(x.slice(5)) : folded(x) ? [x].concat(partsOf.get(x)) : [x]);
     const plural = (k) => (/s$/i.test(k) ? k : /(x|ch|sh)$/i.test(k) ? k + 'es' : k + 's'),
       noteOf = (c) =>
         (c.deps || [])
@@ -4791,8 +4811,17 @@ class DepMap extends Base {
     const boxes = [];
     shown.forEach((c) => {
       const fid = foldOf.get(c.id);
+      if (!fid && folded(c.id)) {
+        const sw = partsOf.get(c.id).map((x) => by.get(x));
+        return boxes.push({
+          ...c,
+          note: (((c.meta || {}).fabric || {}).mode || 'Fabric') + ': ' + sw.map((x) => x.name).join(', '),
+          fqdns: c.fqdns.concat(sw.flatMap((x) => x.fqdns)),
+          ips: c.ips.concat(sw.flatMap((x) => x.ips)),
+        });
+      }
       if (!fid) return boxes.push(noteOf(c) ? { ...c, note: noteOf(c) } : c);
-      if (boxes.some((b) => b.id === fid)) return;
+      if (!fid.startsWith('fold:') || boxes.some((b) => b.id === fid)) return;
       const m = partsOf
           .get(c.part)
           .filter((x) => ids.has(x))
@@ -4870,7 +4899,7 @@ class DepMap extends Base {
       return { stop, limit, nStop: r.stop.size, nLimit: r.limit.size };
     };
     const selD = S.mapSel && ids.has(S.mapSel) ? disp(S.mapSel) : S.mapSel && S.mapSel.startsWith('fold:') && boxes.some((b) => b.id === S.mapSel) ? S.mapSel : null;
-    const fold = (cl, open) => set({ unfold: open ? S.unfold.concat(cl) : S.unfold.filter((x) => x !== cl), mapSel: open ? S.mapSel : 'fold:' + cl, mapAlso: [] });
+    const fold = (cl, open) => set({ unfold: open ? S.unfold.concat(cl) : S.unfold.filter((x) => x !== cl), mapSel: open ? S.mapSel : isFabric(by.get(cl)) ? cl : 'fold:' + cl, mapAlso: [] });
     // what to look at inside the selected one: View its CVMs (4), View its node, View its network attachment (2 switches)
     const words = (k) => {
         const p = plural(k);
@@ -4909,7 +4938,15 @@ class DepMap extends Base {
                 v.name +
                 (v.mode ? ' · ' + v.mode : '') +
                 ': ' +
-                (v.nics.length ? v.nics.map((n) => n.nic + ' → ' + (by.has(n.sw) ? by.get(n.sw).name : 'a switch') + (n.port ? ' ' + n.port : '')).join('; ') : 'no card on a known switch'),
+                (v.nics.length
+                  ? v.nics
+                      .map((n) => {
+                        const sw = by.get(n.sw),
+                          fab = sw && sw.part && isFabric(by.get(sw.part)) ? ' (fabric ' + by.get(sw.part).name + ')' : '';
+                        return n.nic + ' → ' + (sw ? sw.name : 'a switch') + (n.port ? ' ' + n.port : '') + fab;
+                      })
+                      .join('; ')
+                  : 'no card on a known switch'),
             )
           : [];
     return {
@@ -5366,7 +5403,7 @@ class CompPage extends Base {
         S.netOf = c.id;
       },
       canAll: S.role === 'Admin' && isClusterRoot(c),
-      editMain: isClusterRoot(c) ? '#ClusterNew' : '#CompEdit',
+      editMain: isFabric(c) ? '#CompAdmin' : isClusterRoot(c) ? '#ClusterNew' : '#CompEdit',
       ...(() => {
         const l = (c.meta || {}).vnics || [],
           sub = (id) => S.subnets.find((k) => k.id === id),
@@ -5414,7 +5451,8 @@ class CompPage extends Base {
       see: () => {},
       seeHref: mapHref(c.id),
       edit: () => {
-        if (isClusterRoot(c)) S.clusterDraft = clusterDraftOf(c);
+        if (isFabric(c)) S.fabEdit = c.id;
+        else if (isClusterRoot(c)) S.clusterDraft = clusterDraftOf(c);
         else {
           S.compEdit = c.id;
           S.compBack = 'CompPage';
@@ -5485,7 +5523,7 @@ class CompPage extends Base {
   }
 }
 class CompAdmin extends Base {
-  state = { q: kept('comp.q', ''), view: kept('comp.view', 'tree'), prod: kept('comp.prod', ''), arrange: false };
+  state = { q: kept('comp.q', ''), view: kept('comp.view', 'tree'), prod: kept('comp.prod', ''), arrange: false, fabric: takeFabric() };
   // keep the filter, the view and the product for the next visit of this page
   setState(o, cb) {
     for (const k of ['q', 'view', 'prod']) if (o && typeof o === 'object' && k in o) keep('comp.' + k, o[k]);
@@ -5500,19 +5538,34 @@ class CompAdmin extends Base {
         S.compBack = 'CompAdmin';
       };
     // the Tree (2.0b): Edit opens the whole cluster for a cluster, as in the list
+    // 2.0d: a switch fabric opens its own editor, here on this page
+    const fabEdit = (c) => (e) => {
+      if (e && e.preventDefault) e.preventDefault();
+      this.setState({ fabric: fabricDraft(c), arrange: false });
+      window.scrollTo(0, 0);
+    };
     const editOf = (c) =>
-      isClusterRoot(c)
-        ? { href: '#ClusterNew', label: 'Edit the whole cluster ' + c.name, onClick: () => (S.clusterDraft = clusterDraftOf(c)) }
-        : { href: '#CompEdit', label: 'Edit ' + c.name, onClick: edit(c.id) };
+      isFabric(c)
+        ? { href: '#CompAdmin', label: 'Edit the switch fabric ' + c.name, onClick: fabEdit(c) }
+        : isClusterRoot(c)
+          ? { href: '#ClusterNew', label: 'Edit the whole cluster ' + c.name, onClick: () => (S.clusterDraft = clusterDraftOf(c)) }
+          : { href: '#CompEdit', label: 'Edit ' + c.name, onClick: edit(c.id) };
     const vals = this.versions(edit),
+      fab = this.state.fabric,
       many = S.elements.length > 8 || !!this.state.q.trim(); // a kept filter stays visible, so it can be cleared
     return {
       ...vals,
-      tabTree: this.state.view === 'tree' && !this.state.arrange,
-      arranging: this.state.view === 'tree' && this.state.arrange,
+      // while a fabric is edited, only its editor shows
+      ...(fab ? { tabList: false, tabVers: false } : {}),
+      fabricOpen: !!fab,
+      notFab: !fab,
+      fabricEdit: fab ? h(FabricEdit, { key: fab.id || 'new', draft: fab, onDone: () => this.setState({ fabric: null }) }) : null,
+      newFabric: fabEdit(null),
+      tabTree: !fab && this.state.view === 'tree' && !this.state.arrange,
+      arranging: !fab && this.state.view === 'tree' && this.state.arrange,
       treeView: h(CompTree, { list: S.elements, q: this.state.q, t: RED_T, keepKey: 'comp.open', edit: editOf, arrange: () => this.setState({ arrange: true }) }),
       treeEdit: h(TreeEdit, { onDone: () => this.setState({ arrange: false }) }),
-      showQ: many && (vals.tabList || (this.state.view === 'tree' && !this.state.arrange)),
+      showQ: !fab && many && (vals.tabList || (this.state.view === 'tree' && !this.state.arrange)),
       add: edit(null),
       many,
       q: this.state.q,
@@ -5525,7 +5578,7 @@ class CompAdmin extends Base {
         .slice()
         .sort(byName)
         .map((c) => {
-          const cl = isClusterRoot(c);
+          const e = editOf(c);
           return {
             name: c.name,
             kind: c.kind,
@@ -5535,19 +5588,243 @@ class CompAdmin extends Base {
             vers: verText(c) || '—',
             needs: needText(c) || 'Nothing',
             who: c.restricted ? 'Admins only' : 'Everyone',
-            el: (cl ? 'Edit the whole cluster ' : 'Edit ') + c.name,
+            el: e.label,
             ol: 'Open ' + c.name,
-            edit: cl
-              ? () => {
-                  S.clusterDraft = clusterDraftOf(c);
-                }
-              : edit(c.id),
-            editHref: cl ? '#ClusterNew' : '#CompEdit',
+            edit: e.onClick,
+            editHref: e.href,
             open: openComp(c.id),
             href: compHref(c.id),
           };
         }),
     };
+  }
+}
+// ---------- switch fabrics (2.0d): two switches or more that work as one, such as a top-of-rack pair (MLAG, vPC, VLT) or a stack
+// A fabric is a component of type Switch fabric; its switches are its parts. Made and changed in Administration, Components.
+const FABRIC = 'Switch fabric',
+  FAB_MODES = [
+    ['MLAG', 'MLAG (Arista and others)'],
+    ['vPC', 'vPC (Cisco Nexus)'],
+    ['VLT', 'VLT (Dell)'],
+    ['Stack', 'Stack (several switches as one)'],
+    ['Other', 'Other'],
+  ];
+const isFabric = (c) => !!c && c.kind === FABRIC;
+const fabricDraft = (c) =>
+  c
+    ? { id: c.id, name: c.name, mode: ((c.meta || {}).fabric || {}).mode || 'MLAG', switches: S.elements.filter((x) => x.part === c.id).map((x) => x.id), desc: c.desc || '' }
+    : { id: null, name: '', mode: 'MLAG', switches: [], desc: '' };
+// the fabric a component page asked to edit (Edit on its page)
+const takeFabric = () => {
+  const c = S.fabEdit && S.elements.find((x) => x.id === S.fabEdit);
+  S.fabEdit = null;
+  return isFabric(c) ? fabricDraft(c) : null;
+};
+// The name the switches of a pair share: ecx-r1r3-tor-sw1 and ecx-r1r3-tor-sw2 give ecx-r1r3-tor
+const fabricStem = (n) => (/\.[a-z]/i.test(n) ? n.split('.')[0] : n).replace(/[-_.]?(?:sw|switch|leaf|spine|member|unit)?[-_.]?(?:\d+|[ab])$/i, '').replace(/[-_.]+$/, '');
+// Switches not in a fabric yet whose names say they are a pair (or more)
+function fabricSuggestions() {
+  const free = S.elements.filter((c) => c.kind === 'Switch' && !c.part),
+    by = new Map();
+  free.forEach((c) => {
+    const st = fabricStem(c.name),
+      k = st.toLowerCase();
+    if (!st || k === c.name.toLowerCase()) return;
+    const g = by.get(k) || { name: st, ids: [] };
+    by.set(k, { ...g, ids: g.ids.concat(c.id) });
+  });
+  return [...by.values()].filter((g) => g.ids.length > 1 && !S.elements.some((c) => c.name.toLowerCase() === g.name.toLowerCase()));
+}
+class FabricEdit extends React.Component {
+  state = { ...this.props.draft, busy: false, err: '', sure: false };
+  async save() {
+    const { id, name, mode, switches, desc } = this.state;
+    if (!name.trim()) return this.setState({ err: 'Give the fabric a name, such as ecx-r1r3-tor.' });
+    if (switches.length < 2) return this.setState({ err: 'Tick two switches or more.' });
+    this.setState({ busy: true, err: '' });
+    try {
+      const d = await call(id ? 'PUT' : 'POST', id ? '/api/fabrics/' + encodeURIComponent(id) : '/api/fabrics', { name: name.trim(), mode, switches, desc });
+      if (d.state) set(d.state);
+      toast(id ? 'Switch fabric ' + name.trim() + ' saved.' : 'Switch fabric ' + name.trim() + ' created.');
+      this.props.onDone();
+    } catch (e) {
+      this.setState({ busy: false, err: e.message });
+    }
+  }
+  async remove() {
+    const { id, name } = this.state;
+    this.setState({ busy: true, err: '' });
+    try {
+      const d = await call('DELETE', '/api/components/' + encodeURIComponent(id));
+      if (d.state) set(d.state);
+      toast('Switch fabric ' + name + ' deleted. Its switches stay, on their own.');
+      this.props.onDone();
+    } catch (e) {
+      this.setState({ busy: false, err: e.message, sure: false });
+    }
+  }
+  render() {
+    const t = RED_T,
+      { id, name, mode, switches, desc, busy, err, sure } = this.state,
+      was = id ? S.elements.find((x) => x.id === id) : null,
+      all = S.elements.filter((c) => c.kind === 'Switch').sort((a, b) => plainNum(a.name, b.name)),
+      sugg = id ? [] : fabricSuggestions(),
+      nameOf_ = (x) => (S.elements.find((c) => c.id === x) || {}).name,
+      btn = {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        minHeight: 46,
+        padding: '0 20px',
+        borderRadius: 12,
+        border: '1px solid ' + t.rule,
+        background: '#ffffff',
+        color: t.ink,
+        font: 'inherit',
+        fontWeight: 600,
+        cursor: 'pointer',
+        boxSizing: 'border-box',
+      },
+      dark = { ...btn, border: 0, background: t.ink, color: '#ffffff' },
+      field = { width: '100%', minHeight: 46, boxSizing: 'border-box', padding: '0 14px', font: 'inherit', color: t.ink, background: '#ffffff', border: '1px solid ' + t.line, borderRadius: 12 },
+      label = { display: 'block', fontWeight: 600, marginBottom: 6 },
+      tick = (x) => () => this.setState({ switches: switches.includes(x) ? switches.filter((y) => y !== x) : switches.concat(x), err: '' });
+    return h(
+      'section',
+      { 'aria-labelledby': 'fab-t', style: { display: 'flex', flexDirection: 'column', gap: 20, padding: 24, border: '1px solid ' + t.rule, borderRadius: 18 } },
+      h(
+        'div',
+        null,
+        h('h2', { id: 'fab-t', style: { margin: 0, fontSize: 24, fontWeight: 700 } }, was ? 'Switch fabric ' + was.name : 'New switch fabric'),
+        h(
+          'p',
+          { style: { margin: '6px 0 0', color: t.muted, maxWidth: '75ch' } },
+          'Two switches or more that work as one, such as a top-of-rack pair. On the dependency map the switches fold into the fabric; each node keeps each card on its own switch, so what one switch down stops stays exact.',
+        ),
+      ),
+      sugg.length
+        ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+            h('span', { style: { fontWeight: 600 } }, 'Found in the switch names'),
+            h(
+              'div',
+              { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
+              sugg.map((g) =>
+                h(
+                  'button',
+                  {
+                    key: g.name,
+                    type: 'button',
+                    onClick: () => this.setState({ name: g.name, switches: g.ids, err: '' }),
+                    'aria-pressed': name === g.name && switches.length === g.ids.length && g.ids.every((x) => switches.includes(x)),
+                    style: { ...btn, minHeight: 44, padding: '6px 14px', textAlign: 'left', flexDirection: 'column', alignItems: 'flex-start', gap: 0 },
+                  },
+                  h('span', null, g.name),
+                  h('span', { style: { fontSize: 14, fontWeight: 400, color: t.muted } }, g.ids.map(nameOf_).join(', ')),
+                ),
+              ),
+            ),
+          )
+        : null,
+      h(
+        'div',
+        { style: { display: 'flex', flexWrap: 'wrap', gap: 16 } },
+        h(
+          'div',
+          { style: { flex: '1 1 280px' } },
+          h('label', { htmlFor: 'fab-name', style: label }, 'Name'),
+          h('input', { id: 'fab-name', value: name, maxLength: 80, placeholder: 'ecx-r1r3-tor', onChange: (e) => this.setState({ name: e.target.value, err: '' }), style: field }),
+        ),
+        h(
+          'div',
+          { style: { flex: '1 1 280px' } },
+          h('label', { htmlFor: 'fab-mode', style: label }, 'How they work together'),
+          h(
+            'select',
+            { id: 'fab-mode', value: mode, onChange: (e) => this.setState({ mode: e.target.value }), style: field },
+            FAB_MODES.map(([v, n]) => h('option', { key: v, value: v }, n)),
+          ),
+        ),
+      ),
+      h(
+        'fieldset',
+        { style: { margin: 0, padding: 0, border: 0, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } },
+        h('legend', { style: { padding: 0, fontWeight: 600, marginBottom: 6 } }, 'Its switches, two or more (' + switches.length + ' ticked)'),
+        all.length
+          ? all.map((c) => {
+              const other = c.part && c.part !== id ? nameOf_(c.part) : '',
+                hasParts = S.elements.some((x) => x.part === c.id),
+                off = !!other || hasParts,
+                fid = 'fab-sw-' + c.id;
+              return h(
+                'div',
+                {
+                  key: c.id,
+                  style: { display: 'flex', alignItems: 'center', gap: 12, minHeight: 44, padding: '2px 10px', borderRadius: 10, background: switches.includes(c.id) ? t.pick : 'transparent' },
+                },
+                h('input', {
+                  id: fid,
+                  type: 'checkbox',
+                  checked: switches.includes(c.id),
+                  disabled: off,
+                  onChange: tick(c.id),
+                  style: { width: 20, height: 20, margin: 0, accentColor: t.accent, flex: 'none' },
+                }),
+                h(
+                  'label',
+                  { htmlFor: fid, style: { display: 'flex', flexWrap: 'wrap', gap: '0 12px', minWidth: 0, color: off ? t.muted : t.ink, cursor: off ? 'default' : 'pointer' } },
+                  h('span', { style: { fontWeight: 600 } }, c.name),
+                  h('span', { style: { fontFamily: "'JetBrains Mono', Consolas, monospace", fontSize: 13, alignSelf: 'center' } }, c.ips[0] || c.fqdns[0] || ''),
+                  other
+                    ? h('span', { style: { fontSize: 15 } }, 'In ' + other + ': take it out there first')
+                    : hasParts
+                      ? h('span', { style: { fontSize: 15 } }, 'Other components are part of it')
+                      : null,
+                ),
+              );
+            })
+          : h(
+              'p',
+              { style: { margin: 0, color: t.muted } },
+              'No switch yet. Add the switches first, as components of type Switch, or read a Prism Central: it adds the switches its nodes see by LLDP.',
+            ),
+      ),
+      h(
+        'div',
+        null,
+        h('label', { htmlFor: 'fab-desc', style: label }, 'Description (optional)'),
+        h('textarea', {
+          id: 'fab-desc',
+          value: desc,
+          maxLength: 300,
+          rows: 2,
+          onChange: (e) => this.setState({ desc: e.target.value }),
+          style: { ...field, padding: '10px 14px', resize: 'vertical' },
+        }),
+      ),
+      err ? h('p', { role: 'alert', style: { margin: 0, color: '#9b1219', fontWeight: 500 } }, err) : null,
+      sure
+        ? h(
+            'div',
+            {
+              role: 'group',
+              'aria-label': 'Delete',
+              style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '14px 18px', borderRadius: 14, background: '#ffe2a3', color: '#4a2f00' },
+            },
+            h('span', { style: { flex: '1 1 260px' } }, 'Delete the fabric ' + (was ? was.name : '') + '? Its switches stay, on their own, with their links to the nodes.'),
+            h('button', { type: 'button', disabled: busy, onClick: () => this.remove(), style: { ...dark, background: '#9b1219' } }, 'Yes, delete it'),
+            h('button', { type: 'button', onClick: () => this.setState({ sure: false }), style: btn }, 'Keep it'),
+          )
+        : h(
+            'div',
+            { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
+            h('button', { type: 'button', disabled: busy, onClick: () => this.save(), style: dark }, busy ? 'Saving…' : was ? 'Save the fabric' : 'Create the fabric'),
+            h('button', { type: 'button', onClick: () => this.props.onDone(), style: btn }, 'Cancel'),
+            was ? h('button', { type: 'button', onClick: () => this.setState({ sure: true }), style: { ...btn, marginLeft: 'auto', color: '#9b1219' } }, 'Delete the fabric') : null,
+          ),
+    );
   }
 }
 // ---------- the Components tree (2.0b): folders an admin defines, each holding component types (Administration, Components, Tree)
@@ -10661,18 +10938,22 @@ class NameList extends Base {
       cantSave: !nm || !!taken || (newMain && !mn) || s.busy,
       save,
       cancel: () => this.setState({ d: null }),
-      canDel: !!d && !isNew && !used,
-      delLabel: s.del ? 'Click again to delete' : 'Delete ' + (isCat ? N : mainWord),
+      // 2.0d: a category in use can be deleted too: it is taken off its servers and accounts, which stay. A type in use cannot.
+      canDel: !!d && !isNew && (!used || (isCat && !cfg.icons)),
+      delLabel: s.del ? (used ? 'Click again: take it off its ' + uses + ' and delete it' : 'Click again to delete') : 'Delete ' + (isCat ? N : mainWord),
       del: async () => {
         if (!s.del) return this.setState({ del: true });
-        const r = await act('DELETE', base + (isCat ? '/items/' : '/mains/') + encodeURIComponent(d.orig), null, d.orig + ' deleted');
-        if (r) this.setState({ d: null });
+        const everywhere = isCat && used ? '?everywhere=true' : '';
+        const r = await act('DELETE', base + (isCat ? '/items/' : '/mains/') + encodeURIComponent(d.orig) + everywhere, null, d.orig + ' deleted' + (everywhere ? ', taken off its ' + uses : ''));
+        if (r) this.setState({ d: null, del: false });
       },
       cantDel:
         d && !isNew && used
-          ? isCat
-            ? 'To delete it, remove it from its ' + uses + ' first, or join it into another ' + N + ' by giving it that name.'
-            : 'To delete it, move its ' + Ns + ' to another ' + mainWord + ' first, or join it into another one by giving it that name.'
+          ? isCat && !cfg.icons
+            ? 'Deleting it takes it off its ' + uses + ': they stay, without this ' + N + '. Or join it into another ' + N + ' by giving it that name.'
+            : isCat
+              ? 'To delete it, remove it from its ' + uses + ' first, or join it into another ' + N + ' by giving it that name.'
+              : 'To delete it, move its ' + Ns + ' to another ' + mainWord + ' first, or join it into another one by giving it that name.'
           : '',
     };
   }

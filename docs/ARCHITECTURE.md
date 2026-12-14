@@ -1,6 +1,6 @@
 # Adminbox architecture, in TOGAF views
 
-Version 2.0c, 14 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.0d, 14 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "Adminbox design register" in Claude, kept up to date with each version.
 
@@ -268,3 +268,7 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | The full map draws a transitive reduction of the links | The cluster depends on its switches and its nodes, but through its CVMs and nodes already: drawing every link hid the structure. The links still count for what stops. |
 | Looking inside is a path of steps (component, kind shown under it), computed in the page from the links already there (2.0c) | No new data or route: the parts of a component and what it needs directly, by type, give every step (cluster, CVMs, node, switches) |
 | Switches, networks and firewalls are kept on the bottom row of the map (2.0c) | They are what everything else stands on; an unused switch at the top read as if it depended on the clusters |
+| A switch fabric is a component of type Switch fabric, with its switches as parts and a group "one of them" (2.0d) | The same model as a cluster and its nodes: the Tree, the folding and Looking inside work without new data. The nodes keep each card on its own switch, so one switch down stays Limited and the whole fabric down stops them. |
+| On the map, the switches fold into the fabric's own box, not into a separate "nodes" box (2.0d) | A fabric is only its switches: one box says it all, and it unfolds like a cluster |
+| A category in use can be deleted, taken off its servers and accounts (`?everywhere=true`); a component type in use cannot (2.0d) | A category only sorts things: removing it loses nothing else. A component always needs a type: join it into another instead |
+| Fabrics are made in Administration, Components, from a dedicated editor, with suggestions from the switch names (2.0d) | The generic component form would let a fabric hold anything; the editor only offers free switches, and the usual names (-sw1, -sw2) make a pair in one click |

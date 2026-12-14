@@ -54,7 +54,7 @@ TREE = [
     _folder("db-mysql", "MySQL", "db", ("MySQL",)),
     _folder("db-mariadb", "MariaDB", "db", ("MariaDB",)),
     _folder("db-mongo", "MongoDB", "db", ("MongoDB",)),
-    _folder("network", "Network", "", ("Network", "Switch", "Firewall")),
+    _folder("network", "Network", "", ("Network", "Switch fabric", "Switch", "Firewall")),
     _folder("services", "Services", "", ("DNS service", "Directory", "Application")),
     _folder("storage", "Storage", "", ("Storage", "Object storage", "Backup")),
     _folder("servers", "Servers", "", ("Server", "Node", "Nodes", "CVM", "ESXi host", "Hyper-V host", "RAC node")),
@@ -204,22 +204,34 @@ def save_item(which: str, body: ItemIn, c: Ctx = Depends(admin)):
 
 
 @router.delete("/names/{which}/items/{name}")
-def delete_item(which: str, name: str, c: Ctx = Depends(admin)):
-    """Delete item: DELETE /api/names/{which}/items/{name}. Admins only."""
+def delete_item(which: str, name: str, everywhere: bool = False, c: Ctx = Depends(admin)):
+    """Delete item: DELETE /api/names/{which}/items/{name}. Admins only.
+
+    A category in use is deleted only with ?everywhere=true (2.0d): it is taken off its servers and accounts first, which stay.
+    A component type in use is never deleted: each component needs one.
+    """
     which = _which(which)
     what, What = WHAT[which]
-    if used(c.s, which).get(name):
+    n_used = used(c.s, which).get(name, 0)
+    if n_used and (which == "type" or not everywhere):
         raise Stop(409, f"This {what} is in use. Remove it from what uses it first, or join it into another {what}.")
     L = lists(c.s, which)
-    if name not in L["items"]:
+    if name not in L["items"] and not n_used:
         raise Stop(404, f"This {what} does not exist.")
+    off = {"servers": 0, "accounts": 0}
+    if n_used:
+        for key, table in (("servers", Server), ("accounts", Account)):
+            for x in c.s.scalars(select(table)):
+                if name in (x.cats or []):
+                    x.cats, off[key] = [v for v in x.cats if v != name], off[key] + 1
     mp, icons = dict(L["map"]), dict(L["icons"])
     mp.pop(name, None)
     icons.pop(name, None)
     put_setting(c.s, "names." + which, {**L, "items": [i for i in L["items"] if i != name], "map": mp, "icons": icons})
     if which == "type":
         _tree_type(c.s, name, None)
-    c.audit(f"{What} deleted", name)
+    taken = " and ".join(f"{n} {k[:-1] if n == 1 else k}" for k, n in off.items() if n)
+    c.audit(f"{What} deleted", name, f"taken off {taken}" if taken else "")
     return c.done()
 
 
