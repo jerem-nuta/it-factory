@@ -1,10 +1,16 @@
 """Certificates: people ask for them, admins have them signed and publish them."""
 
+import socket
+import ssl
+from urllib.parse import urlsplit
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import crypto, net, pki, state
+from .. import crypto, net, pki, state, web
 from ..core import Ctx, Stop, admin, signed_in
 from ..tables import Certificate, CertRequest, PersonalSecret, new_id, now
 from .vault import store
@@ -252,3 +258,102 @@ def download(cert_id: str, part: str, c: Ctx = Depends(signed_in)):
     if not picked or (part in ("full", "chain") and not pki.is_root((picked)[-1])):
         raise Stop(409, "The CA that signed this certificate is not published yet. Ask an admin to publish it.")
     return {"name": name, "value": "".join(pki.pem(k) for k in picked)}
+
+
+# ---------- trust the CA of a server
+
+class InspectIn(BaseModel):
+    """What the browser sends to POST /api/certificates/inspect."""
+    address: str = Field(min_length=3, max_length=300)
+
+
+def _host_port(address: str) -> tuple[str, int]:
+    """A host and a port from what an admin typed: a name, name:port, or an https address. Port 443 when none."""
+    a = address.strip()
+    parts = urlsplit(a if "://" in a else "https://" + a)
+    if not parts.hostname:
+        raise Stop(400, "Type a name, such as pc-anna.emeagso2026.local:9440, or its https address.")
+    try:
+        return parts.hostname, parts.port or 443
+    except ValueError:
+        raise Stop(400, "The port must be a number from 1 to 65535.") from None
+
+
+def _chain(host: str, port: int, ctx: ssl.SSLContext) -> list[bytes]:
+    """The certificates the server sends, as DER, in its order: its own first. Raises if ctx refuses them."""
+    with socket.create_connection((host, port), timeout=10) as raw, ctx.wrap_socket(raw, server_hostname=host) as tls:
+        return tls.get_unverified_chain() or []
+
+
+def _fingerprint(cert) -> str:
+    """SHA-256 fingerprint as openssl shows it (AB:CD:…), to compare with the PKI."""
+    return cert.fingerprint(hashes.SHA256()).hex(":").upper()
+
+
+@router.post("/certificates/inspect")
+def inspect(body: InspectIn, c: Ctx = Depends(admin)):
+    """Look at the certificates a server sends, and say whether Adminbox trusts it now. Admins only.
+
+    Nothing is trusted by this call: it only reads. The connection does not check the certificate (that is what is
+    being looked at); a second one checks it the way every call of Adminbox does, with the published CAs.
+    Activity: "Certificates of a server read".
+    """
+    host, port = _host_port(body.address)
+    try:
+        web.check_target(f"https://{host}:{port}/")
+    except web.Refused as e:
+        raise Stop(400, str(e)) from None
+    look = ssl.create_default_context()
+    look.check_hostname, look.verify_mode = False, ssl.CERT_NONE  # noqa: S323  reading what the server sends, not trusting it
+    try:
+        chain = [x509.load_der_x509_certificate(d) for d in _chain(host, port, look)]
+    except (OSError, ssl.SSLError) as e:
+        raise Stop(400, f"{host}:{port} cannot be reached. {web.why(e)}") from None
+    if not chain:
+        raise Stop(400, f"{host}:{port} sent no certificate.")
+    try:
+        _chain(host, port, web.tls(web.published_cas(c.s)))
+        trusted, why = True, ""
+    except (OSError, ssl.SSLError) as e:
+        trusted, why = False, web.why(e)
+    published = set(c.s.scalars(select(Certificate.pem).where(Certificate.kind == "CA")))  # kept as pki.pem() writes them
+    subjects = {x509.load_pem_x509_certificate(p.encode()).subject for p in published}
+    rows = []
+    for x in chain:
+        _, dns, ips = pki.names_of(x)
+        ca, self_signed = pki.is_ca(x), x.subject == x.issuer
+        rows.append({"name": pki.title(x), "issuer": x.issuer.rfc4514_string(), "until": x.not_valid_after_utc.date().isoformat(), "ca": ca, "selfSigned": self_signed,
+                     "names": dns + ips, "fp": _fingerprint(x), "published": pki.pem(x) in published, "pem": pki.pem(x) if ca else ""})
+    last = chain[-1]
+    missing = "" if trusted or last.subject == last.issuer or last.issuer in subjects else last.issuer.rfc4514_string()
+    leaf = chain[0]
+    c.audit("Certificates of a server read", f"{host}:{port}", "trusted" if trusted else why)
+    return c.done(host=host, port=port, trusted=trusted, why=why, certs=rows, missing=missing,
+                  ownSigned=leaf.subject == leaf.issuer and not pki.is_ca(leaf))
+
+
+class TrustIn(BaseModel):
+    """What the browser sends to POST /api/certificates/trust."""
+    pem: str = Field(min_length=100, max_length=20000)
+    source: str = Field("", max_length=300)
+
+
+@router.post("/certificates/trust")
+def trust(body: TrustIn, c: Ctx = Depends(admin)):
+    """Publish a certificate authority read from a server, so that Adminbox trusts what it signed. Admins only.
+
+    Only a certificate authority: a server's own certificate is never trusted this way.
+    Activity: "Certificate published".
+    """
+    try:
+        found = pki.read_certificates(body.pem.encode())
+    except net.Refused:
+        raise Stop(400, "This is not a certificate.") from None
+    cas = [x for x in found if pki.is_ca(x)]
+    if not cas:
+        raise Stop(400, "This is not a certificate authority. A server's own certificate is not trusted this way: give it one signed by your PKI.")
+    names = _add_cas(c, cas)
+    if not names:
+        raise Stop(409, "This certificate authority is already published.")
+    c.audit("Certificate published", ", ".join(names), f"read from {body.source[:200]}, SHA-256 {_fingerprint(cas[0])}" if body.source else f"SHA-256 {_fingerprint(cas[0])}")
+    return c.done(names=names)

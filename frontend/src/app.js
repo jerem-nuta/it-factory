@@ -1910,7 +1910,95 @@ class Certificates extends Base {
 }
 // ---------- certificates (admins)
 class CertAdmin extends Base {
-  state = { sel: null, rejecting: false, reason: '', note: '', pub: false, pk: 'Linux', pv: 'all', file: null, signed: null, names: {}, wd: '', n: 0, busy: false };
+  state = {
+    sel: null,
+    rejecting: false,
+    reason: '',
+    note: '',
+    pub: false,
+    pk: 'Linux',
+    pv: 'all',
+    file: null,
+    signed: null,
+    names: {},
+    wd: '',
+    n: 0,
+    busy: false,
+    tAddr: '',
+    tRes: null,
+    tErr: '',
+    tBusy: false,
+  };
+  // Coming from "Look at its certificates" (Versions from Prism): read that server at once.
+  componentDidMount() {
+    if (!S.trustAddr) return;
+    const a = S.trustAddr;
+    S.trustAddr = '';
+    this.setState({ tAddr: a }, () => {
+      this.trustLook();
+      setTimeout(() => document.getElementById('trust')?.scrollIntoView({ block: 'start' }));
+    });
+  }
+  // Trust the CA of a server: read what it sends. Nothing is trusted until an admin publishes a CA.
+  async trustLook() {
+    const a = this.state.tAddr.trim();
+    if (a.length < 3 || this.state.tBusy) return;
+    this.setState({ tBusy: true, tErr: '', tRes: null });
+    try {
+      const d = await call('POST', '/api/certificates/inspect', { address: a });
+      this.setState({ tBusy: false, tRes: d });
+    } catch (e) {
+      this.setState({ tBusy: false, tErr: e.message });
+    }
+  }
+  trustVals() {
+    const s = this.state,
+      t = s.tRes,
+      at = t ? t.host + ':' + t.port : '';
+    return {
+      tAddr: s.tAddr,
+      onTAddr: (e) => this.setState({ tAddr: e.target.value }),
+      tKey: (e) => {
+        if (e.key === 'Enter') this.trustLook();
+      },
+      tLook: () => this.trustLook(),
+      tNoLook: s.tBusy || s.tAddr.trim().length < 3,
+      tLookLabel: s.tBusy ? 'Reading…' : 'Look at its certificates',
+      tErr: s.tErr,
+      tHas: !!t,
+      tSummary: !t ? '' : t.trusted ? 'Adminbox trusts ' + at + '. Calls to it will work.' : 'Adminbox does not trust ' + at + ' yet. ' + t.why,
+      tBg: t && t.trusted ? '#e3f4ec' : '#fde8e6',
+      tFg: t && t.trusted ? '#07452f' : '#7a1712',
+      tMissing:
+        t && t.missing
+          ? 'The server does not send the certificate authority that signed the last certificate below (' +
+            t.missing +
+            '). Publish it from your PKI with "Publish a certificate", for "Certificate authority", then look again.'
+          : '',
+      tOwn:
+        t && t.ownSigned
+          ? 'The server uses a certificate it signed itself. Better: give it one signed by your PKI (on Prism: Settings, SSL Certificate, Replace certificate), then publish your PKI certificate authority here.'
+          : '',
+      tCerts: t
+        ? t.certs.map((x, i) => ({
+            ...x,
+            pos: i === 0 ? 'Its own certificate' : 'Sent with it',
+            what: x.ca ? (x.selfSigned ? 'Root certificate authority' : 'Certificate authority') : x.selfSigned ? 'Server, signed by itself' : 'Server',
+            namesText: x.names.join(', '),
+            canPub: x.ca && !x.published,
+            isPub: x.published,
+            pubAl: 'Publish ' + x.name + ' as certificate authority',
+            publish: async () => {
+              const d = await act('POST', '/api/certificates/trust', { pem: x.pem, source: at });
+              if (d) {
+                toast(d.names.join(', ') + ' published as certificate authority');
+                this.trustLook();
+              }
+            },
+          }))
+        : [],
+    };
+  }
   look(r) {
     if (r && r.id && this.state.names[r.id] === undefined) {
       this.state.names[r.id] = null;
@@ -1941,6 +2029,7 @@ class CertAdmin extends Base {
           .replace(/[^a-z0-9.]+/g, '-')
           .replace(/^[-.]+|[-.]+$/g, '') || 'certificate';
     return {
+      ...this.trustVals(),
       heading: open.length === 0 ? 'No request is waiting' : open.length === 1 ? '1 request is waiting' : open.length + ' requests are waiting',
       note: s.note,
       hasReq: open.length > 0,
@@ -5355,6 +5444,11 @@ class CompEdit extends Base {
           ? 'Not read yet.'
           : '',
       err: res && !res.ok ? res.error : cfg.err ? 'Last try ' + when(cfg.tried) + ': ' + cfg.err : '',
+      certErr: /certificate|trusted CA/i.test((res && !res.ok ? res.error : cfg.err) || ''),
+      lookCerts: () => {
+        S.trustAddr = p.url.trim();
+        go('CertAdmin');
+      },
       lines: res && res.ok ? (res.lines.length ? res.lines : ['Nothing changed.']) : [],
       save: async () => {
         this.setState({ prBusy: true, prRes: null });

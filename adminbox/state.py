@@ -114,6 +114,18 @@ def certificate(x: Certificate, who: dict[str, str]) -> dict:
             "aliases": x.aliases, "ips": x.ips, "exp": day(x.expires), "soon": soon(x.expires)}
 
 
+def servers(c: Ctx) -> list[dict]:
+    """The rows of Environments. A row that is an Admins-only component (by its FQDN or name) is not shown to users.
+
+    Its accounts keep their own rules: an account a user may see stays in the vault, without that server.
+    """
+    rows = c.s.scalars(select(Server).order_by(Server.f))
+    if not c.is_admin:
+        secret = {n.lower() for e in c.s.scalars(select(Element).where(Element.restricted)) for n in [e.name, *(e.fqdns or [])]}
+        rows = [x for x in rows if x.f.lower() not in secret]
+    return [{"id": x.id, "f": x.f, "ip": x.ip, "env": x.env, "cats": x.cats} for x in rows]
+
+
 def hidden(c: Ctx) -> set[str]:
     """The components this person may not see."""
     return set() if c.is_admin else set(c.s.scalars(select(Element.id).where(Element.restricted)))
@@ -219,7 +231,7 @@ def build(c: Ctx) -> dict:
         "rules": rules(s),
         "role": c.role, "app": g["name"], "envNames": config.ENVIRONMENTS,
         "maint": maintenance(s),
-        "servers": [{"id": x.id, "f": x.f, "ip": x.ip, "env": x.env, "cats": x.cats} for x in s.scalars(select(Server).order_by(Server.f))],
+        "servers": servers(c),
         "accounts": accounts(c),
         "secrets": [{"id": x.id, "name": x.name, "type": x.type, "pub": x.public, "keyOf": x.key_of, "added": day(x.added)}
                     for x in s.scalars(select(PersonalSecret).where(PersonalSecret.owner == c.me).order_by(PersonalSecret.added.desc()))],

@@ -164,3 +164,13 @@ def test_a_component_can_be_listed_in_environments(admin):
     assert len([x for x in admin.state()["servers"] if x["f"] == "pc-anna.lab.test"]) == 1
     assert admin.post("/api/components", json={**base, "name": "pc-two", "fqdns": ["pc-two.lab.test"], "ips": ["10.10.10.41"]}).status_code == 200
     assert not [x for x in admin.state()["servers"] if x["f"] == "pc-two.lab.test"]
+
+
+def test_an_admins_only_component_is_not_in_the_environments_of_users(admin, user):
+    """1.9a: a row of Environments that is an Admins-only component is hidden from users, as the component is."""
+    base = {"kind": "Prism Central", "desc": "", "env": "Production", "ips": ["10.68.40.53"], "all": "", "access": [], "part": "", "deps": [], "groups": [], "net": []}
+    assert admin.post("/api/components", json={**base, "name": "pc-anna", "fqdns": ["pc-anna.lab.test"], "restricted": True, "envRow": True}).status_code == 200
+    assert admin.post("/api/components", json={**base, "name": "pc-open", "fqdns": ["pc-open.lab.test"], "ips": ["10.68.40.54"], "restricted": False, "envRow": True}).status_code == 200
+    names = lambda b: {x["f"] for x in b.state()["servers"]}  # noqa: E731
+    assert {"pc-anna.lab.test", "pc-open.lab.test"} <= names(admin)
+    assert "pc-open.lab.test" in names(user) and "pc-anna.lab.test" not in names(user)

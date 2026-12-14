@@ -139,7 +139,7 @@ flowchart TB
   U[Updater service on the host] -->|signed bundle, git, docker compose| W
 ```
 
-**Interfaces.** One REST API under `/api`, used only by the pages (a header proves the call comes from them); every route says who may call it in its docstring and is listed in `tests/test_rights.py`. Sign-in through the directory, or SAML and OpenID Connect. Outgoing: the directory, Prism (read), API forms (a person's own call), syslog, Prometheus reads `/metrics`.
+**Interfaces.** One REST API under `/api`, used only by the pages (a header proves the call comes from them); every route says who may call it in its docstring and is listed in `tests/test_rights.py`. Sign-in through the directory, or SAML and OpenID Connect. Outgoing: the directory, Prism (read), API forms (a person's own call), syslog, Prometheus reads `/metrics`. Every outgoing HTTPS call trusts only the certificate authorities published in Certificates, never the system's list; an admin reads what a server sends (`POST /api/certificates/inspect`, reading trusts nothing) and publishes one of its CAs after comparing its SHA-256 fingerprint (`POST /api/certificates/trust`, a server's own certificate is refused).
 
 **Rules held by the server, not by the pages:** rights per route; who sees what (`state.py`); separation of duties; every answer of an IT demand checked against the published form; addresses refused when only the server itself could reach them.
 
