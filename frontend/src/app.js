@@ -245,6 +245,8 @@ const VER_PRODUCTS = [
 ];
 const VER_OF_TYPE = {
   'AHV cluster': ['AOS', 'AHV'],
+  'Nutanix ESXi cluster': ['AOS', 'ESXi'],
+  'Nutanix Hyper-V cluster': ['AOS', 'Hyper-V'],
   Node: ['AHV'],
   CVM: ['AOS'],
   'Prism Central': ['Prism Central'],
@@ -283,7 +285,7 @@ const verBad = (v) => !/^[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,39}$/.test(v.trim());
 const verUsual = (c) => {
   if (c.kind !== 'Node') return VER_OF_TYPE[c.kind] || { 'Hyper-V host': ['Hyper-V'], 'RAC node': ['Oracle Database', 'Oracle Grid Infrastructure'] }[c.kind] || [];
   const cl = S.elements.find((x) => x.id === c.part);
-  return !cl ? [] : isNx(cl) ? ['AHV'] : VER_OF_TYPE[cl.kind] || [];
+  return !cl ? [] : isNx(cl) ? ['AHV'] : { 'Nutanix ESXi cluster': ['ESXi'], 'Nutanix Hyper-V cluster': ['Hyper-V'] }[cl.kind] || VER_OF_TYPE[cl.kind] || [];
 };
 const versOf = (c) => (((c && c.meta) || {}).vers ? c.meta.vers.map((x) => ({ p: x.product, v: x.version })) : []);
 const verText = (c) =>
@@ -5144,21 +5146,21 @@ function netOf(c, list, by) {
 // and SSH on its virtual IP as admin or nutanix (it lands on the Prism leader CVM); a Prism Central: Prism on its name and on its address,
 // SSH as admin or nutanix. Who signs in to Prism: admin, a local account, or user@domain of the directory. The same as prism_import.py.
 const PRISM_USER = 'admin, a local account or user@domain';
+const NX_KINDS = ['AHV cluster', 'Nutanix ESXi cluster', 'Nutanix Hyper-V cluster']; // 2.0d: a Nutanix cluster on AHV, ESXi or Hyper-V
 const usualWaysOf = (kind, fq, ip) => {
   const w = (k, host, label = '', port = '', extra = '', user = '') => ({ kind: k, label, host, port, extra, user, url: '' }),
     both = (host, label) => ['admin', 'nutanix'].map((u) => w('ssh', host, label, '', u));
-  const out =
-    kind === 'AHV cluster'
-      ? [w('web', fq || ip, 'Prism Element', '9440', '', PRISM_USER)].concat(ip ? both(ip, 'Prism leader') : [])
-      : kind === 'CVM'
-        ? ip
-          ? both(ip, '')
-          : []
-        : kind === 'Prism Central'
-          ? uniq([fq, ip].filter(Boolean))
-              .map((x) => w('web', x, 'Prism Central', '9440', '', PRISM_USER))
-              .concat(fq || ip ? both(fq || ip, '') : [])
-          : [];
+  const out = NX_KINDS.includes(kind)
+    ? [w('web', fq || ip, 'Prism Element', '9440', '', PRISM_USER)].concat(ip ? both(ip, 'Prism leader') : [])
+    : kind === 'CVM'
+      ? ip
+        ? both(ip, '')
+        : []
+      : kind === 'Prism Central'
+        ? uniq([fq, ip].filter(Boolean))
+            .map((x) => w('web', x, 'Prism Central', '9440', '', PRISM_USER))
+            .concat(fq || ip ? both(fq || ip, '') : [])
+        : [];
   return out.filter((x) => x.host);
 };
 const WAYS = {
@@ -6544,7 +6546,7 @@ class CompEdit extends Base {
   prismVals() {
     const d = this.state.d,
       kind = d.kind || '';
-    if (!['Prism Central', 'AHV cluster'].includes(kind)) return { on: false };
+    if (!['Prism Central'].concat(NX_KINDS).includes(kind)) return { on: false };
     const help =
       'Adminbox reads AOS, AHV, NCC, Prism Central and what LCM found, then fills in the versions of ' +
       (kind === 'Prism Central' ? 'this Prism Central, its AHV clusters, their nodes and CVMs' : 'this cluster, its nodes and CVMs') +
@@ -7694,6 +7696,37 @@ const PLATS = [
     needHelp: 'With replication factor 2 the cluster keeps running when one CVM is down: it needs N − 1 of N. With RF3 and 5 nodes or more, N − 2.',
     hints: { 'Cluster virtual IP': 'Prism Element and the cluster name', 'Data services IP': 'iSCSI for Volumes, Files and Objects' },
   },
+  // 2.0d: Nutanix on ESXi or Hyper-V: CVMs and Prism Element as on AHV, the hosts run another hypervisor (its switches are not OVS)
+  {
+    id: 'nutanix-esxi',
+    label: 'Nutanix on ESXi',
+    desc: 'ESXi nodes in a vCenter, one CVM on each, Prism Element',
+    cl: 'Nutanix ESXi cluster',
+    node: 'Node',
+    word: 'node',
+    roles: ['ESXi host', 'IPMI'],
+    ctl: { type: 'CVM', word: 'CVM', roles: ['CVM', 'Backplane'] },
+    clRoles: ['Cluster virtual IP', 'Data services IP', 'vCenter'],
+    extra: ['vMotion', 'Replication', 'Volumes (iSCSI)', 'Files', 'Witness'],
+    need: (n) => Math.max(1, n - 1),
+    needHelp: 'With replication factor 2 the cluster keeps running when one CVM is down: it needs N − 1 of N. With RF3 and 5 nodes or more, N − 2.',
+    hints: { 'Cluster virtual IP': 'Prism Element and the cluster name', 'Data services IP': 'iSCSI for Volumes, Files and Objects', vCenter: 'The vCenter that manages these hosts' },
+  },
+  {
+    id: 'nutanix-hyperv',
+    label: 'Nutanix on Hyper-V',
+    desc: 'Hyper-V nodes in a Windows failover cluster, one CVM on each, Prism Element',
+    cl: 'Nutanix Hyper-V cluster',
+    node: 'Node',
+    word: 'node',
+    roles: ['Hyper-V host', 'IPMI'],
+    ctl: { type: 'CVM', word: 'CVM', roles: ['CVM', 'Backplane'] },
+    clRoles: ['Cluster virtual IP', 'Data services IP', 'Cluster name (CNO)'],
+    extra: ['Live migration', 'Replication', 'Witness'],
+    need: (n) => Math.max(1, n - 1),
+    needHelp: 'With replication factor 2 the cluster keeps running when one CVM is down: it needs N − 1 of N. With RF3 and 5 nodes or more, N − 2.',
+    hints: { 'Cluster virtual IP': 'Prism Element and the cluster name', 'Data services IP': 'iSCSI for Volumes and Files' },
+  },
   {
     id: 'vmware',
     label: 'VMware vSphere',
@@ -8308,6 +8341,35 @@ const USUAL_WAYS = {
       ['ssh', 'Prism leader', '', 'nutanix', '', 'ip'],
     ],
     node: [['ssh', '', '', 'root']],
+    ctl: [
+      ['ssh', '', '', 'admin', '', 'ip'],
+      ['ssh', '', '', 'nutanix', '', 'ip'],
+    ],
+    oob: [['web', 'IPMI', '', '', 'ADMIN']],
+  },
+  'nutanix-esxi': {
+    cl: [
+      ['web', 'Prism Element', '9440', '', PRISM_USER],
+      ['ssh', 'Prism leader', '', 'admin', '', 'ip'],
+      ['ssh', 'Prism leader', '', 'nutanix', '', 'ip'],
+    ],
+    node: [
+      ['web', 'Host client', '', '/ui', 'root'],
+      ['ssh', '', '', 'root'],
+    ],
+    ctl: [
+      ['ssh', '', '', 'admin', '', 'ip'],
+      ['ssh', '', '', 'nutanix', '', 'ip'],
+    ],
+    oob: [['web', 'IPMI', '', '', 'ADMIN']],
+  },
+  'nutanix-hyperv': {
+    cl: [
+      ['web', 'Prism Element', '9440', '', PRISM_USER],
+      ['ssh', 'Prism leader', '', 'admin', '', 'ip'],
+      ['ssh', 'Prism leader', '', 'nutanix', '', 'ip'],
+    ],
+    node: [['rdp', '', '', '']],
     ctl: [
       ['ssh', '', '', 'admin', '', 'ip'],
       ['ssh', '', '', 'nutanix', '', 'ip'],

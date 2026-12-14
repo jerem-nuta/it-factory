@@ -11,7 +11,7 @@ def test_the_usual_folders_until_an_admin_saves(admin, user):
     t = user.state()["tree"]
     assert not t["saved"] and t["folders"] == t["usual"]
     names = {f["id"]: f for f in t["folders"]}
-    assert names["nutanix-pe"]["parent"] == "nutanix" and names["nutanix-pe"]["types"] == ["AHV cluster"]
+    assert names["nutanix-pe"]["parent"] == "nutanix" and names["nutanix-pe"]["types"] == ["AHV cluster", "Nutanix ESXi cluster", "Nutanix Hyper-V cluster"]
     assert names["db-pg"]["parent"] == "db" and names["db-pg"]["types"] == ["PostgreSQL"]
     ids = [f["id"] for f in t["folders"]]
     assert all(ids.index(f["parent"]) < ids.index(f["id"]) for f in t["folders"] if f["parent"])  # a parent comes first

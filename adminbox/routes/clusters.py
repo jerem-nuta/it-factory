@@ -311,6 +311,21 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
     return c.done(id=cl.id, taken=taken, servers=added)
 
 
+def _new_kinds(c: Ctx, cl: Element, parts: list[Element]) -> None:
+    """New types sorted under Clusters and Compute, unless an admin already sorted them.
+
+    A Nutanix cluster on ESXi or Hyper-V (2.0d) also joins the folder of the Components tree that holds AHV cluster.
+    """
+    lists = name_lists.lists(c.s, "type")
+    known = set(lists["items"]) | set(lists["map"])
+    new_kinds = {cl.kind: "Clusters"} | {x.kind: "Compute" for x in parts}
+    add = {k: m for k, m in new_kinds.items() if k not in known}
+    if add:
+        put_setting(c.s, "names.type", {**lists, "items": [*lists["items"], *add], "map": {**lists["map"], **{k: m for k, m in add.items() if m in lists["mains"]}}})
+    if cl.kind.startswith("Nutanix "):
+        name_lists.place_type(c.s, cl.kind, "AHV cluster")
+
+
 def create(c: Ctx, body: ClusterIn) -> tuple[Element, int, int]:
     """Make a cluster, its nodes and its controllers, checked as a whole.
 
@@ -408,13 +423,7 @@ def create(c: Ctx, body: ClusterIn) -> tuple[Element, int, int]:
             sub.ranges = [*sub.ranges, {"id": new_id(), "type": "ipam", "from": ok["pool"][0], "to": ok["pool"][1], "note": "Load balancer pool", "el": cl.id}]
             if cl.id not in sub.els:
                 sub.els = [*sub.els, cl.id]
-    # new types sorted under Clusters and Compute, unless an admin already sorted them
-    lists = name_lists.lists(c.s, "type")
-    known = set(lists["items"]) | set(lists["map"])
-    new_kinds = {cl.kind: "Clusters"} | {x.kind: "Compute" for x in nodes + ctls}
-    add = {k: m for k, m in new_kinds.items() if k not in known}
-    if add:
-        put_setting(c.s, "names.type", {**lists, "items": [*lists["items"], *add], "map": {**lists["map"], **{k: m for k, m in add.items() if m in lists["mains"]}}})
+    _new_kinds(c, cl, nodes + ctls)
     # Environments: the cluster as one row, its parts listed under it there
     added = 0
     by_name = {x.name: x for x in [cl] + nodes + ctls}
@@ -642,6 +651,8 @@ def change(c: Ctx, cluster_id: str, body: ClusterIn) -> tuple[Element, int, int,
         c.s.flush()
     # the cluster itself
     name = body.name.strip().lower()
+    if " ".join(body.kind.split()) != cl.kind:  # such as an ESXi cluster once read as AHV (2.0d)
+        words.append(f"{cl.kind} → {' '.join(body.kind.split())}")
     cl.name, cl.kind, cl.env = name, " ".join(body.kind.split()), env
     cl.fqdns = [fq(name)] if "." in fq("x") else []
     cl.ips, cl.roles = [r.ip.strip() for r in body.ips if r.ip.strip()], roles(body.ips)
@@ -649,6 +660,7 @@ def change(c: Ctx, cluster_id: str, body: ClusterIn) -> tuple[Element, int, int,
     cl.meta = {**(cl.meta or {}), **{k: v[:40] for k, v in body.meta.items() if k in ("platform", "dist", "cni")}, **({"platform": body.platform[:20]} if body.platform else {})}
     cl.ranges = [r for r in (cl.ranges or []) if r.get("role") != "Load balancer pool"] + ([{"role": "Load balancer pool", "from": ok["pool"][0], "to": ok["pool"][1]}] if ok["pool"] else [])
     cl.access = ok["ways"][0]
+    _new_kinds(c, cl, [])
     # its nodes and controllers: the same component when it has its id, a new one otherwise
     def member(m: MemberIn, i: int, descr: str, ways_: list[dict], node_net: bool) -> Element:
         x = parts.get(m.id) if m.id else None

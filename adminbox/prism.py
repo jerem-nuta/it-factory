@@ -28,7 +28,13 @@ from . import crypto, db, web
 from .core import record
 from .tables import Account, AccountPassword, Element, now
 
-KINDS = ("Prism Central", "AHV cluster")
+# 2.0d: a Nutanix cluster runs AHV, ESXi or Hyper-V. Each has its own type, its own role for the hosts' addresses and its own
+# platform in New cluster; Prism says which from each host's hypervisor (fullName) or the cluster's hypervisorTypes.
+NX = {"AHV": ("AHV cluster", "AHV host", "nutanix"), "ESXi": ("Nutanix ESXi cluster", "ESXi host", "nutanix-esxi"),
+      "Hyper-V": ("Nutanix Hyper-V cluster", "Hyper-V host", "nutanix-hyperv")}
+NX_KINDS = tuple(v[0] for v in NX.values())
+HOST_ROLES = tuple(v[1] for v in NX.values())
+KINDS = ("Prism Central", *NX_KINDS)
 PAGES, LIMIT = 10, 100  # at most 1,000 LCM entities: a large lab has a few hundred
 VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,39}$")  # as typed versions (routes/components.py)
 SYSTEM = "Prism versions"
@@ -51,6 +57,15 @@ def hypervisor(full_name: str) -> str:
     """Which product a host's hypervisor is, from its full name: AHV (also "Nutanix 2023..."), ESXi or Hyper-V."""
     n = (full_name or "").lower()
     return "ESXi" if "esx" in n else "Hyper-V" if "hyper-v" in n or "windows" in n else "AHV" if n else ""
+
+
+def hyp_of(cl: dict, hosts: list[dict]) -> str:
+    """AHV, ESXi or Hyper-V for a cluster: what most of its hosts run, else what Prism says of the cluster, else AHV."""
+    seen = [x for x in (hypervisor(h.get("hyp", "")) for h in hosts) if x]
+    if seen:
+        return max(sorted(set(seen)), key=seen.count)
+    t = " ".join(str(x) for x in cl.get("hyp") or []).upper()
+    return "ESXi" if "ESX" in t or "VMWARE" in t else "Hyper-V" if "HYPER" in t else "AHV"
 
 
 def clean(v) -> str:
@@ -239,7 +254,7 @@ def apply(s, pc: Element, got: dict) -> list[str]:
                 w = _set(target, {"Prism Central": (cl["pcv"] or cl["aos"], avail.get((cl["id"], "Prism Central"), "")), "NCC": (cl["ncc"], avail.get((cl["id"], "NCC"), ""))}, when)
                 lines += [f"{target.name}: " + ", ".join(w)] if w else []
             continue
-        target = pc if got["kind"] == "pe" else match(cl["name"], cl["ip"], ("AHV cluster",))
+        target = pc if got["kind"] == "pe" else match(cl["name"], cl["ip"], NX_KINDS)
         if target is None:
             continue
         hyps = [(hypervisor(h["hyp"]), clean(h["hyp"])) for h in got["hosts"] if h["cluster"] == cl["id"] and clean(h["hyp"])]

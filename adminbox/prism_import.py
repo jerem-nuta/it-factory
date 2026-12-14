@@ -1,7 +1,7 @@
 """Clusters, nodes and CVMs read from Prism (2.0b), with the network of the nodes and the usual ways in.
 
-Read from Prism (a Prism Central, or a Prism Element alone) gives each AHV cluster: its name, its virtual IP and its data services
-IP; and each node: its host name and its AHV, CVM and IPMI addresses. A Prism Central also gives each network card of each node
+Read from Prism (a Prism Central, or a Prism Element alone) gives each Nutanix cluster (AHV, ESXi or Hyper-V, from 2.0d): its name,
+its virtual IP and its data services IP; and each node: its host name and its host, CVM and IPMI addresses. A Prism Central also gives each network card of each node
 (eth0...), the virtual switch it is in (vs0...) with its bond mode and, when LLDP is on at the switches, the switch and the port the
 card is plugged into (prism.read with deep=True).
 
@@ -23,6 +23,7 @@ from sqlalchemy import select
 
 from . import config, net
 from .core import Stop, record
+from .prism import HOST_ROLES, NX, NX_KINDS, hyp_of
 from .tables import Dependency, Element, Subnet, new_id
 
 BOND = {"ACTIVE_BACKUP": "active-backup", "BALANCE_SLB": "balance-slb", "BALANCE_TCP": "balance-tcp with LACP", "NONE": "active-backup"}
@@ -51,15 +52,16 @@ def way(kind: str, host: str, label: str = "", port: int | None = None, extra: s
     return {"kind": kind, "label": label, "host": host, "port": port, "extra": extra, "user": user, "url": ""}
 
 
-def usual_ways(kind: str, fq: str, ip: str, ipmi: str = "") -> list[dict]:
+def usual_ways(kind: str, fq: str, ip: str, ipmi: str = "", hyp: str = "AHV") -> list[dict]:
     """The usual ways into a Nutanix part, as Jerem's lab uses them.
 
     A CVM: SSH on its address, as admin or nutanix. A cluster (Prism Element): Prism on its name or virtual IP, as admin, a local
     account or user@domain; SSH on its virtual IP as admin or nutanix (it lands on the Prism leader CVM). A Prism Central: Prism on
-    its name and on its address, and SSH as admin or nutanix. A node: SSH as root, and its IPMI page as ADMIN.
+    its name and on its address, and SSH as admin or nutanix. A node: SSH as root, and its IPMI page as ADMIN; an ESXi node also
+    its Host client (2.0d).
     """
     out = []
-    if kind == "AHV cluster":
+    if kind in NX_KINDS:
         out = [way("web", fq or ip, "Prism Element", 9440, user=PRISM_USER)] + ([way("ssh", ip, "Prism leader", extra=u) for u in ("admin", "nutanix")] if ip else [])
     elif kind == "CVM":
         out = [way("ssh", ip, extra=u) for u in ("admin", "nutanix")] if ip else []
@@ -67,7 +69,8 @@ def usual_ways(kind: str, fq: str, ip: str, ipmi: str = "") -> list[dict]:
         out = [way("web", h, "Prism Central", 9440, user=PRISM_USER) for h in dict.fromkeys(x for x in (fq, ip) if x)]
         out += [way("ssh", fq or ip, extra=u) for u in ("admin", "nutanix")] if fq or ip else []
     elif kind == "Node":
-        out = ([way("ssh", fq or ip, extra="root")] if fq or ip else []) + ([way("web", ipmi, "IPMI", user="ADMIN")] if ipmi else [])
+        out = ([way("web", fq or ip, "Host client", extra="/ui", user="root")] if hyp == "ESXi" and (fq or ip) else [])
+        out += ([way("ssh", fq or ip, extra="root")] if fq or ip else []) + ([way("web", ipmi, "IPMI", user="ADMIN")] if ipmi else [])
     return [w for w in out if w["host"]]
 
 
@@ -142,7 +145,7 @@ def _ips(rows: list[dict], role: str, ip: str) -> list[dict]:
     rows = [r for r in rows if r["ip"] != ip]
     at = next((i for i, r in enumerate(rows) if r["role"] == role), None)
     if at is None:
-        return [{"role": role, "ip": ip}, *rows] if role in ("AHV host", "CVM") else [*rows, {"role": role, "ip": ip}]
+        return [{"role": role, "ip": ip}, *rows] if role in (*HOST_ROLES, "CVM") else [*rows, {"role": role, "ip": ip}]
     rows[at] = {"role": role, "ip": ip}
     return rows
 
@@ -174,8 +177,8 @@ def _draft(s, cl: Element) -> dict:
 
 def _match(every: list[Element], name: str, ip: str) -> Element | None:
     low = (name or "").strip().lower()
-    e = next((x for x in every if x.kind == "AHV cluster" and x.name in (low, short(low))), None)
-    return e or next((x for x in every if x.kind == "AHV cluster" and ip and ip in (x.ips or [])), None)
+    e = next((x for x in every if x.kind in NX_KINDS and x.name in (low, short(low))), None)
+    return e or next((x for x in every if x.kind in NX_KINDS and ip and ip in (x.ips or [])), None)
 
 
 def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_new: bool) -> None:
@@ -187,6 +190,11 @@ def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_
     target = pc if got["kind"] == "pe" else _match(every, pcl["name"], pcl["ip"])
     sw, vsw = Switches(s), got.get("vswitches")
     hosts = sorted(hosts, key=lambda h: nat(h["name"]))
+    # 2.0d: AHV, ESXi or Hyper-V. Prism gives the virtual switches of AHV only (OVS): on ESXi they are in vCenter
+    hyp = hyp_of(pcl, hosts)
+    ckind, hrole, plat = NX[hyp]
+    if hyp != "AHV":
+        vsw = None
     if target is None:  # a new cluster
         name = short(pcl["name"], "cluster-" + (pcl["ip"] or "x").replace(".", "-"))
         dom = pcl.get("fqdn", "").partition(".")[2] or (pc.fqdns or [""])[0].partition(".")[2]
@@ -196,20 +204,23 @@ def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_
             n = short(h["name"], f"{name}-{i + 1}")
             vss, lo = _vss_of(h, vsw, sw, [])
             lost += [f"{n} {x}" for x in lo]
-            nodes.append({"name": n, "kind": "Node", "ips": _ips(_ips([], "AHV host", h["ip"]), "IPMI", h["ipmi"]), "net": vss or [],
-                          "access": usual_ways("Node", fq(n), h["ip"], h["ipmi"])})
+            nodes.append({"name": n, "kind": "Node", "ips": _ips(_ips([], hrole, h["ip"]), "IPMI", h["ipmi"]), "net": vss or [],
+                          "access": usual_ways("Node", fq(n), h["ip"], h["ipmi"], hyp)})
             ctls.append({"name": cvm_name(n), "kind": "CVM", "on": i, "ips": _ips([], "CVM", h["cvm"]), "access": usual_ways("CVM", "", h["cvm"])})
         ips = _ips(_ips([], "Cluster virtual IP", pcl["ip"]), "Data services IP", pcl.get("dsip", ""))
-        body = {"platform": "nutanix", "name": name, "kind": "AHV cluster", "domain": dom, "env": pc.env if pc.env in config.ENVIRONMENTS else "",
+        body = {"platform": plat, "name": name, "kind": ckind, "domain": dom, "env": pc.env if pc.env in config.ENVIRONMENTS else "",
                 "desc": f"Read from {pc.name}", "ips": ips, "nodes": nodes, "ctls": ctls if any(x["ips"] for x in ctls) else [], "need": max(1, len(nodes) - 1),
-                "deps": [], "access": usual_ways("AHV cluster", fq(name), pcl["ip"]), "take": True, "servers": [name], "meta": {"platform": "nutanix"}}
+                "deps": [], "access": usual_ways(ckind, fq(name), pcl["ip"]), "take": True, "servers": [name], "meta": {"platform": plat}}
         r["state"], r["as"] = "new", name
-        r["changes"] = [f"New AHV cluster {name}: {len(nodes)} node{'s' * (len(nodes) != 1)}" + (f", {len(body['ctls'])} CVMs" if body["ctls"] else "")
+        r["changes"] = [f"New {ckind} {name}: {len(nodes)} node{'s' * (len(nodes) != 1)}" + (f", {len(body['ctls'])} CVMs" if body["ctls"] else "")
                         + (" · " + ", ".join(f"{x['role']} {x['ip']}" for x in ips) if ips else "")]
         r["changes"] += [f"{x['name']}: " + ", ".join(f"{y['role']} {y['ip']}" for y in x["ips"]) + (f"; CVM {ctls[i]['ips'][0]['ip']}" if ctls[i]["ips"] else "")
                          + "".join(f"; {v['name']} {v['mode']}: " + (", ".join(f"{k['nic']} {_sw_name(sw, k['sw'])} {k['port']}" for k in v["nics"]) or "no card with a known switch")
                                    for v in x["net"]) for i, x in enumerate(nodes)]
-        if vsw is None:
+        if hyp != "AHV":
+            r["notes"].append(f"Its hosts run {hyp}: their virtual switches are not in Prism ({'vCenter' if hyp == 'ESXi' else 'Windows'} has them). "
+                              "Fill in the network of the nodes in Network of the nodes.")
+        elif vsw is None:
             r["notes"].append("Prism gave no virtual switches: the network of the nodes is to fill in (Network of the nodes).")
         if lost:
             r["notes"].append("No switch from LLDP for " + ", ".join(lost[:12]) + ("…" if len(lost) > 12 else "") + ": fill in their switch and port in Network of the nodes.")
@@ -224,6 +235,14 @@ def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_
     d = _draft(s, target)
     r["as"] = target.name
     words, notes = [], []
+    if not only_new and d["kind"] != ckind and d["kind"] in NX_KINDS:  # 2.0d: an ESXi cluster once read as AHV
+        words.append(f"{target.name}: {d['kind']} → {ckind} (its hosts run {hyp})")
+        d["kind"], d["platform"], d["meta"] = ckind, plat, {**d["meta"], "platform": plat}
+        moved = [m["name"] for m in d["nodes"] if any(x["role"] in HOST_ROLES and x["role"] != hrole for x in m["ips"])]
+        for m in d["nodes"]:
+            m["ips"] = [{**x, "role": hrole} if x["role"] in HOST_ROLES else x for x in m["ips"]]
+        if moved:
+            words.append(f"Host addresses now {hrole} on {', '.join(moved[:8])}" + ("…" if len(moved) > 8 else ""))
     if not only_new:
         for role, ip in (("Cluster virtual IP", pcl["ip"]), ("Data services IP", pcl.get("dsip", ""))):
             was = next((x["ip"] for x in d["ips"] if x["role"] == role), "")
@@ -242,9 +261,9 @@ def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_
             n = n or f"{target.name}-{len(d['nodes']) + 1}"
             vss, lo = _vss_of(h, vsw, sw, [])
             notes += [f"No switch from LLDP for {n} {x}: fill in its switch and port in Network of the nodes." for x in lo[:4]]
-            d["nodes"].append({"name": n, "kind": "Node", "ips": _ips(_ips([], "AHV host", h["ip"]), "IPMI", h["ipmi"]), "net": vss or [], "on": -1,
-                               "access": usual_ways("Node", f"{n}.{dom}" if dom else "", h["ip"], h["ipmi"])})
-            words.append(f"New node {n}: AHV host {h['ip'] or '?'}" + (f", IPMI {h['ipmi']}" if h["ipmi"] else ""))
+            d["nodes"].append({"name": n, "kind": "Node", "ips": _ips(_ips([], hrole, h["ip"]), "IPMI", h["ipmi"]), "net": vss or [], "on": -1,
+                               "access": usual_ways("Node", f"{n}.{dom}" if dom else "", h["ip"], h["ipmi"], hyp)})
+            words.append(f"New node {n}: {hrole} {h['ip'] or '?'}" + (f", IPMI {h['ipmi']}" if h["ipmi"] else ""))
             if d["ctls"] or not old_n:
                 k = {"name": cvm_name(n), "kind": "CVM", "on": len(d["nodes"]) - 1, "ips": _ips([], "CVM", h["cvm"]), "access": usual_ways("CVM", "", h["cvm"])}
                 d["ctls"].append(k)
@@ -260,7 +279,7 @@ def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_
             words.append(f"New CVM {k['name']}: {h['cvm']}")
         if only_new:
             continue
-        for role, ip in (("AHV host", h["ip"]), ("IPMI", h["ipmi"])):
+        for role, ip in ((hrole, h["ip"]), ("IPMI", h["ipmi"])):
             was = next((x["ip"] for x in m["ips"] if x["role"] == role), "")
             if ip and ip != was:
                 m["ips"] = _ips(m["ips"], role, ip)
@@ -353,7 +372,7 @@ def _cvm_cards(s, cl: Element) -> None:
 
 
 def run(c, pc: Element, got: dict, pick: set[str] | None = None, only_new: bool = False) -> list[dict]:
-    """Each AHV cluster of what Prism answered: what would change, and what is noted.
+    """Each Nutanix cluster of what Prism answered: what would change, and what is noted.
 
     With pick None everything is undone; otherwise the clusters whose key is in pick are changed. Each cluster is checked and
     changed on its own: a problem stops that one only.

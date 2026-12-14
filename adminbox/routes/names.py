@@ -40,7 +40,7 @@ def _folder(id_: str, name: str, parent: str = "", types: tuple = ()) -> dict:
 TREE = [
     _folder("nutanix", "Nutanix"),
     _folder("nutanix-pc", "Prism Central", "nutanix", ("Prism Central", "Nutanix Central")),
-    _folder("nutanix-pe", "Prism Element", "nutanix", ("AHV cluster",)),
+    _folder("nutanix-pe", "Prism Element", "nutanix", ("AHV cluster", "Nutanix ESXi cluster", "Nutanix Hyper-V cluster")),
     _folder("nutanix-ndb", "NDB", "nutanix", ("Database service",)),
     _folder("vmware", "VMware"),
     _folder("vmware-vc", "vCenter", "vmware", ("vCenter",)),
@@ -110,6 +110,17 @@ def used(s, which: str) -> dict[str, int]:
 def every(s, which: str) -> list[str]:
     """Every category or component type: the kept names and the ones in use."""
     return list(dict.fromkeys([*lists(s, which)["items"], *used(s, which)]))
+
+
+def place_type(s, kind: str, near: str) -> None:
+    """Put a type in the saved folder of the Components tree that holds `near` (2.0d), unless a folder holds it already."""
+    saved = get_setting(s, "tree").get("folders")
+    if not saved or any(kind in f["types"] for f in saved):
+        return
+    home = next((f for f in saved if near in f["types"]), None)
+    if home is not None:
+        home["types"] = [*home["types"], kind]
+        put_setting(s, "tree", {"folders": saved})
 
 
 def _which(which: str) -> str:

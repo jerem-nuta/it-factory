@@ -573,6 +573,8 @@ export const TYPES = [
   'Nodes',
   'Server',
   'AHV cluster',
+  'Nutanix ESXi cluster',
+  'Nutanix Hyper-V cluster',
   'VMware cluster',
   'Proxmox cluster',
   'Kubernetes',
