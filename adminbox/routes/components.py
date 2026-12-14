@@ -1,6 +1,7 @@
 """The dependency map: components, their addresses, and what each one needs. Everyone looks, admins change."""
 
 import ipaddress
+import re
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -25,7 +26,8 @@ class GroupIn(BaseModel):
     k: str = Field("stop", pattern="^(stop|limit)$")
 
 
-MODES = ("Active-backup", "LACP (802.3ad)", "Balance-SLB", "Balance-TCP", "No bond")
+MODES = ("Active-backup", "LACP (802.3ad)", "Balance-SLB", "Balance-TCP", "No bond",
+         "active-backup", "balance-slb", "balance-tcp with LACP")  # 1.8: the last three are the AHV (OVS) names
 
 
 class NicIn(BaseModel):
@@ -87,6 +89,15 @@ class CardIn(BaseModel):
     ip: str = Field("", max_length=45)
     subnet: str = Field("", max_length=32)
     vs: str = Field("", max_length=30)  # a CVM: the vswitch of its node (Network of the nodes)
+    vmode: str = Field("", pattern="^(|access|trunk)$")  # 1.8: a trunk card also carries other subnets
+    tagged: list[str] = Field(default_factory=list, max_length=60)  # 1.8: the other subnets of a trunk (ids)
+    vlans: list[int] = Field(default_factory=list, max_length=60)  # 1.8: VLANs of a trunk that are not in Network
+
+
+class VerIn(BaseModel):
+    """1.8: the version of a product a component runs (AOS, AHV, ESXi...)."""
+    product: str = Field(min_length=1, max_length=40)
+    version: str = Field(min_length=1, max_length=40)
 
 
 class ComponentIn(BaseModel):
@@ -105,6 +116,7 @@ class ComponentIn(BaseModel):
     net: list[VswitchIn] = Field(default_factory=list, max_length=16)
     access: list[WayIn] = Field(default_factory=list, max_length=12)
     vnics: list[CardIn] | None = Field(None, max_length=16)  # 1.7: None keeps the cards it has
+    vers: list[VerIn] | None = Field(None, max_length=20)  # 1.8: None keeps the versions it has
 
 
 def _cards(c: Ctx, x: Element, cards: list[CardIn]) -> list[dict]:
@@ -121,7 +133,39 @@ def _cards(c: Ctx, x: Element, cards: list[CardIn]) -> list[dict]:
             raise Stop(400, f"{x.name} {nic}: {ip} is not one of its addresses.")
         if ip and sub and not (net.is_v4(ip) and sub.lo <= net.num(ip) <= sub.hi):
             raise Stop(400, f"{x.name} {nic}: {ip} is not in {sub.name} {sub.cidr}.")
-        out.append({"nic": nic, "role": k.role.strip(), "ip": ip, "subnet": k.subnet if sub else "", "vs": k.vs.strip()})
+        card = {"nic": nic, "role": k.role.strip(), "ip": ip, "subnet": k.subnet if sub else "", "vs": k.vs.strip()}
+        if k.vmode == "trunk":
+            tagged = []
+            for t in dict.fromkeys(k.tagged):
+                if t not in subs:
+                    raise Stop(400, f"{x.name} {nic}: a subnet of the trunk no longer exists.")
+                if t != card["subnet"]:
+                    tagged.append(t)
+            vlans = sorted(set(k.vlans))
+            if any(not 1 <= v <= 4094 for v in vlans):
+                raise Stop(400, f"{x.name} {nic}: a VLAN is a number from 1 to 4094.")
+            if not tagged and not vlans:
+                raise Stop(400, f"{x.name} {nic}: a trunk needs at least one other subnet or VLAN.")
+            card.update({"vmode": "trunk", "tagged": tagged, "vlans": vlans})
+        out.append(card)
+    return out
+
+
+VER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,39}$")
+
+
+def _vers(x: Element, vers: list[VerIn]) -> list[dict]:
+    out, seen = [], set()
+    for v in vers:
+        p, n = v.product.strip(), v.version.strip()
+        if not p or not n:
+            continue
+        if p.lower() in seen:
+            raise Stop(400, f"{x.name}: {p} is there twice.")
+        if not VER_RE.match(n) or not VER_RE.match(p):
+            raise Stop(400, f"{x.name}: {p[:40]} {n[:40]} is not a version, such as 7.0.1 or 10.0 (20348).")
+        seen.add(p.lower())
+        out.append({"product": p, "version": n})
     return out
 
 
@@ -154,6 +198,10 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
         cards = _cards(c, x, body.vnics)
         meta = {k: v for k, v in (x.meta or {}).items() if k != "vnics"}
         x.meta = {**meta, "vnics": cards} if cards else meta
+    if body.vers is not None:
+        vers = _vers(x, body.vers)
+        meta = {k: v for k, v in (x.meta or {}).items() if k != "vers"}
+        x.meta = {**meta, "vers": vers} if vers else meta
     _parts(c, x, body)
 
 
@@ -226,6 +274,9 @@ def _words(c: Ctx, x: Element) -> str:
     for v in x.net:
         legs = ", ".join(f"{n['nic'] or 'NIC'} to {names.get(n['sw'], '?')} {n['port']}".strip() for n in v["nics"]) or "no NIC"
         out.append(f"{v['name']}, {v['mode']}: {legs}.")
+    vers = (x.meta or {}).get("vers") or []
+    if vers:
+        out.append("Versions: " + ", ".join(f"{v['product']} {v['version']}" for v in vers) + ".")
     return (" " + " ".join(out)) if out else ""
 
 
