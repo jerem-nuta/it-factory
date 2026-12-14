@@ -25,7 +25,9 @@ def lab(admin):
 def test_parts_groups_and_network_are_kept(admin, user, lab):
     for who in (admin, user):
         p = parts(who)
-        assert p["ahv-prod"]["deps"] == [{"ids": lab["cvms"], "need": 2, "k": "stop"}]
+        # 1.8a: with the switches its nodes use, each one with limits since every node has a NIC on both
+        assert p["ahv-prod"]["deps"] == [{"id": lab["sa"], "k": "limit"}, {"id": lab["sb"], "k": "limit"}, {"ids": lab["cvms"], "need": 2, "k": "stop"}] or \
+            sorted(p["ahv-prod"]["deps"], key=str) == sorted([{"id": lab["sa"], "k": "limit"}, {"id": lab["sb"], "k": "limit"}, {"ids": lab["cvms"], "need": 2, "k": "stop"}], key=str)
         assert p["cvm-p1"]["part"] == p["ahv-p1"]["part"] == lab["cl"] and p["k8s-prod"]["part"] == ""
         assert p["ahv-p2"]["net"] == [vs("vs0", (lab["sa"], "Ethernet1/2"), (lab["sb"], "Ethernet1/2"))]
     log = [x for x in audit() if "Component changed ahv-prod" in x][0]
@@ -38,7 +40,7 @@ def test_what_does_not_exist_is_left_out_and_need_is_kept_in_range(admin, lab):
     change(admin, lab["cl"], groups=[{"ids": lab["cvms"][:2] + ["nope", lab["cvms"][0], lab["cl"]], "need": 5, "k": "limit"}, {"ids": ["nope"], "need": 1}],
            net=[vs("vs0", (lab["sa"], "Ethernet1/9"), ("nope", "Ethernet1/9"), (lab["cl"], "x"))])
     p = parts(admin)["ahv-prod"]
-    assert p["deps"] == [{"ids": lab["cvms"][:2], "need": 2, "k": "limit"}]
+    assert [d for d in p["deps"] if "ids" in d] == [{"ids": lab["cvms"][:2], "need": 2, "k": "limit"}]
     assert [n["sw"] for n in p["net"][0]["nics"]] == [lab["sa"]]
 
 
@@ -66,10 +68,10 @@ def test_deleting_a_member_or_a_switch_cleans_up(admin, lab):
     admin.delete(f"/api/components/{lab['cvms'][2]}")
     admin.delete(f"/api/components/{lab['sb']}")
     p = parts(admin)
-    assert p["ahv-prod"]["deps"] == [{"ids": lab["cvms"][:2], "need": 2, "k": "stop"}]
+    assert sorted(p["ahv-prod"]["deps"], key=str) == sorted([{"id": lab["sa"], "k": "stop"}, {"ids": lab["cvms"][:2], "need": 2, "k": "stop"}], key=str)  # leaf B is gone: leaf A alone
     assert [n["sw"] for n in p["ahv-p1"]["net"][0]["nics"]] == [lab["sa"]]
     admin.delete(f"/api/components/{lab['cvms'][1]}")
-    assert parts(admin)["ahv-prod"]["deps"] == [{"ids": lab["cvms"][:1], "need": 1, "k": "stop"}]  # never more than what is left
+    assert [d for d in parts(admin)["ahv-prod"]["deps"] if "ids" in d] == [{"ids": lab["cvms"][:1], "need": 1, "k": "stop"}]  # never more than what is left
     admin.delete(f"/api/components/{lab['cl']}")
     assert parts(admin)["ahv-p1"]["part"] == "" and parts(admin)["cvm-p1"]["part"] == ""
 
@@ -80,7 +82,7 @@ def test_a_hidden_cluster_keeps_its_rule_for_users(admin, user, lab):
     assert "ahv-prod" not in seen and lab["cl"] not in seen
     p = parts(user)
     assert p["cvm-p1"]["part"] == ""  # it belongs to something hidden
-    assert p["k8s-prod"]["deps"] == [{"ids": lab["cvms"], "need": 2, "k": "stop"}]  # what it needs through the hidden cluster
+    assert [d for d in p["k8s-prod"]["deps"] if "ids" in d] == [{"ids": lab["cvms"], "need": 2, "k": "stop"}]  # what it needs through the hidden cluster
 
 
 def test_a_hidden_node_passes_its_network_on(admin, user, lab):

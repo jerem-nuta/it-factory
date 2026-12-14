@@ -205,6 +205,45 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
     _parts(c, x, body)
 
 
+def follow_switches(c: Ctx, cluster_id: str | None) -> list[str]:
+    """1.8a: a cluster depends on the switches that the NICs of its nodes use, and on no other switch.
+
+    It stops without a switch when a vswitch of a node has all its NICs on it, and works with limits otherwise.
+    Nothing changes while no node of the cluster has a NIC on a switch. Returns what changed, in words.
+    """
+    cl = c.s.get(Element, cluster_id) if cluster_id else None
+    if cl is None:
+        return []
+    c.s.flush()  # the networks just written must be read below
+    nets = [v for x in c.s.scalars(select(Element).where(Element.part == cl.id)) for v in (x.net or [])]
+    want: dict[str, str] = {}
+    for v in nets:
+        sws = {n["sw"] for n in v["nics"] if n.get("sw")}
+        for sw in sws:
+            if want.get(sw) != "stop":
+                want[sw] = "stop" if len(sws) == 1 else "limit"
+    if not want:
+        return []
+    kinds = {e.id: (e.kind, e.name) for e in c.s.scalars(select(Element).where(Element.kind.in_(("Switch", "Network"))))}
+    want = {k: v for k, v in want.items() if k in kinds}
+    have = {d.needs_id: d for d in c.s.scalars(select(Dependency).where(Dependency.element_id == cl.id))}
+    words = []
+    for sid, d in have.items():
+        if sid not in want and kinds.get(sid, ("",))[0] == "Switch":
+            c.s.delete(d)
+            words.append(f"no longer depends on {kinds[sid][1]}")
+    for sid, k in want.items():
+        d = have.get(sid)
+        if d is None:
+            c.s.add(Dependency(element_id=cl.id, needs_id=sid, kind=k))
+        elif d.kind == k:
+            continue
+        else:
+            d.kind = k
+        words.append(f"depends on {kinds[sid][1]}" + (" (limits)" if k == "limit" else ""))
+    return words
+
+
 def used_ports(s, skip: set[str]) -> dict[tuple[str, str], str]:
     """(switch, port, lower case) -> "node (NIC)", for every component but those in skip."""
     out = {}
@@ -298,7 +337,9 @@ def add_component(body: ComponentIn, c: Ctx = Depends(admin)):
     _fill(c, x, body)
     c.s.add(x)
     c.s.flush()
-    c.audit("Component added", x.name, _link(c, x, body) + _words(c, x))
+    linked = _link(c, x, body)  # writes what it needs and what needs it
+    sw = follow_switches(c, x.part)
+    c.audit("Component added", x.name, linked + _words(c, x) + (" Its cluster: " + ", ".join(sw) + "." if sw else ""))
     return c.done(id=x.id)
 
 
@@ -313,7 +354,10 @@ def _component(c: Ctx, component_id: str) -> Element:
 def change_component(component_id: str, body: ComponentIn, c: Ctx = Depends(admin)):
     x = _component(c, component_id)
     _fill(c, x, body)
-    c.audit("Component changed", x.name, _link(c, x, body) + _words(c, x))
+    # 1.8a: its cluster follows the switches of its NICs; a cluster saved alone keeps those of its nodes
+    linked = _link(c, x, body)  # writes what it needs and what needs it
+    sw = follow_switches(c, x.part) + follow_switches(c, x.id)
+    c.audit("Component changed", x.name, linked + _words(c, x) + (" Switches: " + ", ".join(sw) + "." if sw else ""))
     return c.done(id=x.id)
 
 
@@ -338,6 +382,7 @@ def delete_component(component_id: str, c: Ctx = Depends(admin)):
             raise Stop(409, f"{n.name} has an IPAM range for it. Remove that range first, in Network.")
         if x.id in n.els:
             n.els = [e for e in n.els if e != x.id]
+    moved: set[str] = set()
     for o in c.s.scalars(select(Element).where(Element.id != x.id)):  # its parts, and its place in groups and networks, go too
         if o.part == x.id:
             o.part = None
@@ -345,6 +390,10 @@ def delete_component(component_id: str, c: Ctx = Depends(admin)):
             o.groups = [{**g, "ids": ids, "need": min(g["need"], len(ids))} for g in o.groups if (ids := [i for i in g["ids"] if i != x.id])]
         if any(n["sw"] == x.id for v in o.net for n in v["nics"]):
             o.net = [{**v, "nics": [n for n in v["nics"] if n["sw"] != x.id]} for v in o.net]
+            if o.part:
+                moved.add(o.part)
     c.audit("Component deleted", x.name, x.kind)
     c.s.delete(x)
+    for cl in moved - {x.id}:  # 1.8a: a cluster whose nodes lost a NIC follows their switches again
+        follow_switches(c, cl)
     return c.done()

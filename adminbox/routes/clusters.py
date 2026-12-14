@@ -15,7 +15,7 @@ from .. import config, net
 from ..core import Ctx, Stop, admin, put_setting
 from ..tables import Dependency, Element, IpAddress, Server, Subnet, new_id
 from . import names as name_lists
-from .components import MODES, VswitchIn, WayIn, check_ports, ways
+from .components import MODES, VswitchIn, WayIn, check_ports, follow_switches, ways
 
 router = APIRouter(prefix="/api")
 MAX_POOL = 1024
@@ -411,6 +411,7 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
         words.append(f"Load balancer pool {ok['pool'][0]} to {ok['pool'][1]}")
     words += [f"{n['role']} {n['cidr']}" for n in ok["nets"]]
     words.append(f"{taken} addresses taken, {added} added in Environments")
+    words += follow_switches(c, cl.id)
     for ip, (sub, was) in sorted(before.items()):
         c.audit("Address taken over", f"{ip} in {sub}", f"was {was}, now part of {cl.name}")
     if rep:
@@ -510,6 +511,7 @@ def cluster_network(cluster_id: str, body: ClusterNetIn, c: Ctx = Depends(admin)
         if old != out:
             words.append(f"{x.name}: " + ", ".join(f"{v['nic']} {subs[v['subnet']].name} on {v['vs']}" for v in out))
         x.meta = {**(x.meta or {}), "vnics": out}
+    words += follow_switches(c, cl.id)
     if words:
         c.audit("Cluster network changed", cl.name, "; ".join(words)[:2000])
     return c.done(changes=len(words))
@@ -577,7 +579,8 @@ def edit_cluster(cluster_id: str, body: ClusterIn, c: Ctx = Depends(admin)):
     before = {e.id: {"name": e.name, "fq": (e.fqdns or [""])[0], "ips": list(e.ips), "roles": dict(e.roles or {})} for e in [cl, *parts.values()]}
     words: list[str] = []
     old_need = [g["need"] for g in cl.groups]
-    old_deps = {d.needs_id for d in c.s.scalars(select(Dependency).where(Dependency.element_id == cl.id))}
+    old_deps = {d.needs_id: d.kind for d in c.s.scalars(select(Dependency).where(Dependency.element_id == cl.id))}
+    old_nets = {i: list(x.net or []) for i, x in parts.items()}
     # the parts removed: their addresses released, their place in groups, subnets and networks gone, as Delete does
     for e in gone:
         _release(c, e, e.ips, e.name)
@@ -710,8 +713,14 @@ def edit_cluster(cluster_id: str, body: ClusterIn, c: Ctx = Depends(admin)):
                 words.append(f"{x.name} {r}: {old.get(r, 'none')} → {new.get(r, 'none')}")
     if old_need != [g["need"] for g in cl.groups]:
         words.append("needs " + ", ".join(f"{g['need']} of {len(g['ids'])}" for g in cl.groups))
-    if old_deps != set(ok["deps"]):
-        words.append("depends on " + (", ".join(sorted(p.names[d] for d in ok["deps"])) or "nothing else"))
+    for x in nodes:
+        if x.id in old_nets and old_nets[x.id] != x.net:
+            words.append(f"{x.name}: network " + "; ".join(f"{v['name']} {v['mode']}: " + ", ".join(f"{n['nic']} {p.names.get(n['sw'], '?')} {n['port']}" for n in v["nics"]) for v in x.net))
+    follow_switches(c, cl.id)  # the switches its nodes use, as New cluster does
+    c.s.flush()
+    new_deps = {d.needs_id: d.kind for d in c.s.scalars(select(Dependency).where(Dependency.element_id == cl.id))}
+    if new_deps != old_deps:
+        words.append("depends on " + (", ".join(sorted(p.names.get(d, "?") + (" (limits)" if k == "limit" else "") for d, k in new_deps.items())) or "nothing else"))
     if added:
         words.append(f"{added} added in Environments")
     c.audit("Cluster changed", cl.name, "; ".join(words)[:3000] or "nothing changed")
