@@ -26,7 +26,10 @@ WHAT = {"cat": ("category", "Category"), "type": ("type", "Type")}
 
 
 def lists(s, which: str) -> dict:
-    """{"items": names kept even when unused, "map": name -> main, "mains": main names in order, "icons": type -> icon}"""
+    """The setting of a name list.
+
+    Returns {"items": names kept even when unused, "map": name -> main, "mains": main names in order, "icons": type -> icon}.
+    """
     start = {"items": TYPES, "map": TYPE_MAIN, "mains": TYPE_MAINS, "icons": {}} if which == "type" else {"items": [], "map": {}, "mains": [], "icons": {}}
     return get_setting(s, "names." + which, start)
 
@@ -45,6 +48,7 @@ def used(s, which: str) -> dict[str, int]:
 
 
 def every(s, which: str) -> list[str]:
+    """Every category or component type: the kept names and the ones in use."""
     return list(dict.fromkeys([*lists(s, which)["items"], *used(s, which)]))
 
 
@@ -79,6 +83,7 @@ def _swap(c: Ctx, which: str, old: str, new: str) -> int:
 
 
 class ItemIn(BaseModel):
+    """What the browser sends to PUT /api/names/{which}/items."""
     orig: str = Field("", max_length=40)  # empty for a new one
     name: str = Field(max_length=40)
     main: str = Field("", max_length=40)
@@ -87,6 +92,7 @@ class ItemIn(BaseModel):
 
 @router.put("/names/{which}/items")
 def save_item(which: str, body: ItemIn, c: Ctx = Depends(admin)):
+    """Save item: PUT /api/names/{which}/items. Admins only."""
     which = _which(which)
     what, What = WHAT[which]
     L, names = lists(c.s, which), every(c.s, which)
@@ -137,6 +143,7 @@ def save_item(which: str, body: ItemIn, c: Ctx = Depends(admin)):
 
 @router.delete("/names/{which}/items/{name}")
 def delete_item(which: str, name: str, c: Ctx = Depends(admin)):
+    """Delete item: DELETE /api/names/{which}/items/{name}. Admins only."""
     which = _which(which)
     what, What = WHAT[which]
     if used(c.s, which).get(name):
@@ -153,12 +160,14 @@ def delete_item(which: str, name: str, c: Ctx = Depends(admin)):
 
 
 class MainIn(BaseModel):
+    """What the browser sends to PUT /api/names/{which}/mains."""
     orig: str = Field("", max_length=40)
     name: str = Field(max_length=40)
 
 
 @router.put("/names/{which}/mains")
 def save_main(which: str, body: MainIn, c: Ctx = Depends(admin)):
+    """Save main: PUT /api/names/{which}/mains. Admins only."""
     which = _which(which)
     what = "main " + WHAT[which][0]
     L = lists(c.s, which)
@@ -187,6 +196,7 @@ def save_main(which: str, body: MainIn, c: Ctx = Depends(admin)):
 
 @router.delete("/names/{which}/mains/{name}")
 def delete_main(which: str, name: str, c: Ctx = Depends(admin)):
+    """Delete main: DELETE /api/names/{which}/mains/{name}. Admins only."""
     which = _which(which)
     L = lists(c.s, which)
     if name in L["map"].values():
@@ -200,6 +210,10 @@ def delete_main(which: str, name: str, c: Ctx = Depends(admin)):
 
 @router.post("/names/cat/usual")
 def usual_categories(c: Ctx = Depends(admin)):
+    """Usual categories: POST /api/names/cat/usual. Admins only.
+
+    Activity: "Usual categories added".
+    """
     L = lists(c.s, "cat")
     names = every(c.s, "cat")
     items, mp, mains = list(L["items"]), dict(L["map"]), list(L["mains"])

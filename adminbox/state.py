@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from . import __version__, access, config, db, net, scanner
 from .core import Ctx, general, get_setting, maintenance, rules
 from .routes import names as name_lists
-from .routes import bookings, licences, network, vpcs
+from .routes import bookings, demands, licences, network, vpcs
 from .routes.codes import my_code
 from .routes.look import look, look_admin
 from .tables import (AccessRequest, Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
@@ -90,7 +90,8 @@ def workflows(c: Ctx) -> dict:
                          "ownerName": nm(p.owner_user) if p.owner_user else "",
                          "admin": p.admin, "adminName": nm(p.admin), "start": p.start.isoformat(), "due": p.due.isoformat(), "status": p.status,
                          "objective": p.objective, "critical": p.critical, "firm": p.firm.isoformat() if p.firm else "",
-                         "links": [k for k in p.links if seen(k)], "past": p.past, "log": logs.get(p.id, []), "urls": plinks.get(p.id, []), "files": pfiles.get(p.id, []), "canChange": bool(access.can_change(c, p))})
+                         "links": [k for k in p.links if seen(k)], "past": p.past, "log": logs.get(p.id, []), "urls": plinks.get(p.id, []), "files": pfiles.get(p.id, []),
+                         "canChange": bool(access.can_change(c, p))})
     rfiles: dict[str, list] = {}
     for x in s.execute(select(ProjectRequestFile.id, ProjectRequestFile.request_id, ProjectRequestFile.name, ProjectRequestFile.size).order_by(ProjectRequestFile.at)):
         rfiles.setdefault(x.request_id, []).append({"id": x.id, "name": x.name, "size": x.size})
@@ -241,6 +242,7 @@ def build(c: Ctx) -> dict:
                   for x in s.scalars(select(ApiForm).order_by(func.lower(ApiForm.name))) if visible(x)],
         **workflows(c),
         "book": bookings.everything(c),
+        "dem": demands.everything(c),
         "scanFamilies": get_setting(s, "scan", {"families": scanner.FAMILIES}).get("families") or scanner.FAMILIES, "portNames": scanner.PORT_NAMES,
         "calls": [{"id": x.id, "when": moment(x.at), "form": x.form, "env": x.env, "by": x.by, "account": x.account, "result": x.result, "req": x.req, "resp": x.resp}
                   for x in s.scalars((select(ApiCall) if mine else select(ApiCall).where(ApiCall.by == c.me)).order_by(ApiCall.at.desc()).limit(200))],

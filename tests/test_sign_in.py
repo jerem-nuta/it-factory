@@ -25,7 +25,7 @@ def test_five_wrong_passwords_then_a_pause(anyone):
 
 
 def test_the_pause_cannot_be_avoided_by_writing_the_name_differently(anyone):
-    for name in ("bob", "BOB", f"bob@{DOMAIN}", f"LAB\\bob", " bob "):
+    for name in ("bob", "BOB", f"bob@{DOMAIN}", "LAB\\bob", " bob "):
         assert anyone.login(name, "nope").status_code == 401
     assert anyone.login("bob").status_code == 429
 

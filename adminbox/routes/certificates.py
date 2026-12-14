@@ -14,6 +14,7 @@ LARGEST = 1024 * 1024
 
 
 class RequestIn(BaseModel):
+    """What the browser sends to POST /api/requests."""
     type: str = Field(pattern="^(server|app)$")
     name: str = Field(min_length=1, max_length=253)
     aliases: list[str] = Field(default_factory=list, max_length=100)
@@ -24,6 +25,7 @@ class RequestIn(BaseModel):
 
 
 def read(upload: UploadFile) -> bytes:
+    """The bytes of an uploaded file, refused when it is too large."""
     data = upload.file.read(LARGEST + 1)
     if len(data) > LARGEST:
         raise Stop(400, "This file is too large.")
@@ -32,6 +34,10 @@ def read(upload: UploadFile) -> bytes:
 
 @router.post("/requests")
 def ask(body: RequestIn, c: Ctx = Depends(signed_in)):
+    """Ask: POST /api/requests. Anyone signed in.
+
+    Activity: "Certificate requested".
+    """
     server = body.type == "server"
     name = body.name.strip().lower() if server else body.name.strip()[:64]
     if server and not net.is_fqdn(name):
@@ -63,6 +69,10 @@ def _request(c: Ctx, request_id: str) -> CertRequest:
 
 @router.post("/requests/{request_id}/csr")
 def download_csr(request_id: str, c: Ctx = Depends(signed_in)):
+    """Download csr: POST /api/requests/{request_id}/csr. Anyone signed in.
+
+    Activity: "Certificate request downloaded".
+    """
     r = _request(c, request_id)
     c.audit("Certificate request downloaded", r.name)
     c.s.commit()
@@ -82,6 +92,7 @@ def download_key(request_id: str, c: Ctx = Depends(signed_in)):
 
 
 class Reason(BaseModel):
+    """What the browser sends to POST /api/requests/{request_id}/reject."""
     reason: str = Field(min_length=1, max_length=500)
 
 
@@ -96,6 +107,10 @@ def _waiting(c: Ctx, request_id: str) -> CertRequest:
 
 @router.post("/requests/{request_id}/reject")
 def reject(request_id: str, body: Reason, c: Ctx = Depends(admin)):
+    """Reject: POST /api/requests/{request_id}/reject. Admins only.
+
+    Activity: "Certificate request rejected".
+    """
     r = _waiting(c, request_id)
     r.status, r.reason = "Rejected", body.reason.strip()
     c.audit("Certificate request rejected", r.name, r.reason)
@@ -151,6 +166,10 @@ def _add_cas(c: Ctx, certs) -> list[str]:
 
 @router.post("/certs")
 def publish(file: UploadFile = File(), kind: str = Form(pattern="^(CA|Linux|Windows|Other)$"), hidden: bool = Form(False), c: Ctx = Depends(admin)):
+    """Publish: POST /api/certs. Admins only.
+
+    Activity: "Certificate published".
+    """
     found = pki.read_certificates(read(file))
     if kind == "CA":
         cas = [x for x in found if pki.is_ca(x)]
@@ -179,6 +198,10 @@ def _cert(c: Ctx, cert_id: str) -> Certificate:
 
 @router.put("/certs/{cert_id}/file")
 def replace(cert_id: str, file: UploadFile = File(), c: Ctx = Depends(admin)):
+    """Replace: PUT /api/certs/{cert_id}/file. Admins only.
+
+    Activity: "Certificate replaced".
+    """
     x = _cert(c, cert_id)
     found = pki.read_certificates(read(file))
     pick = [k for k in found if pki.is_ca(k) == (x.kind == "CA")]
@@ -196,6 +219,10 @@ def replace(cert_id: str, file: UploadFile = File(), c: Ctx = Depends(admin)):
 
 @router.delete("/certs/{cert_id}")
 def withdraw(cert_id: str, c: Ctx = Depends(admin)):
+    """Withdraw: DELETE /api/certs/{cert_id}. Admins only.
+
+    Activity: "Certificate withdrawn".
+    """
     x = _cert(c, cert_id)
     c.audit("Certificate withdrawn", x.name)
     c.s.delete(x)

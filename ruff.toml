@@ -1,0 +1,24 @@
+# Code quality rules (1.9), checked in CI: `ruff check .`
+# Lines are long on purpose: the code keeps one rule per line, and the pages' style is dense. Comments say why, in plain English.
+line-length = 200
+target-version = "py313"
+extend-exclude = ["adminbox/migrations/versions"]
+
+[lint]
+# E, F: errors and pyflakes. B: likely bugs. S: security (bandit). D: docstrings (PEP 257, Google style).
+select = ["E", "F", "B", "S", "D"]
+ignore = [
+    "B008",  # FastAPI's Depends() in a default argument is how FastAPI is meant to be used
+    "D105",  # magic methods explain themselves
+    "D107",  # __init__ is described with its class
+    "D401",  # first lines describe what a function gives ("The subnets to scan now"), which reads better here than the imperative
+]
+
+[lint.pydocstyle]
+convention = "google"
+
+[lint.per-file-ignores]
+"tests/*" = ["S101", "S104", "S105", "S106", "S107", "S108", "S603", "S608", "B007", "D", "E501", "E731", "E741", "F811"]  # tests assert, use made-up passwords, long sample answers, and pytest fixtures by name
+# Modules whose public helpers still need their docstrings: each version removes some from this list (see ROADMAP).
+"scripts/*" = ["D100", "D101", "D102", "D103", "S603", "S607"]  # the updater runs git, docker and ssh-keygen with fixed arguments, never a shell
+"adminbox/{core,crypto,db,dbmove,directory,net,pki,sealed,sso,state,syslog,tables,totp,web,access,apiforms,pictures,scanner,app,__main__,serve,config}.py" = ["D100", "D101", "D102", "D103"]

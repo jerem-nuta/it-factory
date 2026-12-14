@@ -37,7 +37,9 @@ def step_now(at: float | None = None) -> int:
 
 def check(secret: str, code: str, last_step: int = 0, at: float | None = None) -> int | None:
     """The time step of a right code, or None. One step before or after is accepted (a clock 30 seconds off).
-    A step already used, or older, is refused: a code that someone saw cannot be used again."""
+
+    A step already used, or older, is refused: a code that someone saw cannot be used again.
+    """
     code = "".join(c for c in code if c.isdigit())
     if len(code) != DIGITS:
         return None
@@ -49,8 +51,10 @@ def check(secret: str, code: str, last_step: int = 0, at: float | None = None) -
 
 
 def uri(secret: str, account: str, issuer: str) -> str:
-    """What the QR code holds. Microsoft Authenticator ("Other account"), Okta Verify ("Other"), Google Authenticator,
-    FreeOTP, Aegis, KeePassXC and Bitwarden all read it."""
+    """What the QR code holds.
+
+    Microsoft Authenticator ("Other account"), Okta Verify ("Other"), Google Authenticator, FreeOTP, Aegis, KeePassXC and Bitwarden all read it.
+    """
     label = quote(f"{issuer}:{account}", safe=":@")
     return f"otpauth://totp/{label}?secret={secret}&issuer={quote(issuer)}&algorithm=SHA1&digits={DIGITS}&period={STEP}"
 

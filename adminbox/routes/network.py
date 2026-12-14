@@ -17,6 +17,7 @@ KINDS = ["VMware cluster", "AHV cluster", "Proxmox cluster", "Kubernetes", "Appl
 
 
 class Range(BaseModel):
+    """Part of what the browser sends."""
     type: str = Field(pattern="^(reserved|dhcp|ipam)$")
     from_: str = Field(alias="from", max_length=15)
     to: str = Field(max_length=15)
@@ -25,6 +26,7 @@ class Range(BaseModel):
 
 
 class SubnetIn(BaseModel):
+    """What the browser sends to POST /api/subnets and PUT /api/subnets/{subnet_id}."""
     name: str = Field(min_length=1, max_length=40)
     cidr: str = Field(max_length=18)
     gw: str = Field("", max_length=15)
@@ -75,6 +77,10 @@ def _define(c: Ctx, x: Subnet, body: SubnetIn) -> None:
 
 @router.post("/subnets")
 def create_subnet(body: SubnetIn, c: Ctx = Depends(admin)):
+    """Create subnet: POST /api/subnets. Admins only.
+
+    Activity: "Subnet created".
+    """
     x = Subnet(id=new_id())
     _define(c, x, body)
     _usage(c, x, body)
@@ -93,6 +99,10 @@ def _subnet(c: Ctx, subnet_id: str) -> tuple[Subnet, str]:
 
 @router.put("/subnets/{subnet_id}")
 def change_subnet(subnet_id: str, body: SubnetIn, c: Ctx = Depends(signed_in)):
+    """Change subnet: PUT /api/subnets/{subnet_id}. Anyone signed in.
+
+    Activity: "Subnet changed".
+    """
     x, right = _subnet(c, subnet_id)
     if right != "manage":
         raise Stop(403, "You may take addresses in this subnet, but not change it.")
@@ -105,6 +115,10 @@ def change_subnet(subnet_id: str, body: SubnetIn, c: Ctx = Depends(signed_in)):
 
 @router.delete("/subnets/{subnet_id}")
 def delete_subnet(subnet_id: str, c: Ctx = Depends(admin)):
+    """Delete subnet: DELETE /api/subnets/{subnet_id}. Admins only.
+
+    Activity: "Subnet deleted".
+    """
     x, _ = _subnet(c, subnet_id)
     c.audit("Subnet deleted", x.name, x.cidr)
     c.s.delete(x)
@@ -112,6 +126,7 @@ def delete_subnet(subnet_id: str, c: Ctx = Depends(admin)):
 
 
 class IpIn(BaseModel):
+    """What the browser sends to PUT /api/subnets/{subnet_id}/ips."""
     ip: str = Field(max_length=15)
     fqdn: str = Field("", max_length=253)
     host: str = Field("", max_length=63)
@@ -122,6 +137,10 @@ class IpIn(BaseModel):
 
 @router.put("/subnets/{subnet_id}/ips")
 def take(subnet_id: str, body: IpIn, c: Ctx = Depends(signed_in)):
+    """Take: PUT /api/subnets/{subnet_id}/ips. Anyone signed in.
+
+    Activity: "Server renamed".
+    """
     x, right = _subnet(c, subnet_id)
     if not net.is_v4(body.ip) or not x.lo <= net.num(body.ip) <= x.hi:
         raise Stop(400, f"This address is not in {x.cidr}.")
@@ -168,6 +187,10 @@ def take(subnet_id: str, body: IpIn, c: Ctx = Depends(signed_in)):
 
 @router.delete("/subnets/{subnet_id}/ips/{ip}")
 def release(subnet_id: str, ip: str, c: Ctx = Depends(signed_in)):
+    """Release: DELETE /api/subnets/{subnet_id}/ips/{ip}. Anyone signed in.
+
+    Activity: "IP address released".
+    """
     x, right = _subnet(c, subnet_id)
     row = c.s.get(IpAddress, (x.id, ip))
     if row is None:
@@ -180,6 +203,7 @@ def release(subnet_id: str, ip: str, c: Ctx = Depends(signed_in)):
 
 
 class ElementIn(BaseModel):
+    """What the browser sends to POST /api/elements."""
     name: str = Field(min_length=1, max_length=80)
     kind: str = Field(max_length=40)
 
@@ -210,6 +234,7 @@ IMPORT_MAX = 500
 
 
 class ImportLine(BaseModel):
+    """Part of what the browser sends."""
     line: int = Field(ge=1)
     name: str = Field("", max_length=400)
     cidr: str = Field("", max_length=100)
@@ -220,6 +245,7 @@ class ImportLine(BaseModel):
 
 
 class ImportIn(BaseModel):
+    """What the browser sends to POST /api/subnets/import."""
     lines: list[ImportLine] = Field(min_length=1, max_length=IMPORT_MAX)
     exist: str = Field("skip", pattern="^(skip|upd)$")
     kind: str = Field("Other", max_length=40)
@@ -274,6 +300,10 @@ def check_lines(lines: list[ImportLine], subnets: list[Subnet]) -> list[dict]:
 
 @router.post("/subnets/import")
 def import_subnets(body: ImportIn, c: Ctx = Depends(admin)):
+    """Import subnets: POST /api/subnets/import. Admins only.
+
+    Activity: "Subnet created", "Subnet changed", "Component added".
+    """
     c.s.execute(text("SELECT pg_advisory_xact_lock(7340301)"))  # one import at a time
     checked = check_lines(body.lines, list(c.s.scalars(select(Subnet))))
     go = [r for r in checked if not r["err"] and (r["same"] is None or body.exist == "upd")]
@@ -319,16 +349,19 @@ def import_subnets(body: ImportIn, c: Ctx = Depends(admin)):
 # ---------- scans
 
 class ScanIn(BaseModel):
+    """What the browser sends to POST /api/subnets/{subnet_id}/scan."""
     ping: bool = True
     families: list[str] = Field(default_factory=list, max_length=20)
 
 
 def families(s) -> list[dict]:
+    """The port families a scan looks for (web, SSH, RDP...), as admins set them."""
     return get_setting(s, "scan", {"families": scanner.FAMILIES}).get("families") or scanner.FAMILIES
 
 
 @router.post("/subnets/{subnet_id}/scan")
 def scan_subnet(subnet_id: str, body: ScanIn, c: Ctx = Depends(signed_in)):
+    """Scan subnet: POST /api/subnets/{subnet_id}/scan. Anyone signed in."""
     x, right = _subnet(c, subnet_id)
     if right != "manage":
         raise Stop(403, "Only admins and the people who manage this subnet can scan it.")
@@ -345,22 +378,29 @@ def scan_subnet(subnet_id: str, body: ScanIn, c: Ctx = Depends(signed_in)):
 
 @router.get("/subnets/{subnet_id}/scan")
 def scan_progress(subnet_id: str, c: Ctx = Depends(signed_in)):
+    """Scan progress: GET /api/subnets/{subnet_id}/scan. Anyone signed in."""
     _subnet(c, subnet_id)
     j = scanner.JOBS.get(subnet_id, {"running": False, "done": 0, "total": 0, "found": 0})
     return {k: j[k] for k in ("running", "done", "total", "found")}
 
 
 class Family(BaseModel):
+    """Part of what the browser sends."""
     name: str = Field(min_length=1, max_length=30)
     ports: list[int] = Field(max_length=60)
 
 
 class FamiliesIn(BaseModel):
+    """What the browser sends to PUT /api/scan-families."""
     families: list[Family] = Field(min_length=1, max_length=12)
 
 
 @router.put("/scan-families")
 def save_families(body: FamiliesIn, c: Ctx = Depends(admin)):
+    """Save families: PUT /api/scan-families. Admins only.
+
+    Activity: "Scan ports changed".
+    """
     out = []
     for f in body.families:
         ports = sorted({p for p in f.ports if 1 <= p <= 65535})
@@ -373,7 +413,7 @@ def save_families(body: FamiliesIn, c: Ctx = Depends(admin)):
     return c.done()
 
 
-# ---------- 1.6: scan every subnet now, and scans by themselves every few hours
+# ---------- scan every subnet now, and scans by themselves every few hours
 
 @router.post("/scans")
 def scan_all(c: Ctx = Depends(admin)):
@@ -390,10 +430,12 @@ def scan_all(c: Ctx = Depends(admin)):
 
 @router.get("/scans")
 def scans_progress(c: Ctx = Depends(admin)):
+    """Scans progress: GET /api/scans. Admins only."""
     return {"jobs": {k: {x: j[x] for x in ("running", "done", "total", "found")} for k, j in scanner.JOBS.items()}}
 
 
 class AutoIn(BaseModel):
+    """What the browser sends to PUT /api/autoscan."""
     on: bool
     every: int = Field(ge=1, le=168)
     at: str = Field(pattern="^([01][0-9]|2[0-3])$")
@@ -403,12 +445,17 @@ class AutoIn(BaseModel):
 
 
 def autoscan_view(s) -> dict:
+    """The automatic scan setting and its next run, for the Network page of admins."""
     cfg = {**scanner.AUTO, **get_setting(s, "autoscan")}
     return {k: cfg[k] for k in ("on", "every", "at", "which", "ids", "report", "last")} | {"next": scanner.next_slot(cfg, now()).isoformat() if cfg["on"] else ""}
 
 
 @router.put("/autoscan")
 def save_autoscan(body: AutoIn, c: Ctx = Depends(admin)):
+    """Save autoscan: PUT /api/autoscan. Admins only.
+
+    Activity: "Automatic scans changed".
+    """
     known = set(c.s.scalars(select(Subnet.id)))
     ids = [i for i in dict.fromkeys(body.ids) if i in known]
     if body.on and body.which == "some" and not ids:

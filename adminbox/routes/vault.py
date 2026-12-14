@@ -16,22 +16,26 @@ Category = Field(default_factory=list, max_length=30)
 
 
 def clean(names: list[str]) -> list[str]:
+    """Category names without spaces around them and without repeats."""
     return list(dict.fromkeys(n.strip()[:40] for n in names if n.strip()))
 
 
 # ---------- service accounts
 
 class Approval(BaseModel):
+    """Part of what the browser sends."""
     by: str = Field("", max_length=32)  # a team id, or "" for admins
     max: int = Field(4, ge=1, le=168)
 
 
 class Key(BaseModel):
+    """Part of what the browser sends."""
     do: str = Field("keep", pattern="^(keep|new|import|remove)$")
     text: str = Field("", max_length=20000)
 
 
 class AccountIn(BaseModel):
+    """What the browser sends to POST /api/accounts and PUT /api/accounts/{account_id}."""
     name: str = Field(min_length=1, max_length=120)
     desc: str = Field("", max_length=300)
     cats: list[str] = Category
@@ -111,6 +115,7 @@ def _link(c: Ctx, a: Account, servers: list[str]) -> None:
 
 @router.post("/accounts")
 def create_account(body: AccountIn, c: Ctx = Depends(admin)):
+    """Create account: POST /api/accounts. Admins only."""
     a = Account()
     _save(c, a, body, True)
     return c.done(id=a.id)
@@ -118,12 +123,17 @@ def create_account(body: AccountIn, c: Ctx = Depends(admin)):
 
 @router.put("/accounts/{account_id}")
 def change_account(account_id: str, body: AccountIn, c: Ctx = Depends(admin)):
+    """Change account: PUT /api/accounts/{account_id}. Admins only."""
     _save(c, _seen(c, account_id), body, False)
     return c.done()
 
 
 @router.delete("/accounts/{account_id}")
 def delete_account(account_id: str, c: Ctx = Depends(admin)):
+    """Delete account: DELETE /api/accounts/{account_id}. Admins only.
+
+    Activity: "Account deleted".
+    """
     a = _seen(c, account_id)
     c.audit("Account deleted", a.name)
     c.s.delete(a)
@@ -131,6 +141,7 @@ def delete_account(account_id: str, c: Ctx = Depends(admin)):
 
 
 class Add(BaseModel):
+    """Part of what the browser sends."""
     category: str = Field("", max_length=40)
     server: str = Field("", max_length=32)
 
@@ -154,7 +165,7 @@ def add_to_account(account_id: str, body: Add, c: Ctx = Depends(admin)):
 
 @router.delete("/accounts/{account_id}/servers/{server_id}")
 def remove_server(account_id: str, server_id: str, c: Ctx = Depends(admin)):
-    """1.7: the account no longer works on this server. Only the link goes: the account and the server stay."""
+    """The account no longer works on this server. Only the link goes: the account and the server stay."""
     a = _seen(c, account_id)
     link = c.s.get(AccountServer, (a.id, server_id))
     if link is not None:
@@ -178,12 +189,17 @@ def _allowed(c: Ctx, a: Account) -> None:
 
 
 class Reveal(BaseModel):
+    """What the browser sends to POST /api/accounts/{account_id}/reveal and POST /api/secrets/{secret_id}/reveal."""
     env: str = Field("", max_length=40)
     how: str = Field("show", pattern="^(show|copy)$")
 
 
 @router.post("/accounts/{account_id}/reveal")
 def reveal(account_id: str, body: Reveal, c: Ctx = Depends(signed_in)):
+    """Reveal: POST /api/accounts/{account_id}/reveal. Anyone signed in.
+
+    Activity: "Password shown", "Password copied".
+    """
     a = _seen(c, account_id)
     _allowed(c, a)
     row = c.s.get(AccountPassword, (a.id, body.env))
@@ -197,6 +213,10 @@ def reveal(account_id: str, body: Reveal, c: Ctx = Depends(signed_in)):
 
 @router.post("/accounts/{account_id}/key")
 def private_key(account_id: str, c: Ctx = Depends(signed_in)):
+    """Private key: POST /api/accounts/{account_id}/key. Anyone signed in.
+
+    Activity: "SSH private key downloaded".
+    """
     a = _seen(c, account_id)
     _allowed(c, a)
     if a.secret is None:
@@ -210,6 +230,7 @@ def private_key(account_id: str, c: Ctx = Depends(signed_in)):
 # ---------- environments
 
 class ServerIn(BaseModel):
+    """What the browser sends to POST /api/servers and PUT /api/servers/{server_id}."""
     f: str = Field(min_length=1, max_length=253)
     ip: str = Field(min_length=1, max_length=200)
     env: str = Field(max_length=40)
@@ -236,6 +257,10 @@ def _fill(c: Ctx, x: Server, body: ServerIn) -> None:
 
 @router.post("/servers")
 def create_server(body: ServerIn, c: Ctx = Depends(admin)):
+    """Create server: POST /api/servers. Admins only.
+
+    Activity: "Server added".
+    """
     x = Server()
     _fill(c, x, body)
     for account_id in dict.fromkeys(body.acc):
@@ -246,6 +271,10 @@ def create_server(body: ServerIn, c: Ctx = Depends(admin)):
 
 @router.put("/servers/{server_id}")
 def change_server(server_id: str, body: ServerIn, c: Ctx = Depends(admin)):
+    """Change server: PUT /api/servers/{server_id}. Admins only.
+
+    Activity: "Server changed", "IP address changed".
+    """
     x = c.s.get(Server, server_id)
     if x is None:
         raise Stop(404, "This server does not exist.")
@@ -262,6 +291,10 @@ def change_server(server_id: str, body: ServerIn, c: Ctx = Depends(admin)):
 
 @router.delete("/servers/{server_id}")
 def delete_server(server_id: str, c: Ctx = Depends(admin)):
+    """Delete server: DELETE /api/servers/{server_id}. Admins only.
+
+    Activity: "Server deleted".
+    """
     x = c.s.get(Server, server_id)
     if x is None:
         raise Stop(404, "This server does not exist.")
@@ -273,6 +306,7 @@ def delete_server(server_id: str, c: Ctx = Depends(admin)):
 # ---------- my secrets
 
 class SecretIn(BaseModel):
+    """What the browser sends to POST /api/secrets."""
     kind: str = Field(pattern="^(password|ed25519|rsa)$")
     name: str = Field(min_length=1, max_length=120)
     value: str = Field("", max_length=1000)
@@ -287,6 +321,7 @@ def _mine(c: Ctx, secret_id: str) -> PersonalSecret:
 
 
 def store(c: Ctx, name: str, type_: str, value: str, public: str = "", key_of: str | None = None) -> PersonalSecret:
+    """Encrypt and keep a personal secret."""
     from ..tables import new_id
     x = PersonalSecret(id=new_id(), owner=c.me, name=name[:120], type=type_, public=public, key_of=key_of)
     x.secret = crypto.box().seal(value, f"personal secret:{x.id}")
@@ -296,6 +331,10 @@ def store(c: Ctx, name: str, type_: str, value: str, public: str = "", key_of: s
 
 @router.post("/secrets")
 def create_secret(body: SecretIn, c: Ctx = Depends(signed_in)):
+    """Create secret: POST /api/secrets. Anyone signed in.
+
+    Activity: "Personal secret saved".
+    """
     name = body.name.strip()
     if not name:
         raise Stop(400, "Enter a name.")
@@ -312,6 +351,10 @@ def create_secret(body: SecretIn, c: Ctx = Depends(signed_in)):
 
 @router.post("/secrets/{secret_id}/reveal")
 def reveal_secret(secret_id: str, body: Reveal, c: Ctx = Depends(signed_in)):
+    """Reveal secret: POST /api/secrets/{secret_id}/reveal. Anyone signed in.
+
+    Activity: "Personal secret opened".
+    """
     x = _mine(c, secret_id)
     value = crypto.box().unseal(x.secret, f"personal secret:{x.id}")
     c.audit("Personal secret opened", "", x.type)
@@ -321,6 +364,10 @@ def reveal_secret(secret_id: str, body: Reveal, c: Ctx = Depends(signed_in)):
 
 @router.delete("/secrets/{secret_id}")
 def delete_secret(secret_id: str, c: Ctx = Depends(signed_in)):
+    """Delete secret: DELETE /api/secrets/{secret_id}. Anyone signed in.
+
+    Activity: "Personal secret deleted".
+    """
     x = _mine(c, secret_id)
     c.audit("Personal secret deleted", "", x.type)
     c.s.delete(x)

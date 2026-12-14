@@ -18,6 +18,7 @@ LARGEST = 25_000_000
 # ---------- API models (admins)
 
 class ModelIn(BaseModel):
+    """What the browser sends to POST /api/models."""
     id: str = Field("", max_length=32)  # empty: a new one
     name: str = Field("", max_length=60)
     ops: list[dict] = Field(min_length=1, max_length=3000)
@@ -25,6 +26,7 @@ class ModelIn(BaseModel):
 
 @router.get("/models/{model_id}")
 def model(model_id: str, c: Ctx = Depends(signed_in)):
+    """Model: GET /api/models/{model_id}. Anyone signed in."""
     m = c.s.get(ApiModel, model_id)
     if m is None:
         raise Stop(404, "This API model does not exist.")
@@ -43,6 +45,10 @@ def _check_ops(ops: list[dict]) -> list[dict]:
 
 @router.post("/models")
 def save_model(body: ModelIn, c: Ctx = Depends(admin)):
+    """Save model: POST /api/models. Admins only.
+
+    Activity: "API model added".
+    """
     ops = _check_ops(body.ops)
     if body.id:
         m = c.s.get(ApiModel, body.id)
@@ -67,6 +73,10 @@ def save_model(body: ModelIn, c: Ctx = Depends(admin)):
 
 @router.delete("/models/{model_id}")
 def delete_model(model_id: str, c: Ctx = Depends(admin)):
+    """Delete model: DELETE /api/models/{model_id}. Admins only.
+
+    Activity: "API model deleted".
+    """
     m = c.s.get(ApiModel, model_id)
     if m is None:
         raise Stop(404, "This API model does not exist.")
@@ -76,6 +86,7 @@ def delete_model(model_id: str, c: Ctx = Depends(admin)):
 
 
 class Link(BaseModel):
+    """What the browser sends to POST /api/models/read-link."""
     url: str = Field(max_length=500)
 
 
@@ -100,6 +111,7 @@ def read_link(body: Link, c: Ctx = Depends(admin)):
 # ---------- environments
 
 class EnvIn(BaseModel):
+    """What the browser sends to POST /api/envs."""
     model: str = Field(max_length=32)
     name: str = Field(min_length=1, max_length=60)
     url: str = Field(max_length=300)
@@ -128,12 +140,17 @@ def _new_env(c: Ctx, body: EnvIn) -> ApiEnvironment:
 
 @router.post("/envs")
 def add_env(body: EnvIn, c: Ctx = Depends(signed_in)):
+    """Add env: POST /api/envs. Anyone signed in."""
     x = _new_env(c, body)
     return c.done(id=x.id)
 
 
 @router.post("/envs/{env_id}/share")
 def share_env(env_id: str, c: Ctx = Depends(admin)):
+    """Share env: POST /api/envs/{env_id}/share. Admins only.
+
+    Activity: "API environment shared".
+    """
     x = _owned(c, c.s.get(ApiEnvironment, env_id))
     x.shared = True
     c.audit("API environment shared", x.name)
@@ -142,6 +159,10 @@ def share_env(env_id: str, c: Ctx = Depends(admin)):
 
 @router.delete("/envs/{env_id}")
 def delete_env(env_id: str, c: Ctx = Depends(signed_in)):
+    """Delete env: DELETE /api/envs/{env_id}. Anyone signed in.
+
+    Activity: "API environment deleted".
+    """
     x = _owned(c, c.s.get(ApiEnvironment, env_id))
     c.audit("API environment deleted", x.name)
     c.s.delete(x)
@@ -151,6 +172,7 @@ def delete_env(env_id: str, c: Ctx = Depends(signed_in)):
 # ---------- forms
 
 class Field_(BaseModel):
+    """Part of what the browser sends."""
     id: str = Field(max_length=400)
     label: str = Field(max_length=60)
     mode: str = Field(pattern="^(ask|fixed)$")
@@ -158,6 +180,7 @@ class Field_(BaseModel):
 
 
 class FormIn(BaseModel):
+    """What the browser sends to POST /api/forms and PUT /api/forms/{form_id}."""
     name: str = Field(min_length=1, max_length=60)
     model: str = Field(max_length=32)
     op: str = Field(max_length=300)
@@ -191,6 +214,10 @@ def _fill(c: Ctx, f: ApiForm, body: FormIn) -> None:
 
 @router.post("/forms")
 def create_form(body: FormIn, c: Ctx = Depends(signed_in)):
+    """Create form: POST /api/forms. Anyone signed in.
+
+    Activity: "API form created".
+    """
     f = ApiForm(id=new_id(), owner=c.me, shared=False)
     _fill(c, f, body)
     c.s.add(f)
@@ -200,6 +227,10 @@ def create_form(body: FormIn, c: Ctx = Depends(signed_in)):
 
 @router.put("/forms/{form_id}")
 def change_form(form_id: str, body: FormIn, c: Ctx = Depends(signed_in)):
+    """Change form: PUT /api/forms/{form_id}. Anyone signed in.
+
+    Activity: "API form changed".
+    """
     f = _owned(c, c.s.get(ApiForm, form_id))
     _fill(c, f, body)
     c.audit("API form changed", f.name)
@@ -208,6 +239,10 @@ def change_form(form_id: str, body: FormIn, c: Ctx = Depends(signed_in)):
 
 @router.delete("/forms/{form_id}")
 def delete_form(form_id: str, c: Ctx = Depends(signed_in)):
+    """Delete form: DELETE /api/forms/{form_id}. Anyone signed in.
+
+    Activity: "API form deleted".
+    """
     f = _owned(c, c.s.get(ApiForm, form_id))
     c.audit("API form deleted", f.name)
     c.s.delete(f)
@@ -217,6 +252,7 @@ def delete_form(form_id: str, c: Ctx = Depends(signed_in)):
 # ---------- calls
 
 class CallIn(BaseModel):
+    """What the browser sends to POST /api/calls."""
     form: str = Field(max_length=32)
     env: str = Field("", max_length=32)
     new: EnvIn | None = None  # a new environment, saved with this call
@@ -227,6 +263,10 @@ class CallIn(BaseModel):
 
 @router.post("/calls")
 def call(body: CallIn, request: Request, c: Ctx = Depends(signed_in)):
+    """Call: POST /api/calls. Anyone signed in.
+
+    Activity: "API call sent", "API call refused".
+    """
     s = c.s
     f = s.get(ApiForm, body.form)
     if f is None or not (f.shared or f.owner == c.me or c.is_admin):

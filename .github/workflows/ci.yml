@@ -11,6 +11,20 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    # Code quality (1.9): Python with ruff (rules in ruff.toml), the pages with ESLint and Prettier (frontend/eslint.config.js, .prettierrc.json)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet ruff==0.16.9 && ruff check .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: cd frontend && npm ci --no-audit --no-fund && npm run lint && npm run format
+
   test:
     runs-on: ubuntu-latest
     services:

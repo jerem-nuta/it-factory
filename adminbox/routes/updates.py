@@ -28,6 +28,7 @@ def _read(name: str, default):
 
 
 def ready() -> bool:
+    """Whether the updater service is installed on this server."""
     u = config.UPDATES_DIR
     return os.path.exists(os.path.join(u, "updater.json")) and all(os.access(os.path.join(u, d), os.W_OK) for d in ("inbox", "requests"))
 
@@ -49,6 +50,7 @@ def _job(job_id: str) -> dict:
 
 @router.get("/updates")
 def updates(c: Ctx = Depends(admin)):
+    """Updates: GET /api/updates. Admins only."""
     hello = _read("updater.json", {})
     jobs = []
     try:
@@ -63,6 +65,10 @@ def updates(c: Ctx = Depends(admin)):
 
 @router.post("/updates")
 def upload(file: UploadFile = File(), c: Ctx = Depends(admin)):
+    """Upload: POST /api/updates. Admins only.
+
+    Activity: "Update file sent to check".
+    """
     if not ready():
         raise Stop(503, "The updater is not installed on this server. See Administration, Updates.")
     data = file.file.read(MAX + 1)
@@ -79,11 +85,16 @@ def upload(file: UploadFile = File(), c: Ctx = Depends(admin)):
 
 @router.get("/updates/{job_id}")
 def job(job_id: str, c: Ctx = Depends(admin)):
+    """Job: GET /api/updates/{job_id}. Admins only."""
     return _job(job_id)
 
 
 @router.post("/updates/{job_id}/install")
 def install(job_id: str, c: Ctx = Depends(admin)):
+    """Install: POST /api/updates/{job_id}/install. Admins only.
+
+    Activity: "Update asked".
+    """
     st = _job(job_id)
     if st.get("state") != "checked":
         raise Stop(409, "This file has not passed the checks.")
@@ -95,6 +106,10 @@ def install(job_id: str, c: Ctx = Depends(admin)):
 
 @router.post("/updates/back")
 def go_back(c: Ctx = Depends(admin)):
+    """Go back: POST /api/updates/back. Admins only.
+
+    Activity: "Going back asked".
+    """
     hist = _read("history.json", [])
     if not hist:
         raise Stop(409, "There is no earlier version to go back to.")

@@ -1,3 +1,4 @@
+"""Alembic: runs the migrations of adminbox/migrations/versions on the database Adminbox uses."""
 from alembic import context
 
 from adminbox.tables import Base

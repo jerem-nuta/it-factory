@@ -7,14 +7,15 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select
 
-from .. import config, net
-from ..core import Ctx, Stop, admin
-from ..tables import Dependency, Element, Subnet, new_id
+from .. import config, net, prism
+from ..core import Ctx, Stop, admin, client_ip
+from ..tables import Dependency, Element, Server, Subnet, new_id
 
 router = APIRouter(prefix="/api")
 
 
 class Link(BaseModel):
+    """Part of what the browser sends."""
     id: str = Field(max_length=32)
     k: str = Field(pattern="^(stop|limit)$")  # without it: stops, or works with limits
 
@@ -27,10 +28,11 @@ class GroupIn(BaseModel):
 
 
 MODES = ("Active-backup", "LACP (802.3ad)", "Balance-SLB", "Balance-TCP", "No bond",
-         "active-backup", "balance-slb", "balance-tcp with LACP")  # 1.8: the last three are the AHV (OVS) names
+         "active-backup", "balance-slb", "balance-tcp with LACP")  # The last three are the AHV (OVS) names
 
 
 class NicIn(BaseModel):
+    """Part of what the browser sends."""
     nic: str = Field("", max_length=20)
     sw: str = Field("", max_length=32)  # the switch it is plugged into
     port: str = Field("", max_length=30)
@@ -58,7 +60,7 @@ class WayIn(BaseModel):
     port: int | None = Field(None, ge=1, le=65535)
     extra: str = Field("", max_length=120)  # the path of a web page, the user of SSH or RDP
     url: str = Field("", max_length=300)
-    user: str = Field("", max_length=120)  # 1.7a: who signs in to a web page, such as admin for Prism
+    user: str = Field("", max_length=120)  # Who signs in to a web page, such as admin for Prism
 
 
 def ways(rows: list[WayIn], what: str) -> list[dict]:
@@ -83,27 +85,29 @@ def ways(rows: list[WayIn], what: str) -> list[dict]:
 
 
 class CardIn(BaseModel):
-    """1.7: a network card of a virtual machine or an appliance (Prism Central, vCenter, a CVM...): the subnet it is in."""
+    """A network card of a virtual machine or an appliance (Prism Central, vCenter, a CVM...): the subnet it is in."""
     nic: str = Field(min_length=1, max_length=20)
     role: str = Field("", max_length=40)
     ip: str = Field("", max_length=45)
     subnet: str = Field("", max_length=32)
     vs: str = Field("", max_length=30)  # a CVM: the vswitch of its node (Network of the nodes)
-    vmode: str = Field("", pattern="^(|access|trunk)$")  # 1.8: a trunk card also carries other subnets
-    tagged: list[str] = Field(default_factory=list, max_length=60)  # 1.8: the other subnets of a trunk (ids)
-    vlans: list[int] = Field(default_factory=list, max_length=60)  # 1.8: VLANs of a trunk that are not in Network
+    vmode: str = Field("", pattern="^(|access|trunk)$")  # A trunk card also carries other subnets
+    tagged: list[str] = Field(default_factory=list, max_length=60)  # The other subnets of a trunk (ids)
+    vlans: list[int] = Field(default_factory=list, max_length=60)  # VLANs of a trunk that are not in Network
 
 
 class VerIn(BaseModel):
-    """1.8: the version of a product a component runs (AOS, AHV, ESXi...)."""
+    """The version of a product a component runs (AOS, AHV, ESXi...)."""
     product: str = Field(min_length=1, max_length=40)
     version: str = Field(min_length=1, max_length=40)
 
 
 class ComponentIn(BaseModel):
+    """What the browser sends to POST /api/components and PUT /api/components/{component_id}."""
     name: str = Field(min_length=1, max_length=80)
     kind: str = Field("", max_length=40)
     desc: str = Field("", max_length=300)
+    envRow: bool = False  # also list it in Environments (a server row the accounts of the vault can open), when it is not there yet
     env: str = Field("", max_length=40)
     fqdns: list[str] = Field(default_factory=list, max_length=60)
     ips: list[str] = Field(default_factory=list, max_length=60)
@@ -115,8 +119,8 @@ class ComponentIn(BaseModel):
     groups: list[GroupIn] = Field(default_factory=list, max_length=20)
     net: list[VswitchIn] = Field(default_factory=list, max_length=16)
     access: list[WayIn] = Field(default_factory=list, max_length=12)
-    vnics: list[CardIn] | None = Field(None, max_length=16)  # 1.7: None keeps the cards it has
-    vers: list[VerIn] | None = Field(None, max_length=20)  # 1.8: None keeps the versions it has
+    vnics: list[CardIn] | None = Field(None, max_length=16)  # None keeps the cards it has
+    vers: list[VerIn] | None = Field(None, max_length=20)  # None keeps the versions it has
 
 
 def _cards(c: Ctx, x: Element, cards: list[CardIn]) -> list[dict]:
@@ -200,13 +204,19 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
         x.meta = {**meta, "vnics": cards} if cards else meta
     if body.vers is not None:
         vers = _vers(x, body.vers)
+        before = {v["product"]: v["version"] for v in (x.meta or {}).get("vers") or []}
+        now_ = {v["product"]: v["version"] for v in vers}
         meta = {k: v for k, v in (x.meta or {}).items() if k != "vers"}
+        # A version typed by hand is no longer the one Prism gave: forget where it came from, and the update Prism offered for it.
+        for k in ("vsrc", "upd"):
+            if k in meta:
+                meta[k] = {p: w for p, w in meta[k].items() if p in now_ and now_[p] == before.get(p)}
         x.meta = {**meta, "vers": vers} if vers else meta
     _parts(c, x, body)
 
 
 def follow_switches(c: Ctx, cluster_id: str | None) -> list[str]:
-    """1.8a: a cluster depends on the switches that the NICs of its nodes use, and on no other switch.
+    """A cluster depends on the switches that the NICs of its nodes use, and on no other switch.
 
     It stops without a switch when a vswitch of a node has all its NICs on it, and works with limits otherwise.
     Nothing changes while no node of the cluster has a NIC on a switch. Returns what changed, in words.
@@ -256,7 +266,7 @@ def used_ports(s, skip: set[str]) -> dict[tuple[str, str], str]:
 
 
 def check_ports(s, nets: dict[str, list[dict]], names: dict[str, str]) -> None:
-    """1.6: a switch port is used by one NIC only: not twice in what is saved, not by another component. Stops at the first problem."""
+    """A switch port is used by one NIC only: not twice in what is saved, not by another component. Stops at the first problem."""
     taken, seen = used_ports(s, set(nets)), {}
     sw_names = dict(s.execute(select(Element.id, Element.name)).all())
     for cid, net_ in nets.items():
@@ -331,15 +341,34 @@ def _link(c: Ctx, x: Element, body: ComponentIn) -> str:
     return f"{x.kind}. Addresses: {', '.join(x.fqdns + x.ips) or 'none'}. Needs: {say(needs)}. Used by: {say(used)}"
 
 
+def env_row(c: Ctx, x: Element, body: ComponentIn) -> str:
+    """List the component in Environments, as New cluster does for a cluster: its first FQDN (or name), its first address, its environment.
+
+    Gives the words for Activity, or an empty text when it is already there or has nothing to list.
+    """
+    if not body.envRow:
+        return ""
+    f = (x.fqdns or [x.name])[0]
+    if c.s.scalar(select(Server.id).where(func.lower(Server.f) == f.lower())):
+        return ""
+    env = x.env or config.ENVIRONMENTS[0]
+    c.s.add(Server(id=new_id(), f=f, ip=(x.ips or [""])[0], env=env, cats=[]))
+    return f" Listed in Environments as {f}, {env}."
+
+
 @router.post("/components")
 def add_component(body: ComponentIn, c: Ctx = Depends(admin)):
+    """Add component: POST /api/components. Admins only.
+
+    Activity: "Component added".
+    """
     x = Element(id=new_id())
     _fill(c, x, body)
     c.s.add(x)
     c.s.flush()
     linked = _link(c, x, body)  # writes what it needs and what needs it
     sw = follow_switches(c, x.part)
-    c.audit("Component added", x.name, linked + _words(c, x) + (" Its cluster: " + ", ".join(sw) + "." if sw else ""))
+    c.audit("Component added", x.name, linked + _words(c, x) + (" Its cluster: " + ", ".join(sw) + "." if sw else "") + env_row(c, x, body))
     return c.done(id=x.id)
 
 
@@ -352,16 +381,21 @@ def _component(c: Ctx, component_id: str) -> Element:
 
 @router.put("/components/{component_id}")
 def change_component(component_id: str, body: ComponentIn, c: Ctx = Depends(admin)):
+    """Change component: PUT /api/components/{component_id}. Admins only.
+
+    Activity: "Component changed".
+    """
     x = _component(c, component_id)
     _fill(c, x, body)
-    # 1.8a: its cluster follows the switches of its NICs; a cluster saved alone keeps those of its nodes
+    # Its cluster follows the switches of its NICs; a cluster saved alone keeps those of its nodes
     linked = _link(c, x, body)  # writes what it needs and what needs it
     sw = follow_switches(c, x.part) + follow_switches(c, x.id)
-    c.audit("Component changed", x.name, linked + _words(c, x) + (" Switches: " + ", ".join(sw) + "." if sw else ""))
+    c.audit("Component changed", x.name, linked + _words(c, x) + (" Switches: " + ", ".join(sw) + "." if sw else "") + env_row(c, x, body))
     return c.done(id=x.id)
 
 
 class AccessIn(BaseModel):
+    """What the browser sends to PUT /api/components/{component_id}/access."""
     access: list[WayIn] = Field(default_factory=list, max_length=12)
 
 
@@ -376,6 +410,10 @@ def change_access(component_id: str, body: AccessIn, c: Ctx = Depends(admin)):
 
 @router.delete("/components/{component_id}")
 def delete_component(component_id: str, c: Ctx = Depends(admin)):
+    """Delete component: DELETE /api/components/{component_id}. Admins only.
+
+    Activity: "Component deleted".
+    """
     x = _component(c, component_id)
     for n in c.s.scalars(select(Subnet)):
         if any(r.get("el") == x.id for r in n.ranges):
@@ -394,6 +432,61 @@ def delete_component(component_id: str, c: Ctx = Depends(admin)):
                 moved.add(o.part)
     c.audit("Component deleted", x.name, x.kind)
     c.s.delete(x)
-    for cl in moved - {x.id}:  # 1.8a: a cluster whose nodes lost a NIC follows their switches again
+    for cl in moved - {x.id}:  # A cluster whose nodes lost a NIC follows their switches again
         follow_switches(c, cl)
+    return c.done()
+
+
+# ---------- versions read from Prism, with a read-only account of the vault
+
+class PrismIn(BaseModel):
+    """What the browser sends to PUT /api/components/{component_id}/prism."""
+    url: str = Field(min_length=8, max_length=300)
+    acc: str = Field(max_length=32)
+    env: str = Field(max_length=40)
+    on: bool = True  # read again at each automatic scan
+
+
+@router.put("/components/{component_id}/prism")
+def set_prism(component_id: str, body: PrismIn, c: Ctx = Depends(admin)):
+    """Choose how to read a Prism Central or a Prism Element, then read it at once so that the admin sees whether it works."""
+    x = _component(c, component_id)
+    if x.kind not in prism.KINDS:
+        raise Stop(400, "Versions are read from a Prism Central or an AHV cluster (its Prism Element).")
+    url = body.url.strip().rstrip("/")
+    if not re.fullmatch(r"https://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?", url):
+        raise Stop(400, "Give the address of Prism, such as https://prism.emeagso2026.local:9440")
+    cfg = {"url": url, "acc": body.acc, "env": body.env, "on": body.on}
+    try:
+        prism.credentials(c.s, cfg)
+    except prism.Refused as e:
+        raise Stop(400, str(e)) from None
+    x.meta = {**(x.meta or {}), "prism": {**((x.meta or {}).get("prism") or {}), **cfg}}
+    c.audit("Prism reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}")
+    try:
+        lines = prism.run_one(c.s, x, c.me, client_ip(c.request))
+    except prism.Refused as e:
+        return c.done(ok=False, error=str(e))
+    return c.done(ok=True, lines=lines)
+
+
+@router.post("/components/{component_id}/prism/read")
+def read_prism(component_id: str, c: Ctx = Depends(admin)):
+    """Read prism: POST /api/components/{component_id}/prism/read. Admins only."""
+    x = _component(c, component_id)
+    if not ((x.meta or {}).get("prism") or {}).get("url"):
+        raise Stop(400, "Choose first how to read this Prism.")
+    try:
+        lines = prism.run_one(c.s, x, c.me, client_ip(c.request))
+    except prism.Refused as e:
+        return c.done(ok=False, error=str(e))
+    return c.done(ok=True, lines=lines)
+
+
+@router.delete("/components/{component_id}/prism")
+def forget_prism(component_id: str, c: Ctx = Depends(admin)):
+    """Stop reading this Prism. The versions already read stay."""
+    x = _component(c, component_id)
+    x.meta = {k: v for k, v in (x.meta or {}).items() if k != "prism"}
+    c.audit("Prism reading removed", x.name)
     return c.done()

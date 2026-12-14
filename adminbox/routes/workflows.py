@@ -23,6 +23,7 @@ STATUS = {"todo": "To do", "doing": "In progress", "wait": "Waiting", "done": "D
 # ---------- teams (admins)
 
 class TeamIn(BaseModel):
+    """What the browser sends to POST /api/teams and PUT /api/teams/{team_id}."""
     name: str = Field(min_length=1, max_length=40)
     groups: list[str] = Field(min_length=1, max_length=50)
 
@@ -42,6 +43,7 @@ def _team(c: Ctx, t: Team, body: TeamIn, new: bool) -> None:
 
 @router.post("/teams")
 def create_team(body: TeamIn, c: Ctx = Depends(admin)):
+    """Create team: POST /api/teams. Admins only."""
     t = Team()
     _team(c, t, body, True)
     return c.done(id=t.id)
@@ -49,6 +51,7 @@ def create_team(body: TeamIn, c: Ctx = Depends(admin)):
 
 @router.put("/teams/{team_id}")
 def change_team(team_id: str, body: TeamIn, c: Ctx = Depends(admin)):
+    """Change team: PUT /api/teams/{team_id}. Admins only."""
     t = c.s.get(Team, team_id)
     if t is None:
         raise Stop(404, "This team does not exist.")
@@ -58,6 +61,10 @@ def change_team(team_id: str, body: TeamIn, c: Ctx = Depends(admin)):
 
 @router.delete("/teams/{team_id}")
 def delete_team(team_id: str, c: Ctx = Depends(admin)):
+    """Delete team: DELETE /api/teams/{team_id}. Admins only.
+
+    Activity: "Team deleted".
+    """
     t = c.s.get(Team, team_id)
     if t is None:
         raise Stop(404, "This team does not exist.")
@@ -74,6 +81,7 @@ def delete_team(team_id: str, c: Ctx = Depends(admin)):
 # ---------- asking to see a password
 
 class AskIn(BaseModel):
+    """What the browser sends to POST /api/asks."""
     account: str = Field(max_length=32)
     why: str = Field(min_length=1, max_length=200)
     hours: int
@@ -81,6 +89,10 @@ class AskIn(BaseModel):
 
 @router.post("/asks")
 def ask(body: AskIn, c: Ctx = Depends(signed_in)):
+    """Ask: POST /api/asks. Anyone signed in.
+
+    Activity: "Access asked".
+    """
     a = c.s.get(Account, body.account)
     if a is None or not access.can_see(c, a):
         raise Stop(404, "This account does not exist.")
@@ -107,11 +119,16 @@ def _ask_row(c: Ctx, ask_id: str) -> tuple[AccessRequest, Account]:
 
 
 class Answer(BaseModel):
+    """What the browser sends to POST /api/asks/{ask_id}/refuse and POST /api/project-requests/{request_id}/refuse and POST /api/due-requests/{request_id}/refuse."""
     note: str = Field("", max_length=200)
 
 
 @router.post("/asks/{ask_id}/approve")
 def approve(ask_id: str, c: Ctx = Depends(signed_in)):
+    """Approve: POST /api/asks/{ask_id}/approve. Anyone signed in.
+
+    Activity: "Access approved".
+    """
     x, a = _ask_row(c, ask_id)
     if not access.can_answer(c, x, a):
         raise Stop(403, "You cannot answer this request.")
@@ -124,6 +141,10 @@ def approve(ask_id: str, c: Ctx = Depends(signed_in)):
 
 @router.post("/asks/{ask_id}/refuse")
 def refuse(ask_id: str, body: Answer, c: Ctx = Depends(signed_in)):
+    """Refuse: POST /api/asks/{ask_id}/refuse. Anyone signed in.
+
+    Activity: "Access refused".
+    """
     x, a = _ask_row(c, ask_id)
     if not access.can_answer(c, x, a):
         raise Stop(403, "You cannot answer this request.")
@@ -136,6 +157,10 @@ def refuse(ask_id: str, body: Answer, c: Ctx = Depends(signed_in)):
 
 @router.post("/asks/{ask_id}/cancel")
 def cancel(ask_id: str, c: Ctx = Depends(signed_in)):
+    """Cancel: POST /api/asks/{ask_id}/cancel. Anyone signed in.
+
+    Activity: "Access request cancelled".
+    """
     x, a = _ask_row(c, ask_id)
     if x.who != c.me or x.status != "wait":
         raise Stop(409, "This request cannot be cancelled.")
@@ -146,6 +171,10 @@ def cancel(ask_id: str, c: Ctx = Depends(signed_in)):
 
 @router.post("/asks/{ask_id}/close")
 def close(ask_id: str, c: Ctx = Depends(signed_in)):
+    """Close: POST /api/asks/{ask_id}/close. Anyone signed in.
+
+    Activity: "Access closed".
+    """
     x, a = _ask_row(c, ask_id)
     if not (x.who == c.me or access.can_answer(c, x, a)):
         raise Stop(403, "You cannot close this access.")
@@ -163,11 +192,13 @@ DOCS_MAX = 20  # links, and files, sent with a new project
 
 
 class LinkIn(BaseModel):
+    """What the browser sends to POST /api/projects/{project_id}/links."""
     name: str = Field(min_length=1, max_length=80)
     url: str = Field(min_length=8, max_length=500)
 
 
 class ProjectIn(BaseModel):
+    """What the browser sends to POST /api/projects and POST /api/project-requests."""
     title: str = Field(min_length=1, max_length=80)
     why: str = Field(min_length=1, max_length=100)
     objective: str = Field(min_length=1, max_length=500)
@@ -207,6 +238,10 @@ def _log(c: Ctx, p: Project, text: str) -> None:
 
 @router.post("/projects")
 def create_project(body: ProjectIn, c: Ctx = Depends(admin)):
+    """Create project: POST /api/projects. Admins only.
+
+    Activity: "Project created".
+    """
     p = Project(title=body.title.strip(), why=body.why.strip(), objective=body.objective.strip(), owner_user=c.me, admin=c.me, start=body.start, due=body.due,
                 links=_checked(c, body), past=[])
     c.s.add(p)
@@ -220,6 +255,10 @@ def create_project(body: ProjectIn, c: Ctx = Depends(admin)):
 
 @router.post("/project-requests")
 def ask_project(body: ProjectIn, c: Ctx = Depends(signed_in)):
+    """Ask project: POST /api/project-requests. Anyone signed in.
+
+    Activity: "Project asked".
+    """
     r = ProjectRequest(id=new_id(), who=c.me, title=body.title.strip(), why=body.why.strip(), objective=body.objective.strip(), start=body.start, due=body.due,
                        links=_checked(c, body), urls=json.dumps(_urls(body)))
     c.s.add(r)
@@ -236,6 +275,10 @@ def _preq(c: Ctx, request_id: str) -> ProjectRequest:
 
 @router.post("/project-requests/{request_id}/approve")
 def approve_project(request_id: str, c: Ctx = Depends(admin)):
+    """Approve project: POST /api/project-requests/{request_id}/approve. Admins only.
+
+    Activity: "Project approved".
+    """
     r = _preq(c, request_id)
     if r.who == c.me:
         raise Stop(403, "Nobody answers their own request.")
@@ -261,6 +304,10 @@ def approve_project(request_id: str, c: Ctx = Depends(admin)):
 
 @router.post("/project-requests/{request_id}/refuse")
 def refuse_project(request_id: str, body: Answer, c: Ctx = Depends(admin)):
+    """Refuse project: POST /api/project-requests/{request_id}/refuse. Admins only.
+
+    Activity: "Project refused".
+    """
     r = _preq(c, request_id)
     if r.status != "wait":
         raise Stop(409, "Someone already answered this request.")
@@ -271,6 +318,10 @@ def refuse_project(request_id: str, body: Answer, c: Ctx = Depends(admin)):
 
 @router.post("/project-requests/{request_id}/cancel")
 def cancel_project(request_id: str, c: Ctx = Depends(signed_in)):
+    """Cancel project: POST /api/project-requests/{request_id}/cancel. Anyone signed in.
+
+    Activity: "Project request cancelled".
+    """
     r = _preq(c, request_id)
     if r.who != c.me or r.status != "wait":
         raise Stop(409, "This request cannot be cancelled.")
@@ -289,11 +340,16 @@ def _project(c: Ctx, project_id: str) -> Project:
 
 
 class StatusIn(BaseModel):
+    """What the browser sends to PUT /api/projects/{project_id}/status."""
     status: str = Field(pattern="^(todo|doing|wait|done)$")
 
 
 @router.put("/projects/{project_id}/status")
 def project_status(project_id: str, body: StatusIn, c: Ctx = Depends(signed_in)):
+    """Project status: PUT /api/projects/{project_id}/status. Anyone signed in.
+
+    Activity: "Project changed".
+    """
     p = _project(c, project_id)
     if p.status != body.status:
         p.status = body.status
@@ -303,11 +359,16 @@ def project_status(project_id: str, body: StatusIn, c: Ctx = Depends(signed_in))
 
 
 class ObjectiveIn(BaseModel):
+    """What the browser sends to PUT /api/projects/{project_id}/objective."""
     objective: str = Field(min_length=1, max_length=500)
 
 
 @router.put("/projects/{project_id}/objective")
 def project_objective(project_id: str, body: ObjectiveIn, c: Ctx = Depends(signed_in)):
+    """Project objective: PUT /api/projects/{project_id}/objective. Anyone signed in.
+
+    Activity: "Project changed".
+    """
     p = _project(c, project_id)
     if not body.objective.strip():
         raise Stop(400, "Give the objective.")
@@ -318,10 +379,12 @@ def project_objective(project_id: str, body: ObjectiveIn, c: Ctx = Depends(signe
 
 
 def mdy(d: dt.date | None) -> str:
+    """A date as MM/DD/YYYY, as the Projects pages show dates."""
     return d.strftime("%m/%d/%Y") if d else ""
 
 
 class DatesIn(BaseModel):
+    """What the browser sends to PUT /api/projects/{project_id}/dates."""
     start: dt.date
     due: dt.date  # the estimated due date
 
@@ -342,6 +405,7 @@ def project_dates(project_id: str, body: DatesIn, c: Ctx = Depends(signed_in)):
 
 
 def manager(c: Ctx = Depends(signed_in)) -> Ctx:
+    """Only for people with the Manager right."""
     if not c.is_manager:
         raise Stop(403, "Only a manager can do this.")
     return c
@@ -360,12 +424,17 @@ def _close_due_requests(c: Ctx, p: Project, how: str) -> None:
 
 
 class CriticalIn(BaseModel):
+    """What the browser sends to PUT /api/projects/{project_id}/critical."""
     critical: bool
     firm: dt.date | None = None  # the due date, needed to mark a project critical
 
 
 @router.put("/projects/{project_id}/critical")
 def project_critical(project_id: str, body: CriticalIn, c: Ctx = Depends(manager)):
+    """Project critical: PUT /api/projects/{project_id}/critical. Managers only (the Manager right).
+
+    Activity: "Project marked critical", "Project no longer critical".
+    """
     p = _any_project(c, project_id)
     if body.critical:
         if body.firm is None or body.firm < p.start:
@@ -384,6 +453,7 @@ def project_critical(project_id: str, body: CriticalIn, c: Ctx = Depends(manager
 
 
 class FirmIn(BaseModel):
+    """What the browser sends to PUT /api/projects/{project_id}/firm."""
     firm: dt.date
 
 
@@ -404,6 +474,7 @@ def project_firm(project_id: str, body: FirmIn, c: Ctx = Depends(manager)):
 
 
 class DueAskIn(BaseModel):
+    """What the browser sends to POST /api/projects/{project_id}/due-requests."""
     firm: dt.date
     why: str = Field(min_length=1, max_length=100)
 
@@ -441,6 +512,10 @@ def _dreq(c: Ctx, request_id: str) -> DueRequest:
 
 @router.post("/due-requests/{request_id}/approve")
 def approve_due(request_id: str, c: Ctx = Depends(manager)):
+    """Approve due: POST /api/due-requests/{request_id}/approve. Managers only (the Manager right).
+
+    Activity: "Due date approved".
+    """
     r = _dreq(c, request_id)
     if r.who == c.me:
         raise Stop(403, "Nobody answers their own request.")
@@ -456,6 +531,10 @@ def approve_due(request_id: str, c: Ctx = Depends(manager)):
 
 @router.post("/due-requests/{request_id}/refuse")
 def refuse_due(request_id: str, body: Answer, c: Ctx = Depends(manager)):
+    """Refuse due: POST /api/due-requests/{request_id}/refuse. Managers only (the Manager right).
+
+    Activity: "Due date refused".
+    """
     r = _dreq(c, request_id)
     if r.who == c.me:
         raise Stop(403, "Nobody answers their own request.")
@@ -468,6 +547,10 @@ def refuse_due(request_id: str, body: Answer, c: Ctx = Depends(manager)):
 
 @router.post("/due-requests/{request_id}/cancel")
 def cancel_due(request_id: str, c: Ctx = Depends(signed_in)):
+    """Cancel due: POST /api/due-requests/{request_id}/cancel. Anyone signed in.
+
+    Activity: "Due date request cancelled".
+    """
     r = _dreq(c, request_id)
     if r.who != c.me:
         raise Stop(403, "Only the person who asked can cancel this request.")
@@ -477,11 +560,16 @@ def cancel_due(request_id: str, c: Ctx = Depends(signed_in)):
 
 
 class GiveIn(BaseModel):
+    """What the browser sends to POST /api/projects/{project_id}/give."""
     to: str = Field(max_length=340)  # "u|person" or "t|team id"
 
 
 @router.post("/projects/{project_id}/give")
 def give(project_id: str, body: GiveIn, c: Ctx = Depends(signed_in)):
+    """Give: POST /api/projects/{project_id}/give. Anyone signed in.
+
+    Activity: "Project given".
+    """
     p = _project(c, project_id)
     kind, _, key = body.to.partition("|")
     if kind == "t":
@@ -505,6 +593,10 @@ def give(project_id: str, body: GiveIn, c: Ctx = Depends(signed_in)):
 
 @router.delete("/projects/{project_id}")
 def delete_project(project_id: str, c: Ctx = Depends(admin)):
+    """Delete project: DELETE /api/projects/{project_id}. Admins only.
+
+    Activity: "Project deleted".
+    """
     p = _project(c, project_id)
     c.audit("Project deleted", p.title)
     c.s.delete(p)
@@ -512,11 +604,12 @@ def delete_project(project_id: str, c: Ctx = Depends(admin)):
 
 
 class TextIn(BaseModel):
-    """1.7: Text size and font."""
+    """Text size and font."""
     font: str = Field(pattern="^(onest|atkinson|system|mono)$")
     size: int = Field(ge=90, le=150)
 
     def model_post_init(self, _ctx) -> None:
+        """Check the values once pydantic has read them."""
         if self.size not in TEXT_SIZES:
             raise ValueError("size")
 
@@ -525,12 +618,13 @@ TEXT_SIZES = (90, 100, 112, 125, 150)
 
 
 class ColsIn(BaseModel):
-    """1.7: the column widths of one table, in pixels; none to go back to the usual widths."""
+    """The column widths of one table, in pixels; none to go back to the usual widths."""
     key: str = Field(min_length=1, max_length=120)
     widths: list[int] = Field(default_factory=list, max_length=40)
 
 
 class PrefsIn(BaseModel):
+    """What the browser sends to PUT /api/me/prefs."""
     projects: str | None = Field(None, pattern="^(v|h)$")
     text: TextIn | None = None
     cols: ColsIn | None = None
@@ -538,6 +632,7 @@ class PrefsIn(BaseModel):
 
 @router.put("/me/prefs")
 def prefs(body: PrefsIn, c: Ctx = Depends(signed_in)):
+    """Prefs: PUT /api/me/prefs. Anyone signed in."""
     p = c.s.get(Person, c.me)
     if p is not None:
         new = dict(p.prefs or {})
@@ -561,6 +656,10 @@ def prefs(body: PrefsIn, c: Ctx = Depends(signed_in)):
 
 @router.put("/text-default")
 def text_default(body: TextIn, c: Ctx = Depends(admin)):
+    """Text default: PUT /api/text-default. Admins only.
+
+    Activity: "Default text changed".
+    """
     put_setting(c.s, "text", body.model_dump())
     c.audit("Default text changed", "", f"{body.font}, {body.size} %")
     return c.done()
@@ -574,6 +673,10 @@ FILE_KINDS = ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "vsd", "vsdx",
 
 @router.post("/projects/{project_id}/links")
 def add_link(project_id: str, body: LinkIn, c: Ctx = Depends(signed_in)):
+    """Add link: POST /api/projects/{project_id}/links. Anyone signed in.
+
+    Activity: "Project link added".
+    """
     p = _project(c, project_id)
     url = body.url.strip()
     if not URL.fullmatch(url):
@@ -586,6 +689,10 @@ def add_link(project_id: str, body: LinkIn, c: Ctx = Depends(signed_in)):
 
 @router.delete("/projects/{project_id}/links/{link_id}")
 def remove_link(project_id: str, link_id: str, c: Ctx = Depends(signed_in)):
+    """Remove link: DELETE /api/projects/{project_id}/links/{link_id}. Anyone signed in.
+
+    Activity: "Project link removed".
+    """
     p = _project(c, project_id)
     x = c.s.get(ProjectLink, link_id)
     if x is None or x.project_id != p.id:
@@ -611,6 +718,10 @@ def _file(file: UploadFile) -> tuple[str, bytes]:
 
 @router.post("/projects/{project_id}/files")
 def add_file(project_id: str, file: UploadFile = File(), c: Ctx = Depends(signed_in)):
+    """Add file: POST /api/projects/{project_id}/files. Anyone signed in.
+
+    Activity: "Project file added".
+    """
     p = _project(c, project_id)
     name, data = _file(file)
     file_id = new_id()  # each file is encrypted and tied to its own record
@@ -622,15 +733,21 @@ def add_file(project_id: str, file: UploadFile = File(), c: Ctx = Depends(signed
 
 @router.get("/projects/{project_id}/files/{file_id}")
 def get_file(project_id: str, file_id: str, c: Ctx = Depends(signed_in)):
+    """Get file: GET /api/projects/{project_id}/files/{file_id}. Anyone signed in."""
     x = c.s.get(ProjectFile, file_id)
     if x is None or x.project_id != project_id:
         raise Stop(404, "This file does not exist any more.")
     # always a download, never shown here: an SVG or HTML file cannot run anything in Adminbox's pages
-    return Response(crypto.box().unseal_bytes(x.data, f"project file:{x.id}"), media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{x.name}"', "X-Content-Type-Options": "nosniff"})
+    headers = {"Content-Disposition": f'attachment; filename="{x.name}"', "X-Content-Type-Options": "nosniff"}
+    return Response(crypto.box().unseal_bytes(x.data, f"project file:{x.id}"), media_type="application/octet-stream", headers=headers)
 
 
 @router.delete("/projects/{project_id}/files/{file_id}")
 def remove_file(project_id: str, file_id: str, c: Ctx = Depends(signed_in)):
+    """Remove file: DELETE /api/projects/{project_id}/files/{file_id}. Anyone signed in.
+
+    Activity: "Project file removed".
+    """
     p = _project(c, project_id)
     x = c.s.get(ProjectFile, file_id)
     if x is None or x.project_id != p.id:
@@ -652,6 +769,10 @@ def _my_request(c: Ctx, request_id: str) -> ProjectRequest:
 
 @router.post("/project-requests/{request_id}/files")
 def add_request_file(request_id: str, file: UploadFile = File(), c: Ctx = Depends(signed_in)):
+    """Add request file: POST /api/project-requests/{request_id}/files. Anyone signed in.
+
+    Activity: "Project request file added".
+    """
     r = _my_request(c, request_id)
     if c.s.scalar(select(func.count()).select_from(ProjectRequestFile).where(ProjectRequestFile.request_id == r.id)) >= DOCS_MAX:
         raise Stop(400, f"Up to {DOCS_MAX} files.")
@@ -664,6 +785,7 @@ def add_request_file(request_id: str, file: UploadFile = File(), c: Ctx = Depend
 
 @router.get("/project-requests/{request_id}/files/{file_id}")
 def get_request_file(request_id: str, file_id: str, c: Ctx = Depends(signed_in)):
+    """Get request file: GET /api/project-requests/{request_id}/files/{file_id}. Anyone signed in."""
     r = c.s.get(ProjectRequest, request_id)
     x = c.s.get(ProjectRequestFile, file_id)
     if r is None or x is None or x.request_id != r.id or not (c.is_admin or r.who == c.me):

@@ -322,7 +322,7 @@ def test(d: Directory) -> list[dict]:
         except (LDAPException, OSError, ssl.SSLError, ValueError) as e:
             why = _why(e)
             (trusted if "certificate" in why else reached).append(f"{host}: {why}")
-    for step, result in zip(steps, (reached, trusted, signed)):
+    for step, result in zip(steps, (reached, trusted, signed), strict=True):
         bad = [r for r in result if r]
         if bad:
             step.update(s="; ".join(bad), ok=False)

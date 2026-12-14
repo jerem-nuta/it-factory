@@ -67,8 +67,7 @@ MFA_RULES = {"no": "Nobody", "choose": "Each person chooses", "admin": "Admins",
 
 
 def rules(s: DbSession) -> dict:
-    """Administration, General settings, Sign-in: who needs a phone code, minutes of no activity before signing out,
-    minutes to wait after too many wrong passwords."""
+    """Administration, General settings, Sign-in: who needs a phone code, idle minutes before signing out, minutes to wait after wrong passwords."""
     return get_setting(s, "signin", {"mfa": "no", "idle": config.SESSION_IDLE_MINUTES, "pause": config.PAUSE_MINUTES})
 
 
@@ -99,7 +98,9 @@ class Ctx:
     @property
     def is_manager(self) -> bool:
         """In a directory group that has the Manager right: marks projects critical and changes their due date.
-        It comes on top of Admin or User; a group with only this right gives the User right to sign in."""
+
+        It comes on top of Admin or User; a group with only this right gives the User right to sign in.
+        """
         if not hasattr(self, "_manager"):
             names = [g.partition("|")[2].lower() for g in self.groups if g.startswith(self.row.dir_id + "|")]
             self._manager = bool(names) and bool(self.s.scalar(select(func.count()).select_from(GroupRight).where(
@@ -238,7 +239,9 @@ def _until(times: list[dt.datetime], most: int, pause: dt.timedelta) -> dt.datet
 
 def wait_before(s: DbSession, name: str, ip: str) -> int:
     """Minutes to wait before another try, or 0. Keeps people's accounts from being locked in the directory.
-    The pause lasts the whole time set in Sign-in (30 minutes by default) after the failure that started it."""
+
+    The pause lasts the whole time set in Sign-in (30 minutes by default) after the failure that started it.
+    """
     pause = dt.timedelta(minutes=int(rules(s)["pause"]))
     since = now() - WINDOW - pause
     for key, most in ((f"name:{name}", MAX_FAILURES), (f"ip:{ip}", MAX_FAILURES_IP)):

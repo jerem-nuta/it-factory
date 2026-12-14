@@ -1,7 +1,21 @@
 # GitLab: tests every change, then builds the image and puts it in the registry of this project.
 # The second part needs a runner of type "docker" with: privileged = true.
 
-stages: [test, image, scan]
+stages: [lint, test, image, scan]
+
+# Code quality (1.9): Python with ruff (rules in ruff.toml), the pages with ESLint and Prettier.
+lint-python:
+  stage: lint
+  image: python:3.13-slim
+  script:
+    - pip install --quiet --disable-pip-version-check ruff==0.16.9
+    - ruff check .
+
+lint-pages:
+  stage: lint
+  image: node:22-slim
+  script:
+    - cd frontend && npm ci --no-audit --no-fund && npm run lint && npm run format
 
 test:
   stage: test

@@ -1,5 +1,6 @@
 // Small Excel writer: one formatted table per sheet, stable names so a new file can replace the old one.
 import { zipSync, strToU8 } from 'fflate';
+// eslint-disable-next-line no-control-regex -- characters that XML 1.0 forbids are removed on purpose
 const X = (t) => String(t).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const L = (n) => { let s = ''; for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', NS = 'http://schemas.openxmlformats.org/', M = NS + 'spreadsheetml/2006/main', R = NS + 'officeDocument/2006/relationships', PR = NS + 'package/2006/relationships', CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';

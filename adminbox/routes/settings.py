@@ -8,14 +8,15 @@ import uuid
 from urllib.parse import quote
 
 import certifi
+from cryptography import x509
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import config, crypto, db, dbmove, directory, pki, sso, state, web
-from ..core import Ctx, Stop, admin, general, moving, put_setting, record
+from .. import config, crypto, db, dbmove, directory, net, pki, sso, state, web
+from ..core import Ctx, Stop, admin, general, get_setting, moving, put_setting, record
 from ..net import Refused
 from ..tables import Audit, Directory, GroupRight, Session, new_id, now
 from .sign_in import open_directory
@@ -27,6 +28,7 @@ LDAP_TYPES, SSO_TYPES = (directory.AD, directory.LDAP), (sso.SAML, sso.OIDC)
 # ---------- directories
 
 class DirIn(BaseModel):
+    """What the browser sends to POST /api/dirs/test and POST /api/dirs."""
     id: str = Field("", pattern="^([0-9a-f]{16})?$")
     is_new: bool = False  # the page chooses the id of a new one, so that it can show the addresses to enter in the provider
     name: str = Field(min_length=1, max_length=120, pattern=r"^[^@|/\\\s][^@|/\\]*$")
@@ -77,12 +79,14 @@ def _trial(c: Ctx, body: DirIn) -> tuple[list[dict], dict]:
 
 @router.post("/dirs/test")
 def test_directory(body: DirIn, c: Ctx = Depends(admin)):
+    """Test directory: POST /api/dirs/test. Admins only."""
     steps, _ = _trial(c, body)
     return {"steps": steps}
 
 
 @router.post("/dirs")
 def save_directory(body: DirIn, c: Ctx = Depends(admin)):
+    """Save directory: POST /api/dirs. Admins only."""
     d = c.s.get(Directory, body.id) if body.id else None
     if not body.is_new and (d is None or d.type != body.type) or body.is_new and d is not None:
         raise Stop(404, "This directory does not exist.")
@@ -120,6 +124,10 @@ def _dir(c: Ctx, dir_id: str) -> Directory:
 
 @router.post("/dirs/{dir_id}/switch")
 def switch_directory(dir_id: str, c: Ctx = Depends(admin)):
+    """Switch directory: POST /api/dirs/{dir_id}/switch. Admins only.
+
+    Activity: "Directory turned on", "Directory turned off".
+    """
     d = _dir(c, dir_id)
     if d.on and c.row.dir_id == d.id:
         raise Stop(409, "You signed in with this directory. Sign in another way before turning it off.")
@@ -130,6 +138,10 @@ def switch_directory(dir_id: str, c: Ctx = Depends(admin)):
 
 @router.delete("/dirs/{dir_id}")
 def delete_directory(dir_id: str, c: Ctx = Depends(admin)):
+    """Delete directory: DELETE /api/dirs/{dir_id}. Admins only.
+
+    Activity: "Directory deleted".
+    """
     d = _dir(c, dir_id)
     if c.row.dir_id == d.id:
         raise Stop(409, "You signed in with this directory. Sign in another way before deleting it.")
@@ -155,6 +167,7 @@ def status(dir_id: str, c: Ctx = Depends(admin)):
 
 @router.get("/dirs/{dir_id}/groups")
 def groups(dir_id: str, q: str = "", c: Ctx = Depends(admin)):
+    """Groups: GET /api/dirs/{dir_id}/groups. Admins only."""
     d = _dir(c, dir_id)
     if d.type in SSO_TYPES:
         names = sorted(set(d.config.get("seen", [])) | set(c.s.scalars(select(GroupRight.name).where(GroupRight.dir_id == d.id))), key=str.lower)
@@ -168,11 +181,16 @@ def groups(dir_id: str, q: str = "", c: Ctx = Depends(admin)):
 
 
 class Rights(BaseModel):
+    """Part of what the browser sends."""
     map: dict[str, str] = Field(max_length=500)
 
 
 @router.put("/rights")
 def save_rights(body: Rights, c: Ctx = Depends(admin)):
+    """Save rights: PUT /api/rights. Admins only.
+
+    Activity: "Rights changed".
+    """
     known = set(c.s.scalars(select(Directory.id)))
     rows = {}
     for key, right in body.map.items():
@@ -193,6 +211,7 @@ def save_rights(body: Rights, c: Ctx = Depends(admin)):
 # ---------- name, HTTP and HTTPS
 
 def put_tls(s, cert: str, key: str, expires: dt.datetime, own: bool) -> None:
+    """Keep the HTTPS certificate and key; own is True for a certificate an admin brought."""
     put_setting(s, "tls", {"cert": cert, "exp": state.day(expires), "own": own, "id": uuid.uuid4().hex}, secret=key)
 
 
@@ -200,6 +219,10 @@ def put_tls(s, cert: str, key: str, expires: dt.datetime, own: bool) -> None:
 def save_general(name: str = Form(min_length=1, max_length=24), mode: str = Form(pattern="^(https|http)$"), http: int = Form(ge=1, le=65535),
                  https: int = Form(ge=1, le=65535), cert: str = Form(pattern="^(self|own)$"), password: str = Form(""),
                  cert_file: UploadFile | None = File(None), key_file: UploadFile | None = File(None), c: Ctx = Depends(admin)):
+    """Save general: POST /api/general. Admins only.
+
+    Activity: "General settings changed".
+    """
     if http == https:
         raise Stop(400, "HTTP and HTTPS need different ports.")
     old = general(c.s)
@@ -220,8 +243,57 @@ def save_general(name: str = Form(min_length=1, max_length=24), mode: str = Form
     return c.done()
 
 
+class HostIn(BaseModel):
+    """What the browser sends to PUT /api/general/host."""
+    name: str = Field(min_length=3, max_length=253)
+
+
+def covers(cert_pem: str, name: str) -> bool:
+    """True when the first certificate of a PEM chain is valid for this name (its DNS names, a wildcard one level down)."""
+    try:
+        first = x509.load_pem_x509_certificates(cert_pem.encode())[0]
+    except ValueError:
+        return False
+    cn, dns, _ = pki.names_of(first)
+    names = set(dns) or ({cn.lower()} if cn else set())
+    return name in names or ("*." + name.split(".", 1)[-1]) in names
+
+
+@router.put("/general/host")
+def change_host(body: HostIn, c: Ctx = Depends(admin)):
+    """The name people type to reach Adminbox (its FQDN), kept in the settings: it replaces ADMINBOX_HOST of .env.
+
+    A self-signed certificate is made again for it. Your own certificate is kept, with a warning when it is not for this name.
+    What lives outside Adminbox (DNS, Authentik, Grafana) is listed in the answer, for the admin to do.
+    """
+    name = body.name.strip().strip(".").lower()
+    if not net.is_fqdn(name):
+        raise Stop(400, f"{name[:80]} is not a full name, such as adminbox.myhomelab.local.")
+    old = config.HOST
+    if name == old:
+        raise Stop(400, f"Adminbox is already called {name}.")
+    put_setting(c.s, "host", {"name": name})
+    config.HOST = name  # read by the syslog lines, /metrics and the self-signed certificate from now on
+    words = [f"{old} → {name}"]
+    tls = get_setting(c.s, "tls") or {}
+    own_ok = True
+    if general(c.s)["cert"] == "self" or not tls.get("own"):
+        put_tls(c.s, *pki.self_signed(name), False)
+        words.append("new self-signed certificate")
+    else:
+        own_ok = covers(tls.get("cert", ""), name)
+        if not own_ok:
+            words.append("your own certificate is not for this name")
+    c.audit("Name of Adminbox changed", name, "; ".join(words))
+    return c.done(host=name, old=old, own_ok=own_ok)
+
+
 @router.post("/general/self-signed")
 def renew(c: Ctx = Depends(admin)):
+    """Renew: POST /api/general/self-signed. Admins only.
+
+    Activity: "New self-signed certificate created".
+    """
     put_tls(c.s, *pki.self_signed(config.HOST), False)
     c.audit("New self-signed certificate created", config.HOST)
     return c.done()
@@ -230,6 +302,7 @@ def renew(c: Ctx = Depends(admin)):
 # ---------- maintenance
 
 class Maint(BaseModel):
+    """Part of what the browser sends."""
     on: bool
     mode: str = Field("closed", pattern="^(closed|ro)$")
     msg: str = Field("", max_length=300)
@@ -238,6 +311,7 @@ class Maint(BaseModel):
 
 @router.put("/maintenance")
 def set_maintenance(body: Maint, c: Ctx = Depends(admin)):
+    """Set maintenance: PUT /api/maintenance. Admins only."""
     from ..core import MAINT_TEXT, maintenance
     was = maintenance(c.s)
     since = was["since"] if was["on"] and body.on else f"{now().astimezone(state.ZONE):%H:%M}" if body.on else ""
@@ -250,6 +324,7 @@ def set_maintenance(body: Maint, c: Ctx = Depends(admin)):
 # ---------- database
 
 class Target(BaseModel):
+    """Part of what the browser sends."""
     host: str = Field(min_length=1, max_length=253, pattern=r"^[A-Za-z0-9.:_-]+$")
     port: int = Field(ge=1, le=65535)
     name: str = Field(min_length=1, max_length=63, pattern=r"^[A-Za-z0-9_-]+$")
@@ -287,11 +362,13 @@ MOVE = ("Stop changes", "Copy everything", "Compare both copies", "Switch to the
 
 @router.post("/db/check")
 def check_database(body: Target, c: Ctx = Depends(admin)):
+    """Check database: POST /api/db/check. Admins only."""
     return {"steps": dbmove.check(_dsn(c, body), body.enc != "none")}
 
 
 @router.post("/db/move")
 def move_database(body: Target, c: Ctx = Depends(admin)):
+    """Move database: POST /api/db/move. Admins only."""
     dsn, who, ip = _dsn(c, body), c.me, (c.request.client.host if c.request.client else "")
     if not all(x["ok"] for x in dbmove.check(dsn, body.enc != "none")):
         raise Stop(400, "This server is not ready. Check it again.")
@@ -346,6 +423,7 @@ def _move(dsn: str, who: str, ip: str, label: str) -> None:
 
 @router.get("/db/job")
 def job(c: Ctx = Depends(admin)):
+    """Job: GET /api/db/job. Admins only."""
     return {"steps": Job.steps, "state": Job.state, "error": Job.error}
 
 
@@ -368,17 +446,26 @@ def go_back(c: Ctx = Depends(admin)):
 
 @router.post("/db/forget")
 def forget(c: Ctx = Depends(admin)):
+    """Forget: POST /api/db/forget. Admins only.
+
+    Activity: "Previous database forgotten".
+    """
     db.forget_previous()
     c.audit("Previous database forgotten")
     return c.done()
 
 
 class BackupIn(BaseModel):
+    """What the browser sends to POST /api/db/backup."""
     password: str = Field(min_length=12, max_length=200)
 
 
 @router.post("/db/backup")
 def backup(body: BackupIn, c: Ctx = Depends(admin)):
+    """Backup: POST /api/db/backup. Admins only.
+
+    Activity: "Backup downloaded".
+    """
     c.audit("Backup downloaded")
     c.s.commit()
     data = dbmove.backup(db.db.engine, body.password)
@@ -388,6 +475,7 @@ def backup(body: BackupIn, c: Ctx = Depends(admin)):
 
 @router.post("/db/restore")
 def restore(file: UploadFile = File(), password: str = Form(), c: Ctx = Depends(admin)):
+    """Restore: POST /api/db/restore. Admins only."""
     data = file.file.read(500_000_000)
     who, ip = c.me, (c.request.client.host if c.request.client else "")
     counts = dbmove.restore(db.db.engine, data, password)
@@ -420,6 +508,10 @@ def people(g: str = "", c: Ctx = Depends(admin)):
 
 @router.post("/export/done")
 def exported(c: Ctx = Depends(admin)):
+    """Exported: POST /api/export/done. Admins only.
+
+    Activity: "Spreadsheet exported".
+    """
     c.audit("Spreadsheet exported")
     c.s.commit()
     return {}
@@ -432,8 +524,11 @@ SCAN_MAX = 200_000  # records read, decrypted, when a word is only part of a wor
 
 @router.get("/audit")
 def activity(q: str = "", before: str = "", c: Ctx = Depends(admin)):
-    """The latest lines first, 100 at a time. People, targets and details are encrypted: a whole word is found through
-    its keyed fingerprint and an index; when nothing matches that way, the newest records are read and searched for part of a word."""
+    """The latest lines first, 100 at a time.
+
+    People, targets and details are encrypted: a whole word is found through its keyed fingerprint and an index;
+    when nothing matches that way, the newest records are read and searched for part of a word.
+    """
     base = select(Audit).order_by(Audit.at.desc(), Audit.id)
     if before:
         try:

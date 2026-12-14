@@ -210,7 +210,7 @@ class Element(Base):
     groups: Mapped[list] = mapped_column(Json, default=list)
     # its network, such as a node: [{"name": "vs0", "use", "bond", "mode", "stop": true, "nics": [{"nic": "eth0", "sw": switch id, "port": "Ethernet1/1"}]}]
     net: Mapped[list] = mapped_column(Json, default=list)
-    # 1.1: what each of its addresses is for, {"10.0.0.5": "API server VIP"}; address ranges it owns, [{"role", "from", "to"}];
+    # What each of its addresses is for, {"10.0.0.5": "API server VIP"}; address ranges it owns, [{"role", "from", "to"}];
     # networks used inside it that are not in Network, [{"role": "Pod network", "cidr"}]; and how it was made, {"platform", "dist", "cni"}
     roles: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
     ranges: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))
@@ -442,7 +442,7 @@ class DueRequest(Base):
 CONTENT += [Team, AccessRequest, Project, ProjectLog, ProjectRequest, ProjectLink, ProjectFile, ProjectRequestFile, DueRequest]
 
 
-# ---------- 1.2: phone codes and sign-in numbers
+# ---------- phone codes and sign-in numbers
 
 class PersonCode(Base):
     """The phone code (TOTP, RFC 6238) of a person. "next" holds a new one being set up, until its first code is right."""
@@ -486,11 +486,13 @@ CONTENT += [PersonCode, SignInCount]
 TEMPORARY += [PendingSignIn]
 
 
-# ---------- 1.3: the sign-in page, and VPCs over the physical network
+# ---------- the sign-in page, and VPCs over the physical network
 
 class LookFile(Base):
     """The picture or the logo of the sign-in page. Not secret: everyone sees them before signing in.
-    Checked and cleaned of photo details (EXIF, XMP, comments) before it is stored."""
+
+    Checked and cleaned of photo details (EXIF, XMP, comments) before it is stored.
+    """
     __tablename__ = "look_file"
     kind: Mapped[str] = mapped_column(String(8), primary_key=True)  # pic or logo
     type: Mapped[str] = mapped_column(String(20))  # image/png, image/jpeg or image/webp
@@ -514,8 +516,10 @@ class VpcExternal(Base):
 
 
 class Vpc(Base):
-    """A VPC of Nutanix Flow Virtual Networking, or a Tier-1 gateway of VMware NSX: an address space of its own,
-    so the same range may be used in two of them. Its subnets, floating IPs and BGP are small lists kept with it."""
+    """A VPC of Nutanix Flow Virtual Networking, or a Tier-1 gateway of VMware NSX.
+
+    Each is an address space of its own, so the same range may be used in two of them. Its subnets, floating IPs and BGP are small lists kept with it.
+    """
     __tablename__ = "vpc"
     id: Mapped[str] = Id()
     name: Mapped[str] = mapped_column(String(63), unique=True)
@@ -533,11 +537,14 @@ class Vpc(Base):
 CONTENT += [LookFile, VpcExternal, Vpc]
 
 
-# ---------- 1.4: licences, seen by admins only
+# ---------- licences, seen by admins only
 
 class LicenceProduct(Base):
-    """What a licence is for, and what it attaches to: every server of a category (Windows editions), a vCenter,
-    clusters of a vCenter (ESXi), a Prism Central (Nutanix licence file), components of a type, or nothing."""
+    """What a licence is for, and what it attaches to.
+
+    Every server of a category (Windows editions), a vCenter, clusters of a vCenter (ESXi), a Prism Central (Nutanix licence file),
+    components of a type, or nothing.
+    """
     __tablename__ = "licence_product"
     id: Mapped[str] = Id()
     name: Mapped[str] = mapped_column(String(80), unique=True)
@@ -552,7 +559,9 @@ class LicenceProduct(Base):
 
 class Licence(Base):
     """One licence: its serial number and its file are encrypted, and so are the renewal contact and the note.
-    Only the last 5 characters of the serial stay readable, to tell licences apart in the list."""
+
+    Only the last 5 characters of the serial stay readable, to tell licences apart in the list.
+    """
     __tablename__ = "licence"
     id: Mapped[str] = Id()
     # No foreign keys, as for VPCs: deleting a product that has licences is refused.
@@ -577,8 +586,10 @@ CONTENT += [LicenceProduct, Licence]
 
 
 class Booking(Base):
-    """1.5: one booking of one or two AHV clusters, for some days. The justification, the network details, the reason of a refusal,
-    the history and the names of the people are encrypted; the dates, the clusters and the status are not, to find conflicts."""
+    """One booking of one or two AHV clusters, for some days (1.5).
+
+    The justification, the network details, the reason of a refusal, the history and the names of the people are encrypted; the dates, the clusters and the status are not, to find conflicts.
+    """
     __tablename__ = "booking"
     id: Mapped[str] = Id()
     who: Mapped[str] = mapped_column(Name(), index=True)  # the person who asked
@@ -605,3 +616,63 @@ class Booking(Base):
 
 
 CONTENT += [Booking]
+
+
+# ---------- IT demands
+
+class DemandForm(Base):
+    """A form that admins design and publish in IT demands, like a custom form of Aria Automation.
+
+    The columns hold the draft. `live` is the copy that people fill, made when an admin publishes, so a draft
+    can change without changing what people see. The choices people typed in a list ("offers") are encrypted,
+    as they come from answers.
+    """
+    __tablename__ = "demand_form"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    cat: Mapped[str] = mapped_column(String(40), default="")  # the category it is shown under in IT demands
+    descr: Mapped[str] = mapped_column(String(300), default="")
+    icon: Mapped[str] = mapped_column(String(12), default="other")
+    fields: Mapped[list] = mapped_column(Json, default=list)  # the fields, in order; see routes/demands.py
+    who: Mapped[dict] = mapped_column(Json, default=dict)  # who can ask: {"mode": "all" | "teams" | "admins", "teams": [team ids]}
+    approve: Mapped[bool] = mapped_column(Boolean, default=True)  # a manager, not the person who asked, approves first
+    team: Mapped[str] = mapped_column(String(32), default="")  # the team that answers; empty: the admins
+    time: Mapped[str] = mapped_column(String(40), default="")  # expected time, as text: "2 working days"
+    live: Mapped[dict | None] = mapped_column(Json)  # the published copy; None until the first publish
+    on: Mapped[bool] = mapped_column(Boolean, default=False)  # published and shown in IT demands
+    offers: Mapped[str] = mapped_column(Sealed("demand_form.offers"), default="[]")  # [{"id", "f", "v", "num"}]: new choices to keep or not
+    by: Mapped[str] = mapped_column(Name(), default="")
+    at: Mapped[dt.datetime] = When()
+    changed: Mapped[dt.datetime] = When()
+
+
+class Demand(Base):
+    """One IT demand: the answers to a published form, then the manager's approval and the team's work.
+
+    The answers, the names, the reason and the messages are encrypted. The status, the team and the dates are not,
+    so the lists can be filtered.
+    """
+    __tablename__ = "demand"
+    id: Mapped[str] = Id()
+    num: Mapped[int] = mapped_column(Integer, unique=True)  # shown as DEM-0012
+    form_id: Mapped[str] = mapped_column(String(32), default="", index=True)  # no foreign key: a demand outlives its form
+    form_name: Mapped[str] = mapped_column(String(80), default="")
+    icon: Mapped[str] = mapped_column(String(12), default="other")
+    who: Mapped[str] = mapped_column(Name(), index=True)
+    who_name: Mapped[str] = mapped_column(Sealed("demand.who_name"), default="")
+    answers: Mapped[str] = mapped_column(Sealed("demand.answers"), default="[]")  # [{"f", "label", "kind", "show", "v"}]
+    needed: Mapped[dt.date | None] = mapped_column(Date)
+    project: Mapped[str] = mapped_column(String(32), default="")
+    approve: Mapped[bool] = mapped_column(Boolean, default=True)
+    team: Mapped[str] = mapped_column(String(32), default="", index=True)
+    tname: Mapped[str] = mapped_column(String(40), default="")  # the team's name when it was sent
+    st: Mapped[str] = mapped_column(String(9), default="wait", index=True)  # wait, todo, doing, done, refused, cancelled
+    mgr: Mapped[str] = mapped_column(Name(), default="")  # the manager who answered
+    taker: Mapped[str] = mapped_column(Name(), default="")  # the team member who took it
+    reason: Mapped[str] = mapped_column(Sealed("demand.reason"), default="")  # why it was refused, or the note when done
+    log: Mapped[str] = mapped_column(Sealed("demand.log"), default="[]")  # [[ISO time, name, text, "msg" | "event"]]
+    at: Mapped[dt.datetime] = When()
+    changed: Mapped[dt.datetime] = When()
+
+
+CONTENT += [DemandForm, Demand]

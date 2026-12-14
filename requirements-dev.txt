@@ -1,3 +1,4 @@
 -r requirements.txt
 pytest==9.2.0
 prometheus_client==0.26.0  # tests only: /metrics is read as Prometheus reads it
+ruff==0.16.9  # code quality: ruff check . (rules in ruff.toml)

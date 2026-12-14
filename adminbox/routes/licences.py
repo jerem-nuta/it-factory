@@ -9,7 +9,8 @@ A product says what its licences attach to:
   none  nothing: the licence is kept with its end date and its renewal contact
 
 The serial number, the file, the renewal contact and the note are encrypted. The serial is never in the page data:
-showing or copying it asks the server, and that is written in Activity, as for passwords."""
+showing or copying it asks the server, and that is written in Activity, as for passwords.
+"""
 
 import datetime as dt
 import json
@@ -31,6 +32,7 @@ EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 
 def tail(serial: str) -> str:
+    """The last 5 characters of a serial number: the only part kept in clear, to tell licences apart."""
     return re.sub(r"[^A-Za-z0-9]", "", serial)[-5:]
 
 
@@ -42,7 +44,7 @@ def same(serial: str) -> str:
 # ---------- the vCenters and what they manage
 
 def vcenters(s) -> dict[str, dict]:
-    """id -> {"name", "ips"}: components of type vCenter, and the vCenter addresses of VMware clusters that match none of them."""
+    """Id -> {"name", "ips"}: components of type vCenter, and the vCenter addresses of VMware clusters that match none of them."""
     out = {e.id: {"name": e.name, "ips": set(e.ips or [])} for e in s.scalars(select(Element).where(Element.kind == "vCenter"))}
     known = {ip for v in out.values() for ip in v["ips"]}
     for e in s.scalars(select(Element).where(Element.kind == "VMware cluster")):
@@ -64,6 +66,7 @@ def vc_clusters(s, vc: str, centers: dict[str, dict]) -> list[Element]:
 # ---------- what the page gets
 
 def contact_of(x: Licence) -> dict:
+    """The renewal contact of a licence (it is encrypted in the database)."""
     try:
         c = json.loads(x.contact or "{}")
     except ValueError:
@@ -72,6 +75,7 @@ def contact_of(x: Licence) -> dict:
 
 
 def everything(s) -> dict:
+    """Products and licences for the Licences page, without serial numbers or files."""
     centers = vcenters(s)
     return {
         "products": [{"id": p.id, "name": p.name, "vendor": p.vendor, "rule": p.rule, "cat": p.cat, "type": p.type, "keep": p.keep, "unit": p.unit}
@@ -86,6 +90,7 @@ def everything(s) -> dict:
 # ---------- products
 
 class ProductIn(BaseModel):
+    """What the browser sends to POST /api/licence-products and PUT /api/licence-products/{product_id}."""
     name: str = Field(min_length=1, max_length=80)
     vendor: str = Field("", max_length=60)
     rule: str = Field(pattern="^(cat|vc|vcc|pc|type|none)$")
@@ -116,6 +121,10 @@ def _what(p: dict) -> str:
 
 @router.post("/licence-products")
 def add_product(body: ProductIn, c: Ctx = Depends(admin)):
+    """Add product: POST /api/licence-products. Admins only.
+
+    Activity: "Licence product added".
+    """
     p = _product(c, body, "")
     c.s.add(LicenceProduct(id=new_id(), changed=now(), **p))
     c.audit("Licence product added", p["name"], _what(p))
@@ -124,6 +133,10 @@ def add_product(body: ProductIn, c: Ctx = Depends(admin)):
 
 @router.put("/licence-products/{product_id}")
 def change_product(product_id: str, body: ProductIn, c: Ctx = Depends(admin)):
+    """Change product: PUT /api/licence-products/{product_id}. Admins only.
+
+    Activity: "Licence product changed".
+    """
     row = c.s.get(LicenceProduct, product_id)
     if row is None:
         raise Stop(404, "This product does not exist any more.")
@@ -140,6 +153,10 @@ def change_product(product_id: str, body: ProductIn, c: Ctx = Depends(admin)):
 
 @router.delete("/licence-products/{product_id}")
 def delete_product(product_id: str, c: Ctx = Depends(admin)):
+    """Delete product: DELETE /api/licence-products/{product_id}. Admins only.
+
+    Activity: "Licence product deleted".
+    """
     row = c.s.get(LicenceProduct, product_id)
     if row is None:
         raise Stop(404, "This product does not exist any more.")
@@ -154,6 +171,7 @@ def delete_product(product_id: str, c: Ctx = Depends(admin)):
 # ---------- licences
 
 class ContactIn(BaseModel):
+    """Part of what the browser sends."""
     name: str = Field("", max_length=80)
     company: str = Field("", max_length=80)
     email: str = Field("", max_length=120)
@@ -161,6 +179,7 @@ class ContactIn(BaseModel):
 
 
 class LicenceIn(BaseModel):
+    """Part of what the browser sends."""
     prod: str = Field(min_length=1, max_length=32)
     serial: str = Field("", max_length=120)  # empty when changing a licence: the serial it has is kept
     qty: str = Field("", max_length=7, pattern=r"^\d{0,7}$")
@@ -275,6 +294,10 @@ def _store(c: Ctx, x: Licence, out: dict, upload) -> None:
 
 @router.post("/licences")
 def add_licence(data: str = Form(), file: UploadFile | None = File(None), c: Ctx = Depends(admin)):
+    """Add licence: POST /api/licences. Admins only.
+
+    Activity: "Licence added".
+    """
     b = _body(data)
     upload = _upload(file)
     p, out = _check(c, b, None, upload)
@@ -287,6 +310,10 @@ def add_licence(data: str = Form(), file: UploadFile | None = File(None), c: Ctx
 
 @router.put("/licences/{licence_id}")
 def change_licence(licence_id: str, data: str = Form(), file: UploadFile | None = File(None), c: Ctx = Depends(admin)):
+    """Change licence: PUT /api/licences/{licence_id}. Admins only.
+
+    Activity: "Licence changed".
+    """
     x = c.s.get(Licence, licence_id)
     if x is None:
         raise Stop(404, "This licence does not exist any more.")
@@ -300,6 +327,10 @@ def change_licence(licence_id: str, data: str = Form(), file: UploadFile | None 
 
 @router.delete("/licences/{licence_id}")
 def delete_licence(licence_id: str, c: Ctx = Depends(admin)):
+    """Delete licence: DELETE /api/licences/{licence_id}. Admins only.
+
+    Activity: "Licence deleted".
+    """
     x = c.s.get(Licence, licence_id)
     if x is None:
         raise Stop(404, "This licence does not exist any more.")
@@ -310,11 +341,16 @@ def delete_licence(licence_id: str, c: Ctx = Depends(admin)):
 
 
 class Reveal(BaseModel):
+    """What the browser sends to POST /api/licences/{licence_id}/serial."""
     how: str = Field("show", pattern="^(show|copy)$")
 
 
 @router.post("/licences/{licence_id}/serial")
 def reveal_serial(licence_id: str, body: Reveal, c: Ctx = Depends(admin)):
+    """Reveal serial: POST /api/licences/{licence_id}/serial. Admins only.
+
+    Activity: "Licence serial shown", "Licence serial copied".
+    """
     x = c.s.get(Licence, licence_id)
     if x is None:
         raise Stop(404, "This licence does not exist any more.")
@@ -328,6 +364,10 @@ def reveal_serial(licence_id: str, body: Reveal, c: Ctx = Depends(admin)):
 
 @router.get("/licences/{licence_id}/file")
 def get_file(licence_id: str, c: Ctx = Depends(admin)):
+    """Get file: GET /api/licences/{licence_id}/file. Admins only.
+
+    Activity: "Licence file downloaded".
+    """
     x = c.s.get(Licence, licence_id)
     if x is None or not x.file_data:
         raise Stop(404, "This licence has no file.")

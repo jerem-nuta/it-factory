@@ -22,6 +22,7 @@ MAX_POOL = 1024
 
 
 class RoleIp(BaseModel):
+    """Part of what the browser sends."""
     role: str = Field("", max_length=60)
     ip: str = Field("", max_length=45)
 
@@ -38,17 +39,20 @@ class MemberIn(BaseModel):
 
 
 class PoolIn(BaseModel):
+    """Part of what the browser sends."""
     model_config = ConfigDict(populate_by_name=True)
     from_: str = Field("", alias="from", max_length=15)
     to: str = Field("", max_length=15)
 
 
 class NetIn(BaseModel):
+    """Part of what the browser sends."""
     role: str = Field("", max_length=40)
     cidr: str = Field("", max_length=18)
 
 
 class ClusterIn(BaseModel):
+    """What the browser sends to POST /api/clusters and PUT /api/clusters/{cluster_id}."""
     platform: str = Field("", max_length=20)
     name: str = Field(min_length=1, max_length=63)
     kind: str = Field(min_length=1, max_length=40)
@@ -70,9 +74,9 @@ class ClusterIn(BaseModel):
     take: bool = True  # take the addresses in their subnets
     servers: list[str] = Field(default_factory=list, max_length=200)  # names to add in Environments: the cluster and some of its parts
     cats: list[str] = Field(default_factory=list, max_length=10)
-    # 1.5a: addresses taken in a subnet under another name, that the admin chose to take over for this cluster
+    # Addresses taken in a subnet under another name, that the admin chose to take over for this cluster
     takeover: list[str] = Field(default_factory=list, max_length=300)
-    # 1.6: components this cluster replaces (made by hand, or a first try), and the name typed to confirm
+    # Components this cluster replaces (made by hand, or a first try), and the name typed to confirm
     replace: list[str] = Field(default_factory=list, max_length=300)
     confirm: str = Field("", max_length=80)
 
@@ -92,16 +96,18 @@ class Place:
         self.elements = list(c.s.scalars(select(Element)))
         self.names = {e.id: e.name for e in self.elements}
         self.on_component = {ip: e.name for e in self.elements for ip in e.ips}
-        self.over: set[str] = set()  # addresses whose record under another name is taken over (1.5a)
-        self.gone: set[str] = set()  # names of the components being replaced (1.6): their records are taken over
+        self.over: set[str] = set()  # addresses whose record under another name is taken over
+        self.gone: set[str] = set()  # names of the components being replaced: their records are taken over
         self.mine: set[str] = set()  # 1.7, Edit the whole cluster: its own ranges are not in its way
         self.ports = {(n["sw"], n["port"]): f"{e.name} ({n['nic']})" for e in self.elements for v in e.net for n in v["nics"] if n["sw"] and n["port"]}
 
     def subnet_of(self, ip: str) -> Subnet | None:
+        """The subnet of Network that holds this address, if any."""
         n = net.num(ip)
         return next((x for x in self.subnets if x.lo <= n <= x.hi), None)
 
     def range_name(self, r: dict, x: Subnet) -> str:
+        """How an IPAM range of a subnet is named in messages."""
         if r["type"] == "dhcp":
             return f"the DHCP range of {x.name}"
         if r["type"] == "ipam":
@@ -109,8 +115,10 @@ class Place:
         return f"a reserved range of {x.name}" + (f" ({r['note']})" if r.get("note") else "")
 
     def clash(self, ip: str, name: str = "") -> str:
-        """Why this address cannot be given to a new component, or an empty text. An address taken for the same name
-        (found by a subnet scan, or written in the subnet before) is simply taken over by the new component."""
+        """Why this address cannot be given to a new component, or an empty text.
+
+        An address taken for the same name (found by a subnet scan, or written in the subnet before) is simply taken over by the new component.
+        """
         if ip in self.on_component:
             return f"already on {self.on_component[ip]}"
         x = self.subnet_of(ip)
@@ -136,7 +144,7 @@ def confirm_name(rep: list[Element]) -> str:
 
 
 def _replaced(c: Ctx, body: ClusterIn, p: Place) -> list[Element]:
-    """1.6: the components to replace, checked; the Place then sees them as gone: their names, addresses and switch ports are free."""
+    """The components to replace, checked; the Place then sees them as gone: their names, addresses and switch ports are free."""
     ids = list(dict.fromkeys(body.replace))
     if not ids:
         return []
@@ -240,7 +248,7 @@ def _check(c: Ctx, body: ClusterIn, p: Place) -> dict:
         try:
             cidr = ipaddress.IPv4Network(n.cidr.strip(), strict=False)
         except ValueError:
-            raise Stop(400, f"{n.role or 'Network'}: {n.cidr[:18]} is not a network, such as 10.244.0.0/16.")
+            raise Stop(400, f"{n.role or 'Network'}: {n.cidr[:18]} is not a network, such as 10.244.0.0/16.") from None
         if not 8 <= cidr.prefixlen <= 28:
             raise Stop(400, f"{n.role or 'Network'}: between /8 and /28.")
         lo, hi = int(cidr.network_address), int(cidr.broadcast_address)
@@ -295,6 +303,10 @@ def _check(c: Ctx, body: ClusterIn, p: Place) -> dict:
 
 @router.post("/clusters")
 def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
+    """New cluster: POST /api/clusters. Admins only.
+
+    Activity: "Cluster created", "Address taken over", "Components replaced".
+    """
     p = Place(c)
     p.over = {ip.strip() for ip in body.takeover if net.is_v4(ip.strip())}
     before = {ip: (x.name, p.taken[(x.id, ip)].host or p.taken[(x.id, ip)].owner) for ip in p.over for x in [p.subnet_of(ip)] if x and (x.id, ip) in p.taken}
@@ -359,7 +371,7 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
                 x.ranges = [{**r, "el": cl.id} if r.get("el") in old else r for r in x.ranges]
         c.s.flush()
     # what needs what: each controller its node, each Kubernetes node the cluster it runs on, the cluster its members and its dependencies
-    c.s.add_all([Dependency(element_id=x.id, needs_id=nodes[m.on].id, kind="stop") for x, m in zip(ctls, body.ctls)])
+    c.s.add_all([Dependency(element_id=x.id, needs_id=nodes[m.on].id, kind="stop") for x, m in zip(ctls, body.ctls, strict=True)])
     if body.runs_on:
         c.s.add_all([Dependency(element_id=x.id, needs_id=body.runs_on, kind="stop") for x in nodes])
     c.s.add_all([Dependency(element_id=cl.id, needs_id=d, kind="stop") for d in ok["deps"]])
@@ -371,7 +383,7 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
     # the addresses in their subnets, and the pool as an IPAM range of the cluster
     taken = 0
     if body.take:
-        everyone = [(cl, body.ips)] + list(zip(nodes, [m.ips for m in body.nodes])) + list(zip(ctls, [m.ips for m in body.ctls]))
+        everyone = [(cl, body.ips)] + list(zip(nodes, [m.ips for m in body.nodes], strict=True)) + list(zip(ctls, [m.ips for m in body.ctls], strict=True))
         for x, rows in everyone:
             for r in rows:
                 ip = r.ip.strip()
@@ -420,9 +432,10 @@ def new_cluster(body: ClusterIn, c: Ctx = Depends(admin)):
     return c.done(id=cl.id, taken=taken, servers=added)
 
 
-# ---------- 1.6: the network of the nodes of a cluster, and how to access its parts, in one save each
+# ---------- the network of the nodes of a cluster, and how to access its parts, in one save each
 
 class VnicIn(BaseModel):
+    """Part of what the browser sends."""
     nic: str = Field(min_length=1, max_length=20)
     role: str = Field("", max_length=40)
     ip: str = Field("", max_length=45)
@@ -431,6 +444,7 @@ class VnicIn(BaseModel):
 
 
 class ClusterNetIn(BaseModel):
+    """What the browser sends to PUT /api/clusters/{cluster_id}/network."""
     nodes: dict[str, list[VswitchIn]] = Field(default_factory=dict, max_length=64)
     cvms: dict[str, list[VnicIn]] = Field(default_factory=dict, max_length=64)
 
@@ -448,7 +462,9 @@ def _cluster(c: Ctx, cluster_id: str) -> tuple[Element, dict[str, Element]]:
 @router.put("/clusters/{cluster_id}/network")
 def cluster_network(cluster_id: str, body: ClusterNetIn, c: Ctx = Depends(admin)):
     """Every node: its vswitches, bond mode and the switch and port of each NIC (the page sends the same layout for all, with their own ports).
-    Every CVM: the subnet and the vswitch of its node of each virtual NIC. Checked as a whole, saved as a whole."""
+
+    Every CVM: the subnet and the vswitch of its node of each virtual NIC. Checked as a whole, saved as a whole.
+    """
     cl, parts = _cluster(c, cluster_id)
     switches = set(c.s.scalars(select(Element.id).where(Element.id.not_in(set(parts)))))
     nets, words = {}, []
@@ -518,6 +534,7 @@ def cluster_network(cluster_id: str, body: ClusterNetIn, c: Ctx = Depends(admin)
 
 
 class PartsAccessIn(BaseModel):
+    """What the browser sends to PUT /api/clusters/{cluster_id}/access."""
     parts: dict[str, list[WayIn]] = Field(default_factory=dict, max_length=64)
 
 
@@ -529,16 +546,16 @@ def parts_access(cluster_id: str, body: PartsAccessIn, c: Ctx = Depends(admin)):
         if pid not in parts:
             raise Stop(400, f"This component is not part of {cl.name}.")
     new = {pid: ways(rows, parts[pid].name) for pid, rows in body.parts.items()}
-    for pid, l in new.items():
-        parts[pid].access = l
+    for pid, ls in new.items():
+        parts[pid].access = ls
     kinds = {}
-    for pid, l in new.items():
-        kinds.setdefault(parts[pid].kind, set()).update(w.get("label") or w["kind"] for w in l)
+    for pid, ls in new.items():
+        kinds.setdefault(parts[pid].kind, set()).update(w.get("label") or w["kind"] for w in ls)
     c.audit("How to access its parts changed", cl.name, "; ".join(f"every {k}: {', '.join(sorted(v)) or 'none'}" for k, v in sorted(kinds.items())))
     return c.done()
 
 
-# ---------- 1.7: Edit the whole cluster: the New cluster form on a cluster that exists, with nodes added or removed.
+# ---------- Edit the whole cluster: the New cluster form on a cluster that exists, with nodes added or removed.
 # The parts keep their identity (what depends on them, accounts, licences and bookings follow); the same checks as New cluster.
 
 def _release(c: Ctx, x: Element, ips: list[str], name: str) -> None:
@@ -551,6 +568,10 @@ def _release(c: Ctx, x: Element, ips: list[str], name: str) -> None:
 
 @router.put("/clusters/{cluster_id}")
 def edit_cluster(cluster_id: str, body: ClusterIn, c: Ctx = Depends(admin)):
+    """Edit cluster: PUT /api/clusters/{cluster_id}. Admins only.
+
+    Activity: "Cluster changed".
+    """
     cl = c.s.get(Element, cluster_id)
     if not cl:
         raise Stop(404, "This cluster no longer exists.")
@@ -641,7 +662,7 @@ def edit_cluster(cluster_id: str, body: ClusterIn, c: Ctx = Depends(admin)):
         if d.element_id == cl.id or d.needs_id in mine or (old_on and d.needs_id == old_on):
             c.s.delete(d)
     c.s.flush()
-    c.s.add_all([Dependency(element_id=x.id, needs_id=nodes[m.on].id, kind="stop") for x, m in zip(ctls, body.ctls)])
+    c.s.add_all([Dependency(element_id=x.id, needs_id=nodes[m.on].id, kind="stop") for x, m in zip(ctls, body.ctls, strict=True)])
     if body.runs_on:
         c.s.add_all([Dependency(element_id=x.id, needs_id=body.runs_on, kind="stop") for x in nodes])
     c.s.add_all([Dependency(element_id=cl.id, needs_id=d, kind="stop") for d in ok["deps"]])
@@ -651,7 +672,7 @@ def edit_cluster(cluster_id: str, body: ClusterIn, c: Ctx = Depends(admin)):
     if workers:
         cl.groups.append({"ids": [x.id for x in workers], "need": min(body.wneed, len(workers)), "k": "stop"})
     # the addresses in their subnets: those it no longer has are released, the others say what they are for now
-    everyone = [(cl, body.ips)] + list(zip(nodes, [m.ips for m in body.nodes])) + list(zip(ctls, [m.ips for m in body.ctls]))
+    everyone = [(cl, body.ips)] + list(zip(nodes, [m.ips for m in body.nodes], strict=True)) + list(zip(ctls, [m.ips for m in body.ctls], strict=True))
     for x, _ in everyone:
         b = before.get(x.id)
         if b:

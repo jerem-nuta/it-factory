@@ -20,6 +20,9 @@ USERS = {
     "PUT /api/projects/{project_id}/objective", "PUT /api/projects/{project_id}/dates", "POST /api/projects/{project_id}/due-requests",
     "POST /api/due-requests/{request_id}/cancel", "POST /api/project-requests/{request_id}/files", "GET /api/project-requests/{request_id}/files/{file_id}",
     "POST /api/bookings", "POST /api/bookings/{booking_id}/cancel", "POST /api/bookings/{booking_id}/end",
+    # IT demands (1.9): anyone signed in sends one; who may approve, take or answer is checked inside, demand by demand
+    "POST /api/demands", "POST /api/demands/{demand_id}/approve", "POST /api/demands/{demand_id}/refuse", "POST /api/demands/{demand_id}/take",
+    "POST /api/demands/{demand_id}/done", "POST /api/demands/{demand_id}/cancel", "POST /api/demands/{demand_id}/messages",
     "POST /api/code/start", "POST /api/code/confirm", "POST /api/code/recovery", "DELETE /api/code",
 }
 MANAGERS = {  # people in a group with the Manager right, whether they are admins or users

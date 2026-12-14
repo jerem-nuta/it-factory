@@ -1,5 +1,7 @@
-"""Scan a subnet: ping, then try the usual ports of each family. Nothing is ever freed or overwritten: a silent address may sit
-behind a firewall. Ping uses the Linux "ping socket", which needs no special right when net.ipv4.ping_group_range allows it."""
+"""Scan a subnet: ping, then try the usual ports of each family.
+
+Nothing is ever freed or overwritten: a silent address may sit behind a firewall. Ping uses the Linux "ping socket", which needs no special right when net.ipv4.ping_group_range allows it.
+"""
 
 import asyncio
 import datetime as dt
@@ -110,7 +112,7 @@ async def scan(hosts: list[str], do_ping: bool, ports: list[int], job: dict) -> 
                     alive = await asyncio.get_running_loop().run_in_executor(PINGS, ping, ip)
                 except NoPing:
                     no_ping = True
-        found = [p for p, ok in zip(ports, await asyncio.gather(*(_port(ip, p, gate) for p in ports))) if ok]
+        found = [p for p, ok in zip(ports, await asyncio.gather(*(_port(ip, p, gate) for p in ports)), strict=True) if ok]
         job["done"] += 1
         if not alive and not found:
             return None
@@ -119,7 +121,7 @@ async def scan(hosts: list[str], do_ping: bool, ports: list[int], job: dict) -> 
     out = [r for r in await asyncio.gather(*(one(h) for h in hosts)) if r]
     # Then the names of what answered, once the pings are done.
     _free.set(asyncio.Semaphore(LOOKUPS._max_workers))
-    for r, name in zip(out, await asyncio.gather(*(_name(r["ip"]) for r in out))):
+    for r, name in zip(out, await asyncio.gather(*(_name(r["ip"]) for r in out)), strict=True):
         r["name"] = name
     return out, no_ping
 
@@ -140,7 +142,7 @@ def _run(subnet_id: str, hosts: list[str], do_ping: bool, ports: list[int], job:
                 x.scan = {"at": now().isoformat(), "by": name, "secs": round(time.monotonic() - t0), "total": len(hosts), "ping": do_ping and not no_ping,
                           "noPing": do_ping and no_ping, "ports": sorted(set(ports)), "results": results}
                 record(s, who, ip, "Subnet scanned", x.name, f"{len(results)} answered, {len(hosts) - len(results)} silent")
-                if before is not None:  # 1.6: what answers for the first time, or stops answering, since the last scan
+                if before is not None:  # What answers for the first time, or stops answering, since the last scan
                     now_ = {r["ip"] for r in results}
                     for a in sorted(now_ - before, key=ipaddress.ip_address):
                         record(s, who, ip, "Address answers", f"{a} in {x.name}", "for the first time since the last scan")
@@ -159,7 +161,9 @@ def start(subnet_id: str, cidr: str, do_ping: bool, ports: list[int], who: str, 
 
 def start_many(subnets: list[tuple[str, str]], do_ping: bool, ports: list[int], who: str, name: str, ip: str, report: bool = False) -> int:
     """Scan several subnets one after another, in one background thread, so that a CSV import does not flood the network.
-    Subnets already being scanned are left out. Gives the number of scans queued."""
+
+    Subnets already being scanned are left out. Gives the number of scans queued.
+    """
     todo = []
     with LOCK:
         for subnet_id, cidr in subnets:
@@ -178,7 +182,7 @@ def start_many(subnets: list[tuple[str, str]], do_ping: bool, ports: list[int], 
     return len(todo)
 
 
-# ---------- 1.6: scans by themselves, every few hours
+# ---------- scans by themselves, every few hours
 
 AUTO = {"on": False, "every": 6, "at": "02", "which": "all", "ids": [], "report": True, "since": "", "last": ""}
 SYSTEM = "Automatic scan"
@@ -217,12 +221,17 @@ def due(s, t: dt.datetime | None = None) -> list[tuple[str, str]]:
 
 def tick(t: dt.datetime | None = None) -> int:
     """Called every minute: starts the automatic scan when it is due. Gives the number of subnets queued."""
+    from . import prism
     from .routes.network import families
+    t = t or now()
     with db.session() as s:
         todo = due(s, t)
         fams = families(s)
         cfg = {**AUTO, **get_setting(s, "autoscan")}
+        reads = cfg["last"] == t.isoformat() and prism.wanted(s)
         s.commit()
+    if reads:  # this slot started now: read the versions of every Prism that asks for it, too
+        prism.in_background()
     if not todo:
         return 0
     return start_many(todo, True, [p for f in fams for p in f["ports"]], SYSTEM, SYSTEM, "", cfg["report"])
@@ -234,7 +243,7 @@ def scheduler() -> None:
         while True:
             try:
                 tick()
-            except Exception:  # noqa: BLE001  a database that is moving or down: try again in a minute
+            except Exception:  # noqa: BLE001, S110  a database that is moving or down: try again in a minute
                 pass
             time.sleep(60)
     threading.Thread(target=loop, name="autoscan", daemon=True).start()

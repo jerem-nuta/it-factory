@@ -24,6 +24,9 @@ def prepare() -> None:
     db.migrate(engine)
     db.check_key(engine)
     with db.session() as s:
+        host = get_setting(s, "host", {}).get("name")
+        if host:  # The name changed in General settings wins over ADMINBOX_HOST
+            config.HOST = host
         if config.TLS and not get_setting(s, "tls"):
             put_tls(s, *pki.self_signed(config.HOST), False)
             s.commit()
@@ -55,7 +58,7 @@ async def run() -> None:
     app = web_app.create()
     # An ingress in front of Adminbox says who the visitor is; on Docker nothing is, so nothing is trusted.
     proxy = {"proxy_headers": not config.TLS, "forwarded_allow_ips": "*" if not config.TLS else "127.0.0.1"}
-    common = {"app": app, "host": "0.0.0.0", "log_config": None, "access_log": False, "server_header": False, "timeout_graceful_shutdown": 10, **proxy}
+    common = {"app": app, "host": "0.0.0.0", "log_config": None, "access_log": False, "server_header": False, "timeout_graceful_shutdown": 10, **proxy}  # noqa: S104  in its container; Docker and the firewall decide what reaches it
     servers = [uvicorn.Server(uvicorn.Config(port=config.LISTEN_HTTP, **common))]
     current, loaded = None, ""  # the HTTPS settings with the certificate now in use
 
@@ -116,5 +119,5 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     prepare()
     from . import scanner
-    scanner.scheduler()  # 1.6: automatic scans, when an admin turns them on
+    scanner.scheduler()  # Automatic scans, when an admin turns them on
     asyncio.run(run())

@@ -1,6 +1,7 @@
-"""Pictures for the sign-in page: PNG, JPEG or WebP only, read from their bytes (never from their name),
-and cleaned of what a photo can say about where and when it was taken (EXIF, XMP, comments).
-No SVG: a drawing in SVG can carry a script. No outside library: only the headers are read, the pixels are kept as they are."""
+"""Pictures for the sign-in page: PNG, JPEG or WebP only, read from their bytes (never from their name), and cleaned of what a photo can say about where and when it was taken (EXIF, XMP, comments).
+
+No SVG: a drawing in SVG can carry a script. No outside library: only the headers are read, the pixels are kept as they are.
+"""
 
 import struct
 

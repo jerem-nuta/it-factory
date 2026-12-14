@@ -11,6 +11,7 @@ router = APIRouter(prefix="/api")
 
 
 def must_have(c: Ctx) -> bool:
+    """Whether the sign-in rule asks this person for a phone code."""
     rule = rules(c.s)["mfa"]
     return rule == "all" or (rule == "admin" and c.is_admin)
 
@@ -49,11 +50,16 @@ def start(c: Ctx = Depends(signed_in)):
 
 
 class CodeIn(BaseModel):
+    """What the browser sends to POST /api/code/confirm."""
     code: str = Field(min_length=6, max_length=12)
 
 
 @router.post("/code/confirm")
 def confirm(body: CodeIn, c: Ctx = Depends(signed_in)):
+    """Confirm: POST /api/code/confirm. Anyone signed in.
+
+    Activity: "Phone code changed", "Phone code turned on".
+    """
     mine = _mine(c)
     if not mine.next:
         raise Stop(409, "Start again: scan a new picture first.")
@@ -71,6 +77,10 @@ def confirm(body: CodeIn, c: Ctx = Depends(signed_in)):
 
 @router.post("/code/recovery")
 def new_recovery(c: Ctx = Depends(signed_in)):
+    """New recovery: POST /api/code/recovery. Anyone signed in.
+
+    Activity: "New recovery codes".
+    """
     mine = _mine(c)
     if not mine.on:
         raise Stop(409, "Turn the phone code on first.")
@@ -82,6 +92,10 @@ def new_recovery(c: Ctx = Depends(signed_in)):
 
 @router.delete("/code")
 def turn_off(c: Ctx = Depends(signed_in)):
+    """Turn off: DELETE /api/code. Anyone signed in.
+
+    Activity: "Phone code turned off".
+    """
     if must_have(c):
         raise Stop(403, "The admins require a phone code for you: it stays on.")
     mine = c.s.get(PersonCode, c.me)
@@ -92,6 +106,7 @@ def turn_off(c: Ctx = Depends(signed_in)):
 
 
 class PersonIn(BaseModel):
+    """What the browser sends to POST /api/code/reset."""
     person: str = Field(min_length=3, max_length=320)
 
 
@@ -107,6 +122,7 @@ def reset(body: PersonIn, c: Ctx = Depends(admin)):
 
 
 class RulesIn(BaseModel):
+    """What the browser sends to PUT /api/signin-rules."""
     mfa: str = Field(pattern="^(no|choose|admin|all)$")
     idle: int = Field(ge=5, le=480)
     pause: int = Field(ge=5, le=60)
@@ -114,6 +130,10 @@ class RulesIn(BaseModel):
 
 @router.put("/signin-rules")
 def save_rules(body: RulesIn, c: Ctx = Depends(admin)):
+    """Save rules: PUT /api/signin-rules. Admins only.
+
+    Activity: "Sign-in rules changed".
+    """
     before = rules(c.s)
     put_setting(c.s, "signin", body.model_dump())
     if before != body.model_dump():

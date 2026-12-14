@@ -1,6 +1,7 @@
-"""General settings, Sign-in page: a picture or the usual characters, a logo, a welcome text, and a notice
-that people may have to accept before they sign in (system use notice, NIST 800-53 AC-8).
-The pictures are served by Adminbox itself, so the sign-in page still loads nothing from outside."""
+"""General settings, Sign-in page: a picture or the usual characters, a logo, a welcome text, and a notice that people may have to accept before they sign in (system use notice, NIST 800-53 AC-8).
+
+The pictures are served by Adminbox itself, so the sign-in page still loads nothing from outside.
+"""
 
 import hashlib
 
@@ -34,6 +35,7 @@ def look_admin(s) -> dict:
 
 
 def must_accept(s) -> bool:
+    """Whether people must accept the notice of the sign-in page before signing in."""
     return look(s)["accept"]
 
 
@@ -56,6 +58,10 @@ def _read(kind: str, upload: UploadFile) -> LookFile:
 def save_look(side: str = Form(pattern="^(chars|mine)$"), welcome: str = Form("", max_length=200), notice: str = Form("", max_length=800),
               accept: bool = Form(False), drop_pic: bool = Form(False), drop_logo: bool = Form(False),
               pic: UploadFile | None = File(None), logo: UploadFile | None = File(None), c: Ctx = Depends(admin)):
+    """Save look: POST /api/look. Admins only.
+
+    Activity: "Sign-in page changed".
+    """
     changes = []
     for kind, upload, drop in (("pic", pic, drop_pic), ("logo", logo, drop_logo)):
         old = c.s.get(LookFile, kind)

@@ -4,7 +4,8 @@ No other booking on the same cluster on those dates: the booking is made at once
 The dates cross another booking (booked or waiting) on the same cluster: it waits for an admin, who is not the person who asked.
 An admin approves (the bookings then share the cluster) or refuses with a reason.
 The owner cancels before the start, or gives the clusters back early while using them.
-Admins choose which AHV clusters can be booked, the longest booking and the list of deployment choices (setting "booking")."""
+Admins choose which AHV clusters can be booked, the longest booking and the list of deployment choices (setting "booking").
+"""
 
 import datetime as dt
 import json
@@ -25,10 +26,12 @@ LIVE = ("booked", "wait")
 
 
 def settings(s) -> dict:
+    """The booking setting: which clusters can be booked, the longest booking and the deployment choices."""
     return get_setting(s, "booking", DEFAULT)
 
 
 def today() -> dt.date:
+    """Today on the server's clock (the tests replace it)."""
     return dt.date.today()
 
 
@@ -39,6 +42,7 @@ def clashes(s, b: Booking) -> list[Booking]:
 
 
 def history(x: Booking) -> list:
+    """What happened to a booking, oldest first: [[ISO time, what happened], ...]."""
     try:
         return json.loads(x.log or "[]")
     except ValueError:
@@ -46,6 +50,7 @@ def history(x: Booking) -> list:
 
 
 def note(x: Booking, what: str) -> None:
+    """Add a line to the history of a booking."""
     x.log = json.dumps([*history(x), [now().isoformat(timespec="seconds"), what]])
     x.changed = now()
 
@@ -70,6 +75,7 @@ def everything(c: Ctx) -> dict:
 # ---------- asking
 
 class BookingIn(BaseModel):
+    """What the browser sends to POST /api/bookings."""
     cl: list[str] = Field(min_length=1, max_length=2)
     start: dt.date
     end: dt.date
@@ -86,11 +92,16 @@ class BookingIn(BaseModel):
 
 
 def name_of(s, ids) -> str:
+    """The names of the clusters of a booking, for Activity."""
     return " and ".join(e.name for e in s.scalars(select(Element).where(Element.id.in_(ids)).order_by(Element.name)))
 
 
 @router.post("/bookings")
 def ask(body: BookingIn, c: Ctx = Depends(signed_in)):
+    """Ask: POST /api/bookings. Anyone signed in.
+
+    Activity: "Cluster booking asked", "Cluster booked".
+    """
     s, cfg = c.s, settings(c.s)
     if len(set(body.cl)) != len(body.cl):
         raise Stop(400, "Choose one or two different clusters.")
@@ -136,11 +147,16 @@ def _get(c: Ctx, booking_id: str) -> Booking:
 
 
 class Reason(BaseModel):
+    """What the browser sends to POST /api/bookings/{booking_id}/refuse."""
     reason: str = Field("", max_length=200)
 
 
 @router.post("/bookings/{booking_id}/approve")
 def approve(booking_id: str, c: Ctx = Depends(admin)):
+    """Approve: POST /api/bookings/{booking_id}/approve. Admins only.
+
+    Activity: "Cluster booking approved".
+    """
     x = _get(c, booking_id)
     if x.st != "wait":
         raise Stop(400, "This booking does not wait for an answer.")
@@ -156,6 +172,10 @@ def approve(booking_id: str, c: Ctx = Depends(admin)):
 
 @router.post("/bookings/{booking_id}/refuse")
 def refuse(booking_id: str, body: Reason, c: Ctx = Depends(admin)):
+    """Refuse: POST /api/bookings/{booking_id}/refuse. Admins only.
+
+    Activity: "Cluster booking refused".
+    """
     x = _get(c, booking_id)
     if x.st != "wait":
         raise Stop(400, "This booking does not wait for an answer.")
@@ -172,6 +192,10 @@ def refuse(booking_id: str, body: Reason, c: Ctx = Depends(admin)):
 
 @router.post("/bookings/{booking_id}/cancel")
 def cancel(booking_id: str, c: Ctx = Depends(signed_in)):
+    """Cancel: POST /api/bookings/{booking_id}/cancel. Anyone signed in.
+
+    Activity: "Cluster booking cancelled".
+    """
     x = _get(c, booking_id)
     if x.who != c.me and not c.is_admin:
         raise Stop(403, "Only the person who asked, or an admin, cancels a booking.")
@@ -185,6 +209,10 @@ def cancel(booking_id: str, c: Ctx = Depends(signed_in)):
 
 @router.post("/bookings/{booking_id}/end")
 def give_back(booking_id: str, c: Ctx = Depends(signed_in)):
+    """Give back: POST /api/bookings/{booking_id}/end. Anyone signed in.
+
+    Activity: "Cluster booking ended early".
+    """
     x = _get(c, booking_id)
     if x.who != c.me:
         raise Stop(403, "Only the person who booked gives the clusters back.")
@@ -199,11 +227,13 @@ def give_back(booking_id: str, c: Ctx = Depends(signed_in)):
 # ---------- what admins choose
 
 class ClusterIn(BaseModel):
+    """Part of what the browser sends."""
     on: bool = False
     note: str = Field("", max_length=120)
 
 
 class SettingsIn(BaseModel):
+    """What the browser sends to PUT /api/booking-settings."""
     clusters: dict[str, ClusterIn]
     maxDays: int = Field(ge=1, le=365)
     opts: list[str] = Field(min_length=1, max_length=30)
@@ -211,6 +241,10 @@ class SettingsIn(BaseModel):
 
 @router.put("/booking-settings")
 def change_settings(body: SettingsIn, c: Ctx = Depends(admin)):
+    """Change settings: PUT /api/booking-settings. Admins only.
+
+    Activity: "Cluster booking settings changed".
+    """
     ahv = set(c.s.scalars(select(Element.id).where(Element.kind == KIND)))
     opts, seen = [], set()
     for o in body.opts:

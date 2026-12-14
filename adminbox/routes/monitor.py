@@ -47,6 +47,7 @@ def _last_ok(s) -> dict[str, SignInCount]:
 
 @router.get("/api/monitor")
 def overview(period: str = "day", c: Ctx = Depends(admin)):
+    """Overview: GET /api/monitor. Admins only."""
     s = c.s
     day = period != "week"
     local = dt.datetime.now().astimezone()
@@ -97,6 +98,7 @@ def overview(period: str = "day", c: Ctx = Depends(admin)):
 # ---------- syslog
 
 class SyslogIn(BaseModel):
+    """What the browser sends to PUT /api/syslog and POST /api/syslog/test."""
     on: bool
     host: str = Field(default="", max_length=253)
     port: int = Field(default=6514, ge=1, le=65535)
@@ -130,6 +132,10 @@ def _settings(body: SyslogIn, c: Ctx) -> tuple[dict, str]:
 
 @router.put("/api/syslog")
 def save_syslog(body: SyslogIn, c: Ctx = Depends(admin)):
+    """Save syslog: PUT /api/syslog. Admins only.
+
+    Activity: "Syslog settings changed".
+    """
     conf, key = _settings(body, c)
     put_setting(c.s, "syslog", conf, secret=key if conf["cc"] else "")
     c.audit("Syslog settings changed", f"{conf['host']}:{conf['port']}" if conf["on"] else "", "On, " + conf["proto"].upper() if conf["on"] else "Off")
@@ -140,6 +146,10 @@ def save_syslog(body: SyslogIn, c: Ctx = Depends(admin)):
 
 @router.post("/api/syslog/test")
 def test_syslog(body: SyslogIn, c: Ctx = Depends(admin)):
+    """Test syslog: POST /api/syslog/test. Admins only.
+
+    Activity: "Syslog test".
+    """
     conf, key = _settings(body.model_copy(update={"on": True}), c)
     good, message = syslog.test(conf, key, web.published_cas(c.s))
     c.audit("Syslog test", f"{conf['host']}:{conf['port']}", message)
@@ -150,11 +160,16 @@ def test_syslog(body: SyslogIn, c: Ctx = Depends(admin)):
 # ---------- Prometheus and Grafana
 
 class MonitorIn(BaseModel):
+    """What the browser sends to PUT /api/monitor."""
     on: bool
 
 
 @router.put("/api/monitor")
 def switch(body: MonitorIn, c: Ctx = Depends(admin)):
+    """Switch: PUT /api/monitor. Admins only.
+
+    Activity: "Monitoring on", "Monitoring off".
+    """
     m = _monitor(c.s)
     put_setting(c.s, "monitor", {**m, "on": body.on})
     c.audit("Monitoring on" if body.on else "Monitoring off", "/metrics")
@@ -173,11 +188,13 @@ def new_token(c: Ctx = Depends(admin)):
 
 @router.get("/api/monitor/dashboard.json")
 def dashboard(c: Ctx = Depends(admin)):
+    """Dashboard: GET /api/monitor/dashboard.json. Admins only."""
     return FileResponse(DASHBOARD, media_type="application/json", filename="adminbox-grafana-dashboard.json")
 
 
 @router.get("/api/monitor/prometheus.yml")
 def prometheus(c: Ctx = Depends(admin)):
+    """Prometheus: GET /api/monitor/prometheus.yml. Admins only."""
     target = f"{config.HOST}:{config.HTTPS_PORT}"
     return PlainTextResponse(PROMETHEUS.format(host=config.HOST, target=target), media_type="text/yaml",
                              headers={"Content-Disposition": 'attachment; filename="adminbox-prometheus.yml"'})
@@ -261,6 +278,7 @@ def numbers(s) -> str:
 
 @router.get("/metrics")
 def metrics(request: Request):
+    """Metrics: GET /metrics."""
     with db.session() as s:
         m = _monitor(s)
         if not m["on"]:

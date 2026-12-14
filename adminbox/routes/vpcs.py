@@ -1,9 +1,11 @@
-"""Administration, VPCs and overlay: VPCs of Nutanix Flow Virtual Networking and Tier-1 gateways of VMware NSX,
-each an address space of its own; the external networks they reach the outside through; and the underlay
+"""Administration, VPCs and overlay.
+
+VPCs of Nutanix Flow Virtual Networking and Tier-1 gateways of VMware NSX, each an address space of its own; the external networks they reach the outside through; and the underlay
 (TEP pool, MTU, top-of-rack pair, AS number, prefixes kept out of BGP). The subnets of Network are the physical network.
 
 The server refuses what cannot work: a routed range announced twice, a routed range on top of the physical network,
-a floating IP outside its network or used twice. The page also lists what only deserves a look (Checks)."""
+a floating IP outside its network or used twice. The page also lists what only deserves a look (Checks).
+"""
 
 import ipaddress
 import re
@@ -35,6 +37,7 @@ def net(text: str, what: str) -> ipaddress.IPv4Network:
 
 
 def addr(text: str, what: str) -> ipaddress.IPv4Address:
+    """An IPv4 address from text, or a message that says which field is wrong."""
     try:
         return ipaddress.IPv4Address(text.strip())
     except ValueError:
@@ -42,6 +45,7 @@ def addr(text: str, what: str) -> ipaddress.IPv4Address:
 
 
 def asn(text: str, what: str) -> str:
+    """A BGP AS number from text (1 to 4294967295), or a message that says which field is wrong."""
     text = (text or "").strip()
     if text and (not text.isdigit() or not 1 <= int(text) <= 4294967295):
         raise Stop(400, f"{what}: an AS number goes from 1 to 4294967295.")
@@ -51,6 +55,7 @@ def asn(text: str, what: str) -> str:
 # ---------- what the page gets
 
 def everything(s) -> dict:
+    """VPCs, external networks and the underlay, for the VPCs and overlay page."""
     ext = list(s.scalars(select(VpcExternal).order_by(func.lower(VpcExternal.name))))
     return {
         "externals": [{"id": x.id, "name": x.name, "cidr": x.cidr, "vlan": x.vlan, "nat": x.nat} for x in ext],
@@ -64,6 +69,7 @@ def everything(s) -> dict:
 # ---------- one VPC
 
 class SubnetIn(BaseModel):
+    """Part of what the browser sends."""
     name: str = Field(min_length=1, max_length=40)
     cidr: str = Field(max_length=18)
     gw: str = Field("", max_length=15)
@@ -71,24 +77,28 @@ class SubnetIn(BaseModel):
 
 
 class FipIn(BaseModel):
+    """Part of what the browser sends."""
     ext: str = Field(max_length=15)
     int: str = Field(max_length=15)
     vm: str = Field("", max_length=60)
 
 
 class GwIn(BaseModel):
+    """Part of what the browser sends."""
     name: str = Field("", max_length=40)
     ip: str = Field(max_length=15)
     asn: str = Field("", max_length=10)
 
 
 class BgpIn(BaseModel):
+    """Part of what the browser sends."""
     asn: str = Field("", max_length=10)
     gws: list[GwIn] = Field(default_factory=list, max_length=8)
     peers: list[GwIn] = Field(default_factory=list, max_length=8)
 
 
 class VpcIn(BaseModel):
+    """What the browser sends to POST /api/vpcs and PUT /api/vpcs/{vpc_id}."""
     name: str = Field(min_length=1, max_length=63, pattern=NAME)
     plat: str = Field(pattern="^(nutanix|nsx)$")
     mode: str = Field(pattern="^(nat|nonat)$")
@@ -182,6 +192,7 @@ def _summary(v: dict) -> str:
 
 @router.post("/vpcs")
 def add_vpc(body: VpcIn, c: Ctx = Depends(admin)):
+    """Add vpc: POST /api/vpcs. Admins only."""
     v = check(c.s, body, "")
     c.s.add(Vpc(id=new_id(), changed=now(), **v))
     c.audit(f"{PLATFORMS[v['platform']]} added", v["name"], _summary(v))
@@ -190,6 +201,7 @@ def add_vpc(body: VpcIn, c: Ctx = Depends(admin)):
 
 @router.put("/vpcs/{vpc_id}")
 def change_vpc(vpc_id: str, body: VpcIn, c: Ctx = Depends(admin)):
+    """Change vpc: PUT /api/vpcs/{vpc_id}. Admins only."""
     row = c.s.get(Vpc, vpc_id)
     if row is None:
         raise Stop(404, "This VPC does not exist any more.")
@@ -203,6 +215,7 @@ def change_vpc(vpc_id: str, body: VpcIn, c: Ctx = Depends(admin)):
 
 @router.delete("/vpcs/{vpc_id}")
 def delete_vpc(vpc_id: str, c: Ctx = Depends(admin)):
+    """Delete vpc: DELETE /api/vpcs/{vpc_id}. Admins only."""
     row = c.s.get(Vpc, vpc_id)
     if row is None:
         raise Stop(404, "This VPC does not exist any more.")
@@ -212,6 +225,7 @@ def delete_vpc(vpc_id: str, c: Ctx = Depends(admin)):
 
 
 class ImportIn(BaseModel):
+    """What the browser sends to POST /api/vpcs/import."""
     vpcs: list[VpcIn] = Field(min_length=1, max_length=200)
 
 
@@ -239,6 +253,7 @@ def import_vpcs(body: ImportIn, c: Ctx = Depends(admin)):
 # ---------- external networks
 
 class ExternalIn(BaseModel):
+    """What the browser sends to POST /api/vpc-externals and PUT /api/vpc-externals/{ext_id}."""
     name: str = Field(min_length=1, max_length=63, pattern=NAME)
     cidr: str = Field(max_length=18)
     vlan: str = Field("", max_length=4, pattern=r"^\d{0,4}$")
@@ -268,6 +283,10 @@ def _external(c: Ctx, b: ExternalIn, ext_id: str) -> dict:
 
 @router.post("/vpc-externals")
 def add_external(body: ExternalIn, c: Ctx = Depends(admin)):
+    """Add external: POST /api/vpc-externals. Admins only.
+
+    Activity: "External network added".
+    """
     x = _external(c, body, "")
     c.s.add(VpcExternal(id=new_id(), changed=now(), **x))
     c.audit("External network added", x["name"], f"{x['cidr']}, VLAN {x['vlan'] or 'none'}, {'NAT' if x['nat'] else 'No-NAT, BGP'}")
@@ -276,6 +295,10 @@ def add_external(body: ExternalIn, c: Ctx = Depends(admin)):
 
 @router.put("/vpc-externals/{ext_id}")
 def change_external(ext_id: str, body: ExternalIn, c: Ctx = Depends(admin)):
+    """Change external: PUT /api/vpc-externals/{ext_id}. Admins only.
+
+    Activity: "External network changed".
+    """
     row = c.s.get(VpcExternal, ext_id)
     if row is None:
         raise Stop(404, "This external network does not exist any more.")
@@ -289,6 +312,10 @@ def change_external(ext_id: str, body: ExternalIn, c: Ctx = Depends(admin)):
 
 @router.delete("/vpc-externals/{ext_id}")
 def delete_external(ext_id: str, c: Ctx = Depends(admin)):
+    """Delete external: DELETE /api/vpc-externals/{ext_id}. Admins only.
+
+    Activity: "External network deleted".
+    """
     row = c.s.get(VpcExternal, ext_id)
     if row is None:
         raise Stop(404, "This external network does not exist any more.")
@@ -303,6 +330,7 @@ def delete_external(ext_id: str, c: Ctx = Depends(admin)):
 # ---------- the underlay
 
 class UnderIn(BaseModel):
+    """What the browser sends to PUT /api/underlay."""
     tep: str = Field(max_length=18)
     mtu: str = Field("", max_length=5, pattern=r"^\d{0,5}$")
     hosts: str = Field("", max_length=4, pattern=r"^\d{0,4}$")
@@ -314,6 +342,10 @@ class UnderIn(BaseModel):
 
 @router.put("/underlay")
 def save_underlay(body: UnderIn, c: Ctx = Depends(admin)):
+    """Save underlay: PUT /api/underlay. Admins only.
+
+    Activity: "Underlay changed".
+    """
     tep = str(net(body.tep, "TEP pool"))
     if body.mtu and not 576 <= int(body.mtu) <= 9216:
         raise Stop(400, "The MTU goes from 576 to 9216.")

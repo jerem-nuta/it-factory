@@ -155,7 +155,8 @@ def check(job: str) -> dict:
                f"{good.group(1)} ({good.group(3)})" if good else "It has no signature, or one from a key that is not in /etc/adminbox/update-signers. Nothing was changed."):
         return rest("Version " + ver)
     inside = version_at(target)
-    if not add(inside == ver, "Version " + ver, "Made " + git("log", "-1", "--format=%cd", "--date=format:%m/%d/%Y", target).stdout.strip() if inside == ver else f"The tag says {ver} but the code says {inside}. Nothing was changed."):
+    made = "Made " + git("log", "-1", "--format=%cd", "--date=format:%m/%d/%Y", target).stdout.strip() if inside == ver else f"The tag says {ver} but the code says {inside}. Nothing was changed."
+    if not add(inside == ver, "Version " + ver, made):
         out["state"] = "refused"
         return out
     out |= {"version": ver, "from": here_ver, "tag": tag, "commit": target, "news": news_at(target, ver), "signer": good.group(1)}

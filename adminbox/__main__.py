@@ -1,4 +1,4 @@
-"""Commands: python -m adminbox <command>"""
+"""Commands: python -m adminbox <command>."""
 
 import argparse
 import getpass
@@ -138,6 +138,15 @@ def healthcheck(_):
         sys.exit(f"Not healthy: {e}")
 
 
+def host(_):
+    """Print the address of Adminbox as General settings has it (1.8b), so scripts follow a change made in the web page."""
+    from .core import get_setting
+
+    db.connect()
+    with db.session() as s:
+        print(get_setting(s, "host", {}).get("name") or config.HOST)
+
+
 def main():
     p = argparse.ArgumentParser(prog="adminbox", description=f"Adminbox {__version__}")
     sub = p.add_subparsers(required=True, metavar="command")
@@ -163,6 +172,7 @@ def main():
     x.add_argument("new_key_file")
     x = add("from-strongbox", from_strongbox, "make a restored Strongbox 1.0c database readable by Adminbox")
     x.add_argument("old_key_file", help="the master key of Strongbox, such as /etc/strongbox/master.key")
+    add("host", host, "print the address of Adminbox, as General settings has it")
     add("healthcheck", healthcheck, "used by Docker")
     a = p.parse_args()
     try:

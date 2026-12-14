@@ -7,7 +7,9 @@ cd "$(dirname "$0")/.."
 [ -f .env ] || { echo "Run scripts/setup.sh first."; exit 1; }
 set -a; . ./.env; set +a
 DIR=${MONITORING_DIR:-/etc/adminbox/monitoring}
-HOST=$ADMINBOX_HOST
+# The address chosen in General settings (1.8b); the one of .env when Adminbox does not answer.
+HOST=$(docker compose exec -T app python -m adminbox host 2>/dev/null | tail -n1 || true)
+HOST=${HOST:-$ADMINBOX_HOST}
 PORT=${HTTPS_PORT:-443}
 install -d -m 755 "$DIR"
 

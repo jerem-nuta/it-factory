@@ -6,7 +6,7 @@ import gzip
 import hashlib
 import json
 
-from sqlalchemy import Column, Engine, LargeBinary, MetaData, Table, func, insert, select, text
+from sqlalchemy import Column, Engine, MetaData, Table, func, insert, select, text
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 
 from . import crypto, db
@@ -115,7 +115,8 @@ def check(dsn: str, encrypted: bool) -> list[dict]:
             version = c.scalar(text("SHOW server_version_num"))
             ok = int(version) >= 130000
             utf8 = c.scalar(text("SHOW server_encoding")) == "UTF8"
-            steps[3].update(s="Too old. Use PostgreSQL 13 or later." if not ok else "Create this database again, with the UTF8 encoding." if not utf8 else f"PostgreSQL {int(version) // 10000}", ok=ok and utf8)
+            said = "Too old. Use PostgreSQL 13 or later." if not ok else "Create this database again, with the UTF8 encoding." if not utf8 else f"PostgreSQL {int(version) // 10000}"
+            steps[3].update(s=said, ok=ok and utf8)
             here = {t for t in Base.metadata.tables if c.dialect.has_table(c, t)}
             other = c.scalar(text("SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()")) - len(here) - (1 if c.dialect.has_table(c, "alembic_version") else 0)
             if other:
@@ -200,7 +201,7 @@ def restore(engine: Engine, data: bytes, password: str) -> dict[str, int]:
         wipe(c)
         for t in TABLES:
             part = content.get(t.name, {"columns": [], "rows": []})
-            rows = [dict(zip(part["columns"], (_back(v) for v in row))) for row in part["rows"]]
+            rows = [dict(zip(part["columns"], (_back(v) for v in row), strict=True)) for row in part["rows"]]
             for i in range(0, len(rows), 500):
                 c.execute(insert(t), rows[i:i + 500])
             counts[t.name] = len(rows)
@@ -232,7 +233,7 @@ def _again(t: Table, row: dict, old: crypto.Box, new: crypto.Box) -> dict:
             out[col.name] = [new.name(old.unname(x)) for x in v]
         elif isinstance(typ, Sealed):
             out[col.name] = new.seal(old.unseal(v, typ.place), typ.place)
-    if t.name == "person_code":  # tied to the person, whose name is itself encrypted (1.2)
+    if t.name == "person_code":  # tied to the person, whose name is itself encrypted
         who = old.unname(row["person"])
         for col, place in (("secret", f"person_code:{who}"), ("next", f"person_code.next:{who}")):
             if row.get(col) is not None:
@@ -256,8 +257,10 @@ def _opens(box: crypto.Box, check: bytes) -> bool:
 
 
 def from_strongbox(engine: Engine, old_key: bytes, new: crypto.Box) -> int:
-    """Make a database of Strongbox 1.0c or older, already restored here, readable by Adminbox: everything encrypted again
-    with the new key, sessions dropped, the former name replaced. Refused when the old key does not open it."""
+    """Make a database of Strongbox 1.0c or older, already restored here, readable by Adminbox.
+
+    Everything is encrypted again with the new key, sessions are dropped, the former name is replaced. Refused when the old key does not open it.
+    """
     old = crypto.Box(old_key, b"strongbox")
     with engine.connect() as c:
         check = c.execute(text("SELECT secret FROM setting WHERE key = 'keycheck'")).scalar()
@@ -272,7 +275,7 @@ def from_strongbox(engine: Engine, old_key: bytes, new: crypto.Box) -> int:
     n = change_key(engine, old, new)
     with engine.begin() as c:
         for table in ("session", "sso_state", "login_attempt"):
-            c.execute(text(f'DELETE FROM "{table}"'))
+            c.execute(text(f'DELETE FROM "{table}"'))  # noqa: S608  table names come from the code (TEMPORARY), never from a request
         c.execute(text("""UPDATE setting SET value = jsonb_set(value, '{name}', '"Adminbox"') WHERE key = 'general' AND value->>'name' = 'Strongbox'"""))
     return n
 
