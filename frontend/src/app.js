@@ -1038,8 +1038,8 @@ class Base extends React.Component {
       opts: hit.map((o) => ({
         ...o,
         pick: () => {
+          // 2.2: the words typed stay after a pick, so the other matches are still there ("pc" with several Prism Centrals)
           pick(o.id);
-          this.setState({ aq: '' });
         },
       })),
       create: () => {
