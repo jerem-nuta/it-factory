@@ -1,6 +1,7 @@
 """1.9b: automation of IT demands. After approval, IT Factory calls other systems with the answers, as the form says.
 
-A small HTTPS server stands for Prism Central and AWX: it keeps what it receives and answers as they do."""
+A small HTTPS server stands for Prism Central and a webhook: it keeps what it receives and answers as they do.
+The AWX step of 1.9b was removed in 2.2 (tests/test_2_2_no_awx.py)."""
 
 import base64
 import datetime as dt
@@ -41,7 +42,7 @@ def api(tmp_path, monkeypatch):
     leaf = _cert("api", lk, root.subject, rk, False)
     (tmp_path / "c.pem").write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
     (tmp_path / "k.pem").write_bytes(lk.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
-    box = {"seen": [], "fail": set(), "job": "successful", "ask": False}
+    box = {"seen": [], "fail": set()}
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -57,18 +58,14 @@ def api(tmp_path, monkeypatch):
                 code, out = 202, {"data": {"extId": "task-123"}}
             elif self.command == "GET" and self.path == "/api/networking/v4.0/config/subnets":  # 2.0b: what a dry run sends instead
                 code, out = 200, {"data": [{"name": "net-old"}]}
-            elif self.command == "GET" and self.path == "/api/v2/job_templates/7/launch/":  # 2.0b: may it run in check mode?
-                code, out = 200, {"ask_job_type_on_launch": box["ask"], "can_start_without_user_input": True}
             elif self.command == "GET" and self.path == "/api/net/subnets":
                 code, out = 405, {"detail": "Method not allowed"}
             elif self.command == "GET" and self.path == "/api/net/subnets/gone":
                 code, out = 404, {"detail": "no"}
             elif self.path.startswith("/api/prism/v4.0/config/tasks/"):
                 code, out = 200, {"data": {"status": "SUCCEEDED", "entity": "subnet-9"}}
-            elif self.path == "/api/v2/job_templates/7/launch/":
-                code, out = 201, {"job": 42, "status": "pending"}
-            elif self.path == "/api/v2/jobs/42/":
-                code, out = 200, {"id": 42, "status": box["job"]}
+            elif self.command == "POST" and self.path == "/hooks/subnet":
+                code, out = 200, {"received": True}
             elif self.path == "/api/net/subnets":
                 code, out = 201, {"id": "m-1"}
             else:
@@ -89,7 +86,6 @@ def api(tmp_path, monkeypatch):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setattr(web, "check_target", lambda url: None)  # 127.0.0.1 is refused by default
     monkeypatch.setattr(automation, "INLINE", True)
-    monkeypatch.setattr(automation, "AWX_EVERY", 0)
     box["base"] = f"https://127.0.0.1:{srv.server_address[1]}"
     box["root"] = root.public_bytes(serialization.Encoding.PEM).decode()
     yield box
@@ -120,7 +116,8 @@ def steps(base, acc):
          "ok": "200-299", "keep": [{"name": "task", "path": "$.data.extId"}]},
         {"name": "Wait for the task", "how": "http", "base": base, "auth": "basic", "acc": acc, "method": "GET", "path": "/api/prism/v4.0/config/tasks/{{s1.task}}",
          "keep": [{"name": "entity", "path": "$.data.entity"}]},
-        {"name": "Run the playbook", "how": "awx", "base": base, "auth": "bearer", "acc": acc, "tpl": 7, "vars": '{"vlan": {{vlan}}, "subnet": "{{s2.entity}}"}', "wait": True},
+        {"name": "Tell the network team", "how": "http", "base": base, "auth": "bearer", "acc": acc, "method": "POST", "path": "/hooks/subnet",
+         "body": '{"vlan": {{vlan}}, "subnet": "{{s2.entity}}"}'},
     ]
 
 
@@ -159,7 +156,7 @@ def test_checks_when_designing(admin, api):
     calls = r.json()["calls"]
     assert calls[0]["text"].startswith(f"POST {base}/api/networking/v4.0/config/subnets\nX-Demand: DEM-0000") and '"vlanId": 120' in calls[0]["text"]
     assert calls[1]["text"] == f"GET {base}/api/prism/v4.0/config/tasks/%E2%80%B9s1.task%E2%80%BA"
-    assert '"subnet": "‹s2.entity›"' in calls[2]["text"] and "/api/v2/job_templates/7/launch/" in calls[2]["text"]
+    assert '"subnet": "‹s2.entity›"' in calls[2]["text"] and calls[2]["text"].startswith(f"POST {base}/hooks/subnet")
     assert api["seen"] == []  # nothing was sent
 
 
@@ -177,16 +174,16 @@ def test_it_runs_by_itself_after_approval_and_marks_the_demand_done(admin, user,
     assert carol.post(f"/api/demands/{did}/approve").status_code == 200
     seen = api["seen"]
     assert [(x["method"], x["path"]) for x in seen] == [("POST", "/api/networking/v4.0/config/subnets"), ("GET", "/api/prism/v4.0/config/tasks/task-123"),
-                                                          ("POST", "/api/v2/job_templates/7/launch/"), ("GET", "/api/v2/jobs/42/")]
+                                                          ("POST", "/hooks/subnet")]
     assert seen[0]["body"] == {"name": 'net "a" / b', "vlanId": 120, "env": "Production", "who": "Bob"} or seen[0]["body"]["name"] == 'net "a" / b'
     assert seen[0]["headers"]["X-Demand"].startswith("DEM-")
     assert seen[0]["headers"]["Authorization"] == "Basic " + base64.b64encode(f"svc-auto:{PW}".encode()).decode()
-    assert seen[2]["headers"]["Authorization"] == f"Bearer {PW}" and seen[2]["body"] == {"extra_vars": {"vlan": 120, "subnet": "subnet-9"}}
+    assert seen[2]["headers"]["Authorization"] == f"Bearer {PW}" and seen[2]["body"] == {"vlan": 120, "subnet": "subnet-9"}
 
     d = demand(carol, did)
     run = d["runs"][-1]
     assert d["st"] == "done" and run["state"] == "ok" and [x["ok"] for x in run["steps"]] == [True, True, True]
-    assert run["steps"][0]["kept"] == {"task": "task-123"} and "successful" in run["steps"][2]["result"]
+    assert run["steps"][0]["kept"] == {"task": "task-123"} and run["steps"][2]["result"].endswith("(200)")
     assert all(PW not in (x["req"] + x["answer"]) for x in run["steps"])
     mine = demand(user, did)["runs"][-1]
     assert mine["state"] == "ok" and "req" not in mine["steps"][0] and "answer" not in mine["steps"][0]  # the person who asked sees results, not the calls
@@ -211,11 +208,10 @@ def test_the_team_runs_it_and_a_failure_stops_the_next_steps(admin, user, carol,
     assert [x["result"] for x in run["steps"][1:]] == ["Not run: an earlier step failed."] * 2
     assert "IT demand automation failed" in "\n".join(audit())
 
-    api["fail"].clear()
-    api["job"] = "failed"
+    api["fail"] = {"/hooks/subnet"}
     assert carol.post(f"/api/demands/{did}/run").status_code == 200
     run = demand(carol, did)["runs"][-1]
-    assert run["state"] == "failed" and "AWX job 42 failed" in run["steps"][2]["result"] and demand(carol, did)["st"] == "doing"  # not marked done
+    assert run["state"] == "failed" and run["steps"][2]["result"] == "The system reported a failure (500)" and demand(carol, did)["st"] == "doing"  # not marked done
 
 
 def test_a_step_from_a_swagger_model(admin, user, carol, api):

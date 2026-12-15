@@ -141,7 +141,7 @@ flowchart TB
   W --> INV[routes/inventory.py: VMs of a cluster, subnets from Prism]
   B --> LV[levels.js: the map by levels, laid out in the page]
   W --> AU[automation.py: IT demand steps, in a thread]
-  AU -->|vault account without approval, HTTPS, published CAs| EXT2[Prism Central, AWX, webhooks]
+  AU -->|vault account without approval, HTTPS, published CAs| EXT2[Prism Central, other APIs, webhooks]
   W --> SY[syslog.py: RFC 5424 over TLS]
   W --> M[/metrics for Prometheus/]
   U[Updater service on the host] -->|signed bundle, git, docker compose| W
@@ -271,7 +271,7 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | Decision | Why |
 |---|---|
 | A dry run sends GET in place of a change, per step, chosen by the admin (check, not sent, sent) | Most REST APIs answer a GET on the same address: it proves the address, the sign-in and the certificate without changing anything. A step that only reads can be sent for real. |
-| AWX runs in check mode only when its template allows the job type on launch | AWX ignores `job_type` otherwise and would run for real: IT Factory asks the template first and says what to tick. |
+| AWX runs in check mode only when its template allows the job type on launch (the AWX step was removed in 2.2) | AWX ignores `job_type` otherwise and would run for real: IT Factory asks the template first and says what to tick. |
 | A typed user name and password live for one run only | Prism Central has two sign-in pages (a Company ID, a Nutanix local account): the API takes both with Basic auth. The password is never saved, never in Activity, masked in the results. |
 | The Components tree is folders of types, defined by admins, separate from the main types of the menus | Vendors and products (Nutanix, then Prism Central) do not match the main types (Clusters, Management). One type, one folder; parts of a cluster always under their cluster. |
 | Clusters from Prism go through New cluster and Edit the whole cluster, run in a savepoint to show them and undone | One set of checks for every path; what the admin sees is what will happen, problems included. |
@@ -313,5 +313,6 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | Totals by hour and by day, never lines; at most 100,000 different totals a minute, the rest folded and counted | The volume of 10,000 VMs (up to 17,000 lines a second) stays small and steady |
 | ZTF runs in a container of its own (profile `ztf`), built from ZTF's own Dockerfile at a pinned tag, with a job server in the Python standard library; never the Docker socket, no published port, a token on an internal network | Jerem asked for ZTF with Docker; the socket would make the container root on the host |
 | Passwords of a ZTF run go in a variables file in memory, never in `input.yml` or the state; a password written in the files is refused; the log masks them | ZTF reads `{var.*}` from `--var-file`; the state is kept for months, the variables only for the run |
+| The AWX step is removed; a form or demand that still holds one keeps it, shows it as removed, and never runs it | AWX has had no release since July 2024 (Jerem, 15 December). Data is never dropped (P7): an old step is shown with the reason, and the form must be changed before it is saved or published. Ansible, OpenTofu and ZTF come back as one step kind, An automation script, run by the add-on `it-factory-runner` (planned) |
 | PostgreSQL is sized with `ALTER SYSTEM`, not with options of its command | The streaming replica sets its own command in an override; settings kept with the data reach the replica too |
 | Each tuning change keeps the file it replaces, and `tune-rocky.sh undo` puts them back | Every change on the server has its undo, as in the development course |

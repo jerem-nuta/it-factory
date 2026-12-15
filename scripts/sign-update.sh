@@ -13,7 +13,8 @@ KEY=${ITFACTORY_SIGNING_KEY:-$HOME/.ssh/it-factory-release}
 WHO=${ITFACTORY_SIGNER:-$(git config user.email 2>/dev/null || echo "$USER@$(hostname)")}
 OUT=${ITFACTORY_OUT:-$HOME/Downloads}
 case "${1:-}" in
-  --new-key)
+  --new-key)  # always an it-factory-release key: an old adminbox-release beside it is not reused
+    KEY=${ITFACTORY_SIGNING_KEY:-$HOME/.ssh/it-factory-release}
     [ -f "$KEY" ] && { echo "You already have a signing key: $KEY"; exit 0; }
     mkdir -p "$(dirname "$KEY")"
     ssh-keygen -t ed25519 -C "$WHO it-factory updates" -f "$KEY"

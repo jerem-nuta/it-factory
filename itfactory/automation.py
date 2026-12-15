@@ -5,8 +5,9 @@ A published form may hold up to five steps, run in order; the first that fails s
            field of the form, a fixed value, a text with {{placeholders}}, or the password of the vault account
     http   a call written by hand, or read from a pasted curl command: method, path, headers and a JSON body with
            {{placeholders}}; a webhook is a POST of this kind, with no sign-in or a token from the vault
-    awx    an Ansible AWX (or Automation Controller) job template, launched with extra vars, and optionally followed
-           until the job ends
+
+The AWX job template step (1.9b to 2.1) was removed in 2.2: AWX has had no release since July 2024. A form or a demand
+that still holds one keeps it as it is, but it cannot be saved, published or run until that step is changed.
 
 Rules that matter:
 - The address of each step is fixed by an admin when designing the form. Answers only fill the path (URL-encoded),
@@ -22,9 +23,7 @@ Dry runs and tests (2.0b):
 - A dry run sends only what reads. A GET step is sent. A step that writes (POST, PUT, PATCH, DELETE, an action of a
   model) is not: by default IT Factory sends a GET to the same address instead, which proves the address, the
   certificate, the sign-in and that the thing exists; a step can say "send nothing" (a webhook) or "send it: it only
-  reads" (a POST that lists, such as Prism's v3 .../list). An AWX template runs in check mode (job_type "check",
-  Ansible --check) only when it asks for the job type at launch; otherwise AWX would run it for real, so it is not
-  launched. A dry run never marks a demand done.
+  reads" (a POST that lists, such as Prism's v3 .../list). A dry run never marks a demand done.
 - The team (on a demand) and the admins (in the form designer) may sign in with an account typed for that run
   instead of the vault accounts: a Company ID (a directory account, user@domain) or a Nutanix local account. It is
   kept in memory for that run only, never saved, and masked in what is kept.
@@ -48,7 +47,8 @@ from .net import Refused
 from .tables import Account, AccountPassword, ApiModel, Demand, Element, Project, Server, Setting, Subnet, Team, now
 
 SYSTEM = "IT demand automation"
-HOWS = ("model", "http", "awx")
+HOWS = ("model", "http")
+REMOVED = "AWX steps were removed in 2.2: AWX has had no release since July 2024"
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 AUTHS = ("basic", "bearer", "none")
 DRYS = ("check", "skip", "send")  # what a step does in a dry run: a GET to its address instead, nothing, or the call itself (it only reads)
@@ -58,8 +58,6 @@ TEST_KEEP = 20  # tests of the designer kept, for a day at most
 MAX_STEPS = 5
 MAX_RUNS = 10
 TIMEOUT = 30  # seconds for each call
-AWX_WAIT = 600  # seconds to follow an AWX job at most
-AWX_EVERY = 5  # seconds between two looks at the job
 INLINE = False  # tests: run in the request instead of a thread
 STEP_ID = re.compile(r"^s[1-5]$")
 KEEP_NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
@@ -142,6 +140,8 @@ def clean(auto: dict | None, fields: list[dict], s=None, strict: bool = False) -
         sid, name = f"s{i}", str(st.get("name", "")).strip()[:60] or f"Step {i}"
         where = f"Step {i} ({name})"
         how = st.get("how")
+        if how == "awx":
+            raise Refused(f"{where}: {REMOVED}. Change this step: a call written by hand or an action of an API model.")
         if how not in HOWS:
             raise Refused(f"{where}: choose what it calls.")
         try:
@@ -205,19 +205,6 @@ def clean(auto: dict | None, fields: list[dict], s=None, strict: bool = False) -
             _check_refs(f"{where}, body", body, inputs, kept)
             _json_template(f"{where}, body", body)
             x |= {"method": method, "path": path, "headers": heads, "body": body}
-        else:
-            try:
-                tpl = int(st.get("tpl"))
-            except (TypeError, ValueError):
-                raise Refused(f"{where}: give the number of the AWX job template.") from None
-            if tpl < 1:
-                raise Refused(f"{where}: give the number of the AWX job template.")
-            vars_ = str(st.get("vars", ""))[:20000]
-            _check_refs(f"{where}, extra vars", vars_, inputs, kept)
-            _json_template(f"{where}, extra vars", vars_)
-            if vars_.strip() and not PH.sub("1", vars_).strip().startswith("{"):
-                raise Refused(f"{where}: the extra vars are a JSON object, such as {{\"vlan\": {{{{vlan}}}}}}.")
-            x |= {"tpl": tpl, "vars": vars_, "wait": bool(st.get("wait", True))}
         x["dry"] = _dry(x | {"dry": st.get("dry")})
         try:
             _ranges(str(st.get("ok", "")))
@@ -234,8 +221,6 @@ def clean(auto: dict | None, fields: list[dict], s=None, strict: bool = False) -
             if not kp or not PATH.match(kp):
                 raise Refused(f"{where}: {kp or 'a path'} is not a path in the answer, such as $.data.extId or $.items[0].id.")
             keep.append({"name": kn, "path": kp})
-        if how == "awx" and not any(k["name"] == "job" for k in keep):
-            keep.append({"name": "job", "path": "$.job"})
         x["keep"] = keep
         kept[sid] = {k["name"] for k in keep}
         out.append(x)
@@ -275,8 +260,8 @@ def _dry(st: dict) -> str:
 
 def kind(st: dict) -> str:
     """What a step does to the other system, in a few words: the manager reads it before approving."""
-    if st["how"] == "awx":
-        return "runs a playbook"
+    if st["how"] == "awx":  # kept in a form or demand of 2.1: shown, never run
+        return "removed (AWX)"
     if st["how"] == "model":
         return "creates"
     m = st.get("method", "POST")
@@ -294,7 +279,7 @@ def plan(auto: dict | None) -> list[str]:
         elif st["how"] == "http":
             what = f"{st['method']} {st['base']}{st['path']}"
         else:
-            what = f"AWX job template {st['tpl']} on {st['base']}" + (", followed until it ends" if st.get("wait") else "")
+            what = f"AWX job template {st.get('tpl', '')} on {st.get('base', '')}: {REMOVED}, so it will not run"
         out.append(f"{st['name']}: {what} ({kind(st)})")
     return out
 
@@ -453,13 +438,7 @@ def _request(s, st: dict, values: dict, kept: dict, password: str) -> dict:
             raise Refused(f"Once filled, the body is not valid JSON: {e.msg}. Check the answers put in it.") from None
         method = st["method"]
     else:
-        url = f"{st['base']}/api/v2/job_templates/{st['tpl']}/launch/"
-        raw = fill(st.get("vars", ""), values, kept, "json").strip()
-        try:
-            extra = json.loads(raw) if raw else {}
-        except ValueError as e:
-            raise Refused(f"Once filled, the extra vars are not valid JSON: {e.msg}.") from None
-        heads, body, method = {}, {"extra_vars": extra} if extra else {}, "POST"
+        raise Refused(f"{REMOVED}: this step was not run. Do it by hand, or change the form and send the demand again.")
     if urlsplit(url).netloc != urlsplit(st["base"]).netloc:
         raise Refused("The address changed once filled: nothing was sent.")
     shown = json.dumps(body, indent=2, ensure_ascii=False) if body is not None else ""
@@ -498,25 +477,6 @@ def _words(status: int, ok: bool) -> str:
     if ok and not w.startswith(("Done", "Created", "Accepted")):
         w = "Done"
     return f"{w} ({status})"
-
-
-def _follow_awx(st: dict, job, login: str, password: str, cas: str) -> tuple[bool, str]:
-    """Follow an AWX job until it ends, or until AWX_WAIT seconds."""
-    url = f"{st['base']}/api/v2/jobs/{job}/"
-    req = {"method": "GET", "url": url, "headers": {}, "body": None}
-    end = time.monotonic() + AWX_WAIT
-    while True:
-        status, _, doc = _send(st, req, login, password, cas)
-        state = (doc or {}).get("status", "") if isinstance(doc, dict) else ""
-        if status >= 300:
-            return False, f"AWX job {job}: its status cannot be read ({status})."
-        if state == "successful":
-            return True, f"AWX job {job} successful."
-        if state in ("failed", "error", "canceled"):
-            return False, f"AWX job {job} {state}. See its output in AWX."
-        if time.monotonic() > end:
-            return False, f"AWX job {job} still {state or 'running'} after {AWX_WAIT // 60} minutes: follow it in AWX."
-        time.sleep(AWX_EVERY)
 
 
 # ---------- a run
@@ -622,7 +582,7 @@ def _steps(prepared: list[tuple], values: dict, cas: str, dry: bool) -> tuple[bo
                 one |= {"ok": True, "dry": "not sent", "result": f"Not sent in this dry run: it {kind(st)}."}
                 kept[st["id"]] = _markers(st)
                 continue
-            if mode == "check" and st["how"] != "awx":
+            if mode == "check":
                 status, text, _ = _send(st, {**req, "method": "GET", "body": None}, login, password, cas)
                 good = 200 <= status < 300 or status == 405
                 one |= {"status": status, "ok": good, "dry": "checked", "answer": text, "result": _check_words(req["method"], status, good)}
@@ -631,23 +591,9 @@ def _steps(prepared: list[tuple], values: dict, cas: str, dry: bool) -> tuple[bo
                     ok = False
                     break
                 continue
-            if mode == "check":  # AWX: check mode, only when the template asks for the job type at launch
-                status, text, doc = _send(st, {**req, "method": "GET", "body": None}, login, password, cas)
-                if status >= 300:
-                    one |= {"status": status, "answer": text, "result": f"AWX, the template: {_words(status, False)}."}
-                    ok = False
-                    break
-                if not (isinstance(doc, dict) and doc.get("ask_job_type_on_launch")):
-                    one |= {"ok": True, "status": status, "answer": text, "dry": "not sent",
-                            "result": "AWX answers and the template exists. Not launched in this dry run: the template does not ask for the job type at launch, "
-                                      "so AWX would run it for real. To test it in check mode, tick Prompt on launch next to Job Type on the template in AWX."}
-                    kept[st["id"]] = _markers(st)
-                    continue
-                req = {**req, "body": {**(req["body"] or {}), "job_type": "check"}}
-                one |= {"dry": "check mode", "req": req["text"] + "\n\n(job_type: check: Ansible check mode, nothing is changed)"}
             status, text, doc = _send(st, req, login, password, cas)
             good = any(lo <= status <= hi for lo, hi in _ranges(st.get("ok", "")))
-            one |= {"status": status, "ok": good, "result": _words(status, good) + (", in check mode" if one["dry"] == "check mode" else ""), "answer": text}
+            one |= {"status": status, "ok": good, "result": _words(status, good), "answer": text}
             got: dict = {}
             if good:
                 for k in st.get("keep", []):
@@ -658,9 +604,6 @@ def _steps(prepared: list[tuple], values: dict, cas: str, dry: bool) -> tuple[bo
                     got[k["name"]] = _text(v)
                 one["kept"] = got
                 kept[st["id"]] = got
-            if one["ok"] and st["how"] == "awx" and st.get("wait") and got.get("job"):
-                good2, words = _follow_awx(st, got["job"], login, password, cas)
-                one |= {"ok": good2, "result": one["result"] + ". " + words}
         except (Refused, web.Refused, Stop) as e:
             one |= {"ok": False, "result": str(getattr(e, "detail", e))}
         if not one["ok"]:

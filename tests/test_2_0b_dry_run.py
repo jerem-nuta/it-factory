@@ -1,7 +1,7 @@
 """2.0b: dry runs and tests of the automation of IT demands, with the vault accounts or an account typed for one run.
 
-A dry run sends only what reads: a GET is sent, a step that writes is checked with a GET to its address instead, an
-AWX template runs in check mode when it asks for the job type at launch. The stand-in API is the one of 1.9b."""
+A dry run sends only what reads: a GET is sent, a step that writes is checked with a GET to its address instead. The
+stand-in API is the one of 1.9b. The AWX step, and its check mode, were removed in 2.2."""
 
 import base64
 
@@ -47,31 +47,6 @@ def test_a_dry_run_from_the_designer_with_a_typed_local_account(admin, user, api
     assert admin.get("/api/demand-forms/automation/test/0123456789abcdef").status_code == 404
 
 
-def test_awx_in_check_mode_then_a_test_for_real(admin, api):
-    _, acc, _ = setup(admin, api)
-    auto = {"on": True, "steps": [steps(api["base"], acc)[0], {**steps(api["base"], acc)[2], "vars": '{"vlan": {{vlan}}}'}]}
-    t = try_it(admin, auto, dry=True, typed=True, kind="local", login="", password=TYPED)  # a token typed for the test
-    assert t["state"] == "ok" and t["steps"][1]["dry"] == "not sent" and "Prompt on launch" in t["steps"][1]["result"]  # AWX would run it for real
-    assert [x["method"] for x in api["seen"]] == ["GET", "GET"] and api["seen"][1]["headers"]["Authorization"] == f"Bearer {TYPED}"
-    assert "as a token typed" in "\n".join(audit())
-
-    api["seen"].clear()
-    api["ask"] = True
-    t = try_it(admin, auto, dry=True)  # the vault accounts
-    assert t["state"] == "ok" and t["steps"][1]["dry"] == "check mode" and "in check mode" in t["steps"][1]["result"] and "successful" in t["steps"][1]["result"]
-    launch = [x for x in api["seen"] if x["method"] == "POST"]
-    assert len(launch) == 1 and launch[0]["path"] == "/api/v2/job_templates/7/launch/" and launch[0]["body"] == {"extra_vars": {"vlan": 120}, "job_type": "check"}
-    assert api["seen"][0]["headers"]["Authorization"] == basic("svc-auto", PW)
-    assert "as svc-auto" in "\n".join(audit())
-
-    api["seen"].clear()
-    t = try_it(admin, auto, dry=False, sure=True)
-    assert t["state"] == "ok" and t["dry"] is False and [x["dry"] for x in t["steps"]] == ["", ""]
-    assert [(x["method"], x["path"]) for x in api["seen"]][:3] == [("POST", "/api/networking/v4.0/config/subnets"), ("POST", "/api/v2/job_templates/7/launch/"),
-                                                                    ("GET", "/api/v2/jobs/42/")]
-    assert api["seen"][1]["body"] == {"extra_vars": {"vlan": 120}}  # for real: no check mode
-
-
 def test_what_each_step_does_and_its_dry_run_choice(admin, api):
     _, acc, _ = setup(admin, api)
     base = api["base"]
@@ -104,7 +79,7 @@ def test_the_team_dry_runs_a_demand_before_approval_then_runs_it_with_its_own_ac
     did = user.post("/api/demands", json={"form": fid, "answers": ANSWERS}).json()["id"]
     d = demand(carol, did)
     assert d["st"] == "wait" and d["canDry"] and not d["canRun"] and d["signs"]
-    assert [p.rsplit(" (", 1)[1] for p in d["plan"]] == ["creates)", "only reads)", "runs a playbook)"]
+    assert [p.rsplit(" (", 1)[1] for p in d["plan"]] == ["creates)", "only reads)", "creates)"]
     assert user.post(f"/api/demands/{did}/run", json={"dry": True}).status_code == 403  # the person who asked
     assert carol.post(f"/api/demands/{did}/run").status_code == 409  # for real only once approved
 

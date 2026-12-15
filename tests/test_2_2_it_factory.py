@@ -2,6 +2,7 @@
 
 import base64
 import os
+import shutil
 
 import pytest
 
@@ -61,3 +62,27 @@ def test_requests_carry_the_it_factory_header(admin, user):
     body = {"kind": "password", "name": "x", "value": "y"}
     assert user.post("/api/secrets", json=body, headers={"X-It-Factory": ""}).status_code == 403
     assert user.post("/api/secrets", json=body, headers={"X-Adminbox": "1", "X-It-Factory": ""}).status_code == 403
+
+
+@pytest.mark.skipif(not (shutil.which("git") and shutil.which("ssh-keygen")), reason="needs git and ssh-keygen")
+def test_a_new_signing_key_is_an_it_factory_one_even_beside_the_adminbox_key(tmp_path):
+    """--new-key makes ~/.ssh/it-factory-release with the git email, even when ~/.ssh/adminbox-release exists."""
+    import subprocess
+    from pathlib import Path
+    home, pc = tmp_path / "home", tmp_path / "pc"
+    (home / ".ssh").mkdir(parents=True)
+    (pc / "scripts").mkdir(parents=True)
+    shutil.copyfile(Path(__file__).parents[1] / "scripts" / "sign-update.sh", pc / "scripts" / "sign-update.sh")
+    w = shutil.which
+    subprocess.run([w("ssh-keygen"), "-q", "-t", "ed25519", "-N", "", "-C", "old", "-f", str(home / ".ssh" / "adminbox-release")], check=True)
+    subprocess.run([w("git"), "init", "-q", str(pc)], check=True)
+    subprocess.run([w("git"), "-C", str(pc), "config", "user.email", "jeremie.moreau@nutanix.com"], check=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ITFACTORY_")} | {"HOME": str(home)}
+    run = lambda *a, i="": subprocess.run([w("bash"), "scripts/sign-update.sh", *a], cwd=pc, capture_output=True, text=True, env=env, input=i)  # noqa: E731
+    r = run("--new-key", i="\n\n")  # no passphrase, in this test only
+    assert r.returncode == 0 and "it-factory-release" in r.stdout, r.stderr
+    pub = (home / ".ssh" / "it-factory-release.pub").read_text()
+    assert pub.rstrip().endswith("jeremie.moreau@nutanix.com it-factory updates")
+    line = run("--server-line").stdout
+    assert "jeremie.moreau@nutanix.com namespaces=\"git\" ssh-ed25519 " in line and pub.split()[1] in line
+    assert "You already have a signing key" in run("--new-key").stdout

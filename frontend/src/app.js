@@ -14796,7 +14796,7 @@ const autoDry = (st) => {
   return st.how === 'http' && st.auth === 'none' ? 'skip' : 'check';
 };
 const autoKind = (st) => {
-  if (st.how === 'awx') return 'runs a playbook';
+  if (st.how === 'awx') return 'removed (AWX)'; // a step of 2.1, kept but never run since 2.2
   if (st.how === 'model') return 'creates';
   const m = st.method || 'POST';
   if (m === 'GET' || autoDry(st) === 'send') return 'only reads';
@@ -14808,7 +14808,7 @@ const KIND_COLORS = {
   'sends a message': ['#e6eefc', '#1d3d99'],
   changes: ['#fff0cc', '#6b4300'],
   deletes: ['#fde2e2', '#8f1d1d'],
-  'runs a playbook': ['#efe6fb', '#5b2a9a'],
+  'removed (AWX)': ['#fde2e2', '#8f1d1d'],
 };
 // the steps of a run or a test, for the page: not sent in a dry run is neither a success nor a failure
 const runSteps = (list) =>
@@ -14854,7 +14854,7 @@ function demAutoVals(d, again) {
     canDry: d.canDry,
     signs: d.signs,
     dryHelp:
-      'A dry run sends only what reads: a step that writes is checked with a GET to its address instead, or not sent, and an AWX template runs in check mode. It never marks the demand done.' +
+      'A dry run sends only what reads: a step that writes is checked with a GET to its address instead, or not sent. It never marks the demand done.' +
       (d.st === 'wait' ? ' It can be done before approval.' : ''),
     runLabel: again ? 'Click again to run it again' : d.runs.filter((r) => !r.dry).length ? 'Run again' : 'Run the automation',
     runs: d.runs
@@ -15325,11 +15325,12 @@ class DemandForms extends Base {
         name: st.name,
         onName: (e) => upS(i, { name: e.target.value }),
         how: st.how,
-        hows: opt([
-          ['http', 'A call written by hand, a pasted curl, or a webhook'],
-          ['model', 'An action of an API model (Swagger)'],
-          ['awx', 'An Ansible AWX job template'],
-        ]),
+        hows: opt(
+          (st.how === 'awx' ? [['awx', 'An AWX job template: removed in 2.2, choose another kind']] : []).concat([
+            ['http', 'A call written by hand, a pasted curl, or a webhook'],
+            ['model', 'An action of an API model (Swagger)'],
+          ]),
+        ),
         onHow: (e) => {
           const h = e.target.value;
           upS(
@@ -15337,13 +15338,13 @@ class DemandForms extends Base {
             h === 'model'
               ? { how: h, auth: st.auth === 'none' ? 'basic' : st.auth, model: st.model || '', op: st.op || '', map: st.map || {} }
               : h === 'awx'
-                ? { how: h, tpl: st.tpl || '', vars: st.vars || '', wait: st.wait ?? true }
+                ? st
                 : { how: h, method: st.method || 'POST', path: st.path || '/', headers: st.headers || [], body: st.body || '' },
           );
         },
         base: st.base,
         onBase: (e) => upS(i, { base: e.target.value }),
-        basePh: st.how === 'awx' ? 'https://awx.emeagso2026.local' : 'https://pc-anna.emeagso2026.local:9440',
+        basePh: 'https://pc-anna.emeagso2026.local:9440',
         auth: st.auth,
         auths: opt(
           [
@@ -15392,22 +15393,16 @@ class DemandForms extends Base {
         dryNow: {
           send: 'In a dry run it is sent: it only reads.',
           skip: 'In a dry run it is not sent.',
-          check: st.how === 'awx' ? 'In a dry run the job runs in check mode, if the template asks for the job type at launch.' : 'In a dry run a GET to its address is sent instead.',
+          check: 'In a dry run a GET to its address is sent instead.',
         }[autoDry(st)],
         dryCan: !(st.how === 'http' && st.method === 'GET'),
         dry: autoDry(st),
-        dryOpts:
-          st.how === 'awx'
-            ? opt([
-                ['check', 'Run the job in check mode (Ansible --check), if the template asks for the job type at launch'],
-                ['skip', 'Launch nothing'],
-              ])
-            : opt(
-                [
-                  ['check', 'Send a GET to its address instead: checks the address, the sign-in, and that it exists'],
-                  ['skip', 'Send nothing (such as a webhook)'],
-                ].concat(st.how === 'http' ? [['send', 'Send it: this call only reads (such as a v3 …/list)']] : []),
-              ),
+        dryOpts: opt(
+          [
+            ['check', 'Send a GET to its address instead: checks the address, the sign-in, and that it exists'],
+            ['skip', 'Send nothing (such as a webhook)'],
+          ].concat(st.how === 'http' ? [['send', 'Send it: this call only reads (such as a v3 …/list)']] : []),
+        ),
         onDry: (e) => upS(i, { dry: e.target.value }),
       };
       if (st.how === 'http') {
@@ -15448,15 +15443,10 @@ class DemandForms extends Base {
         });
       }
       if (st.how === 'awx')
-        Object.assign(v, {
-          tpl: st.tpl === undefined || st.tpl === null ? '' : String(st.tpl),
-          onTpl: (e) => upS(i, { tpl: e.target.value.replace(/\D/g, '') }),
-          vars: st.vars || '',
-          onVars: (e) => upS(i, { vars: e.target.value }),
-          wait: st.wait !== false,
-          toggleWait: () => upS(i, { wait: st.wait === false }),
-          awxHelp: 'IT Factory launches /api/v2/job_templates/' + (st.tpl || 'N') + '/launch/ with these extra vars, and keeps the job number as {{s' + (i + 1) + '.job}}.',
-        });
+        v.awxGone =
+          'AWX job template ' +
+          (st.tpl || '') +
+          ': AWX steps were removed in 2.2 (AWX has had no release since July 2024). This step is kept so you can see it, but the form cannot be saved or published until you change it to another kind, or remove it.';
       if (st.how === 'model') {
         const ops = this.opsOf(st.model),
           op = ops.find((o) => o.id === st.op),
