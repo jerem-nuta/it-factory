@@ -1,5 +1,5 @@
 # Linux line endings everywhere, even when the files are handled on Windows.
 * text=auto eol=lf
 *.woff2 binary
-adminbox/static/app.js -diff
+itfactory/static/app.js -diff
 samples/*.html -diff

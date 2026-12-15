@@ -1,9 +1,9 @@
-# Adminbox on Docker. Its settings are in the file .env, made by scripts/setup.sh.
-name: adminbox
+# IT Factory on Docker. Its settings are in the file .env, made by scripts/setup.sh.
+name: it-factory
 
 services:
   app:
-    image: ${ADMINBOX_IMAGE:-adminbox:local}
+    image: ${ITFACTORY_IMAGE:-it-factory:local}
     build:
       context: .
       args:
@@ -16,10 +16,11 @@ services:
         condition: service_healthy
         required: false
     environment:
-      ADMINBOX_HOST: ${ADMINBOX_HOST:?Run scripts/setup.sh first}
-      ADMINBOX_DATABASE_URL: ${DATABASE_URL:-postgresql://adminbox:${DB_PASSWORD}@db:5432/adminbox}
-      ADMINBOX_PLATFORM: docker
-      ADMINBOX_COPY_NAME: ${ADMINBOX_COPY_NAME:-adminbox}  # 2.0: the name of this copy in Administration, Replication (two servers: one name each)
+      ITFACTORY_HOST: ${ITFACTORY_HOST:?Run scripts/setup.sh first}
+      ITFACTORY_DATABASE_URL: ${DATABASE_URL:-postgresql://itfactory:${DB_PASSWORD}@db:5432/itfactory}
+      ITFACTORY_PLATFORM: docker
+      ITFACTORY_COPY_NAME: ${ITFACTORY_COPY_NAME:-it-factory}  # 2.0: the name of this copy in Administration, Replication (two servers: one name each)
+      ITFACTORY_ZTF_URL: http://ztf:8790  # 2.2: the ZTF container, when COMPOSE_PROFILES has "ztf"
       HTTP_PORT: ${HTTP_PORT:-80}
       HTTPS_PORT: ${HTTPS_PORT:-443}
       TZ: ${TZ:-Europe/Paris}
@@ -30,11 +31,14 @@ services:
       - default    # browsers, Active Directory, subnet scans, API forms
       - database   # its own database, and nothing else
       - monitoring # Prometheus reads /metrics there (only with COMPOSE_PROFILES=monitoring)
+      - addons     # 2.2: the ZTF container (COMPOSE_PROFILES=ztf), and nothing else
     volumes:
-      - ${MASTER_KEY_FILE:-/etc/adminbox/master.key}:/run/secrets/master.key:ro,z
+      - ${MASTER_KEY_FILE:-/etc/it-factory/master.key}:/run/secrets/master.key:ro,z
       - data:/data
-      # Shared with the updater service (scripts/install-updater.sh): Adminbox leaves update files and requests, the updater answers.
-      - ${UPDATES_DIR:-/var/lib/adminbox-updates}:/updates:z
+      # Shared with the updater service (scripts/install-updater.sh): IT Factory leaves update files and requests, the updater answers.
+      - ${UPDATES_DIR:-/var/lib/it-factory-updates}:/updates:z
+      # 2.2: tokens of the add-ons, such as ztf.token (scripts/setup-ztf.sh). Read only.
+      - ${ADDONS_DIR:-/etc/it-factory/addons}:/run/secrets/addons:ro,z
     read_only: true
     tmpfs:
       - /tmp
@@ -48,34 +52,98 @@ services:
       driver: json-file
       options: { max-size: 10m, max-file: "5" }
 
-  # The database that comes with Adminbox. It only runs while COMPOSE_PROFILES=builtin-db is in .env.
-  # It publishes no port, and it is only on the network "database": Adminbox reaches it, and it reaches nothing.
+  # The database that comes with IT Factory. It only runs while COMPOSE_PROFILES=builtin-db is in .env.
+  # It publishes no port, and it is only on the network "database": IT Factory reaches it, and it reaches nothing.
   db:
     image: ${POSTGRES_IMAGE:-postgres:18}
     profiles: [builtin-db]
     restart: unless-stopped
     networks: [database]
     environment:
-      POSTGRES_USER: adminbox
-      POSTGRES_DB: adminbox
+      POSTGRES_USER: itfactory
+      POSTGRES_DB: itfactory
       POSTGRES_PASSWORD: ${DB_PASSWORD:-}
     volumes:
       # PostgreSQL 18 keeps its files in /var/lib/postgresql/18/docker: the volume is mounted one level up.
       # A new volume, so that the PostgreSQL 17 files of earlier versions (volume "db") are never touched.
       - db18:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U adminbox -d adminbox"]
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U itfactory -d itfactory"]
       interval: 5s
       timeout: 5s
       retries: 20
       start_period: 30s
-    shm_size: 128mb
+    shm_size: ${PG_SHM_SIZE:-256mb}  # 2.2: scripts/tune-rocky.sh db sets 1g (parallel queries use it)
     security_opt:
       - no-new-privileges:true
     logging: *logging
 
+  # Flow logs (2.2): the receiver of the hit logs that Prism Central sends over syslog. The IT Factory image, another
+  # command. Only while COMPOSE_PROFILES has "flows" (scripts/setup-flows.sh). It has no master key and opens no secret:
+  # it writes totals in the database each minute. Docker publishes its port past firewalld, so it reads only the
+  # Prism Central addresses of Administration, Flow logs, and drops and counts the others.
+  flows:
+    image: ${ITFACTORY_IMAGE:-it-factory:local}
+    profiles: [flows]
+    command: ["flows"]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
+    environment:
+      ITFACTORY_DATABASE_URL: ${DATABASE_URL:-postgresql://itfactory:${DB_PASSWORD}@db:5432/itfactory}
+      TZ: ${TZ:-Europe/Paris}
+    ports:
+      - "${FLOWS_ADDRESS:-0.0.0.0}:${FLOWS_PORT:-5514}:5514/tcp"
+      - "${FLOWS_ADDRESS:-0.0.0.0}:${FLOWS_PORT:-5514}:5514/udp"
+    networks:
+      - default    # Prism Central sends here
+      - database   # the totals
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-m", "itfactory", "flows-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    stop_grace_period: 10s
+    logging: *logging
+
+  # ZTF (2.2): the Zero Touch Framework, for cluster deployment. Only while COMPOSE_PROFILES has "ztf"
+  # (scripts/setup-ztf.sh builds the image it-factory-ztf: ZTF's own image at a pinned tag, plus a job server).
+  # IT Factory gives it each job over the internal network "addons", with the token of addons/ztf.token. It never
+  # gets the Docker socket, publishes no port, and has no master key: the passwords of a run come with the job and
+  # stay in /run/ztf, in memory. Each cluster's ZTF state stays in the volume ztf_state, for ztf destroy.
+  ztf:
+    image: ${ZTF_IMAGE:-it-factory-ztf:2.1.1}
+    profiles: [ztf]
+    restart: unless-stopped
+    init: true
+    networks:
+      - default    # Foundation Central, Prism Central, the nodes' IPMI and CVMs
+      - addons     # IT Factory, nothing else
+    volumes:
+      - ${ADDONS_DIR:-/etc/it-factory/addons}:/run/secrets/addons:ro,z
+      - ztf_state:/state
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/ztf:mode=1777,size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 60s
+    logging: *logging
+
   # Logs and monitoring (1.2): Prometheus and Grafana, only while COMPOSE_PROFILES has "monitoring" (scripts/setup-monitoring.sh).
-  # Prometheus is only on the internal network "monitoring": it reads Adminbox over HTTPS, and nothing else reaches it.
+  # Prometheus is only on the internal network "monitoring": it reads IT Factory over HTTPS, and nothing else reaches it.
   prometheus:
     image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.5.0}
     profiles: [monitoring]
@@ -83,9 +151,9 @@ services:
     networks: [monitoring]
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-90d}"]
     volumes:
-      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/prometheus.yml:/etc/prometheus/prometheus.yml:ro,z
-      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/adminbox.token:/etc/prometheus/adminbox.token:ro,z
-      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/adminbox-ca.pem:/etc/prometheus/adminbox-ca.pem:ro,z
+      - ${MONITORING_DIR:-/etc/it-factory/monitoring}/prometheus.yml:/etc/prometheus/prometheus.yml:ro,z
+      - ${MONITORING_DIR:-/etc/it-factory/monitoring}/it-factory.token:/etc/prometheus/it-factory.token:ro,z
+      - ${MONITORING_DIR:-/etc/it-factory/monitoring}/it-factory-ca.pem:/etc/prometheus/it-factory-ca.pem:ro,z
       - prometheus:/prometheus
     read_only: true
     cap_drop: [ALL]
@@ -106,7 +174,7 @@ services:
       GF_SERVER_PROTOCOL: https
       GF_SERVER_CERT_FILE: /etc/grafana/tls/grafana.crt
       GF_SERVER_CERT_KEY: /etc/grafana/tls/grafana.key
-      GF_SERVER_DOMAIN: ${ADMINBOX_HOST:-localhost}
+      GF_SERVER_DOMAIN: ${ITFACTORY_HOST:-localhost}
       GF_SECURITY_ADMIN_PASSWORD__FILE: /etc/grafana/admin-password
       GF_SECURITY_COOKIE_SECURE: "true"
       GF_USERS_ALLOW_SIGN_UP: "false"
@@ -119,10 +187,10 @@ services:
       TZ: ${TZ:-Europe/Paris}
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro,z
-      - ./adminbox/monitoring/grafana-dashboard.json:/var/lib/grafana/dashboards/adminbox.json:ro,z
-      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/grafana.crt:/etc/grafana/tls/grafana.crt:ro,z
-      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/grafana.key:/etc/grafana/tls/grafana.key:ro,z
-      - ${MONITORING_DIR:-/etc/adminbox/monitoring}/grafana-admin.txt:/etc/grafana/admin-password:ro,z
+      - ./itfactory/monitoring/grafana-dashboard.json:/var/lib/grafana/dashboards/it-factory.json:ro,z
+      - ${MONITORING_DIR:-/etc/it-factory/monitoring}/grafana.crt:/etc/grafana/tls/grafana.crt:ro,z
+      - ${MONITORING_DIR:-/etc/it-factory/monitoring}/grafana.key:/etc/grafana/tls/grafana.key:ro,z
+      - ${MONITORING_DIR:-/etc/it-factory/monitoring}/grafana-admin.txt:/etc/grafana/admin-password:ro,z
       - grafana:/var/lib/grafana
     cap_drop: [ALL]
     security_opt:
@@ -138,12 +206,17 @@ networks:
       # The server itself has no address on it either, so the database cannot reach what runs on the server.
       com.docker.network.bridge.inhibit_ipv4: "true"
 
-  # Internal too: Prometheus, Grafana and Adminbox only.
+  # Internal too: Prometheus, Grafana and IT Factory only.
   monitoring:
+    internal: true
+
+  # Internal: IT Factory and its add-ons (2.2: ZTF).
+  addons:
     internal: true
 
 volumes:
   data:
   db18:
+  ztf_state:
   prometheus:
   grafana:

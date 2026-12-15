@@ -24,15 +24,15 @@ test:
     - name: postgres:18
       alias: db
   variables:
-    POSTGRES_USER: adminbox
-    POSTGRES_PASSWORD: adminbox
-    POSTGRES_DB: adminbox_test
-    TEST_DATABASE_URL: postgresql://adminbox:adminbox@db:5432/adminbox_test
-    TEST_DATABASE_URL_2: postgresql://adminbox:adminbox@db:5432/adminbox_test2
+    POSTGRES_USER: itfactory
+    POSTGRES_PASSWORD: it-factory
+    POSTGRES_DB: itfactory_test
+    TEST_DATABASE_URL: postgresql://itfactory:it-factory@db:5432/itfactory_test
+    TEST_DATABASE_URL_2: postgresql://itfactory:it-factory@db:5432/itfactory_test2
   script:
     - apt-get update -qq && apt-get install -y -qq git openssh-client > /dev/null
     - pip install --quiet --disable-pip-version-check -r requirements-dev.txt
-    - python -c "import os, psycopg; psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True).execute('CREATE DATABASE adminbox_test2')"
+    - python -c "import os, psycopg; psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True).execute('CREATE DATABASE itfactory_test2')"
     - python -m pytest -q
 
 image:
@@ -74,9 +74,9 @@ scan:
     - trivy fs --scanners vuln --severity HIGH,CRITICAL requirements.txt frontend/package-lock.json
     - trivy fs --scanners vuln --severity CRITICAL --exit-code 1 requirements.txt frontend/package-lock.json
     - trivy image --severity HIGH,CRITICAL "$CI_REGISTRY_IMAGE:$TAG"
-    - trivy image --format cyclonedx --output adminbox-$TAG-sbom.json "$CI_REGISTRY_IMAGE:$TAG"
+    - trivy image --format cyclonedx --output it-factory-$TAG-sbom.json "$CI_REGISTRY_IMAGE:$TAG"
   cache:
     paths: [.trivy/]
   artifacts:
-    paths: [adminbox-*-sbom.json]
+    paths: [it-factory-*-sbom.json]
     expire_in: 1 year

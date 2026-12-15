@@ -2,8 +2,8 @@
 
 from conftest import DIR, Browser, sql, whole_database
 from sqlalchemy import text
-from adminbox import crypto, db, dbmove
-from adminbox.tables import Directory, GroupRight
+from itfactory import crypto, db, dbmove
+from itfactory.tables import Directory, GroupRight
 from test_vault import PW, account
 from test_workflows import project_body
 

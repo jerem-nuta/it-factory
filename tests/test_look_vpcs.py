@@ -5,7 +5,7 @@ import zlib
 import pytest
 from conftest import DIR, PEOPLE, Browser, sql
 
-from adminbox import pictures
+from itfactory import pictures
 
 
 # ---------- small real pictures, made here
@@ -93,7 +93,7 @@ def test_notice_must_be_accepted(admin, anyone):
     assert next(x for x in rows if x["action"] == "Signed in")["detail"] == "User, notice accepted"
     # sign-in through a provider must say so too
     sso = Browser().get(f"/sso/{DIR}/start", follow_redirects=False)
-    assert sso.status_code in (302, 303) and "adminbox_message" in sso.headers.get("set-cookie", "")
+    assert sso.status_code in (302, 303) and "itfactory_message" in sso.headers.get("set-cookie", "")
     assert "accept" in sso.headers.get("set-cookie", "").lower()
 
 
@@ -196,7 +196,7 @@ def test_a_1_2_database_is_upgraded_without_losing_anything(admin, user, ext):
     from test_encryption import content
     from test_ways import WAYS
     from test_components import add
-    from adminbox import db
+    from itfactory import db
     i, pid = content(admin, user)
     add(admin, "Prism Central", kind="Management", access=WAYS)
     assert admin.put("/api/signin-rules", json={"mfa": "choose", "idle": 30, "pause": 60}).status_code == 200
@@ -210,7 +210,7 @@ def test_a_1_2_database_is_upgraded_without_losing_anything(admin, user, ext):
         command.downgrade(db._alembic(c), "0008")
     assert db.revision(engine) == "0008" and not {"look_file", "vpc", "vpc_external"} & set(inspect(engine).get_table_names())
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0014"
+    assert db.revision(engine) == db.newest_revision() == "0016"
     after = admin.state()
     assert keep(after) == before and user.state()["accounts"] == before_user["accounts"]
     assert after["vpc"]["list"] == [] and after["look"]["pic"] == "" and after["rules"] == {"mfa": "choose", "idle": 30, "pause": 60}

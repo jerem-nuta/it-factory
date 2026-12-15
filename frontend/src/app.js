@@ -1,4 +1,4 @@
-// The interface of Adminbox. Pages are in ../pages, this file says what they show and do.
+// The interface of IT Factory. Pages are in ../pages, this file says what they show and do.
 // The server decides everything: what is hidden here is refused there too.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -155,7 +155,7 @@ const NOBODY = () => ({
   compBack: 'CompAdmin', // where this person is in the pages
   fabEdit: null, // 2.0d: the switch fabric to open in Administration, Components
 });
-let S = { ...NOBODY(), app: 'Adminbox', pub: { dirs: [], maint: {}, emergency: false }, started: false, loginMsg: '' },
+let S = { ...NOBODY(), app: 'IT Factory', pub: { dirs: [], maint: {}, emergency: false }, started: false, loginMsg: '' },
   root = null,
   toastTimer;
 const set = (o) => {
@@ -181,7 +181,7 @@ const KEPT = {};
 const kept = (k, d) => {
   if (k in KEPT) return KEPT[k];
   try {
-    const v = sessionStorage.getItem('adminbox.keep.' + k);
+    const v = sessionStorage.getItem('itfactory.keep.' + k);
     if (v !== null) return (KEPT[k] = JSON.parse(v));
   } catch {
     // no storage here: kept in memory only
@@ -192,7 +192,7 @@ const forgetKept = () => {
   Object.keys(KEPT).forEach((k) => delete KEPT[k]);
   try {
     Object.keys(sessionStorage)
-      .filter((k) => k.startsWith('adminbox.keep.'))
+      .filter((k) => k.startsWith('itfactory.keep.'))
       .forEach((k) => sessionStorage.removeItem(k));
   } catch {
     // no storage here
@@ -201,7 +201,7 @@ const forgetKept = () => {
 const keep = (k, v) => {
   KEPT[k] = v;
   try {
-    sessionStorage.setItem('adminbox.keep.' + k, JSON.stringify(v));
+    sessionStorage.setItem('itfactory.keep.' + k, JSON.stringify(v));
   } catch {
     // no storage here: kept in memory only
   }
@@ -303,7 +303,7 @@ const roToast = () => toast('Read only during maintenance');
 async function call(method, path, body) {
   const o = { method, headers: {}, credentials: 'same-origin' };
   let r;
-  if (method !== 'GET') o.headers['X-Adminbox'] = '1';
+  if (method !== 'GET') o.headers['X-It-Factory'] = '1';
   if (body instanceof FormData) o.body = body;
   else if (body !== undefined) {
     o.headers['Content-Type'] = 'application/json';
@@ -372,13 +372,13 @@ async function signOut(e) {
 // The page asked for before signing in, such as a link to a component: kept for this tab, even through a sign-in provider.
 const keepAfter = (h_) => {
   try {
-    if (h_ && !/^(Login|Main|Code)?$/.test(h_)) sessionStorage.setItem('adminbox-after', h_);
+    if (h_ && !/^(Login|Main|Code)?$/.test(h_)) sessionStorage.setItem('it-factory-after', h_);
   } catch (e) {}
 };
 const takeAfter = () => {
   try {
-    const h_ = sessionStorage.getItem('adminbox-after') || '';
-    sessionStorage.removeItem('adminbox-after');
+    const h_ = sessionStorage.getItem('it-factory-after') || '';
+    sessionStorage.removeItem('it-factory-after');
     return h_;
   } catch (e) {
     return '';
@@ -2014,7 +2014,7 @@ class CertAdmin extends Base {
       tLookLabel: s.tBusy ? 'Reading…' : 'Look at its certificates',
       tErr: s.tErr,
       tHas: !!t,
-      tSummary: !t ? '' : t.trusted ? 'Adminbox trusts ' + at + '. Calls to it will work.' : 'Adminbox does not trust ' + at + ' yet. ' + t.why,
+      tSummary: !t ? '' : t.trusted ? 'IT Factory trusts ' + at + '. Calls to it will work.' : 'IT Factory does not trust ' + at + ' yet. ' + t.why,
       tBg: t && t.trusted ? '#e3f4ec' : '#fde8e6',
       tFg: t && t.trusted ? '#07452f' : '#7a1712',
       tMissing:
@@ -2350,7 +2350,7 @@ class Connection extends Base {
       },
       bind: d.user,
       onBind: f('user'),
-      bindHelp: ad ? 'Such as svc-adminbox@' + (d.name.trim() || 'myhomelab.local') + '.' : 'Such as uid=svc-adminbox,cn=users,' + (d.base || 'dc=myhomelab,dc=local') + '.',
+      bindHelp: ad ? 'Such as svc-itfactory@' + (d.name.trim() || 'myhomelab.local') + '.' : 'Such as uid=svc-itfactory,cn=users,' + (d.base || 'dc=myhomelab,dc=local') + '.',
       pass: d.password,
       onPass: f('password'),
       passHelp: this.hasPass ? 'Leave empty to keep the present one.' : '',
@@ -2489,7 +2489,7 @@ class Groups extends Base {
   }
 }
 // ---------- export
-const XNAME = 'adminbox-export.xlsx';
+const XNAME = 'it-factory-export.xlsx';
 const envText = (x) => {
   const c = cidrOf(x.cidr),
     own = S.servers.filter((v) => split(v.ip).some((k) => isV4(k) && ip2n(k) >= c.lo && ip2n(k) <= c.hi)).map((v) => v.env);
@@ -3000,7 +3000,7 @@ class General extends Base {
         return {
           fq: s.fq,
           onFq: (e) => this.setState({ fq: e.target.value.slice(0, 253), fqDone: null }),
-          fqErr: s.fq.trim() && !ok ? 'A full name, such as adminbox.emeagso2026.local' : '',
+          fqErr: s.fq.trim() && !ok ? 'A full name, such as it-factory.emeagso2026.local' : '',
           fqCant: !ok || fq === now || s.fqBusy,
           fqSelf: S.web.cert !== 'own',
           fqNow: now,
@@ -3013,7 +3013,7 @@ class General extends Base {
           fqDone: !!d,
           fqUrl: d ? url(d.name) : '',
           fqDoneText: d
-            ? 'Adminbox is now ' +
+            ? 'IT Factory is now ' +
               d.name +
               '. ' +
               (S.web.cert === 'own'
@@ -3034,8 +3034,8 @@ class General extends Base {
       })(),
       name: s.name,
       onName: (e) => this.setState({ name: e.target.value.slice(0, 24), note: 'Changes not saved yet' }),
-      renamed: s.name !== 'Adminbox',
-      resetName: () => this.setState({ name: 'Adminbox', note: 'Changes not saved yet' }),
+      renamed: s.name !== 'IT Factory',
+      resetName: () => this.setState({ name: 'IT Factory', note: 'Changes not saved yet' }),
       https,
       http: !https,
       setHttps: () => up({ mode: 'https' }),
@@ -3053,8 +3053,8 @@ class General extends Base {
           : https
             ? 'Anyone using http on port ' + w.http + ' is sent there.'
             : '',
-      portNote: moved ? 'After saving, also change the ports on the server: in /opt/adminbox/.env, then run the last line.' : '',
-      portCmd: 'HTTP_PORT=' + w.http + '\nHTTPS_PORT=' + w.https + '\n\ncd /opt/adminbox && sudo docker compose up -d',
+      portNote: moved ? 'After saving, also change the ports on the server: in /opt/it-factory/.env, then run the last line.' : '',
+      portCmd: 'HTTP_PORT=' + w.http + '\nHTTPS_PORT=' + w.https + '\n\ncd /opt/it-factory && sudo docker compose up -d',
       selfS: !own,
       own,
       setSelf: () => up({ cert: 'self' }),
@@ -3080,8 +3080,8 @@ class Database extends Base {
   state = {
     host: '',
     port: '5432',
-    name: 'adminbox',
-    user: 'adminbox',
+    name: 'itfactory',
+    user: 'itfactory',
     pass: '',
     enc: 'full',
     stage: 'form',
@@ -3247,7 +3247,7 @@ class Database extends Base {
       check: () => this.check(),
       cancel: () => up({}),
       move: () => this.move(),
-      keyCmd: S.web.platform === 'kubernetes' ? 'kubectl -n adminbox get secret adminbox-master-key' : 'sudo cat /etc/adminbox/master.key',
+      keyCmd: S.web.platform === 'kubernetes' ? 'kubectl -n itfactory get secret it-factory-master-key' : 'sudo cat /etc/it-factory/master.key',
       bpass: s.bpass,
       onBpass: (e) => this.setState({ bpass: e.target.value }),
       noBpass: s.bpass.length < 12 || s.busy,
@@ -3999,7 +3999,7 @@ class Network extends Base {
           ],
         },
         R: {
-          note: 'The VM is known by its own address everywhere: its range must be unique, and Adminbox refuses an overlap.',
+          note: 'The VM is known by its own address everywhere: its range must be unique, and IT Factory refuses an overlap.',
           steps: [
             ['VM A sends to its gateway: the ' + router + ', which runs on its own host.', a + ' → 1.1.1.1'],
             ['The ' + router + ' sends it toward ' + extName + '.'],
@@ -4397,7 +4397,7 @@ class Network extends Base {
         srv = S.servers.find((v) => v.ip.split(/[\s,;]+/).includes(r.ip) || (!rr && r.name && v.f === r.name));
       const known = srv ? srv.f : i ? i.fqdn || '' : '',
         same = !!r.name && (r.name === known || !!rr);
-      // the DNS has no name, or another name than the one Adminbox knows; the cluster FQDN on a CVM is a round-robin, not a disagreement
+      // the DNS has no name, or another name than the one IT Factory knows; the cluster FQDN on a CVM is a round-robin, not a disagreement
       const dnsNote = rr
         ? 'The DNS says ' + r.name + ': the cluster FQDN of ' + rr.name + ', a DNS round-robin on its CVMs'
         : !r.name && known
@@ -5134,7 +5134,7 @@ class SubnetImport extends Base {
     this.setState({ file: name, text, sep: p.sep, res: r, err: '' });
   }
   renderVals() {
-    // checked again at each render, against what Adminbox holds now
+    // checked again at each render, against what IT Factory holds now
     const s = this.state,
       res = s.text ? checkCsv(parseCsv(s.text)) : null,
       rows = res ? res.rows : [],
@@ -5151,8 +5151,8 @@ class SubnetImport extends Base {
         if (f.size > 1048576) return this.setState({ file: '', text: '', res: null, err: 'This file is larger than 1 MB.' });
         this.load(f.name, await f.text());
       },
-      useSample: () => this.load('adminbox-subnets-sample.csv', SAMPLE_CSV),
-      getSample: () => download('adminbox-subnets-sample.csv', new Blob([SAMPLE_CSV], { type: 'text/csv' })),
+      useSample: () => this.load('it-factory-subnets-sample.csv', SAMPLE_CSV),
+      getSample: () => download('it-factory-subnets-sample.csv', new Blob([SAMPLE_CSV], { type: 'text/csv' })),
       fileLine: res
         ? s.file +
           ': ' +
@@ -7064,7 +7064,7 @@ class PrismFound extends React.Component {
       h(
         'p',
         { style: { margin: 0, color: t.muted, maxWidth: '80ch' } },
-        'Adminbox reads the AHV clusters, their nodes and CVMs, their addresses and the network of the nodes (virtual switches, bond mode, and the switch port of each card when LLDP is on), then compares them with Components. Nothing changes until you tick a cluster and add it. Nothing is ever removed.',
+        'IT Factory reads the AHV clusters, their nodes and CVMs, their addresses and the network of the nodes (virtual switches, bond mode, and the switch port of each card when LLDP is on), then compares them with Components. Nothing changes until you tick a cluster and add it. Nothing is ever removed.',
       ),
       h(
         'div',
@@ -7202,9 +7202,9 @@ class CompEdit extends Base {
       kind = d.kind || '';
     if (!['Prism Central'].concat(NX_KINDS).includes(kind)) return { on: false };
     const help =
-      'Adminbox reads AOS, AHV, NCC, Prism Central and what LCM found, then fills in the versions of ' +
+      'IT Factory reads AOS, AHV, NCC, Prism Central and what LCM found, then fills in the versions of ' +
       (kind === 'Prism Central' ? 'this Prism Central, its AHV clusters, their nodes and CVMs' : 'this cluster, its nodes and CVMs') +
-      '. Only reading: an account with the Viewer role is enough. Adminbox never starts an inventory or an upgrade.';
+      '. Only reading: an account with the Viewer role is enough. IT Factory never starts an inventory or an upgrade.';
     if (!this.old) return { on: true, help, isNew: true };
     const now_ = S.elements.find((x) => x.id === this.old.id) || this.old,
       cfg = (now_.meta || {}).prism || {},
@@ -8517,7 +8517,7 @@ const NETW = {
   k8s: { one: 'bond', One: 'Bond', pre: 'bond', nic: 'eno', n0: 1, use: 'Node IP', use2: 'Storage', bond: (x) => x },
   other: { one: 'bridge', One: 'Bridge', pre: 'vmbr', nic: 'eno', n0: 1, use: 'Management and virtual machines', use2: 'Virtual machines', bond: (x) => 'bond' + x.replace(/\D/g, '') },
 };
-// the domain proposed for new names: the one of this address (adminbox.myhomelab.local gives myhomelab.local), else the most used one
+// the domain proposed for new names: the one of this address (it-factory.myhomelab.local gives myhomelab.local), else the most used one
 const defDomain = () => {
   const hn = location.hostname;
   if (/[a-z]/i.test(hn) && hn.split('.').length > 2) return hn.split('.').slice(1).join('.');
@@ -8994,7 +8994,7 @@ const brOf = (vs) => 'br' + (vs.match(/\d+$/) || ['0'])[0];
 const isNx = (cl) => !!cl && (cl.kind === 'AHV cluster' || (cl.meta || {}).platform === 'nutanix');
 const bump = (ip, i) => (isV4(ip) ? n2ip(ip2n(ip) + i) : ip);
 const portAt = (port, i) => (port || '').replace(/(\d+)(?!.*\d)/, (n) => String(+n + i));
-// switch port -> who uses it, from the components already in Adminbox
+// switch port -> who uses it, from the components already in IT Factory
 const usedPorts = (skip) => {
   const m = new Map();
   S.elements.forEach((e) => (skip && skip.has(e.id)) || (e.net || []).forEach((v) => v.nics.forEach((k) => k.sw && k.port && m.set(k.sw + '|' + k.port, e.name + ' (' + k.nic + ')'))));
@@ -9991,7 +9991,7 @@ class ClusterNew extends Base {
         s.dist === 'mini'
           ? 'One node runs the control plane and the workloads.'
           : s.dist === 'nkp'
-            ? 'Give the addresses of the NKP cluster file, so Adminbox and NKP agree.'
+            ? 'Give the addresses of the NKP cluster file, so IT Factory and NKP agree.'
             : 'The addresses and networks are the same for every distribution.',
       cp: s.cp,
       onCp: (e) => up({ cp: e.target.value, need: null }),
@@ -10323,7 +10323,7 @@ class ClusterNew extends Base {
       next,
       nextLabel: 'Next: ' + (steps[at + 1] || {}).label,
       tplLabel: 'Download the template for ' + P_.label,
-      getTpl: () => download('adminbox-cluster-' + P_.id + '.csv', clusterCsv(P_.id)),
+      getTpl: () => download('it-factory-cluster-' + P_.id + '.csv', clusterCsv(P_.id)),
       upload: async () => {
         const f = await pickFile('.csv,.txt');
         if (f) this.loadCsv(f.name, await f.text());
@@ -11748,7 +11748,7 @@ class Updates extends Base {
       } catch (e) {
         this.setState({ away: true });
         this.timer = setTimeout(tick, 3000);
-      } // Adminbox is restarting
+      } // IT Factory is restarting
     };
     tick();
   }
@@ -11802,7 +11802,7 @@ class Updates extends Base {
             cur.ver +
             ' was installed, on ' +
             cur.when +
-            '. Everything changed in Adminbox since then is lost. Click again to go back to ' +
+            '. Everything changed in IT Factory since then is lost. Click again to go back to ' +
             cur.from +
             '.',
         });
@@ -11818,7 +11818,7 @@ class Updates extends Base {
       !st
         ? ''
         : s.away
-          ? 'Adminbox is restarting… This page goes on by itself.'
+          ? 'IT Factory is restarting… This page goes on by itself.'
           : st.state === 'waiting'
             ? action
               ? 'Waiting for the updater…'
@@ -11830,7 +11830,7 @@ class Updates extends Base {
               : st.state === 'done'
                 ? action === 'back'
                   ? 'Back on ' + st.version + '. ' + st.from + ' is no longer in use.'
-                  : 'Adminbox ' + st.version + ' is installed.'
+                  : 'IT Factory ' + st.version + ' is installed.'
                 : st.state === 'rolledback'
                   ? st.error + ' ' + (st.from || '') + ' is in use again, with the data of just before.'
                   : st.error || 'It did not work.';
@@ -11839,12 +11839,12 @@ class Updates extends Base {
       copiesWarn:
         alive.length > 1
           ? nOf(alive.length, 'copy', 'copies') +
-            ' of Adminbox use this database (' +
+            ' of IT Factory use this database (' +
             alive.map((x) => x.name + ' ' + x.v).join(', ') +
             '). This page updates this one only: update the others right after, with their own Updates page or git pull.'
           : '',
       title: 'Updates',
-      subtitle: 'Install a new version of Adminbox from its signed update file, and go back if needed.',
+      subtitle: 'Install a new version of IT Factory from its signed update file, and go back if needed.',
       ver: v,
       since: cur ? cur.when + ', by ' + short(cur.by) : 'With git pull, before this page',
       upText: info.ready ? 'Installed and ready' : 'Not installed',
@@ -12005,7 +12005,7 @@ class Code extends Base {
 // ---------- Text size and font, for each person: a font (Onest, Atkinson Hyperlegible, the computer's own, fixed-width) and a size.
 // Kept with the person (prefs.text), the default of everyone set by an admin (setting text). The size enlarges the whole page, so nothing overlaps.
 const TEXT_FONTS = [
-  ['onest', 'Onest', "'Onest', 'Segoe UI', sans-serif", 'The font of Adminbox.'],
+  ['onest', 'Onest', "'Onest', 'Segoe UI', sans-serif", 'The font of IT Factory.'],
   [
     'atkinson',
     'Atkinson Hyperlegible',
@@ -12154,7 +12154,7 @@ const PROTOS = [
   ['udp', 'UDP', '514'],
 ];
 const PROTO_HELP = {
-  tls: 'Encrypted. The server certificate is checked against the public CAs and the CAs that ' + 'Adminbox trusts (Certificates).',
+  tls: 'Encrypted. The server certificate is checked against the public CAs and the CAs that ' + 'IT Factory trusts (Certificates).',
   tcp: 'Not encrypted. No line is lost when the server is slow.',
   udp: 'Not encrypted, and lines can be lost. Only for an old server that knows nothing else.',
 };
@@ -12331,7 +12331,7 @@ class Monitoring extends Base {
         isoLocal(new Date()) +
         ' ' +
         host +
-        ' adminbox - signin [adminbox@32473 who="' +
+        ' itfactory - signin [itfactory@32473 who="' +
         (S.me.id || 'someone') +
         '" ip="10.0.10.25" action="Signed in" target="' +
         ((S.dirs[0] || {}).name || 'myhomelab.local') +
@@ -12412,7 +12412,7 @@ class Monitoring extends Base {
       dlDash: async () => {
         try {
           const j = await call('GET', '/api/monitor/dashboard.json');
-          download('adminbox-grafana-dashboard.json', new Blob([JSON.stringify(j, null, 2)], { type: 'application/json' }));
+          download('it-factory-grafana-dashboard.json', new Blob([JSON.stringify(j, null, 2)], { type: 'application/json' }));
         } catch (e) {
           toast(e.message);
         }
@@ -14374,7 +14374,7 @@ const demWhen = (ms) => {
   return dateText(ms) + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 };
 
-// The choices of a list from Adminbox data, as the server gives them to this person (routes/demands.py, choices()).
+// The choices of a list from IT Factory data, as the server gives them to this person (routes/demands.py, choices()).
 function demChoices(data, of) {
   const byName = (a, b) => a.t.toLowerCase().localeCompare(b.t.toLowerCase());
   const els = (keep) => S.elements.filter(keep).map((e) => ({ v: e.id, t: e.name }));
@@ -14865,7 +14865,7 @@ function demAutoVals(d, again) {
         return {
           title:
             (r.dry ? 'Dry run, ' : '') +
-            (r.state === 'running' && !d.running ? 'Stopped (Adminbox restarted)' : r.dry ? w.toLowerCase() : w) +
+            (r.state === 'running' && !d.running ? 'Stopped (IT Factory restarted)' : r.dry ? w.toLowerCase() : w) +
             ', ' +
             demWhen(Date.parse(r.at)) +
             (r.by ? ', ' + r.by : '') +
@@ -15125,7 +15125,7 @@ function curlRead(text) {
   } catch (e) {
     return { error: 'No https address in this command.' };
   }
-  if (u.protocol !== 'https:') return { error: 'Adminbox calls https addresses only.' };
+  if (u.protocol !== 'https:') return { error: 'IT Factory calls https addresses only.' };
   try {
     body = body ? JSON.stringify(JSON.parse(body), null, 2) : '';
   } catch (e) {
@@ -15192,7 +15192,7 @@ class DemandForms extends Base {
   state = { d: null, sel: null, tab: 'fields', ptab: 'look', over: -1, preview: false, pans: {}, del: false, busy: false, err: '', dirty: false, curl: {}, allIn: {}, calls: null };
   dragging = null;
   ops = {}; // the actions of each API model, read once
-  // Automation (1.9b): after approval, call other systems with the answers. See adminbox/automation.py.
+  // Automation (1.9b): after approval, call other systems with the answers. See itfactory/automation.py.
   opsOf(mid) {
     if (!mid || this.ops[mid]) return this.ops[mid] || [];
     this.ops[mid] = [];
@@ -15256,7 +15256,7 @@ class DemandForms extends Base {
             ? 'The dry run succeeded: nothing was changed.'
             : 'Every step succeeded.'
           : T.state === 'stopped'
-            ? 'The test stopped without an end (Adminbox restarted).'
+            ? 'The test stopped without an end (IT Factory restarted).'
             : T.dry
               ? 'The dry run found a problem: the steps after it did not run.'
               : 'A step failed: the steps after it did not run.';
@@ -15455,7 +15455,7 @@ class DemandForms extends Base {
           onVars: (e) => upS(i, { vars: e.target.value }),
           wait: st.wait !== false,
           toggleWait: () => upS(i, { wait: st.wait === false }),
-          awxHelp: 'Adminbox launches /api/v2/job_templates/' + (st.tpl || 'N') + '/launch/ with these extra vars, and keeps the job number as {{s' + (i + 1) + '.job}}.',
+          awxHelp: 'IT Factory launches /api/v2/job_templates/' + (st.tpl || 'N') + '/launch/ with these extra vars, and keeps the job number as {{s' + (i + 1) + '.job}}.',
         });
       if (st.how === 'model') {
         const ops = this.opsOf(st.model),
@@ -15745,7 +15745,7 @@ class DemandForms extends Base {
         }),
         whoHelp:
           m === 'all'
-            ? 'Everyone who signs in to Adminbox sees this form in IT demands.'
+            ? 'Everyone who signs in to IT Factory sees this form in IT demands.'
             : m === 'teams'
               ? 'Only the members of the teams ticked see it. Admins always do.'
               : 'Only the admins see it, for their own demands.',
@@ -15895,7 +15895,7 @@ class DemandForms extends Base {
     Object.assign(out.p, {
       id: f.id,
       title: f.kind === 'help' ? 'Help text' : f.label || '(no label)',
-      kindName: DEM_KIND_NAME[f.kind] + (f.src === 'ado' ? ', from Adminbox' : ''),
+      kindName: DEM_KIND_NAME[f.kind] + (f.src === 'ado' ? ', from IT Factory' : ''),
       hasLabel: f.kind !== 'help',
       labelName: f.kind === 'heading' ? 'Heading' : 'Label',
       label: f.label,
@@ -15991,7 +15991,7 @@ class DemandForms extends Base {
   }
 }
 
-// ---------- replication and copies (2.0): see adminbox/replication.py
+// ---------- replication and copies (2.0): see itfactory/replication.py
 const bytesText = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : n + ' bytes');
 const isoWhen = (iso) => (iso ? demWhen(Date.parse(iso)) : '');
 class Replication extends Base {
@@ -16013,7 +16013,7 @@ class Replication extends Base {
   renderVals() {
     const s = this.state,
       v = s.v,
-      f = s.f || { on: false, endpoint: '', bucket: '', prefix: 'adminbox/', region: 'us-east-1', access: '', secret: '', password: '', every: '24', at: '02', keep: '14' };
+      f = s.f || { on: false, endpoint: '', bucket: '', prefix: 'itfactory/', region: 'us-east-1', access: '', secret: '', password: '', every: '24', at: '02', keep: '14' };
     const up = (k) => (e) => this.setState({ f: { ...this.state.f, [k]: e.target.value } });
     const run = async (method, path, body, ok, after) => {
       this.setState({ busy: true });
@@ -16144,9 +16144,9 @@ const PAGES = {
 };
 // why a sign-in through a provider such as Authentik did not work
 function cookieMessage() {
-  const m = /(?:^|; )adminbox_message="?([^;"]*)/.exec(document.cookie);
+  const m = /(?:^|; )itfactory_message="?([^;"]*)/.exec(document.cookie);
   if (!m) return '';
-  document.cookie = 'adminbox_message=; max-age=0; path=/';
+  document.cookie = 'itfactory_message=; max-age=0; path=/';
   try {
     return decodeURIComponent(m[1]);
   } catch (e) {

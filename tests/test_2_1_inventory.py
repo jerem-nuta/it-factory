@@ -7,7 +7,7 @@ Network (From Prism) and added only when ticked."""
 import pytest
 import test_2_0b_prism_import as base
 from conftest import audit
-from adminbox import prism, web
+from itfactory import prism, web
 
 ANNA, VORT = base.ANNA, base.VORT
 GB = 1024 ** 3

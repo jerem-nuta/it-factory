@@ -1,6 +1,6 @@
-"""1.8b: the command `adminbox host` prints the address chosen in General settings, so scripts follow it."""
-from adminbox import __main__ as cli, config, db
-from adminbox.core import put_setting
+"""1.8b: the command `itfactory host` prints the address chosen in General settings, so scripts follow it."""
+from itfactory import __main__ as cli, config, db
+from itfactory.core import put_setting
 
 
 def test_host_command_prints_the_address_of_the_settings(capsys):

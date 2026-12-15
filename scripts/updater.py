@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""The Adminbox updater: installs a signed update chosen in Administration, Updates, and goes back when asked or when it fails.
+"""The IT Factory updater: installs a signed update chosen in Administration, Updates, and goes back when asked or when it fails.
 
-It runs on the server as root, started by systemd when Adminbox leaves a request in /var/lib/adminbox-updates/requests.
-Adminbox itself cannot change its own files: its container is read-only. This program only ever installs code from a Git tag
-signed by a key listed in /etc/adminbox/update-signers, and that continues from the version in use.
+It runs on the server as root, started by systemd when IT Factory leaves a request in /var/lib/it-factory-updates/requests.
+IT Factory itself cannot change its own files: its container is read-only. This program only ever installs code from a Git tag
+signed by a key listed in /etc/it-factory/update-signers, and that continues from the version in use.
 
-Installed by scripts/install-updater.sh as /usr/local/sbin/adminbox-updater. Only the Python standard library is used.
+Installed by scripts/install-updater.sh as /usr/local/sbin/it-factory-updater. Only the Python standard library is used.
 """
 
 import datetime as dt
@@ -17,14 +17,14 @@ import subprocess
 import sys
 import time
 
-CONF = os.environ.get("ADMINBOX_UPDATER_CONF", "/etc/adminbox/updater.conf")
+CONF = os.environ.get("ITFACTORY_UPDATER_CONF", "/etc/it-factory/updater.conf")
 VERSION = "1"
 ID = re.compile(r"^[a-f0-9]{16}$")
 TAG = re.compile(r"^refs/tags/(release-([0-9]+\.[0-9]+[a-z]?))$")
 
 
 def conf() -> dict:
-    c = {"app_dir": "/opt/adminbox", "updates_dir": "/var/lib/adminbox-updates", "signers": "/etc/adminbox/update-signers",
+    c = {"app_dir": "/opt/it-factory", "updates_dir": "/var/lib/it-factory-updates", "signers": "/etc/it-factory/update-signers",
          "compose": ["docker", "compose"], "backup": ["bash", "scripts/backup.sh"], "restore": ["bash", "scripts/restore.sh"],
          "check": ["bash", "scripts/check.sh"], "wait": 120}
     if os.path.exists(CONF):
@@ -77,7 +77,7 @@ def read(path: str, default):
 
 
 def version_at(rev: str) -> str:
-    text = git("show", f"{rev}:adminbox/__init__.py").stdout
+    text = git("show", f"{rev}:itfactory/__init__.py").stdout
     m = re.search(r'__version__\s*=\s*"([^"]+)"', text)
     return m.group(1) if m else ""
 
@@ -107,7 +107,7 @@ def signers() -> list[str]:
 
 
 def hello() -> None:
-    """Tell Adminbox the updater is here, and which keys may sign."""
+    """Tell IT Factory the updater is here, and which keys may sign."""
     write(f"{U}/updater.json", {"updater": VERSION, "signers": signers(), "at": now(), "app": APP})
 
 
@@ -130,7 +130,7 @@ def check(job: str) -> dict:
     size = os.path.getsize(bundle) if os.path.exists(bundle) else 0
     heads = git("bundle", "list-heads", bundle, check=False) if size else None
     tags = [m for m in (TAG.match(line.split()[-1]) for line in (heads.stdout.splitlines() if heads and not heads.returncode else []) if line.split()) if m]
-    if not add(len(tags) == 1, "It is an Adminbox update" if len(tags) == 1 else "It is not an Adminbox update",
+    if not add(len(tags) == 1, "It is an IT Factory update" if len(tags) == 1 else "It is not an IT Factory update",
                f"{size // 1024 or 1} KB" if len(tags) == 1 else "It must be a file made by scripts/sign-update.sh. Nothing was changed."):
         return rest("It continues from the version in use", "Signed by an allowed key", "Version")
     tag, ver = tags[0].group(1), tags[0].group(2)
@@ -139,7 +139,7 @@ def check(job: str) -> dict:
     if verify.returncode:
         add(False, "It needs an earlier update first", f"This update continues from a version this server does not have yet ({here_ver} is in use). Install the update before it first.")
         return rest("Signed by an allowed key", "Version " + ver)
-    ref = f"refs/adminbox-update/{tag}"
+    ref = f"refs/it-factory-update/{tag}"
     git("fetch", "--no-tags", "--force", bundle, f"refs/tags/{tag}:{ref}")
     target = git("rev-parse", f"{ref}^{{commit}}").stdout.strip()
     if target == head:
@@ -152,7 +152,7 @@ def check(job: str) -> dict:
     sig = git("-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen", "-c", f"gpg.ssh.allowedSignersFile={C['signers']}", "verify-tag", "--raw", ref, check=False)
     good = re.search(r'Good "git" signature for (\S+) with (\S+) key (\S+)', sig.stderr + sig.stdout)
     if not add(bool(good) and sig.returncode == 0, "Signed by an allowed key" if good else "Not signed by an allowed key",
-               f"{good.group(1)} ({good.group(3)})" if good else "It has no signature, or one from a key that is not in /etc/adminbox/update-signers. Nothing was changed."):
+               f"{good.group(1)} ({good.group(3)})" if good else "It has no signature, or one from a key that is not in /etc/it-factory/update-signers. Nothing was changed."):
         return rest("Version " + ver)
     inside = version_at(target)
     made = "Made " + git("log", "-1", "--format=%cd", "--date=format:%m/%d/%Y", target).stdout.strip() if inside == ver else f"The tag says {ver} but the code says {inside}. Nothing was changed."
@@ -164,7 +164,7 @@ def check(job: str) -> dict:
 
 
 # ---------- install, go back
-STEPS_UP = ["Check the file again, on the server", "Make a backup", "Bring in the new code", "Build the new version", "Restart Adminbox", "Check that it works"]
+STEPS_UP = ["Check the file again, on the server", "Make a backup", "Bring in the new code", "Build the new version", "Restart IT Factory", "Check that it works"]
 
 
 class Job:
@@ -193,7 +193,7 @@ def compose(*args):
 
 
 def works(ver: str) -> bool:
-    """check.sh says everything is fine, and Adminbox answers with the expected version."""
+    """check.sh says everything is fine, and IT Factory answers with the expected version."""
     end = time.time() + int(C["wait"])
     while True:
         r = run(C["check"], check=False)
@@ -206,7 +206,7 @@ def works(ver: str) -> bool:
 
 
 def newest_backup(before: set) -> str:
-    files = sorted(f for f in os.listdir(f"{APP}/backups") if f.startswith("adminbox-") and f.endswith(".dump"))
+    files = sorted(f for f in os.listdir(f"{APP}/backups") if f.startswith("it-factory-") and f.endswith(".dump"))
     new = [f for f in files if f not in before]
     if not new:
         raise Failed(["The backup did not make a file."])
@@ -225,8 +225,8 @@ def keep_updater() -> None:
     """When the new version brings a new updater, use it from the next request on."""
     src = f"{APP}/scripts/updater.py"
     if os.path.exists(src) and os.path.exists("/usr/local/sbin") and os.access("/usr/local/sbin", os.W_OK) and C.get("self_update", "yes") == "yes":
-        shutil.copyfile(src, "/usr/local/sbin/adminbox-updater")
-        os.chmod("/usr/local/sbin/adminbox-updater", 0o700)
+        shutil.copyfile(src, "/usr/local/sbin/it-factory-updater")
+        os.chmod("/usr/local/sbin/it-factory-updater", 0o700)
 
 
 def install(job: str, by: str) -> None:
@@ -247,7 +247,7 @@ def install(job: str, by: str) -> None:
     j.st["backup"] = backup
     try:
         j.step(2)
-        git("update-ref", f"refs/tags/{st['tag']}", f"refs/adminbox-update/{st['tag']}")
+        git("update-ref", f"refs/tags/{st['tag']}", f"refs/it-factory-update/{st['tag']}")
         put_code(st["commit"])
         j.step(3)
         compose("build", "app")
@@ -294,7 +294,7 @@ def back(job: str, by: str) -> None:
         return
     cur = hist[0]
     prev_ver = version_at(cur["prev"])
-    j = Job(job, ["Make a backup of now, in case", f"Put back the code of {prev_ver}", f"Restore the backup made before {cur['ver']}", "Restart Adminbox", "Check that it works"],
+    j = Job(job, ["Make a backup of now, in case", f"Put back the code of {prev_ver}", f"Restore the backup made before {cur['ver']}", "Restart IT Factory", "Check that it works"],
             {"id": job, "action": "back", "by": by, "version": prev_ver, "from": cur["ver"]})
     before = set(os.listdir(f"{APP}/backups")) if os.path.isdir(f"{APP}/backups") else set()
     try:

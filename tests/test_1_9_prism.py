@@ -4,8 +4,8 @@ Prism is replaced here by its answers, as the official API describes them."""
 
 import pytest
 from conftest import audit
-from adminbox import db, prism, web
-from adminbox.tables import Element
+from itfactory import db, prism, web
+from itfactory.tables import Element
 
 PW = "Viewer-Passw0rd-123"
 PC_ID, ANNA_ID, BOB_ID = "pc-uuid", "anna-uuid", "bob-uuid"
@@ -22,7 +22,7 @@ PRISM_CENTRAL = {
         {"extId": ANNA_ID, "name": "anna", "network": {"externalAddress": {"ipv4": {"value": "10.10.10.50"}}},
          "config": {"clusterFunction": ["AOS"], "buildInfo": {"version": "7.0.1"}, "hypervisorTypes": ["AHV"],
                     "clusterSoftwareMap": [{"softwareType": "NOS", "version": "7.0.1"}, {"softwareType": "NCC", "version": "5.1.0"}]}},
-        {"extId": BOB_ID, "name": "not-in-adminbox", "config": {"clusterFunction": ["AOS"], "buildInfo": {"version": "6.10"}}},
+        {"extId": BOB_ID, "name": "not-in-itfactory", "config": {"clusterFunction": ["AOS"], "buildInfo": {"version": "6.10"}}},
     ]),
     "/api/clustermgmt/v4.0/config/hosts": v4([
         {"hostName": "anna-1", "cluster": {"uuid": ANNA_ID}, "hypervisor": {"fullName": "AHV 10.0.1", "externalAddress": {"ipv4": {"value": "10.10.10.11"}}}},
@@ -63,7 +63,7 @@ def fake_prism(monkeypatch):
 
 
 def lab():
-    """A Prism Central, the AHV cluster anna with one node and one CVM, in Adminbox."""
+    """A Prism Central, the AHV cluster anna with one node and one CVM, in IT Factory."""
     with db.session() as s:
         s.add_all([Element(id="pc", name="pc01", kind="Prism Central", ips=["10.10.10.40"]),
                    Element(id="anna", name="anna", kind="AHV cluster", ips=["10.10.10.50"], meta={"vers": [{"product": "AOS", "version": "6.10"}]}),
@@ -109,7 +109,7 @@ def test_prism_central_gives_the_versions_of_its_clusters_nodes_and_cvms(admin, 
 
     # read again: nothing changed (2.0b: what Prism has that Components has not is said)
     assert admin.post("/api/components/pc/prism/read").json()["lines"] == [
-        "Not in Components yet: anna: node unknown-host; cluster not-in-adminbox (0 nodes). Look for clusters, nodes and CVMs to add them."]
+        "Not in Components yet: anna: node unknown-host; cluster not-in-itfactory (0 nodes). Look for clusters, nodes and CVMs to add them."]
     # typed by hand: no longer "from Prism", and the update offered goes too
     r = admin.put("/api/components/anna", json={**{k: comp(admin, "anna")[k] for k in ("name", "kind", "desc", "env", "fqdns", "ips", "restricted", "all", "access")},
                                                  "part": "", "deps": [], "groups": [], "net": [], "vers": [{"product": "AOS", "version": "7.0.2"}, {"product": "NCC", "version": "5.1.0"}]})

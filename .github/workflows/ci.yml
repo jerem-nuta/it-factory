@@ -31,21 +31,21 @@ jobs:
       db:
         image: postgres:18
         env:
-          POSTGRES_USER: adminbox
-          POSTGRES_PASSWORD: adminbox
-          POSTGRES_DB: adminbox_test
+          POSTGRES_USER: itfactory
+          POSTGRES_PASSWORD: it-factory
+          POSTGRES_DB: itfactory_test
         ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U adminbox" --health-interval 5s --health-timeout 5s --health-retries 10
+        options: --health-cmd "pg_isready -U itfactory" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      TEST_DATABASE_URL: postgresql://adminbox:adminbox@localhost:5432/adminbox_test
-      TEST_DATABASE_URL_2: postgresql://adminbox:adminbox@localhost:5432/adminbox_test2
+      TEST_DATABASE_URL: postgresql://itfactory:it-factory@localhost:5432/itfactory_test
+      TEST_DATABASE_URL_2: postgresql://itfactory:it-factory@localhost:5432/itfactory_test2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - run: pip install --quiet -r requirements-dev.txt
-      - run: python -c "import os, psycopg; psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True).execute('CREATE DATABASE adminbox_test2')"
+      - run: python -c "import os, psycopg; psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True).execute('CREATE DATABASE itfactory_test2')"
       - run: python -m pytest -q
 
   image:

@@ -125,7 +125,7 @@ def test_how_to_access_the_parts_and_scp(admin, user, lab):
 
 
 def fake_scans(monkeypatch, answers):
-    from adminbox import scanner
+    from itfactory import scanner
 
     async def no_port(ip, port, gate):
         return False
@@ -163,7 +163,7 @@ def test_scan_every_subnet(admin, user, monkeypatch):
 
 
 def test_automatic_scans_are_saved_and_due_on_their_slots(admin, user, monkeypatch):
-    from adminbox import db, scanner
+    from itfactory import db, scanner
     a = small(admin, "A", "10.9.0.0/28")
     small(admin, "B", "10.9.1.0/28")
     good = {"on": True, "every": 6, "at": "02", "which": "some", "ids": [a], "report": True}
@@ -199,7 +199,7 @@ def test_automatic_scans_are_saved_and_due_on_their_slots(admin, user, monkeypat
 
 
 def test_automatic_scans_report_what_changed(admin, monkeypatch):
-    from adminbox import scanner
+    from itfactory import scanner
     a = small(admin, "A", "10.9.0.0/28")
     assert admin.put("/api/autoscan", json={"on": True, "every": 1, "at": "00", "which": "all", "ids": [], "report": True}).status_code == 200
     since = dt.datetime.fromisoformat(sql("SELECT value->>'since' FROM setting WHERE key = 'autoscan'")[0][0])

@@ -153,7 +153,7 @@ def test_a_1_3_database_is_upgraded_without_losing_anything(admin, user, ext):
     from sqlalchemy import inspect
     from test_encryption import content
     from test_look_vpcs import save, png, vpc
-    from adminbox import db
+    from itfactory import db
     i, pid = content(admin, user)
     assert admin.post("/api/vpcs", json=vpc("prod-vpc", ext["ext-nat"])).status_code == 200
     assert save(admin, {"pic": ("p.png", png(), "image/png")}, side="mine", notice="Authorized use only.").status_code == 200
@@ -166,7 +166,7 @@ def test_a_1_3_database_is_upgraded_without_losing_anything(admin, user, ext):
     # an admin who had changed the list of types in 1.3
     sql("INSERT INTO setting (key, value) VALUES ('names.type', CAST(:v AS jsonb))", v=json.dumps({"items": ["Switch", "Other"], "map": {"Switch": "Network"}, "mains": ["Network", "Management"], "icons": {}}))
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0014"
+    assert db.revision(engine) == db.newest_revision() == "0016"
     after = admin.state()
     assert keep(after) == before and user.state()["accounts"] == before_user["accounts"]
     assert after["lic"]["list"] == [] and len(after["lic"]["products"]) == 7
@@ -176,7 +176,7 @@ def test_a_1_3_database_is_upgraded_without_losing_anything(admin, user, ext):
 
 def test_a_new_master_key_opens_licences_and_phone_codes(admin, user):
     """change-key encrypts the licences again, their files too; and, fixed in 1.4, the phone codes of 1.2."""
-    from adminbox import crypto, db, dbmove
+    from itfactory import crypto, db, dbmove
     from conftest import Browser
     pc = add(admin, "PC", kind="Prism Central")
     i = lic(admin, {"prod": "nutanix", "pc": pc, "end": "2029-01-31"}, ("pc.lic", b"FILE-BYTES")).json()["id"]

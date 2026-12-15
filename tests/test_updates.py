@@ -1,11 +1,11 @@
-"""1.0f: Administration, Updates, the Adminbox side. The updater itself is tested in test_updater.py."""
+"""1.0f: Administration, Updates, the IT Factory side. The updater itself is tested in test_updater.py."""
 
 import json
 import os
 
 import pytest
 from conftest import audit
-from adminbox import __version__, config
+from itfactory import __version__, config
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ def test_upload_check_install_back(admin, box):
     updater_here(box)
     st = admin.get("/api/updates").json()
     assert st["ready"] and st["signers"] == ["jerem@dev01 (SHA256:abc)"] and st["history"] == []
-    job = admin.post("/api/updates", files={"file": ("adminbox-1.0g-signed.bundle", b"bundle bytes")}).json()["id"]
+    job = admin.post("/api/updates", files={"file": ("it-factory-1.0g-signed.bundle", b"bundle bytes")}).json()["id"]
     assert (box / "inbox" / f"{job}.bundle").read_bytes() == b"bundle bytes"
     assert json.loads((box / "requests" / f"{job}.json").read_text()) == {"id": job, "action": "check", "by": "alice@lab.test"}
     assert admin.get(f"/api/updates/{job}").json()["state"] == "waiting"

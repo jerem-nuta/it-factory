@@ -1,7 +1,7 @@
 import pytest
 from conftest import audit, sql, whole_database
 from sqlalchemy import text
-from adminbox import crypto, db, pki
+from itfactory import crypto, db, pki
 
 PW = "Very-Secret-Passw0rd"
 
@@ -124,7 +124,7 @@ def test_servers(admin, user):
 def test_tables_match_the_migrations():
     from alembic.autogenerate import compare_metadata
     from alembic.migration import MigrationContext
-    from adminbox.tables import Base
+    from itfactory.tables import Base
     with db.db.engine.connect() as c:
         assert compare_metadata(MigrationContext.configure(c), Base.metadata) == []
         assert c.scalar(text("SELECT version_num FROM alembic_version")) == db.newest_revision()

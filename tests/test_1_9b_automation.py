@@ -1,4 +1,4 @@
-"""1.9b: automation of IT demands. After approval, Adminbox calls other systems with the answers, as the form says.
+"""1.9b: automation of IT demands. After approval, IT Factory calls other systems with the answers, as the form says.
 
 A small HTTPS server stands for Prism Central and AWX: it keeps what it receives and answers as they do."""
 
@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from adminbox import automation, web
+from itfactory import automation, web
 
 RIGHTS = {f"{DIR}|Admins": "Admin", f"{DIR}|Users": "User", f"{DIR}|Network": "Manager"}  # Carol: user, manager, in the Network team
 PW = "Svc-Auto-Passw0rd-42"
@@ -260,7 +260,7 @@ def test_a_1_9a_database_is_upgraded_without_losing_anything(admin, user, carol,
     from alembic import command
     from sqlalchemy import inspect
 
-    from adminbox import db
+    from itfactory import db
     team, _, _ = setup(admin, api)
     fid = admin.post("/api/demand-forms", json=form(team, {})).json()["id"]
     admin.post(f"/api/demand-forms/{fid}/publish")
@@ -272,6 +272,6 @@ def test_a_1_9a_database_is_upgraded_without_losing_anything(admin, user, carol,
         command.downgrade(db._alembic(c), "0012")
     assert db.revision(engine) == "0012" and "runs" not in {x["name"] for x in inspect(engine).get_columns("demand")}
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0014"
+    assert db.revision(engine) == db.newest_revision() == "0016"
     assert admin.state() == before and user.state() == before_user
     assert demand(carol, did)["auto"] is False

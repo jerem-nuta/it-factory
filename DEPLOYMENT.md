@@ -1,15 +1,15 @@
-# Adminbox: deployment, testing and migrations
+# IT Factory: deployment, testing and migrations
 
-Version 2.1, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. A new server is installed fresh, as below. Until 1.0c this application was called Strongbox: to switch, and to bring its data over, see [From Strongbox 1.0c to Adminbox 1.0d](#from-strongbox-10c-to-adminbox-10d). From 1.0f, new versions can also be installed from the browser: see [Install updates from the browser](#install-updates-from-the-browser). New in 1.1: [New cluster](#step-15-new-cluster-optional). New in 1.2: [Phone codes](#step-16-phone-codes-mfa-optional), [Logs and monitoring](#step-17-logs-and-monitoring-optional) (syslog, Prometheus and Grafana), ways into each component, and New cluster from a subnet scan. New in 1.3: [the sign-in page](#step-19-the-sign-in-page-optional) (picture, logo, notice to accept) and [VPCs and overlay](#step-20-vpcs-and-overlay-optional) (Nutanix Flow and VMware NSX, down to the switches). New in 1.4: [Licences](#step-21-licences-optional) (serial numbers and licence files, end dates and renewal contacts, admins only). New in 1.5: [Cluster booking](#step-22-cluster-booking-optional) (one or two AHV clusters for some days, an admin answers only when dates cross). New in 1.5a: New cluster can take over an address taken under another name ([Step 15](#step-15-new-cluster-optional)). New in 1.5b: in a component's **It depends on** and **It is used by**, the nodes, CVMs and workers of clusters are hidden unless you tick **Show the parts of clusters too**, search for them, or they are already ticked. New in 1.6: **Scan all the subnets now** and automatic scans (Administration, Network), replacing components with a cluster made from a scan, **Network of the nodes** and **How to access its parts** for a cluster, SCP, and the **+** list in Categories and Component types. No database change. New in 1.7: **Edit the whole cluster** (add or remove nodes too), network cards in subnets for virtual machines, **Text size and font** under your name, column widths you drag, sort and filter in **Export**, and removing an account from a server in Environments. No database change. New in 1.8: the AHV bond modes and OVS bridges for Nutanix nodes, the internal 192.168.5.0/24 network on CVM pages, trunk network cards, and **Versions** of each component with a **Versions in use** view in Components. No database change. New in 1.8a: the network of the nodes and the port of each node in **Edit the whole cluster**, and a cluster that depends on the switches its nodes use. No database change. New in 1.9: [IT demands](#step-23-it-demands-optional) (forms that admins design and publish, a manager approves, a team answers), [Versions from Prism](#step-24-versions-from-prism-optional), [the address of Adminbox](#step-25-change-the-address-of-adminbox) changed from General settings, a component listed in Environments from its own form, and code quality checks in CI. One new migration (0012) that only adds two tables. New in 1.9a: [Trust the CA of a server](#step-26-trust-the-ca-of-a-server-optional) in Certificates, and a server of Environments that is an **Admins only** component is hidden from users. No database change. New in 1.9b: [automation of IT demands](#step-27-automation-of-it-demands-optional): after approval, a form calls other systems with the answers (Swagger actions, calls written by hand or pasted from curl, webhooks, AWX job templates). One new migration (0013) that only adds columns. New in 2.0: [Part 5. Replication and copies](#part-5-replication-and-copies): a streaming replica, a standby from backups, two app servers on one highly available PostgreSQL, and encrypted exports to S3, with **Administration, Replication** to follow them. No database change. New in 2.0a: the backup file of the **Database** page, the database move and the S3 exports work again when projects or cluster bookings exist (their dates were refused), and `sign-update.sh 2.0a --from 1.8a` signs one update file that skips versions. No database change. New in 2.0b: a [dry run and a typed account](#step-27-automation-of-it-demands-optional) for the automation of IT demands, the [Components tree](#step-11-draw-the-dependency-map-optional) with folders admins define, [clusters, nodes and CVMs read from Prism](#step-24-versions-from-prism-optional) with the network of the nodes, the usual ways into Nutanix, a full map that draws only direct links, network addresses with no name, [sizes for the sign-in logo and picture](#step-19-the-sign-in-page-optional), and clearer messages for refused values. No database change. New in 2.0c: on the Dependency map, [look inside a component step by step](#step-11-draw-the-dependency-map-optional) (a cluster, its CVMs, one CVM, its node, the node's network attachment), and switches always at the bottom. No database change. New in 2.0d: [switch fabrics](#step-11-draw-the-dependency-map-optional) (a top-of-rack pair as one component, folded on the map), removing a category from a server in Environments, and deleting a category in use in Administration, Categories. No database change. New in 2.0e: [Nutanix clusters on ESXi or Hyper-V](#step-24-versions-from-prism-optional) read from Prism as such, no longer as AHV clusters, and **Nutanix on ESXi** and **Nutanix on Hyper-V** in New cluster. No database change. New in 2.1: [what runs on the clusters](#step-24-versions-from-prism-optional) read from Prism Central (subnets, VMs, storage, capacity and usage), [Network by VLAN, From Prism and VMs](#step-13-scan-a-subnet-optional), **Capacity and storage** on each Nutanix cluster's page, [the map by levels](#step-11-draw-the-dependency-map-optional) (Nutanix Central, Prism Centrals by region, vCenters, clusters, fabrics), [VPC traffic](#step-20-vpcs-and-overlay-optional) for everyone, and [User name and Password next to Open](#step-18-ways-in-and-new-cluster-from-a-scan-optional). One new migration (0014) that only adds a column.
+Version 2.2, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. This application was called **Adminbox** until 2.1, and Strongbox until 1.0c: 2.2 is IT Factory everywhere, from the screens to the folders on the server (`/opt/it-factory`, `/etc/it-factory`), the database, the images and the metrics. A new server is installed fresh, as below; to bring an Adminbox server over, install IT Factory on a new server, then [import the Adminbox data](#from-adminbox-21-to-it-factory-22-a-new-server). New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server sized for 5 Prism Centrals and 10,000 VMs, [Flow logs](#step-28-flow-logs-optional) (the hit logs of Flow Network Security, received over syslog, for VM traffic), and [ZTF for cluster deployment](#step-29-ztf-for-cluster-deployment-optional), both as add-ons off by default. Two new migrations: 0015 changes the name Adminbox to IT Factory where it was stored, 0016 adds the two tables of traffic totals. What came with each version is in README.md.
 
 | Part | What it does | Time |
 |---|---|---|
 | [Read this first](#read-this-first) | Decisions, warnings, what is not tested yet | 5 min |
-| [Part 1. Deployment](#part-1-deployment) | From an empty Rocky server to a working Adminbox | 1 h |
+| [Part 1. Deployment](#part-1-deployment) | From an empty Rocky server to a working IT Factory | 1 h |
 | [Part 2. Testing](#part-2-testing) | Proves that it works and that it is safe | 45 min |
 | [Part 3. Updates](#part-3-updates) | Install a new version from the browser or with `git pull`, or go back to the old one | 10 min |
 | [Part 4. Migrations](#part-4-migrations) | To your own PostgreSQL, another server, or Kubernetes | 20 to 60 min |
-| [Part 5. Replication and copies](#part-5-replication-and-copies) | Keep Adminbox when its server is lost: a second server, two app servers, exports to S3 | 30 min to 2 h |
+| [Part 5. Replication and copies](#part-5-replication-and-copies) | Keep IT Factory when its server is lost: a second server, two app servers, exports to S3 | 30 min to 2 h |
 | [Git](#git-keys-projects-and-copies) | SSH keys, a new GitLab project, keeping your PC, GitLab and the server in step, deleting | |
 | [Help](#help) | Problems and their solutions | |
 
@@ -19,7 +19,7 @@ Version 2.1, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your
 
 ## Three things you cannot undo
 
-1. **If you lose the master key, you lose every password.** It is one small file on the server, `/etc/adminbox/master.key`. Nobody can recover it. You save a copy in [step 4](#step-4-create-the-key-and-the-settings).
+1. **If you lose the master key, you lose every password.** It is one small file on the server, `/etc/it-factory/master.key`. Nobody can recover it. You save a copy in [step 4](#step-4-create-the-key-and-the-settings).
 2. **Never keep the master key and the database backups in the same place.** Together they open everything. Apart, each one is useless.
 3. **Before every update, make a backup.** Going back to an older version needs it ([Part 3](#part-3-updates)).
 
@@ -29,10 +29,13 @@ Version 2.1, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your
 |---|---|---|---|
 | Code | On your local GitLab. GitHub works the same way. | You asked for either. | [Step 2](#step-2-put-the-code-on-gitlab-or-github) |
 | Installation | The server copies the code from Git and builds the image itself. | Nothing else to install: no registry, no runner. | [Option B](#option-b-the-image-comes-from-a-registry) |
-| Database | PostgreSQL 18, in a container next to Adminbox. Its files are in `/var/lib/postgresql/18/docker`, on the Docker volume `adminbox_db18`. | Simplest start. | [Migration 1](#migration-1-to-your-own-postgresql-server) |
-| Database network | The database publishes no port, and is alone with Adminbox on the internal Docker network `adminbox_database`: it cannot connect to anything, not the LAN, not the Internet, not even the server. On Kubernetes, a NetworkPolicy does the same. | If the database were ever broken into, it could not send data anywhere. | |
+| Database | PostgreSQL 18, in a container next to IT Factory. Its files are in `/var/lib/postgresql/18/docker`, on the Docker volume `it-factory_db18`. | Simplest start. | [Migration 1](#migration-1-to-your-own-postgresql-server) |
+| Database network | The database publishes no port, and is alone with IT Factory on the internal Docker network `it-factory_database`: it cannot connect to anything, not the LAN, not the Internet, not even the server. From 2.2, the receiver of Flow logs (the same image, another command, no master key) is there too, to write its totals. On Kubernetes, a NetworkPolicy does the same. | If the database were ever broken into, it could not send data anywhere. | |
+| Server size (2.2) | 4 vCPU, 8 GB, a 100 GB disk for Docker for a lab; 8 vCPU and 16 GB for 5 Prism Centrals and 10,000 VMs with Flow logs. CPU type of the host (Rocky Linux 10 needs x86-64-v3). `scripts/tune-rocky.sh` sets the rest, and undoes it. | Rocky Linux 10 does not start on an older CPU model; the rest keeps syslog bursts and the database fast. | [Step 1](#step-1-prepare-the-server) |
+| Flow logs (2.2) | Off. When on: a container `it-factory-flows` listens on port 5514, TCP and UDP, on the address of the server, and reads only the Prism Centrals you list. It keeps totals (by hour 14 days, by day 90 days), never the lines. | VM traffic on the Dependency map without an API that Prism Central does not have yet. Docker publishes the port past firewalld, so the receiver checks the senders itself. | [Step 28](#step-28-flow-logs-optional) |
+| ZTF (2.2) | Off. When on: a container `it-factory-ztf`, built from ZTF 2.1.1 at its GitHub tag. It never gets the Docker socket and publishes no port; IT Factory gives it each job with a token on an internal network, the passwords of a run only in memory. | Cluster deployment with the Zero Touch Framework, without a runner VM. | [Step 29](#step-29-ztf-for-cluster-deployment-optional) |
 | Sign-in | Active Directory, two servers, always encrypted. | You asked for it. | [Step 7](#step-7-connect-active-directory) |
-| One directory per person | Someone who signs in through Active Directory **and** Authentik is two different people for Adminbox, with separate secrets and IP addresses. | Otherwise whoever manages Authentik could act as anyone. | Choose one for each person |
+| One directory per person | Someone who signs in through Active Directory **and** Authentik is two different people for IT Factory, with separate secrets and IP addresses. | Otherwise whoever manages Authentik could act as anyone. | Choose one for each person |
 | Emergency account | On. It is the only local account. | You still get in if Active Directory is down. Every use is recorded. | `set-emergency-password --off` |
 | SELinux | Stays on, and Docker uses it. | If someone breaks into a container, the rest of the server stays out of reach. Docker leaves this off unless you ask. | [Step 1.2](#step-1-prepare-the-server) |
 | HTTPS | Self-signed at first, then your own certificate. | It works at once. | [Step 8](#step-8-install-your-https-certificate) |
@@ -41,20 +44,20 @@ Version 2.1, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your
 | Teams | A team is one or more directory groups. Being in a team also gives the User right. | Access by team, without new groups for each right. | [Step 12](#step-12-teams-approvals-and-projects-optional) |
 | Approvals | An account can need someone's agreement before its password opens: admins, or the team you choose. Nobody approves their own request, and admins never need to ask. | Four eyes on the most sensitive passwords. | Edit the account |
 | Managers | A third right, given to a directory group in **Groups and rights**, next to Admin and User. Admins and users who are also in that group get it too. A group with only this right lets its members sign in as users. | Critical projects need people who answer for dates, who are not always admins. | [Step 12](#step-12-teams-approvals-and-projects-optional) |
-| Project dates | Written MM/DD/YYYY and picked in Adminbox's own calendar. Every project has a start and an estimated due date, changed at once by its owner and the admins. Only managers mark a project critical; a critical project gets a due date that managers change at once, and that others ask to change in **Approvals**. | Firm dates only where they matter, under the managers' control. | |
+| Project dates | Written MM/DD/YYYY and picked in IT Factory's own calendar. Every project has a start and an estimated due date, changed at once by its owner and the admins. Only managers mark a project critical; a critical project gets a due date that managers change at once, and that others ask to change in **Approvals**. | Firm dates only where they matter, under the managers' control. | |
 | Encryption in the database | Passwords and keys, and also user names (people and service accounts), display names, Activity, project history, links and files, API calls, certificates and requests. Host names, IP addresses and subnets stay readable. | A stolen database or dump is useless without the master key. | |
 | Projects | Admins create them; users ask for them in **Approvals**. Each project has an owner (a person or a team) and an admin. | Track work next to the accounts and servers it touches. | |
 | Categories and types | Server and account categories, and component types, sit under main names (Infrastructure, Data…; Network, Compute…). Admins manage them in **Administration, Categories** and **Component types**; renaming one renames it everywhere it is used. | Short menus, even with many names. | [Step 11](#step-11-draw-the-dependency-map-optional), [step 14](#step-14-categories-optional) |
-| Updates | From 1.0f, installed from **Administration, Updates** by a small updater service on the server, and only when signed by your own key, which never leaves your PC. A backup is made first, and an update that fails its checks goes back by itself. `git pull` keeps working. | Updates without a terminal, and nobody else can put code on your server, not even through Adminbox. | [Install updates from the browser](#install-updates-from-the-browser) |
+| Updates | From 1.0f, installed from **Administration, Updates** by a small updater service on the server, and only when signed by your own key, which never leaves your PC. A backup is made first, and an update that fails its checks goes back by itself. `git pull` keeps working. | Updates without a terminal, and nobody else can put code on your server, not even through IT Factory. | [Install updates from the browser](#install-updates-from-the-browser) |
 | Clusters | From 1.1, **Administration, Components, New cluster** creates a cluster, its nodes and their controllers in one go: Nutanix AHV, VMware vSphere, Microsoft Hyper-V, Oracle RAC, Kubernetes, or any other. Each address says what it is for. Addresses in a subnet are taken there; a Kubernetes load balancer pool becomes an IPAM range of the cluster. Environments shows one row per cluster, with its parts under it. A CSV file per platform fills the form. | One form instead of a dozen, and a map that is right from the start. | [Step 15](#step-15-new-cluster-optional) |
 | Subnet scan | Ping and the usual ports of each family, inside the subnet only, at most a /22. It never frees or overwrites an address. | Find what is already in use. | Admins change the ports on the subnet page |
-| Wrong passwords | Five within 15 minutes, then a 30 minute pause (1.2). Wrong phone codes count the same way. | Stops guessing; 30 minutes is what PCI DSS asks. If Active Directory locks accounts after more than five, Adminbox always pauses first. | **General settings, Sign-in** |
+| Wrong passwords | Five within 15 minutes, then a 30 minute pause (1.2). Wrong phone codes count the same way. | Stops guessing; 30 minutes is what PCI DSS asks. If Active Directory locks accounts after more than five, IT Factory always pauses first. | **General settings, Sign-in** |
 | Sign out | After 15 minutes without activity (1.2), and after 10 hours in any case. | What PCI DSS asks. | **General settings, Sign-in** |
 | Phone codes (MFA) | Off after the update. **General settings, Sign-in**: Nobody, Each person chooses, Admins, or Everyone. Codes of an authenticator app (TOTP): no Internet, no SMS, no other server. Never for the emergency account; sign-ins through Authentik or another provider use its own MFA. | Optional, as you asked. | [Step 16](#step-16-phone-codes-mfa-optional) |
 | Syslog | Off. When on: TLS on port 6514 by default, the server certificate checked. Lines wait in memory (up to 10,000) when the server cannot be reached. | Your syslog server may be outside the lab: nothing crosses in clear text unless you choose it. | [Step 17](#step-17-logs-and-monitoring-optional) |
-| Prometheus and Grafana | Off. When on: `/metrics` answers only with a token, shown once. Prometheus and Grafana are optional containers next to Adminbox, Grafana over HTTPS only, with no call home. | Numbers and sign-ins in Grafana, without opening the database. | [Step 17](#step-17-logs-and-monitoring-optional) |
-| Sign-in page | The usual characters (1.3). An admin can put a picture (PNG, JPEG or WebP, up to 2 MB), a logo (up to 300 KB), a welcome text and a notice that people must accept before signing in. | Your own look, and the system use notice that banks and the military ask for (NIST 800-53 AC-8). The pictures are kept in the database and served by Adminbox itself: the page still loads nothing from outside. Adminbox reads them from their bytes, refuses SVG, and removes the photo details (EXIF, XMP). | **General settings, Sign-in page** |
-| VPCs and overlay | Admins only (1.3). Each VPC (Nutanix Flow) or Tier-1 gateway (NSX) is an address space of its own; the subnets of **Network** are the physical network. Adminbox refuses a routed range announced twice, a routed range on top of the physical network, and a floating IP outside its network or used twice. | The same range may live in two VPCs behind NAT, as in real overlays. | **Administration, VPCs and overlay** |
+| Prometheus and Grafana | Off. When on: `/metrics` answers only with a token, shown once. Prometheus and Grafana are optional containers next to IT Factory, Grafana over HTTPS only, with no call home. | Numbers and sign-ins in Grafana, without opening the database. | [Step 17](#step-17-logs-and-monitoring-optional) |
+| Sign-in page | The usual characters (1.3). An admin can put a picture (PNG, JPEG or WebP, up to 2 MB), a logo (up to 300 KB), a welcome text and a notice that people must accept before signing in. | Your own look, and the system use notice that banks and the military ask for (NIST 800-53 AC-8). The pictures are kept in the database and served by IT Factory itself: the page still loads nothing from outside. IT Factory reads them from their bytes, refuses SVG, and removes the photo details (EXIF, XMP). | **General settings, Sign-in page** |
+| VPCs and overlay | Admins only (1.3). Each VPC (Nutanix Flow) or Tier-1 gateway (NSX) is an address space of its own; the subnets of **Network** are the physical network. IT Factory refuses a routed range announced twice, a routed range on top of the physical network, and a floating IP outside its network or used twice. | The same range may live in two VPCs behind NAT, as in real overlays. | **Administration, VPCs and overlay** |
 | Licences | Admins only (1.4). Seven usual products are there: Windows Server 2022 and 2025, Standard and Datacenter (each attached to every server of its category, such as `w2k22ServerStd`), VMware vCenter Server, VMware vSphere ESXi (clusters of a vCenter), Nutanix Cloud Infrastructure (a licence file linked to a Prism Central). | The serial number, the file, the renewal contact and the note are encrypted; the serial is never in the page data, and each **Show**, **Copy** and download is in **Activity**. | **Administration, Licences** |
 | Cluster booking | Everyone (1.5). No cluster can be booked until an admin opens it in **Cluster booking, Clusters**. Longest booking: 30 days. Deployment choices: NKP (Kubernetes), NDB (databases), Objects, Files, Flow Virtual Networking, AOS or AHV upgrade tests, Customer demo, Other. A booking that crosses another waits for an admin who did not ask. | Lend the lab clusters without double bookings; admins only answer the conflicts. | **Cluster booking, Clusters** |
 
@@ -62,7 +65,7 @@ Version 2.1, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your
 
 | Tested | Not tested yet |
 |---|---|
-| The application, with 558 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, phone codes (set up, recovery codes, wrong codes, reset), Logs and monitoring (syslog to a real listener, /metrics with its token, Grafana and Prometheus files), ways in, New cluster from a scan, component types and categories, teams, approvals, projects, critical projects, subnet import and scan, the sign-in page and VPCs (1.3), licences (1.4), cluster booking (1.5), scans of every subnet, Network of the nodes, How to access its parts and the Categories list (1.6), Edit the whole cluster, network cards, text size and font, column widths and Export filters (1.7), the AHV bond modes, trunk network cards and Versions (1.8), the network of the nodes in Edit the whole cluster and the switches that follow it (1.8a), IT demands from the designer to done, Versions from Prism (with Prism's answers played from its official client), the address of Adminbox, and code quality checks (1.9), and trusting the CA of a server, from a Prism error too (1.9a), and the automation of IT demands against a stand-in Prism Central and AWX over HTTPS (1.9b), the Replication page and the exports to a stand-in S3 endpoint that checks every signature (2.0). Streaming replication was played on PostgreSQL 16 with the same certificate, pg_hba.conf, role, slot and pg_basebackup options as the script: TLS only, live changes, a read-only standby, promotion. A database made by the real 1.4 then opened by 1.5: nothing changed, the bookings start empty. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. My workspace has PostgreSQL 16 only: GitLab and GitHub run the same tests on PostgreSQL 18 at each push | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| The application, with 628 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, phone codes (set up, recovery codes, wrong codes, reset), Logs and monitoring (syslog to a real listener, /metrics with its token, Grafana and Prometheus files), ways in, New cluster from a scan, component types and categories, teams, approvals, projects, critical projects, subnet import and scan, the sign-in page and VPCs (1.3), licences (1.4), cluster booking (1.5), scans of every subnet, Network of the nodes, How to access its parts and the Categories list (1.6), Edit the whole cluster, network cards, text size and font, column widths and Export filters (1.7), the AHV bond modes, trunk network cards and Versions (1.8), the network of the nodes in Edit the whole cluster and the switches that follow it (1.8a), IT demands from the designer to done, Versions from Prism (with Prism's answers played from its official client), the address of IT Factory, and code quality checks (1.9), and trusting the CA of a server, from a Prism error too (1.9a), and the automation of IT demands against a stand-in Prism Central and AWX over HTTPS (1.9b), the Replication page and the exports to a stand-in S3 endpoint that checks every signature (2.0), and for 2.2 the new name (old backups and old tokens still open, the stored name changes, the old key label is kept), the Flow logs receiver (TCP and UDP framing, JSON and key=value lines, the allow-list, totals by hour and day, folding above 100,000 pairs, cleaning, health and metrics) and the ZTF job server with a stand-in `ztf` command (token, one job per cluster, passwords masked in the log, stop, refusals). Streaming replication was played on PostgreSQL 18.7 with the same certificate, pg_hba.conf, role, slot and pg_basebackup options as the script: TLS only, live changes, a read-only standby, promotion. A database made by the real 1.4 then opened by 1.5: nothing changed, the bookings start empty. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. Every test ran on PostgreSQL 18.7; GitLab and GitHub run them again on PostgreSQL 18 at each push. The 2.2 add-on images were not built in my workspace (no Docker there): their files were checked with `docker compose config`, `bash -n` and ShellCheck, so build them once with Test 1 and steps 28 and 29 | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
 | Every Docker command of this guide: install, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:18`. My workspace cannot download them, so I used equivalents. PostgreSQL 18 itself: run Part 2 on your server |
 | SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux. The updater building and restarting real containers. The Prometheus and Grafana containers of `scripts/setup-monitoring.sh` and the Helm ServiceMonitor: their files were checked, not run. A real phone app: codes were computed as the apps do (RFC 6238 test values) |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
@@ -76,12 +79,12 @@ Replace them with yours.
 
 | What | In this guide |
 |---|---|
-| Address of Adminbox | `adminbox.myhomelab.local` |
+| Address of IT Factory | `it-factory.myhomelab.local` |
 | Rocky server | `192.168.1.60` |
-| GitLab project | `gitlab.myhomelab.local`, `jerem/adminbox` |
+| GitLab project | `gitlab.myhomelab.local`, `jerem/it-factory` |
 | Domain controllers | `dc01.myhomelab.local`, `dc02.myhomelab.local` |
-| Service account in Active Directory | `svc-adminbox` |
-| Groups | `GG-Adminbox-Admins`, `GG-Adminbox-Users`, and `GG-Adminbox-Managers` for critical projects |
+| Service account in Active Directory | `svc-it-factory` |
+| Groups | `GG-ITFactory-Admins`, `GG-ITFactory-Users`, and `GG-ITFactory-Managers` for critical projects |
 
 ---
 
@@ -91,7 +94,38 @@ Replace them with yours.
 
 **Where:** the Rocky Linux 10 server.
 
-The VM needs 2 CPUs, 4 GB of memory and 30 GB of disk. On Proxmox, set its CPU type to `host`: Rocky Linux 10 needs a recent processor.
+**Size of the VM** (2.2):
+
+| | Lab, a few clusters | 5 Prism Centrals, 10,000 VMs, Flow logs on |
+|---|---|---|
+| vCPU | 4 | 8 |
+| Memory | 8 GB | 16 GB |
+| System disk | 30 GB | 30 GB |
+| Second disk, for Docker (`/var/lib/docker`: images, the database, the traffic totals) | 100 GB | 200 GB |
+| Network card | 1, with 2 queues | 1, with 4 queues |
+
+The CPU type matters: Rocky Linux 10 needs x86-64-v3 (AVX2), and the encryption of every secret uses AES-NI. On Nutanix AHV, with the VM off, from a CVM (as `nutanix`):
+
+```bash
+read -rp "Name of the VM in Prism: " VM
+acli vm.update "$VM" cpu_passthrough=true
+acli vm.nic_get "$VM"
+```
+
+Then, with the MAC address the last line shows, give its card 4 queues: `acli vm.nic_update "$VM" <that MAC> queues=4` (2 for a lab). On Proxmox, set its CPU type to `host`.
+
+**1.0 The disk for Docker**, before Docker is installed. The command formats only a disk with nothing on it, and stops otherwise:
+
+```bash
+lsblk -dno NAME,SIZE,TYPE | awk '$3 == "disk"'
+read -rp "Disk for Docker, as listed above (such as sdb): " DISK
+[ -b "/dev/$DISK" ] && [ -z "$(lsblk -no FSTYPE,MOUNTPOINT "/dev/$DISK" | tr -d ' \n')" ] && sudo mkfs.xfs -q -L docker "/dev/$DISK" && echo "Formatted /dev/$DISK" || echo "Stop: /dev/$DISK is not an empty disk."
+grep -q 'LABEL=docker' /etc/fstab || echo 'LABEL=docker /var/lib/docker xfs defaults,noatime 0 0' | sudo tee -a /etc/fstab
+sudo mkdir -p /var/lib/docker && sudo systemctl daemon-reload && sudo mount /var/lib/docker && sudo restorecon -R /var/lib/docker
+df -h /var/lib/docker
+```
+
+The last line shows the size of the new disk on `/var/lib/docker`.
 
 **1.1 Install Docker.** The first line matters on Rocky Linux 10: without `kernel-modules-extra` and `iptables-nft`, Docker cannot set up its network and does not start.
 
@@ -139,14 +173,14 @@ sudo systemctl restart docker
 >
 > **If other containers already run on this server**, the setting applies to them too. Those that use a folder of the server need `:z` after its name, or they get `Permission denied`.
 
-There is nothing else to set: the files of Adminbox already carry their SELinux label, and Docker may use any port.
+There is nothing else to set: the files of IT Factory already carry their SELinux label, and Docker may use any port.
 
 **1.3 Give it a name**, with its reverse record (PTR): subnet scans use it to name what they find.
 
 | Your DNS | Command |
 |---|---|
-| FreeIPA, on an IPA server after `kinit admin` | `ipa dnsrecord-add myhomelab.local adminbox --a-rec=192.168.1.60 --a-create-reverse` |
-| Windows, in PowerShell | `Add-DnsServerResourceRecordA -ZoneName myhomelab.local -Name adminbox -IPv4Address 192.168.1.60 -CreatePtr` |
+| FreeIPA, on an IPA server after `kinit admin` | `ipa dnsrecord-add myhomelab.local it-factory --a-rec=192.168.1.60 --a-create-reverse` |
+| Windows, in PowerShell | `Add-DnsServerResourceRecordA -ZoneName myhomelab.local -Name it-factory -IPv4Address 192.168.1.60 -CreatePtr` |
 
 The reverse zone of the subnet must exist. On FreeIPA, if it does not: `ipa dnszone-add --name-from-ip=192.168.1.0/24`.
 
@@ -155,7 +189,7 @@ The reverse zone of the subnet must exist. On FreeIPA, if it does not: `ipa dnsz
 ```bash
 sudo docker info --format '{{.SecurityOptions}}'
 sudo docker run --rm hello-world
-getent hosts adminbox.myhomelab.local dc01.myhomelab.local dc02.myhomelab.local
+getent hosts it-factory.myhomelab.local dc01.myhomelab.local dc02.myhomelab.local
 ```
 
 You see a line with `name=selinux`, then `Hello from Docker!`, then three addresses. There is nothing to open in the firewall: Docker opens ports 80 and 443 itself.
@@ -170,14 +204,14 @@ You see a line with `name=selinux`, then `Hello from Docker!`, then three addres
 |---|---|---|
 | Where | New project, Create blank project | New repository |
 | Visibility | Private | Private |
-| Address used below | `git@gitlab.myhomelab.local:jerem/adminbox.git` | `git@github.com:YOUR-NAME/adminbox.git` |
+| Address used below | `git@gitlab.myhomelab.local:jerem/it-factory.git` | `git@github.com:YOUR-NAME/it-factory.git` |
 
 Is your address different? Use yours instead, here and in 2.2.
 
-**2.2 Send the code.** Unzip `adminbox-1.0d.zip` on your PC and open `adminbox.code-workspace` with Visual Studio Code. The folder is already a Git repository with every version in it, but without the address of your GitLab. In **Terminal, New Terminal**:
+**2.2 Send the code.** Unzip `it-factory-1.0d.zip` on your PC and open `it-factory.code-workspace` with Visual Studio Code. The folder is already a Git repository with every version in it, but without the address of your GitLab. In **Terminal, New Terminal**:
 
 ```bash
-git remote add origin git@gitlab.myhomelab.local:jerem/adminbox.git
+git remote add origin git@gitlab.myhomelab.local:jerem/it-factory.git
 git push -u origin main --tags
 ```
 
@@ -198,8 +232,8 @@ The master key, the `.env` file and the backups can never be pushed by mistake: 
 
 ```bash
 sudo mkdir -p -m 700 /root/.ssh
-sudo ssh-keygen -t ed25519 -N '' -C adminbox-server -f /root/.ssh/adminbox
-sudo cat /root/.ssh/adminbox.pub
+sudo ssh-keygen -t ed25519 -N '' -C it-factory-server -f /root/.ssh/it-factory
+sudo cat /root/.ssh/it-factory.pub
 ```
 
 Copy the line it prints into the project:
@@ -211,7 +245,7 @@ Copy the line it prints into the project:
 **Check:**
 
 ```bash
-sudo ssh -T -i /root/.ssh/adminbox git@gitlab.myhomelab.local
+sudo ssh -T -i /root/.ssh/it-factory git@gitlab.myhomelab.local
 ```
 
 Accept the server's fingerprint the first time. You see a welcome message, without being asked for a password. For GitHub, use `git@github.com`.
@@ -225,41 +259,41 @@ If it asks for a password, GitLab does not know this key, or it is not enabled o
 **3.1** On your PC, in the same terminal as in 2.2. This prints the next command, with the address of your project in it:
 
 ```bash
-echo "sudo git -c core.sshCommand='ssh -i /root/.ssh/adminbox' clone $(git remote get-url origin) /opt/adminbox"
+echo "sudo git -c core.sshCommand='ssh -i /root/.ssh/it-factory' clone $(git remote get-url origin) /opt/it-factory"
 ```
 
 **3.2** On the server, paste the line it printed. Then:
 
 ```bash
-cd /opt/adminbox
-sudo git config core.sshCommand 'ssh -i /root/.ssh/adminbox'
+cd /opt/it-factory
+sudo git config core.sshCommand 'ssh -i /root/.ssh/it-factory'
 ```
 
 **Check:** `ls` shows `docker-compose.yml`, `Dockerfile` and `scripts`.
 
 ## Step 4. Create the key and the settings
 
-**Where:** the server, in `/opt/adminbox`.
+**Where:** the server, in `/opt/it-factory`.
 
 ```bash
-cd /opt/adminbox
-sudo bash scripts/setup.sh adminbox.myhomelab.local
+cd /opt/it-factory
+sudo bash scripts/setup.sh it-factory.myhomelab.local
 ```
 
 > **Save the master key now.** Show it with the command below, and keep a copy in a safe place that is not this server and not next to the backups.
 >
 > ```bash
-> sudo cat /etc/adminbox/master.key
+> sudo cat /etc/it-factory/master.key
 > ```
 
 **Check:** the last line of the script starts with `Ready.` Running the script again is safe: it never replaces an existing key.
 
-## Step 5. Start Adminbox
+## Step 5. Start IT Factory
 
-**Where:** the server, in `/opt/adminbox`.
+**Where:** the server, in `/opt/it-factory`.
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo docker compose up -d --build
 ```
 
@@ -271,13 +305,44 @@ The first time takes a few minutes.
 sudo bash scripts/check.sh
 ```
 
-Every line starts with `OK`, and the last one is `Everything is fine.` Then check that SELinux protects Adminbox:
+Every line starts with `OK`, and the last one is `Everything is fine.` Then check that SELinux protects IT Factory:
 
 ```bash
 sudo docker compose exec app cat /proc/1/attr/current
 ```
 
 You see `container_t` in the line. If you see `spc_t` instead, do step 1.2, then `sudo docker compose up -d --force-recreate`.
+
+**5.1 Tune Rocky Linux for IT Factory** (2.2). First see what would change; nothing is changed by `check`:
+
+```bash
+cd /opt/it-factory
+sudo bash scripts/tune-rocky.sh check
+```
+
+Each line starts with `OK` or `CHANGE`. Then make the changes, restart Docker, and size the database from the memory of the server:
+
+```bash
+sudo bash scripts/tune-rocky.sh apply
+sudo systemctl restart docker && sudo docker compose up -d
+sudo bash scripts/tune-rocky.sh db
+sudo docker compose up -d db && sudo docker compose restart db app
+sudo bash scripts/tune-rocky.sh check
+```
+
+What `apply` changes, each file kept first in `/etc/it-factory/tuning-backup`:
+
+| What | Value | Why |
+|---|---|---|
+| tuned profile `it-factory-vm` | `virtual-guest`, swappiness 10, transparent huge pages on request only, dirty pages written early | PostgreSQL and the containers keep their memory, writes come in small steps |
+| `/etc/sysctl.d/90-it-factory-net.conf` | BBR with fq, UDP receive buffers 25 MB, longer queues (16,384 packets, 4,096 connections) | Syslog bursts of Flow logs are not lost; HTTPS stays fast |
+| `/etc/udev/rules.d/60-it-factory-disks.rules` | No I/O scheduler on virtual disks | The CVM already orders the writes |
+| `fstrim.timer` | Each week | Freed blocks go back to the Nutanix storage container |
+| journald | 1 GB, 3 months at most | The system disk does not fill up |
+| `/etc/docker/daemon.json` | `live-restore`, no userland proxy, logs rotated (10 MB × 5), 65,536 open files | Containers keep running while Docker restarts; published ports by NAT only, which keeps the address of each Prism Central for Flow logs |
+| PostgreSQL (`db`) | A quarter of the memory for its buffers (8 GB at most), half as cache, 4 GB of WAL between checkpoints, lz4 WAL compression, costs for SSD | Kept with the data (`ALTER SYSTEM`), so a replica made from it has them too |
+
+To put everything back as it was: `sudo bash scripts/tune-rocky.sh undo`, then `sudo systemctl restart docker && sudo docker compose up -d`.
 
 ## Step 6. Sign in for the first time
 
@@ -286,13 +351,13 @@ You see `container_t` in the line. If you see `spc_t` instead, do step 1.2, then
 **6.1** Create the password of the emergency account. It is shown once: save it.
 
 ```bash
-cd /opt/adminbox
-sudo docker compose exec app python -m adminbox set-emergency-password
+cd /opt/it-factory
+sudo docker compose exec app python -m itfactory set-emergency-password
 ```
 
-**6.2** Open `https://adminbox.myhomelab.local`. Accept the browser's warning: the certificate is self-signed until step 8. Sign in as `emergency`.
+**6.2** Open `https://it-factory.myhomelab.local`. Accept the browser's warning: the certificate is self-signed until step 8. Sign in as `emergency`.
 
-**6.3** Publish your certificate authorities, so that Adminbox trusts your servers: **Administration, Certificates, Publish a certificate**. Choose the file, **For: Certificate authority**, **Publish**. Do it once for the Root CA and once for the Sub CA.
+**6.3** Publish your certificate authorities, so that IT Factory trusts your servers: **Administration, Certificates, Publish a certificate**. Choose the file, **For: Certificate authority**, **Publish**. Do it once for the Root CA and once for the Sub CA.
 
 To get the files, on each CA server:
 
@@ -309,15 +374,15 @@ certutil -ca.cert my-ca.cer
 **7.1** Create the service account and the two groups, in PowerShell:
 
 ```powershell
-New-ADUser -Name svc-adminbox -SamAccountName svc-adminbox -UserPrincipalName svc-adminbox@myhomelab.local -AccountPassword (Read-Host -AsSecureString "Password") -Enabled $true -PasswordNeverExpires $true -CannotChangePassword $true
-New-ADGroup -Name GG-Adminbox-Admins -GroupScope Global
-New-ADGroup -Name GG-Adminbox-Users -GroupScope Global
-Add-ADGroupMember GG-Adminbox-Admins jeremie.moreau
+New-ADUser -Name svc-it-factory -SamAccountName svc-it-factory -UserPrincipalName svc-it-factory@myhomelab.local -AccountPassword (Read-Host -AsSecureString "Password") -Enabled $true -PasswordNeverExpires $true -CannotChangePassword $true
+New-ADGroup -Name GG-ITFactory-Admins -GroupScope Global
+New-ADGroup -Name GG-ITFactory-Users -GroupScope Global
+Add-ADGroupMember GG-ITFactory-Admins jeremie.moreau
 ```
 
 This account only reads the directory. It needs no other right.
 
-**7.2** In Adminbox: **Administration, Directories, Add directory, Active Directory**.
+**7.2** In IT Factory: **Administration, Directories, Add directory, Active Directory**.
 
 | Field | Value |
 |---|---|
@@ -326,13 +391,13 @@ This account only reads the directory. It needs no other right.
 | Server 2 | `dc02.myhomelab.local` |
 | Method | LDAPS, port 636 |
 | Certificate of the CA | Leave empty: you published it in step 6 |
-| Account | `svc-adminbox@myhomelab.local` |
+| Account | `svc-it-factory@myhomelab.local` |
 | Password | The one you just chose |
 | Search base, user name attribute | Leave empty |
 
 Press **Test connection**. Four lines must be green. Then **Save directory**.
 
-**7.3** **Groups and rights** opens. Find `GG-Adminbox-Admins`, choose **Admin**. Find `GG-Adminbox-Users`, choose **User**. Press **Save rights**.
+**7.3** **Groups and rights** opens. Find `GG-ITFactory-Admins`, choose **Admin**. Find `GG-ITFactory-Users`, choose **User**. Press **Save rights**.
 
 **Check:** sign out, and sign in with your own account. You see **Administration** in the menu. Keep the emergency password in a safe place: from now on you do not need it.
 
@@ -344,10 +409,10 @@ The same, with FreeIPA as the directory. Do 6.3 with the IPA CA first: it is `/e
 
 ```bash
 ldapadd -x -H ldaps://ipa01.myhomelab.local -D "cn=Directory Manager" -W <<'EOF'
-dn: uid=svc-adminbox,cn=sysaccounts,cn=etc,dc=myhomelab,dc=local
+dn: uid=svc-it-factory,cn=sysaccounts,cn=etc,dc=myhomelab,dc=local
 objectclass: account
 objectclass: simplesecurityobject
-uid: svc-adminbox
+uid: svc-it-factory
 userPassword: CHOOSE-A-LONG-PASSWORD
 passwordExpirationTime: 20380119031407Z
 nsIdleTimeout: 0
@@ -358,9 +423,9 @@ Then the groups:
 
 ```bash
 kinit admin
-ipa group-add adminbox-admins --desc "Adminbox admins"
-ipa group-add adminbox-users --desc "Adminbox users"
-ipa group-add-member adminbox-admins --users=jeremie.moreau
+ipa group-add it-factory-admins --desc "IT Factory admins"
+ipa group-add it-factory-users --desc "IT Factory users"
+ipa group-add-member it-factory-admins --users=jeremie.moreau
 ```
 
 **7.2** **Administration, Directories, Add directory, LDAP**:
@@ -370,12 +435,12 @@ ipa group-add-member adminbox-admins --users=jeremie.moreau
 | Directory name | `myhomelab.local` |
 | Server 1, Server 2 | `ipa01.myhomelab.local`, `ipa02.myhomelab.local` |
 | Method | LDAPS, port 636 |
-| Account | `uid=svc-adminbox,cn=sysaccounts,cn=etc,dc=myhomelab,dc=local` |
+| Account | `uid=svc-it-factory,cn=sysaccounts,cn=etc,dc=myhomelab,dc=local` |
 | Password | The one in 7.1 |
 | Search base | `cn=accounts,dc=myhomelab,dc=local` |
 | User name attribute | Leave empty: it is `uid` |
 
-**7.3** In **Groups and rights**: `adminbox-admins` **Admin**, `adminbox-users` **User**, and a managers group if you use critical projects.
+**7.3** In **Groups and rights**: `it-factory-admins` **Admin**, `it-factory-users` **User**, and a managers group if you use critical projects.
 
 **Check:** **Test connection** shows four green lines, then sign in with your IPA account.
 
@@ -383,36 +448,36 @@ ipa group-add-member adminbox-admins --users=jeremie.moreau
 
 **Where:** your browser, then the Windows PKI server.
 
-Adminbox asks for its own certificate with its own tool.
+IT Factory asks for its own certificate with its own tool.
 
-1. In Adminbox, **Certificates, Request a certificate**. FQDN: `adminbox.myhomelab.local`. Press **Send request**.
+1. In IT Factory, **Certificates, Request a certificate**. FQDN: `it-factory.myhomelab.local`. Press **Send request**.
 2. **Administration, Certificates**: press **Download request (CSR)** and copy the file to the PKI server.
 3. On the PKI server:
    ```powershell
-   certreq -submit -attrib "CertificateTemplate:WebServer" adminbox.myhomelab.local.csr adminbox.myhomelab.local.cer
+   certreq -submit -attrib "CertificateTemplate:WebServer" it-factory.myhomelab.local.csr it-factory.myhomelab.local.cer
    ```
 4. Back in **Administration, Certificates**: choose the `.cer` file, press **Issue certificate**.
-5. In **Certificates**, open `adminbox.myhomelab.local`. Download **Server + Sub CA + Root CA** and **Private key**.
+5. In **Certificates**, open `it-factory.myhomelab.local`. Download **Server + Sub CA + Root CA** and **Private key**.
 6. **Administration, General settings, My own certificate**: choose the two files, press **Save settings**.
 7. Delete the two files from your PC.
 
-**Check:** close the browser and open `https://adminbox.myhomelab.local` again. There is no warning any more, as long as the PC trusts your Root CA.
+**Check:** close the browser and open `https://it-factory.myhomelab.local` again. There is no warning any more, as long as the PC trusts your Root CA.
 
 ## Step 9. Back up every night
 
 **Where:** the server.
 
 ```bash
-sudo tee /etc/systemd/system/adminbox-backup.service >/dev/null <<'EOF'
+sudo tee /etc/systemd/system/it-factory-backup.service >/dev/null <<'EOF'
 [Unit]
-Description=Adminbox backup
+Description=IT Factory backup
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/bash /opt/adminbox/scripts/backup.sh
+ExecStart=/usr/bin/bash /opt/it-factory/scripts/backup.sh
 EOF
-sudo tee /etc/systemd/system/adminbox-backup.timer >/dev/null <<'EOF'
+sudo tee /etc/systemd/system/it-factory-backup.timer >/dev/null <<'EOF'
 [Unit]
-Description=Adminbox backup, every night
+Description=IT Factory backup, every night
 [Timer]
 OnCalendar=*-*-* 02:00
 Persistent=true
@@ -420,29 +485,29 @@ Persistent=true
 WantedBy=timers.target
 EOF
 sudo systemctl daemon-reload
-sudo systemctl enable --now adminbox-backup.timer
-sudo systemctl start adminbox-backup.service
+sudo systemctl enable --now it-factory-backup.timer
+sudo systemctl start it-factory-backup.service
 ```
 
-It keeps the last 14 copies in `/opt/adminbox/backups`. Copy that folder to another machine, such as your NAS, but **never next to the master key**.
+It keeps the last 14 copies in `/opt/it-factory/backups`. Copy that folder to another machine, such as your NAS, but **never next to the master key**.
 
-**Check:** `sudo ls -l /opt/adminbox/backups` shows one file with today's date.
+**Check:** `sudo ls -l /opt/it-factory/backups` shows one file with today's date.
 
 ## Step 10. Add Authentik (optional)
 
 **Where:** your browser. Publish the CA of Authentik first, as in step 6.3.
 
-1. In Adminbox: **Administration, Directories, Add directory, SAML**. Name: `Authentik`. Keep this page open: it shows two addresses.
+1. In IT Factory: **Administration, Directories, Add directory, SAML**. Name: `Authentik`. Keep this page open: it shows two addresses.
 2. In Authentik: create an application with a **SAML provider**.
 
 | Authentik | Value |
 |---|---|
-| ACS URL | The **return address** shown by Adminbox |
-| Audience | The **audience** shown by Adminbox |
+| ACS URL | The **return address** shown by IT Factory |
+| Audience | The **audience** shown by IT Factory |
 | Service provider binding | Post |
 | Signing certificate | Choose one, and keep **Sign assertions** on |
 
-3. In Adminbox: **Metadata address** is `https://authentik.myhomelab.local/application/saml/APPLICATION-SLUG/metadata/`. Press **Test connection**, then **Save directory**.
+3. In IT Factory: **Metadata address** is `https://authentik.myhomelab.local/application/saml/APPLICATION-SLUG/metadata/`. Press **Test connection**, then **Save directory**.
 4. **Groups and rights** opens. Type the name of an Authentik group exactly, press **Add**, choose its right, and **Save rights**.
 
 **Check:** sign out. The sign-in page has a button **Sign in with Authentik**, and it works.
@@ -486,7 +551,7 @@ The clusters and applications you entered in Network are already in the list. Ed
 
 **Switch fabrics** (from 2.0d). Two switches or more that work as one, such as a top-of-rack pair, become one component of type **Switch fabric**. In **Administration, Components**, press **New switch fabric**:
 
-1. Under **Found in the switch names**, Adminbox proposes the switches whose names differ only by their end (`ecx-r1r3-tor-sw1` and `ecx-r1r3-tor-sw2` give `ecx-r1r3-tor`). Click one to fill the name and tick its switches, or type a name and tick them yourself (two or more; a switch already in another fabric is greyed).
+1. Under **Found in the switch names**, IT Factory proposes the switches whose names differ only by their end (`ecx-r1r3-tor-sw1` and `ecx-r1r3-tor-sw2` give `ecx-r1r3-tor`). Click one to fill the name and tick its switches, or type a name and tick them yourself (two or more; a switch already in another fabric is greyed).
 2. Choose **How they work together**: MLAG, vPC, VLT, Stack or Other.
 3. **Create the fabric**.
 
@@ -498,22 +563,22 @@ The clusters and applications you entered in Network are already in the list. Ed
 
 **Where:** your browser, as an admin.
 
-1. **Administration, Teams, Add a team.** Give it a name, add one or more groups of your directory, **Save team**. Everyone in those groups is in the team, and can sign in as a user even without `GG-Adminbox-Users`.
+1. **Administration, Teams, Add a team.** Give it a name, add one or more groups of your directory, **Save team**. Everyone in those groups is in the team, and can sign in as a user even without `GG-ITFactory-Users`.
 2. **In an account**, under **Who can see it**, choose **Some teams** and add the team. Others no longer see that account, even by searching.
 3. **To protect a password**, tick **People must ask before they see the password**. Choose who answers (Admins or a team) and the longest time it may stay open.
 4. **Projects**: admins press **New project**. Users press **Ask for a project**; the request appears in **Approvals** for every admin. A project has a name, why (100 characters), an objective (500 characters, several lines), a start and an estimated due date, and links and files from the start.
-5. **Managers**: create the group `GG-Adminbox-Managers` in Active Directory and put the managers in it. In **Administration, Groups and rights**, give it the right **Manager**. A manager who is also an admin stays in `GG-Adminbox-Admins` too.
+5. **Managers**: create the group `GG-ITFactory-Managers` in Active Directory and put the managers in it. In **Administration, Groups and rights**, give it the right **Manager**. A manager who is also an admin stays in `GG-ITFactory-Admins` too.
 6. **Critical projects**: a manager opens a project, **Mark as critical**, and gives its due date. The owner then uses **Ask to change the due date**; another manager answers in **Approvals**.
 
 **Check:** sign in as a user of the team. The account is there, with **Ask for access** instead of the password. Ask, answer as an admin in **Approvals**, and the password opens until the time chosen.
 
-**Check the managers:** sign in as a manager, open a project: **Mark as critical** is there. As an admin who is not in `GG-Adminbox-Managers`, it is not.
+**Check the managers:** sign in as a manager, open a project: **Mark as critical** is there. As an admin who is not in `GG-ITFactory-Managers`, it is not.
 
 ## Step 13. Scan a subnet (optional)
 
-When you create a subnet, **Scan it now** is ticked: Adminbox pings every address and tries the usual ports, then shows what answered. On any subnet, **Network**, open it, **Scan now**.
+When you create a subnet, **Scan it now** is ticked: IT Factory pings every address and tries the usual ports, then shows what answered. On any subnet, **Network**, open it, **Scan now**.
 
-Ping works without root rights: `docker-compose.yml` sets `net.ipv4.ping_group_range` for the Adminbox container only. Nothing is needed on the server. On Kubernetes, the Helm chart sets the same setting, which Kubernetes counts as safe.
+Ping works without root rights: `docker-compose.yml` sets `net.ipv4.ping_group_range` for the IT Factory container only. Nothing is needed on the server. On Kubernetes, the Helm chart sets the same setting, which Kubernetes counts as safe.
 
 **Check:** the subnet page shows **Last scan**, and the addresses that answered are orange: **In use, found by scan**.
 
@@ -602,7 +667,7 @@ The form opens on **Check and create**, filled. A line it cannot use is listed w
 | Admins | Admins must have one: they set it up at their next sign-in. Users may turn it on. |
 | Everyone | Everyone sets one up at their next sign-in. |
 
-**What people need:** any authenticator app. On a phone: Microsoft Authenticator (**+**, **Other account**), Okta Verify (**+**, **Other**), Google Authenticator, FreeOTP or Aegis. Without a phone: KeePassXC or Bitwarden on the PC. The app reads the picture on the screen and computes the 6 digits by itself: it never talks to Adminbox, and Adminbox needs no Internet. When a code is set up, Adminbox shows 10 **recovery codes**, once: each works one time instead of a code.
+**What people need:** any authenticator app. On a phone: Microsoft Authenticator (**+**, **Other account**), Okta Verify (**+**, **Other**), Google Authenticator, FreeOTP or Aegis. Without a phone: KeePassXC or Bitwarden on the PC. The app reads the picture on the screen and computes the 6 digits by itself: it never talks to IT Factory, and IT Factory needs no Internet. When a code is set up, IT Factory shows 10 **recovery codes**, once: each works one time instead of a code.
 
 **What the server needs:** the right time, within 30 seconds. On Rocky Linux:
 
@@ -626,12 +691,12 @@ timedatectl | grep -i synchronized
 1. Tick **Send the activity to a syslog server**, type the server and the port. Keep **TLS (encrypted)** on port 6514 when the server is outside your network: with UDP or TCP, names and addresses cross in clear text, and the page says so.
 2. Its certificate must be signed by a public CA, or by a CA in **Certificates** (your SUBCA2026 chain). If the server asks for a client certificate, tick **The server asks for a client certificate** and give the certificate and its key, as PEM.
 3. **Facility** (`local0` by default) and **What to send**: everything in Activity, or the sign-ins only.
-4. **Send a test message**, then look for `Adminbox test message` on the server. Then **Save**.
+4. **Send a test message**, then look for `IT Factory test message` on the server. Then **Save**.
 
 Each line is RFC 5424, such as:
 
 ```
-<133>1 2026-12-12T21:04:03.665+01:00 adminbox.myhomelab.local adminbox - signin [adminbox@32473 who="jerem@myhomelab.local" ip="10.0.10.25" action="Signed in" target="myhomelab.local" detail="Admin, phone code"] Signed in: myhomelab.local by jerem@myhomelab.local from 10.0.10.25
+<133>1 2026-12-12T21:04:03.665+01:00 it-factory.myhomelab.local it-factory - signin [it-factory@32473 who="jerem@myhomelab.local" ip="10.0.10.25" action="Signed in" target="myhomelab.local" detail="Admin, phone code"] Signed in: myhomelab.local by jerem@myhomelab.local from 10.0.10.25
 ```
 
 A wrong password is a warning (severity 4), an emergency sign-in an alert (1), the rest a notice (5).
@@ -639,22 +704,22 @@ A wrong password is a warning (severity 4), an emergency sign-in an alert (1), t
 ### Prometheus and Grafana, on Docker
 
 1. In **Logs and monitoring**, tick **Publish the numbers for Prometheus**, then **Make a token**. Copy it: it is shown only once.
-2. On the server, as root, in `/opt/adminbox`:
+2. On the server, as root, in `/opt/it-factory`:
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo bash scripts/setup-monitoring.sh
 ```
 
-It asks for the token, writes the settings in `/etc/adminbox/monitoring`, adds `monitoring` to `COMPOSE_PROFILES` in `.env`, and starts Prometheus and Grafana. Prometheus is only on the internal network `adminbox_monitoring` and reads Adminbox over HTTPS. Grafana answers on port 3000, over HTTPS, with a self-signed certificate at first (put one from your CA in `/etc/adminbox/monitoring/grafana.crt` and `grafana.key`).
+It asks for the token, writes the settings in `/etc/it-factory/monitoring`, adds `monitoring` to `COMPOSE_PROFILES` in `.env`, and starts Prometheus and Grafana. Prometheus is only on the internal network `it-factory_monitoring` and reads IT Factory over HTTPS. Grafana answers on port 3000, over HTTPS, with a self-signed certificate at first (put one from your CA in `/etc/it-factory/monitoring/grafana.crt` and `grafana.key`).
 
-3. Open `https://adminbox.myhomelab.local:3000`, user `admin`, password:
+3. Open `https://it-factory.myhomelab.local:3000`, user `admin`, password:
 
 ```bash
-sudo cat /etc/adminbox/monitoring/grafana-admin.txt
+sudo cat /etc/it-factory/monitoring/grafana-admin.txt
 ```
 
-The dashboard **Adminbox** is in the folder **Adminbox**. The images come from Docker Hub by default: to take them from your Harbor, set `PROMETHEUS_IMAGE` and `GRAFANA_IMAGE` in `.env`.
+The dashboard **IT Factory** is in the folder **IT Factory**. The images come from Docker Hub by default: to take them from your Harbor, set `PROMETHEUS_IMAGE` and `GRAFANA_IMAGE` in `.env`.
 
 **Your own Prometheus and Grafana:** **Prometheus settings** and **Grafana dashboard** on the page give the scrape settings and the dashboard to import (**Dashboards, New, Import**).
 
@@ -664,11 +729,11 @@ With kube-prometheus-stack, after **Make a token**:
 
 ```bash
 read -rsp "Token: " TOKEN; echo
-kubectl -n adminbox create secret generic adminbox-metrics-token --from-literal=token="$TOKEN"
-helm upgrade adminbox helm/adminbox -n adminbox --reuse-values --set monitoring.serviceMonitor.enabled=true --set monitoring.grafanaDashboard=true --set-string monitoring.serviceMonitor.labels.release=kube-prometheus-stack
+kubectl -n it-factory create secret generic it-factory-metrics-token --from-literal=token="$TOKEN"
+helm upgrade it-factory helm/it-factory -n it-factory --reuse-values --set monitoring.serviceMonitor.enabled=true --set monitoring.grafanaDashboard=true --set-string monitoring.serviceMonitor.labels.release=kube-prometheus-stack
 ```
 
-**Check:** in Grafana, the dashboard **Adminbox**, with **Signed in** above 0 after your own sign-in.
+**Check:** in Grafana, the dashboard **IT Factory**, with **Signed in** above 0 after your own sign-in.
 
 ## Step 18. Ways in, and New cluster from a scan (optional)
 
@@ -688,7 +753,7 @@ helm upgrade adminbox helm/adminbox -n adminbox --reuse-values --set monitoring.
 4. **Notice** (optional), such as `Authorized use only. Everything you do here is recorded.` Tick **People must accept the notice before they sign in** if your rules ask for it: the **Sign in** button, and the buttons of Authentik or another provider, wait for **I have read and accept this notice**, and each sign-in in **Activity** then says `notice accepted`.
 5. **Preview** shows the page as you type. Press **Save settings**.
 
-The pictures are checked on the server too: Adminbox reads their first bytes, not their name, refuses SVG (a drawing that can hold a script), and removes what a photo says about where and when it was taken. They are kept in the database, so backups, moves and copies take them along, and served at `/look/pic` and `/look/logo` by Adminbox itself.
+The pictures are checked on the server too: IT Factory reads their first bytes, not their name, refuses SVG (a drawing that can hold a script), and removes what a photo says about where and when it was taken. They are kept in the database, so backups, moves and copies take them along, and served at `/look/pic` and `/look/logo` by IT Factory itself.
 
 ## Step 20. VPCs and overlay (optional)
 
@@ -698,7 +763,7 @@ The pictures are checked on the server too: Adminbox reads their first bytes, no
 2. **External networks**, on the same page: **Add an external network** for each network the VPCs reach the outside through, such as `ext-routed`, `172.16.100.0/24`, VLAN 100, routed (untick **Behind NAT**), and `ext-nat`, `192.168.50.0/24`, VLAN 50, behind NAT.
 3. **VPCs, Add a VPC:** name, platform (Nutanix Flow Virtual Networking, or VMware NSX with its Tier-0 gateway), routing (**NAT** with floating IPs, or **No-NAT** with BGP), the external network, the overlay subnets, then the BGP gateways and peers (No-NAT) or the floating IPs (NAT). **Path to the switches** shows the way out, down to the top-of-rack pair.
 4. **Checks:** what often breaks an overlay: MTU, size of the TEP pool, the same range announced twice, a stretched subnet announced by both sites, a routed VPC with a single BGP gateway, floating IPs outside their network.
-5. **Import:** paste the answers of Prism Central (`GET /api/networking/v4.0/config/vpcs`, `/subnets`, `/floating-ips`) or of NSX Manager (`GET /policy/api/v1/infra/tier-1s` and `/infra/segments`), together, as JSON, then **Read it** and **Import**. VPCs already here, by name, are kept as they are. Adminbox does not call Prism Central or NSX itself.
+5. **Import:** paste the answers of Prism Central (`GET /api/networking/v4.0/config/vpcs`, `/subnets`, `/floating-ips`) or of NSX Manager (`GET /policy/api/v1/infra/tier-1s` and `/infra/segments`), together, as JSON, then **Read it** and **Import**. VPCs already here, by name, are kept as they are. IT Factory does not call Prism Central or NSX itself.
 6. **VPC traffic** (from 2.1): **Network, VPC traffic** draws how traffic goes through a VPC, from what this page holds: north-south (**VM to outside**, **Outside to a VM**) and east-west (**VM to VM, same VPC**, **VPC to VPC**), each step with the addresses it uses (SNAT and floating IPs for NAT; BGP gateways and kept addresses for No NAT), and a table of the differences. Users see it too, read only; untick **Users see VPC traffic in Network** to keep it for admins.
 
 ## Step 21. Licences (optional)
@@ -734,7 +799,7 @@ Every booking, answer, cancellation and change of the settings is written in **A
 1. **If a manager approves first** (the usual choice): in **Groups and rights**, give the **Manager** right to the group of your managers. Without it, a form that asks for approval cannot be published, so that no demand waits forever.
 2. **The team that answers:** in **Teams**, make the team, such as `Network team` with the group of your network engineers. Without a team, the admins answer.
 3. **IT demand forms:** start from an example (**New subnet**, **Firewall opening**, **DNS record**, **Deploy a solution**, **New virtual machine**, **Service account**) or from **New form**.
-4. **Fields:** drag elements onto the form, or click them: short and long text, number, date, list, several choices, yes or no, table, heading, help text; and **Lists from Adminbox** (environments, AHV clusters, subnets, components of a type, projects, teams, servers). Click a field to set it: **Look** (label, help), **Values** (the choices, or which Adminbox data; for a list, **People can type a new choice**), **Rules** (needed, smallest and largest, a pattern, **Show when** another field has a value).
+4. **Fields:** drag elements onto the form, or click them: short and long text, number, date, list, several choices, yes or no, table, heading, help text; and **Lists from IT Factory** (environments, AHV clusters, subnets, components of a type, projects, teams, servers). Click a field to set it: **Look** (label, help), **Values** (the choices, or which IT Factory data; for a list, **People can type a new choice**), **Rules** (needed, smallest and largest, a pattern, **Show when** another field has a value).
 5. **Who can ask:** everyone, some teams, or admins only. **Approval and team:** a manager first or not, the team that answers, the category in IT demands, the expected time. **Automation (planned)** says what comes after 1.9.
 6. **Preview**, then **Publish in IT demands**. Later changes stay a draft until you publish again: people always fill the published copy. **Hide from IT demands** stops new demands; demands already sent go on.
 7. **New choices people typed** appear at the top of the page: **Keep it** adds the choice to the list of its form, for everyone.
@@ -745,55 +810,55 @@ People choose a form in **IT demands, Forms**, fill it, and **Send the demand**.
 
 **Where:** your browser, as an admin, and Prism. From 1.9.
 
-1. **In Prism Central** (or the Prism Element of a cluster without Prism Central): make a local user, or use a directory user, with the role **Viewer**. Adminbox only reads: it never changes anything and never starts an LCM inventory.
-2. **In Adminbox, the vault:** add that account, such as `svc-prism-ro`, with its password, **without approval** (Adminbox reads Prism by itself, at night too).
+1. **In Prism Central** (or the Prism Element of a cluster without Prism Central): make a local user, or use a directory user, with the role **Viewer**. IT Factory only reads: it never changes anything and never starts an LCM inventory.
+2. **In IT Factory, the vault:** add that account, such as `svc-prism-ro`, with its password, **without approval** (IT Factory reads Prism by itself, at night too).
 3. **Components:** open the Prism Central (type **Prism Central**) or the AHV cluster, **Edit**, section **Versions from Prism**: the address (such as `https://pc01.emeagso2026.local:9440`), the account, **Read again at each automatic scan**, then **Save and read now**.
-4. Adminbox reads, with the v4 API of Prism Central: AOS and NCC of each cluster, Prism Central itself, AHV of each node, and what LCM found (Foundation, Files, Objects, NKP, firmware) with the versions LCM can upgrade to. A Prism Element alone answers the older v2.0 API: AOS, NCC and AHV. Components are matched by name or address: the clusters, their nodes and their CVMs.
+4. IT Factory reads, with the v4 API of Prism Central: AOS and NCC of each cluster, Prism Central itself, AHV of each node, and what LCM found (Foundation, Files, Objects, NKP, firmware) with the versions LCM can upgrade to. A Prism Element alone answers the older v2.0 API: AOS, NCC and AHV. Components are matched by name or address: the clusters, their nodes and their CVMs.
 5. Each version shows **from Prism** and the date on the component's page; an update LCM offers shows as **available in LCM**, and in the **Versions** column of Components. Firmware is listed on each node's page.
 
-**Clusters, nodes and CVMs from Prism** (from 2.0b). In the same section, **Look for clusters, nodes and CVMs** reads, still with the Viewer account: each AHV cluster with its virtual IP, data services IP and FQDN; each node with its host name and its AHV, CVM and IPMI addresses; and from a Prism Central, each eth card of each node with its virtual switch (vs0, vs1…), the bond mode, and, when LLDP is on at the switches, the switch and the port it is plugged into. For each cluster Adminbox says **New**, the **changes** (missing nodes or CVMs, other addresses, another network) or **The same as in Components**, with notes: a card without LLDP keeps the switch and port you entered, a node that Prism no longer has is only noted. Each change goes through the checks of **New cluster** and **Edit the whole cluster**: Adminbox runs it and undoes it to show it, so a problem (a name already taken, an address on another component) shows before anything changes. Tick the clusters and press **Add or change the clusters ticked**: Prism is read again and the clusters ticked are made or changed. A switch found by LLDP that is not in Components is added (type Switch, its management address); a card is kept only with its switch. New clusters get the usual ways in: Prism Element on the cluster name, SSH as `admin` and `nutanix` on the virtual IP (it lands on the Prism leader CVM); each CVM SSH as `admin` and `nutanix` on its address; each node SSH as `root` and its IPMI page. **At each automatic scan, also add the new clusters, nodes and CVMs it finds** does the same without you, for what is new only; other differences are written in Activity. Without it, the scan writes once in Activity what Prism has that Components has not. A Prism Element alone gives the nodes and CVMs, not their network.
+**Clusters, nodes and CVMs from Prism** (from 2.0b). In the same section, **Look for clusters, nodes and CVMs** reads, still with the Viewer account: each AHV cluster with its virtual IP, data services IP and FQDN; each node with its host name and its AHV, CVM and IPMI addresses; and from a Prism Central, each eth card of each node with its virtual switch (vs0, vs1…), the bond mode, and, when LLDP is on at the switches, the switch and the port it is plugged into. For each cluster IT Factory says **New**, the **changes** (missing nodes or CVMs, other addresses, another network) or **The same as in Components**, with notes: a card without LLDP keeps the switch and port you entered, a node that Prism no longer has is only noted. Each change goes through the checks of **New cluster** and **Edit the whole cluster**: IT Factory runs it and undoes it to show it, so a problem (a name already taken, an address on another component) shows before anything changes. Tick the clusters and press **Add or change the clusters ticked**: Prism is read again and the clusters ticked are made or changed. A switch found by LLDP that is not in Components is added (type Switch, its management address); a card is kept only with its switch. New clusters get the usual ways in: Prism Element on the cluster name, SSH as `admin` and `nutanix` on the virtual IP (it lands on the Prism leader CVM); each CVM SSH as `admin` and `nutanix` on its address; each node SSH as `root` and its IPMI page. **At each automatic scan, also add the new clusters, nodes and CVMs it finds** does the same without you, for what is new only; other differences are written in Activity. Without it, the scan writes once in Activity what Prism has that Components has not. A Prism Element alone gives the nodes and CVMs, not their network.
 
 **What runs on the clusters** (from 2.1). At each reading, a Prism Central is also asked, still with the Viewer role and only reading: the subnets (`GET /api/networking/v4.0/config/subnets`), the VMs (`/api/vmm/v4.0/ahv/config/vms` and `esxi/config/vms`), the user name of each owner (`/api/iam/v4.0/authn/users`), the project of each VM (`POST /api/nutanix/v3/vms/list`: a v3 list is asked by POST, it changes nothing), the storage containers and their usage, the volume groups and their disks, and the statistics of each cluster for the last hour (`/api/clustermgmt/v4.0/stats/clusters/{id}`). Each part is read on its own: a Prism that refuses one (an older version, a missing licence) keeps the others, and what was read before stays. They show in **Network** (Step 13: From Prism, VMs) and on each cluster's page, **Capacity and storage**: CPU, memory and storage with what is used, the VMs and what they were given, the containers (size, used, copies, compression, deduplication, erasure coding) and the volume groups (the largest 20; at most 100 are measured at each reading). The reading also records which Prism Central manages each cluster, for the map by levels (Step 11). Up to 5,000 VMs for each hypervisor are read.
 
-**Nutanix on ESXi or Hyper-V** (from 2.0e). Adminbox reads the hypervisor of each host: a cluster whose hosts run ESXi becomes a **Nutanix ESXi cluster** (Hyper-V: **Nutanix Hyper-V cluster**), its hosts' addresses are **ESXi host**, and its nodes get the ESXi **Host client** (`https://<host>/ui`, as root), SSH as root and IPMI. Prism gives the virtual switches of AHV only, so the network of ESXi nodes (vSwitches, port groups, in vCenter) stays what you entered. A cluster made from Prism before 2.0e as an AHV cluster is corrected the next time you **Look for clusters, nodes and CVMs**: it shows **AHV cluster → Nutanix ESXi cluster (its hosts run ESXi)** and **Host addresses now ESXi host on …**; tick it and **Add or change**.
+**Nutanix on ESXi or Hyper-V** (from 2.0e). IT Factory reads the hypervisor of each host: a cluster whose hosts run ESXi becomes a **Nutanix ESXi cluster** (Hyper-V: **Nutanix Hyper-V cluster**), its hosts' addresses are **ESXi host**, and its nodes get the ESXi **Host client** (`https://<host>/ui`, as root), SSH as root and IPMI. Prism gives the virtual switches of AHV only, so the network of ESXi nodes (vSwitches, port groups, in vCenter) stays what you entered. A cluster made from Prism before 2.0e as an AHV cluster is corrected the next time you **Look for clusters, nodes and CVMs**: it shows **AHV cluster → Nutanix ESXi cluster (its hosts run ESXi)** and **Host addresses now ESXi host on …**; tick it and **Add or change**.
 
-Adminbox must trust the certificate of Prism: if Prism has your own CA's certificate, publish that CA in **Certificates** (as for API forms). When the reading says the certificate is not signed by a trusted CA, press **Look at its certificates**: see [Step 26](#step-26-trust-the-ca-of-a-server-optional). Each reading, and each version that changed, is written in **Activity**; a reading that fails says why, on the component's page.
+IT Factory must trust the certificate of Prism: if Prism has your own CA's certificate, publish that CA in **Certificates** (as for API forms). When the reading says the certificate is not signed by a trusted CA, press **Look at its certificates**: see [Step 26](#step-26-trust-the-ca-of-a-server-optional). Each reading, and each version that changed, is written in **Activity**; a reading that fails says why, on the component's page.
 
-## Step 25. Change the address of Adminbox
+## Step 25. Change the address of IT Factory
 
 **Where:** your browser, as an admin: **General settings, Name**. From 1.9.
 
-1. Type the new name in **Address of Adminbox (FQDN)**, such as `adminbox.emeagso2026.local`, and press **Change the address**.
-2. With a self-signed certificate, Adminbox makes a new one for the new name at once. With your own certificate, it is kept, with a warning when it does not cover the new name: replace it in **HTTPS certificate**.
-3. Do what the green box lists, outside Adminbox: the DNS record (A and PTR), the return address in Authentik, and for Grafana `sudo bash scripts/setup-monitoring.sh` again (it reads the new name from Adminbox). Everyone signs in again at the new address.
+1. Type the new name in **Address of IT Factory (FQDN)**, such as `it-factory.emeagso2026.local`, and press **Change the address**.
+2. With a self-signed certificate, IT Factory makes a new one for the new name at once. With your own certificate, it is kept, with a warning when it does not cover the new name: replace it in **HTTPS certificate**.
+3. Do what the green box lists, outside IT Factory: the DNS record (A and PTR), the return address in Authentik, and for Grafana `sudo bash scripts/setup-monitoring.sh` again (it reads the new name from IT Factory). Everyone signs in again at the new address.
 
-The name is kept in the database and wins over `ADMINBOX_HOST` in `.env`, which is only the first name, given by `setup.sh`. To see it from the server: `sudo docker compose exec app python -m adminbox host`.
+The name is kept in the database and wins over `ITFACTORY_HOST` in `.env`, which is only the first name, given by `setup.sh`. To see it from the server: `sudo docker compose exec app python -m itfactory host`.
 
 ## Step 26. Trust the CA of a server (optional)
 
 **Where:** your browser, as an admin: **Certificates**, section **Trust the CA of a server**. From 1.9a.
 
-Adminbox calls some servers itself: Prism, API forms, the directories, syslog over TLS. It trusts only the certificate authorities published in **Certificates**, never the system's list. When a call says *not signed by a trusted CA*:
+IT Factory calls some servers itself: Prism, API forms, the directories, syslog over TLS. It trusts only the certificate authorities published in **Certificates**, never the system's list. When a call says *not signed by a trusted CA*:
 
 1. Type the address of the server, such as `pc-anna.emeagso2026.local:9440` (or paste its `https://` address), and press **Look at its certificates**. From the Prism section of a component, **Look at its certificates** does it for you.
-2. Adminbox lists what the server sends: its own certificate first, with its names, then the certificate authorities sent with it, each with who signed it, its end date and its **SHA-256 fingerprint**. It says whether it trusts the server now, and why not.
+2. IT Factory lists what the server sends: its own certificate first, with its names, then the certificate authorities sent with it, each with who signed it, its end date and its **SHA-256 fingerprint**. It says whether it trusts the server now, and why not.
 3. Compare the fingerprint with your PKI. On the PKI server or any machine with the file: `openssl x509 -in ROOTCA.cer -noout -fingerprint -sha256` (add `-inform der` if the file is binary).
-4. Press **Publish as CA** on the certificate authority that matches. Adminbox checks the server again: it should say **Adminbox trusts …**. Activity says *Certificate published*, with where it was read and its fingerprint.
-5. When the server does not send the root (most servers send their certificate and the subordinate CA only), the yellow box names it, such as `CN=ROOTCA`: publish it from your PKI with **Publish a certificate**, for **Certificate authority**. Publishing the subordinate CA alone is enough for Adminbox, but publishing the root as well lets users download the full chain.
+4. Press **Publish as CA** on the certificate authority that matches. IT Factory checks the server again: it should say **IT Factory trusts …**. Activity says *Certificate published*, with where it was read and its fingerprint.
+5. When the server does not send the root (most servers send their certificate and the subordinate CA only), the yellow box names it, such as `CN=ROOTCA`: publish it from your PKI with **Publish a certificate**, for **Certificate authority**. Publishing the subordinate CA alone is enough for IT Factory, but publishing the root as well lets users download the full chain.
 6. When the server signed its own certificate (Prism's certificate after installation), there is nothing to publish: give it a certificate signed by your PKI (on Prism: **Settings, SSL Certificate, Replace certificate**), then publish your PKI's certificate authority.
 
-Only admins can read a server or publish a certificate authority. Reading trusts nothing: nothing changes until you press **Publish as CA**. Addresses of the Adminbox server itself (127.0.0.1, link-local) are refused, as for every call.
+Only admins can read a server or publish a certificate authority. Reading trusts nothing: nothing changes until you press **Publish as CA**. Addresses of the IT Factory server itself (127.0.0.1, link-local) are refused, as for every call.
 
 ## Step 27. Automation of IT demands (optional)
 
 **Where:** your browser, as an admin: **IT demand forms**, a form, tab **Automation**. From 1.9b.
 
-1. **An account for the automation.** In the vault, add an account such as `svc-automation`, **without approval** (Adminbox uses it by itself), with only the rights the actions need: in Prism Central a role that can create subnets, in AWX a user that can launch the job templates (for a token, put the token as its password and choose **A token (Bearer)**).
+1. **An account for the automation.** In the vault, add an account such as `svc-automation`, **without approval** (IT Factory uses it by itself), with only the rights the actions need: in Prism Central a role that can create subnets, in AWX a user that can launch the job templates (for a token, put the token as its password and choose **A token (Bearer)**).
 2. **The certificate authority** of each system called must be published in **Certificates** ([Step 26](#step-26-trust-the-ca-of-a-server-optional) reads it for you).
 3. Tick **Run actions for each demand of this form**, then for each step (up to five, run in order; the first that fails stops the others):
    - **What it calls:** an action of an API model (read from a Swagger file in **API forms**): each input is filled by a field of the form, a fixed value, a text with placeholders, or the vault password for a secret input; **Make form fields for the needed inputs not filled** adds them to the form. Or a call written by hand: method, path, headers, a JSON body; **Paste a curl command** fills them from Prism Central's API explorer or Postman (a password, an Authorization header or a cookie are never kept), and **Make form fields from the values of the body** turns each value into a field. Or an **Ansible AWX job template**: its number and extra vars, followed until the job ends. A webhook is a call written by hand with **No sign-in**.
    - **Address:** `https://` and the host only, such as `https://pc-anna.emeagso2026.local:9440`. People's answers never change it.
-   - **Placeholders:** `{{field}}` (the key of a field), `{{subnet.cidr}}`, `{{subnet.vlan}}`, `{{cluster.fqdn}}` for lists from Adminbox, `{{demand.num}}`, `{{demand.whoName}}`, `{{demand.uuid}}` (a new UUID for each call, for `NTNX-Request-Id`), and values kept by an earlier step, such as `{{s1.task}}` from `$.data.extId`. In a JSON body, text values go in quotes and numbers without.
+   - **Placeholders:** `{{field}}` (the key of a field), `{{subnet.cidr}}`, `{{subnet.vlan}}`, `{{cluster.fqdn}}` for lists from IT Factory, `{{demand.num}}`, `{{demand.whoName}}`, `{{demand.uuid}}` (a new UUID for each call, for `NTNX-Request-Id`), and values kept by an earlier step, such as `{{s1.task}}` from `$.data.extId`. In a JSON body, text values go in quotes and numbers without.
 4. **When it runs:** **The team presses Run** (after approval, a person of the team checks the demand first), or **By itself** once a manager approves (or as soon as it is sent, when nobody approves). Tick **Mark the demand done when every step succeeds** to finish it without the team.
 5. Fill the form in **Preview**, then **Show the calls for the answers of the preview**: the calls as they would be sent. Nothing is sent. Then **Publish in IT demands**: publishing checks the accounts, the models and the needed inputs.
 
@@ -801,6 +866,68 @@ Only admins can read a server or publish a certificate authority. Reading trusts
 7. **A user name and password typed for one run** (from 2.0b), in **Test it** and on a demand: **Company ID** (`user@domain`, a directory account) or **Nutanix local account** (such as `admin`), for Prism Central's two sign-in pages. It is used for this run only: never saved, never in Activity, masked in what the run shows. On a demand, the team can make a **Dry run** before or after approval; it does not move the demand.
 
 The manager sees what the automation will call before approving. The team sees each run: what was sent and what came back, encrypted in the database, the password masked. The person who asked sees the result of each step. **Activity** says `IT demand automation started`, `IT demand automation ran` or `IT demand automation failed`, with the account used.
+
+## Step 28. Flow logs (optional)
+
+From 2.2. Prism Central sends the hit logs of its Flow Network Security policies over syslog; the container `it-factory-flows` counts them, and VM traffic on the Dependency map comes from these totals (Prism Central has no API for its flows yet).
+
+**Where:** the server, in `/opt/it-factory`, then each Prism Central.
+
+**28.1 Turn the receiver on.** It listens on port 5514, TCP and UDP, on the address of the server:
+
+```bash
+cd /opt/it-factory
+sudo bash scripts/setup-flows.sh
+```
+
+It ends with the address and port to give Prism Central.
+
+**28.2 Tell it which Prism Centrals to read.** Lines from any other address are dropped and counted: Docker publishes the port past firewalld, so this list is the check. Type the addresses of your Prism Centrals when asked:
+
+```bash
+read -rp "Addresses of your Prism Centrals, separated by spaces: " PCS
+sudo docker compose exec app python -m itfactory flows-settings --allow $PCS
+```
+
+**28.3 In each Prism Central**, as an admin: **Prism Central Settings**, **Syslog Server**, **+ Configure Syslog Server**: server name `it-factory-flows`, the IP address of this server, port `5514`, transport **TCP**. Then **Data Sources**, **Edit**: tick **Security Policy Hitlogs**, level **Informational**, **Save**. Prism Central also offers UDP and RELP; none has TLS, so the lines stay inside the lab. Then turn on the **policy hit logs** of each security policy; an AppType with no policy gets one in **Monitor**: it blocks nothing and logs what it sees.
+
+**Check:** after two minutes,
+
+```bash
+sudo docker compose exec app python -m itfactory flows-settings
+sudo bash scripts/check.sh
+```
+
+The first command shows the last minute: lines a second, lines not understood, and each Prism Central with its last line. `check.sh` shows `OK      Flow logs: the receiver counts`.
+
+What is kept: totals by hour and pair of addresses, port, protocol, action and policy, 14 days (`--vm` changes it, 1 to 31), and by day, 90 days (`--day`, 7 to 400). Never the lines. A line it cannot read is counted, and the last five, cut to 300 characters, stay in the setting `flows_status` until the next minute, to fix the reader. `/metrics` has `itfactory_flows_lines_total`, `itfactory_flows_unreadable_total`, `itfactory_flows_dropped_total` and `itfactory_flows_lines_per_second`. The totals are neither in backups nor in moves: they start again from the next hit logs. To turn it off: `sudo bash scripts/setup-flows.sh off`.
+
+## Step 29. ZTF for cluster deployment (optional)
+
+From 2.2. Cluster booking can deploy a booked cluster with the Zero Touch Framework (ZTF 2.1.1). It runs in the container `it-factory-ztf`, next to IT Factory.
+
+**Where:** the server, in `/opt/it-factory`. The first time, it needs GitHub and the image registries of ZTF's Dockerfile (Docker Hub and ghcr.io); without them, see below.
+
+```bash
+cd /opt/it-factory
+sudo bash scripts/setup-ztf.sh
+```
+
+It builds ZTF from its tag `v2.1.1` (target `runtime` of its own Dockerfile), adds the job server of IT Factory, makes a token in `/etc/it-factory/addons/ztf.token`, and starts the container. It ends with `{'ok': True, 'ztf': 'ztf, version 2.1.1', 'running': 0}` or close to it.
+
+**Without Internet:** build the image once on a machine that has it, keep it in Harbor, and give its address in `.env`:
+
+```bash
+git clone --depth 1 --branch v2.1.1 https://github.com/nutanixdev/zerotouch-framework.git
+docker build --target runtime -t naboo.emeagso2026.local/it-factory/ztf:2.1.1 zerotouch-framework
+docker push naboo.emeagso2026.local/it-factory/ztf:2.1.1
+```
+
+Then on the server: `echo 'ZTF_BASE_IMAGE=naboo.emeagso2026.local/it-factory/ztf:2.1.1' | sudo tee -a /opt/it-factory/.env` and `sudo bash scripts/setup-ztf.sh`.
+
+How it is protected: the container never gets the Docker socket and publishes no port. IT Factory gives it each job on the internal network `it-factory_addons`, with the token. The passwords of a run come with the job: `input.yml` only names them (`{var.ipmi_password}`), the job server writes them in a variables file in `/run/ztf`, which is memory, and deletes it when ZTF ends; the log shows them as `••••••`. A password written in the files themselves is refused. Each cluster keeps its ZTF state in the volume `it-factory_ztf_state`, so the destroy at the end of a booking finds what apply made. One job at a time per cluster; a job stops after 6 hours.
+
+**Check:** `sudo bash scripts/check.sh` shows `OK      ZTF: the job server answers`, `OK      ZTF has no access to Docker`, `OK      ZTF publishes no port` and `OK      the ZTF token is read only`. To turn it off: `sudo bash scripts/setup-ztf.sh off` (the state volume stays).
 
 Deployment is finished. Go to Part 2.
 
@@ -810,15 +937,15 @@ Deployment is finished. Go to Part 2.
 
 ## Test 1. Automated tests
 
-**Where:** the server, in `/opt/adminbox`. It uses its own empty database: your Adminbox is not touched.
+**Where:** the server, in `/opt/it-factory`. It uses its own empty database: your IT Factory is not touched.
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `606 passed`. If the test container cannot reach the Debian mirror to install Git, you see `598 passed, 8 skipped`: the 8 tests of the updater need Git. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `628 passed`. If the test container cannot reach the Debian mirror to install Git and ssh-keygen, you see `618 passed, 10 skipped`: the 10 tests of the updater need them. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 From 1.9, GitLab and GitHub first check the code quality: `ruff check .` for Python (rules in `ruff.toml`: errors, likely bugs, security, docstrings) and, in `frontend`, `npm run lint` (ESLint) and `npm run format` (Prettier). To run them on your PC, in the folder of the code:
 
@@ -833,11 +960,11 @@ cd frontend && npm ci && npm run lint && npm run format
 sudo bash scripts/check.sh
 ```
 
-**Expected:** `Everything is fine.` It checks the key, the containers, HTTPS, the redirection, and the database's network: nothing outside reaches it, it is only on an internal network, alone with Adminbox, and it cannot connect out, not even to the server.
+**Expected:** `Everything is fine.` It checks the key, the containers, HTTPS, the redirection, and the database's network: nothing outside reaches it, it is only on an internal network, alone with IT Factory, and it cannot connect out, not even to the server.
 
 ## Test 3. What people see
 
-You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adminbox-Users`. Use two browsers.
+You need two accounts: yours, in `GG-ITFactory-Admins`, and a test one in `GG-ITFactory-Users`. Use two browsers.
 
 | # | Do this | You must see |
 |---|---|---|
@@ -870,7 +997,7 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 | 27 | User: on the map, Ctrl+click a component. Then select a component, **Focus**, and open **Open this view in a new tab** in a private window | Its page opens in a new tab. The private window asks to sign in, then shows the same focused view |
 | 28 | Admin: **Administration, Component types**, rename `Switch` to `Leaf switch` | Every switch says `Leaf switch`, in **Components** and on the map |
 | 29 | Admin: **Administration, Categories**, **Add the usual ones**. In **Environments**, add a category to a server | A menu of main categories; pointing at one shows its categories |
-| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `adminbox-1.5b-update.bundle` | `It is not an Adminbox update`, and nothing changes |
+| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `it-factory-1.5b-update.bundle` | `It is not an IT Factory update`, and nothing changes |
 | 31 | Admin: **Administration, Components, New cluster**, Nutanix AHV, 3 nodes, as in [Step 15](#step-15-new-cluster-optional). On the Nodes step, type an address of the DHCP range | Red: `In the DHCP range of …`, and **Next** says what to fix |
 | 32 | Admin: finish and **Create** | The cluster's page, each address with what it is for. In **Network**, the addresses are taken, such as `Cluster virtual IP, ahv-dr` |
 | 33 | User: **Environments** | One row for the cluster, `3 nodes, 3 CVMs`. Select it: its nodes and CVMs are listed. There is no **New cluster** for a user |
@@ -879,19 +1006,19 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 | 36 | Sign out, sign in, **Use a recovery code instead** | Signed in. **Phone code** under your name says `9 of 10` |
 | 37 | User: sign in | No code asked. **Phone code** lets the user turn it on and off |
 | 38 | Admin: **Logs and monitoring**, syslog to your server, **Send a test message** | `Test message delivered to …` and the line on the server |
-| 39 | Admin: **Publish the numbers for Prometheus**, **Make a token**, then on the server `read -rsp "Token: " TOKEN; curl -sk -H "Authorization: Bearer $TOKEN" https://adminbox.myhomelab.local/metrics \| head` | Lines starting with `adminbox_`. Without the token: `401` |
+| 39 | Admin: **Publish the numbers for Prometheus**, **Make a token**, then on the server `read -rsp "Token: " TOKEN; curl -sk -H "Authorization: Bearer $TOKEN" https://it-factory.myhomelab.local/metrics \| head` | Lines starting with `itfactory_`. Without the token: `401` |
 | 40 | Admin: **Network**, a scanned subnet, **Make a cluster from this scan** | The rows to sort, **Open in New cluster** fills the form |
 | 41 | Admin: **General settings, Sign-in page**, **My picture** with an SVG file renamed `.png` | `… is not a PNG, JPEG or WebP picture` (the browser), or the same from the server |
 | 42 | Admin: a JPEG photo, a logo, a notice, **People must accept the notice before they sign in**, **Save settings**. Sign out | The picture and the logo; **Sign in** stays grey until **I have read and accept this notice** is ticked |
-| 43 | Admin: on the server, `curl -sk https://adminbox.myhomelab.local/look/pic \| strings \| grep -ci exif` | `0`: the photo details were removed |
+| 43 | Admin: on the server, `curl -sk https://it-factory.myhomelab.local/look/pic \| strings \| grep -ci exif` | `0`: the photo details were removed |
 | 44 | Admin: **VPCs and overlay**, a No-NAT VPC with the range of a subnet of **Network** | `… overlaps … of the physical network, and this VPC is routed.`, and **Save** stays grey |
 | 45 | Admin: **Licences, Add a licence**, **Windows Server 2022 Standard**, a serial number, quantity 1, with two servers in `w2k22ServerStd` | `There are 2 servers in w2k22ServerStd, more than the 1 bought.` After **Save**, the list shows only the last 5 characters and **2 servers, 1 bought** |
 | 46 | Admin: **Show** on that licence, then **Activity** | The serial number; **Activity** says `Licence serial shown` |
-| 47 | User: open `https://adminbox.myhomelab.local/#Licences` | The vault: there is no **Licences** for a user |
+| 47 | User: open `https://it-factory.myhomelab.local/#Licences` | The vault: there is no **Licences** for a user |
 | 48 | Admin: **Cluster booking, Clusters**, tick **Can be booked** for one AHV cluster. User: **Cluster booking, Book a cluster**, that cluster, from tomorrow for 3 days, a justification of a sentence, **Book** | `Booked`, and the booking is in the calendar |
 | 49 | The same admin: **Book a cluster**, the same cluster, dates that cross the user's booking | `These dates cross another booking: your booking will wait for an admin.` After **Ask an admin**: `Waiting for an admin`, and no **Approve** button on one's own booking |
 | 50 | A second admin: **Cluster booking, To answer**, open it, **Approve**; then **Activity** | `Nothing to answer.`; **Activity** says `Cluster booking approved` |
-| 51 | User: open `https://adminbox.myhomelab.local/#Bookings` | No **To answer** and no **Clusters** tab for a user |
+| 51 | User: open `https://it-factory.myhomelab.local/#Bookings` | No **To answer** and no **Clusters** tab for a user |
 | 52 | Admin: **Administration, Network**, **Scan all the subnets now** | `Scan of N subnets started`; each row says `Scanning, …%`, then `Scanned just now` |
 | 53 | Admin: tick **Scan the subnets by themselves**, every `1` hour, **Save automatic scans**; wait for the next hour | `Next automatic scan: …`. After it: `Scanned … ago, automatically`, and in **Activity** `Address answers` or `Address silent` for what changed |
 | 54 | Admin: a cluster's page, **Network of the nodes**. Type, for the second node, the port of the first one | Red: `… is used twice here`, and Save stays grey. Put it back, change a bond mode: **Save 1 change**, and the change is in **Activity** |
@@ -915,7 +1042,7 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 | 72 | Admin: a Nutanix cluster's page, **Edit**, **Next** | **Network of each node** with the vswitch, its bond mode and the switch of each NIC, then **Ports of each node** with the port of each node as saved |
 | 73 | Admin: change the switch of eth1, and one port, **Next** to **Check and save** | `Network of every node: …` and one line per port changed; after **Save**, the cluster's page **Depends on** lists the switches now used, and no longer the one left |
 | 74 | Admin: the same form, step **Cluster** | In **It depends on**, the switches are ticked by the network of the nodes and greyed; a switch no node uses says `not used by the nodes` |
-| 75 | Admin: **Groups and rights**, give **Manager** to a group; **Teams**, make `Network team`; **IT demand forms**, **New subnet** (an example) | The designer opens as a **Draft**: Elements, Lists from Adminbox, the form, and the settings of the field you click |
+| 75 | Admin: **Groups and rights**, give **Manager** to a group; **Teams**, make `Network team`; **IT demand forms**, **New subnet** (an example) | The designer opens as a **Draft**: Elements, Lists from IT Factory, the form, and the settings of the field you click |
 | 76 | Admin: drag **Yes or no** onto the form, set its label, **Rules**, **An answer is needed**; **Approval and team**, **Answered by** `Network team`; **Publish in IT demands** | **Published**; the list of forms says **Network team**, after a manager |
 | 77 | User: **IT demands**, **New subnet**, **Send the demand** without filling it | **Some answers are needed**, each missing answer marked in place |
 | 78 | User: fill it (two rows in **Firewall openings**), **Send the demand** | `DEM-0001 · New subnet`, **Waiting for a manager**, the steps Sent, Manager approves, Network team, Done |
@@ -924,23 +1051,23 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 | 81 | User: a list where people can type, type a new choice and send; admin: **IT demand forms** | **New choices people typed**; **Keep it** adds it to the list |
 | 82 | Admin: the vault, an account with the Viewer role of Prism, no approval; a Prism Central's form, **Versions from Prism**, **Save and read now** | **Last read** with the number of clusters, nodes and LCM items, and what changed; the clusters, nodes and CVMs get their versions, **from Prism** |
 | 83 | Admin: a wrong password in the vault for that account, **Read now** | `Prism refused the user name or the password.` in place, and **Versions not read from Prism** in Activity |
-| 84 | Admin: **General settings**, **Address of Adminbox (FQDN)**, a new name, **Change the address** | The green box: the new address, a new self-signed certificate, what is left to do outside Adminbox |
+| 84 | Admin: **General settings**, **Address of IT Factory (FQDN)**, a new name, **Change the address** | The green box: the new address, a new self-signed certificate, what is left to do outside IT Factory |
 | 85 | Admin: **Updates**, upload a file that is not a signed bundle | The refusal stays on the page, in red, with the reason |
 | 86 | Admin: **Components**, **Add**, a Prism Central with its FQDN and address, **List it in Environments too** ticked, **Save** | **Environments** lists it, in its environment, ready for its accounts |
 | 87 | Admin: **Components**, pc-anna **Who can see it: Admins only**, listed in Environments. User: **Environments** | pc-anna is not in the user's list; the admin still sees it |
-| 88 | Admin: **Certificates**, **Trust the CA of a server**, type `pc-anna.emeagso2026.local:9440`, **Look at its certificates** | Its certificate and the CA sent with it, each with who signed it, its end date and its SHA-256 fingerprint; **Adminbox trusts …** or why not; the missing root named in a yellow box |
-| 89 | Admin: compare the fingerprint with `openssl x509 -in SUBCA2026.cer -noout -fingerprint -sha256`, then **Publish as CA** | The row says **Published**, the page says **Adminbox trusts pc-anna…**; **Published certificates** lists the CA; **Activity**: *Certificate published*, read from pc-anna, with its fingerprint |
+| 88 | Admin: **Certificates**, **Trust the CA of a server**, type `pc-anna.emeagso2026.local:9440`, **Look at its certificates** | Its certificate and the CA sent with it, each with who signed it, its end date and its SHA-256 fingerprint; **IT Factory trusts …** or why not; the missing root named in a yellow box |
+| 89 | Admin: compare the fingerprint with `openssl x509 -in SUBCA2026.cer -noout -fingerprint -sha256`, then **Publish as CA** | The row says **Published**, the page says **IT Factory trusts pc-anna…**; **Published certificates** lists the CA; **Activity**: *Certificate published*, read from pc-anna, with its fingerprint |
 | 90 | Admin: a Prism Central whose certificate is not trusted, **Versions from Prism**, **Read now**, then **Look at its certificates** | **Certificates** opens on that address, already read. A user cannot read a server nor publish (403) |
 | 91 | Admin: the vault, `svc-automation` without approval; **IT demand forms**, **New subnet**, tab **Automation**, tick **Run actions…**, **Paste a curl command** from Prism Central's API explorer, **Read it into this step** | Method, address, path and body filled; `NTNX-Request-Id` becomes `{{demand.uuid}}`; the Authorization header is not kept |
 | 92 | Admin: the account, `{{env}}` in the body, a second step **An Ansible AWX job template**, **By itself**, **Mark the demand done…**; **Preview**, fill it, then **Show the calls…** | Each call as it would be sent, with your answers; nothing reaches Prism or AWX |
 | 93 | Admin: **Publish**. User: send a demand. Manager: open it | **Automation** lists what it will call; after **Approve**, the page follows the run: ✓ for each step, then **Done** |
 | 94 | Team member: open the run, **What was sent and what came back** | The call and the answer, with the password masked; the person who asked sees only the results |
 | 95 | Admin: a form with **The team presses Run** and a wrong address; team member: **Run the automation** | **Failed** with the reason, the next steps **Not run**, **Run again** (click twice) |
-| 96 | Admin: **Administration, Replication** | **Copies of Adminbox on this database**: this server, running, version 2.0; the streaming replica and the standby from backups, with their state |
+| 96 | Admin: **Administration, Replication** | **Copies of IT Factory on this database**: this server, running, version 2.0; the streaming replica and the standby from backups, with their state |
 | 97 | Admin: **Encrypted export to S3**, your Objects bucket and keys, an export password, **Save**, **Test the bucket**, **Export now**, **List the exports** | `The bucket works`; the export listed; the keys are never shown again (**Kept**); **Activity**: `Export sent to S3` |
-| 98 | Server: `sudo docker compose exec app python -m adminbox s3-list`, then `s3-get` of one export and `restore … --replace` on a test server with the same master key | The content of server A, after typing the export password |
+| 98 | Server: `sudo docker compose exec app python -m itfactory s3-list`, then `s3-get` of one export and `restore … --replace` on a test server with the same master key | The content of server A, after typing the export password |
 | 99 | Servers A and B: 5.2 or 5.3; then on B `sudo bash scripts/check.sh` | `this server receives the changes of server A` (5.3) or `a copy of server A came in the last 25 hours` (5.2); on A, the Replication page shows server B |
-| 100 | A clone of server B, cut off from A: `sudo bash scripts/standby.sh failover` | Adminbox starts on the clone with the data of A; sign in with the emergency account and open one password |
+| 100 | A clone of server B, cut off from A: `sudo bash scripts/standby.sh failover` | IT Factory starts on the clone with the data of A; sign in with the emergency account and open one password |
 | 101 | Admin: a Prism Central read with its Viewer account (Step 24), then **Network**, **Compare with Prism** | Its VLAN subnets that Network lacks, each **New**, **Adds a name**, **VLAN only** or **Check first**; no VPC subnet |
 | 102 | Tick them, **Add** | **Subnets by VLAN** shows each VLAN, its subnets, and each cluster's name for them; **Compare with Prism** says nothing to add; Activity: `Subnets added from Prism` |
 | 103 | User: **Network, VMs**, a cluster, then **Project**, then a search on an address | The VMs of that cluster with owner and project; only the VM with that address |
@@ -957,7 +1084,7 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 3. In **Environments**, add the address of your Prism Central.
 4. Open the form, fill it in, and enter your Active Directory account.
 
-**Expected:** `Accepted (202)` or `Created (201)`, and the new object appears in Prism Central, **created by you**. With `root` or `admin` instead of your account, Adminbox refuses.
+**Expected:** `Accepted (202)` or `Created (201)`, and the new object appears in Prism Central, **created by you**. With `root` or `admin` instead of your account, IT Factory refuses.
 
 ## Test 5. Passwords, names and documents are really encrypted
 
@@ -967,7 +1094,7 @@ You need two accounts: yours, in `GG-Adminbox-Admins`, and a test one in `GG-Adm
 4. Look for them, and for your own login, in the whole database:
 
 ```bash
-sudo docker compose exec -T db pg_dump -U adminbox adminbox | grep -c -e 'Find-Me-123' -e 'svc-find-me' -e 'FIND-ME-LICENCE' -e 'jeremie.moreau'
+sudo docker compose exec -T db pg_dump -U itfactory itfactory | grep -c -e 'Find-Me-123' -e 'svc-find-me' -e 'FIND-ME-LICENCE' -e 'jeremie.moreau'
 ```
 
 **Expected:** `0`.
@@ -975,7 +1102,7 @@ sudo docker compose exec -T db pg_dump -U adminbox adminbox | grep -c -e 'Find-M
 ## Test 6. A domain controller fails
 
 1. Shut down `dc01`.
-2. Sign in to Adminbox.
+2. Sign in to IT Factory.
 
 **Expected:** it works, a few seconds slower. **Administration, Directories** says that `dc01` does not answer. Start `dc01` again.
 
@@ -984,16 +1111,16 @@ sudo docker compose exec -T db pg_dump -U adminbox adminbox | grep -c -e 'Find-M
 A backup that was never restored is only a hope.
 
 1. `sudo bash scripts/backup.sh`
-2. In Adminbox, delete the account of test 5.
+2. In IT Factory, delete the account of test 5.
 3. Restore the file that the first command named:
    ```bash
-   sudo bash scripts/restore.sh backups/adminbox-2026-12-10-020000.dump
+   sudo bash scripts/restore.sh backups/it-factory-2026-12-10-020000.dump
    ```
 4. Sign in again.
 
 **Expected:** the account is back, and its password is readable.
 
-**When these seven tests are good, Adminbox is ready for real passwords.** Delete the test accounts first.
+**When these seven tests are good, IT Factory is ready for real passwords.** Delete the test accounts first.
 
 ---
 
@@ -1005,52 +1132,52 @@ There are two ways. **From the browser**, once the updater is set up ([below](#i
 
 Each version comes as two files: the complete folder (`.zip`), and the update (`.bundle`) for the folder you already have. **Use the bundle, not the zip:** replacing your folder with a new zip loses the address of your GitLab ([Keep the copies in step](#keep-the-copies-in-step)).
 
-**1. On your PC.** Leave the update in your Downloads folder. In your `adminbox` folder, these two lines put it in and send it to GitLab. For version 1.5b, for example:
+**1. On your PC.** Leave the update in your Downloads folder. In your `it-factory` folder, these two lines put it in and send it to GitLab. For version 1.5b, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.5b-update.bundle" main
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/it-factory-1.5b-update.bundle" main
 git push origin main v1.5a v1.5b
 ```
 
 **2. On the server,** make a backup, then install:
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo bash scripts/backup.sh
 sudo git pull
 sudo docker compose up -d --build
 sudo bash scripts/check.sh
 ```
 
-The tables of the database are upgraded automatically when Adminbox starts. What people entered is kept.
+The tables of the database are upgraded automatically when IT Factory starts. What people entered is kept.
 
 **Check:** `Everything is fine.` Wait 30 seconds and run the last line again if it is not. Until the updater is set up, one line says `INFO the updater is not installed`: that is not a problem.
 
 ## Install updates from the browser
 
-From 1.0f. Adminbox cannot change its own files: its container is read-only. A small service on the server, the updater, does it when an admin asks in **Administration, Updates**. It installs nothing that is not signed by your own key, and that does not continue from the version in use.
+From 1.0f. IT Factory cannot change its own files: its container is read-only. A small service on the server, the updater, does it when an admin asks in **Administration, Updates**. It installs nothing that is not signed by your own key, and that does not continue from the version in use.
 
 | Where | What |
 |---|---|
-| Your PC | Your signing key, `~/.ssh/adminbox-release`. It never leaves your PC |
-| The server | The public part of your key, in `/etc/adminbox/update-signers`, which only root can change. The updater, `/usr/local/sbin/adminbox-updater`, started by systemd |
-| Adminbox | Only hands the file to the updater and shows its answers |
+| Your PC | Your signing key, `~/.ssh/it-factory-release`. It never leaves your PC |
+| The server | The public part of your key, in `/etc/it-factory/update-signers`, which only root can change. The updater, `/usr/local/sbin/it-factory-updater`, started by systemd |
+| IT Factory | Only hands the file to the updater and shows its answers |
 
 ### Once: set it up
 
-**1. On your PC,** in your `adminbox` folder (Git Bash on Windows), once your folder has 1.0f:
+**1. On your PC,** in your `it-factory` folder (Git Bash on Windows), once your folder has 1.0f:
 
 ```bash
 bash scripts/sign-update.sh --new-key
 bash scripts/sign-update.sh --server-line
 ```
 
-The first line creates your signing key. Choose a passphrase: Git asks for it each time you sign. **Save a copy** of `~/.ssh/adminbox-release` in a safe place that is not the server: without it, nobody can sign updates for your server any more (you would then make a new key and replace the line on the server). The second line prints a command that starts with `echo 'jerem`.
+The first line creates your signing key. Choose a passphrase: Git asks for it each time you sign. **Save a copy** of `~/.ssh/it-factory-release` in a safe place that is not the server: without it, nobody can sign updates for your server any more (you would then make a new key and replace the line on the server). The second line prints a command that starts with `echo 'jerem`.
 
 **2. On the server,** paste the line it printed. Then:
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo bash scripts/install-updater.sh
 sudo bash scripts/check.sh
 ```
@@ -1062,12 +1189,12 @@ sudo bash scripts/check.sh
 **1. On your PC,** pull the bundle as usual, sign it, and keep GitLab in step. For version 1.5b, for example:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.5b-update.bundle" main
+git pull --no-rebase --no-edit --tags "$HOME/Downloads/it-factory-1.5b-update.bundle" main
 bash scripts/sign-update.sh 1.5b
 git push origin main v1.5b release-1.5b
 ```
 
-The second line writes `adminbox-1.5b-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
+The second line writes `it-factory-1.5b-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
 
 **When the server is several versions behind** (from 2.0a): a signed file continues from the version just before it, so a server on 1.8a would need 1.9, 1.9a, 1.9b and 2.0 first. Instead, give the version the server has now, and sign one file that goes there in one step:
 
@@ -1075,95 +1202,75 @@ The second line writes `adminbox-1.5b-signed.bundle` in your Downloads folder. T
 bash scripts/sign-update.sh 2.0a --from 1.8a
 ```
 
-It works on a server on 1.8a or on any version after it. The version in use is in **Administration, Updates**, under **This server**. The migrations in between run when Adminbox starts, in order.
+It works on a server on 1.8a or on any version after it. The version in use is in **Administration, Updates**, under **This server**. The migrations in between run when IT Factory starts, in order.
 
-**2. In Adminbox:** **Administration, Updates**, **Update file**, choose `adminbox-1.5b-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
+**2. In IT Factory:** **Administration, Updates**, **Update file**, choose `it-factory-1.5b-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
 
 | Check | Refused when |
 |---|---|
-| It is an Adminbox update | It is not a file made by `sign-update.sh` |
+| It is an IT Factory update | It is not a file made by `sign-update.sh` |
 | It continues from the version in use | The server is older than the version it continues from, or its code was changed by hand |
-| Signed by an allowed key | It is not signed, or by a key that is not in `/etc/adminbox/update-signers` |
+| Signed by an allowed key | It is not signed, or by a key that is not in `/etc/it-factory/update-signers` |
 | Version | The signed tag and the code inside say different versions |
 
-When all four pass, the page shows what is new. Press **Install 1.5b**. The updater makes a backup, moves the code to the signed version, builds it, restarts Adminbox and runs `check.sh`. The page follows each step, and goes on by itself while Adminbox restarts. Then press **Open the new version**.
+When all four pass, the page shows what is new. Press **Install 1.5b**. The updater makes a backup, moves the code to the signed version, builds it, restarts IT Factory and runs `check.sh`. The page follows each step, and goes on by itself while IT Factory restarts. Then press **Open the new version**.
 
 **If the new version fails its checks,** the updater goes back by itself: the code of before, and the backup made just before. The page says so. Nothing is lost.
 
-**Go back later:** **Installed versions**, **Go back to 1.2**, and click a second time. It restores the backup made just before the update: **everything changed in Adminbox since then is lost**. A backup of the moment is made first, in case.
+**Go back later:** **Installed versions**, **Go back to 1.2**, and click a second time. It restores the backup made just before the update: **everything changed in IT Factory since then is lost**. A backup of the moment is made first, in case.
 
-**On the server,** the folder follows: `sudo git -C /opt/adminbox log --oneline -1` shows the new version. Versions installed with `git pull` appear as **With git pull** on the page. To remove the updater: `sudo bash scripts/install-updater.sh --remove`. On Kubernetes, the page is not used: update with `helm upgrade` ([Migration 3](#migration-3-to-kubernetes)).
+**On the server,** the folder follows: `sudo git -C /opt/it-factory log --oneline -1` shows the new version. Versions installed with `git pull` appear as **With git pull** on the page. To remove the updater: `sudo bash scripts/install-updater.sh --remove`. On Kubernetes, the page is not used: update with `helm upgrade` ([Migration 3](#migration-3-to-kubernetes)).
 
-## From Strongbox 1.0c to Adminbox 1.0d
+## From Adminbox 2.1 to IT Factory 2.2: a new server
 
-Version 1.0d renames everything: the application, the master key folder (`/etc/adminbox`), the database and its Docker volumes, and the commands. Adminbox starts empty, next to the old Strongbox data, which is kept until you remove it. The folder on the server can keep its name.
+IT Factory 2.2 goes on a new server, installed with Part 1 (steps 1 to 5). The Adminbox server keeps running until the new one is checked. Its data comes over in one backup, with its master key: the data stays encrypted with that key, which becomes the key of the new server. The Adminbox server must run 2.0 or later (2.1 is best). An older Strongbox 1.0c goes through Adminbox first, with the guide of Adminbox 2.1.
 
-**1. On your PC,** in the folder that has 1.0c and the address of your GitLab:
+**1. On the Adminbox server:** make a backup, and send it with the master key to the new server (your user there needs `sudo`):
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/adminbox-1.0d-update.bundle" main
-git push origin main v1.0d
+cd /opt/adminbox
+sudo bash scripts/backup.sh
+F=$(sudo ls -t /opt/adminbox/backups/ | grep -m1 '\.dump$')
+sudo install -m 600 -o "$USER" "/opt/adminbox/backups/$F" "/tmp/$F"
+sudo install -m 600 -o "$USER" /etc/adminbox/master.key /tmp/adminbox-master.key
+read -rp "Address of the new IT Factory server: " NEW
+scp "/tmp/$F" /tmp/adminbox-master.key "$NEW:/tmp/" && rm -f "/tmp/$F" /tmp/adminbox-master.key && echo "Sent: $F"
 ```
 
-**2. On the server,** in the folder with 1.0c (here `/opt/adminbox`). Stop Strongbox **before** taking the new files: the old ones still know its containers.
+**2. On the IT Factory server:** import it, check, then remove the copies:
+
+```bash
+cd /opt/it-factory
+F=$(ls -t /tmp/adminbox-*.dump | head -1)
+sudo bash scripts/import-adminbox.sh "$F" /tmp/adminbox-master.key
+sudo bash scripts/check.sh
+sudo shred -u "$F" /tmp/adminbox-master.key
+```
+
+The import asks you to type `yes`, replaces what IT Factory holds, puts the Adminbox key in place (the key made by `setup.sh` stays next to it, as `master.key.before-import`), and starts IT Factory, which updates the database from 0014 to 0016 and shows **IT Factory** where **Adminbox** was the name (a name an admin chose is kept). Everyone signs in again; Active Directory, its groups (such as `GG-Adminbox-Admins`) and the rights given to them come over unchanged.
+
+**3. In IT Factory**, as an admin:
+
+- **General settings, Name**: the address there is still the Adminbox one, and it wins over `.env`. Type the address of the new server ([step 25](#step-25-change-the-address-of-it-factory)).
+- **Administration, Replication**: this server has its own copy name; set up standby, replica or S3 exports again if you used them ([Part 5](#part-5-replication-and-copies)).
+- **Logs and monitoring**: syslog and the `/metrics` token come over; a token that begins with `abx_` keeps working. Point Prometheus at the new address.
+- Updates from the browser: install the updater ([Once: set it up](#once-set-it-up)). Your signing key stays the same: `sign-update.sh` still finds `~/.ssh/adminbox-release` when there is no `it-factory-release`.
+
+**4. Then the Adminbox server:** keep it stopped for a while, its data intact, before you delete it:
 
 ```bash
 cd /opt/adminbox
 sudo docker compose down
-sudo git pull
-sudo mv .env .env.strongbox
-sudo bash scripts/setup.sh adminbox.myhomelab.local
-sudo docker compose up -d --build
-sleep 30
-sudo bash scripts/check.sh
-sudo docker compose exec app python -m adminbox set-emergency-password
 ```
 
-The old settings (`.env`) use the old names, so they are set aside, and `setup.sh` writes new ones. It also makes a new master key in `/etc/adminbox`: save it as in [step 4](#step-4-create-the-key-and-the-settings).
-
-**2b. Bring your Strongbox data over** (from 1.0e). Adminbox starts empty: this copies everything from Strongbox into it, encrypted again with the new key. Do it before you enter anything in Adminbox, because it replaces all of Adminbox. Strongbox itself is not changed.
-
-```bash
-cd /opt/adminbox
-sudo bash scripts/from-strongbox.sh
-sudo docker compose exec app python -m adminbox set-emergency-password
-```
-
-Type `yes` when it asks. It reads the old database from the volume `strongbox_db18` with a temporary container that has no network, keeps a copy in `backups/from-strongbox-<date>.dump`, and uses the old key `/etc/strongbox/master.key`. To use a backup file instead: `sudo bash scripts/from-strongbox.sh backups/strongbox-2026-12-11-150051.dump`. Everyone signs in again.
-
-Then continue from [step 6](#step-6-sign-in-for-the-first-time). The address `adminbox.myhomelab.local` needs its DNS record ([step 1.3](#step-1-prepare-the-server)) and its own certificate ([step 8](#step-8-install-your-https-certificate)).
-
-**You switched with 1.0d and Adminbox is empty?** 1.0d did not bring the data over. Your data is still in `strongbox_db18`. Update to 1.0e ([Part 3](#part-3-updates)), then do step 2b above.
-
-**3. The names you already made keep working.** Groups and the directory account are only names you choose in **Groups and rights** and **Directories**: `GG-Strongbox-Admins` works as well as `GG-Adminbox-Admins`. The server's key `/root/.ssh/strongbox` also works; to rename it:
-
-```bash
-sudo mv /root/.ssh/strongbox /root/.ssh/adminbox
-sudo mv /root/.ssh/strongbox.pub /root/.ssh/adminbox.pub
-sudo git -C /opt/adminbox config core.sshCommand 'ssh -i /root/.ssh/adminbox'
-```
-
-**4. The nightly backup** has a new name. Replace the old timer, then do [step 9](#step-9-back-up-every-night) again:
-
-```bash
-sudo systemctl disable --now strongbox-backup.timer
-sudo rm -f /etc/systemd/system/strongbox-backup.service /etc/systemd/system/strongbox-backup.timer
-```
-
-**5. When Adminbox shows your Strongbox data and works,** remove what is left of Strongbox. This deletes its data for good:
-
-```bash
-sudo docker volume rm strongbox_db18 strongbox_data
-sudo rm -rf /etc/strongbox
-sudo rm -f /opt/adminbox/.env.strongbox
-```
+`down` without `-v` keeps its database volume. To start it again: `sudo docker compose up -d`.
 
 ## Go back to the old version
 
 An update installed from the browser is undone from the same page ([above](#install-updates-from-the-browser)). After a `git pull`, use the backup made just before the update. What people changed since is lost.
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo git checkout v1.0d
 sudo docker compose build
 sudo bash scripts/restore.sh backups/FILE-MADE-BEFORE-THE-UPDATE.dump
@@ -1174,7 +1281,7 @@ Later, to follow the new versions again: `sudo git checkout main`.
 
 Write the tag of the version you had before, such as `v1.0d`. Going back from 1.0d to 1.0c is not possible this way: 1.0c is Strongbox, with other folders and volumes. Your Strongbox data is still there until step 5 above.
 
-If you forget the restore, nothing breaks: Adminbox refuses to start, and its log says that the database was upgraded by a newer version.
+If you forget the restore, nothing breaks: IT Factory refuses to start, and its log says that the database was upgraded by a newer version.
 
 ---
 
@@ -1191,24 +1298,24 @@ If you forget the restore, nothing breaks: Adminbox refuses to start, and its lo
 
 People can look but not change anything during the move. It takes less than a minute, then everyone signs in again.
 
-**1. Prepare the new server.** Use PostgreSQL 18, like the one that comes with Adminbox (13 or later works). On it, with `sudo -u postgres psql`:
+**1. Prepare the new server.** Use PostgreSQL 18, like the one that comes with IT Factory (13 or later works). On it, with `sudo -u postgres psql`:
 
 ```sql
-CREATE ROLE adminbox LOGIN PASSWORD 'choose-a-long-password';
-CREATE DATABASE adminbox OWNER adminbox ENCODING 'UTF8' TEMPLATE template0;
+CREATE ROLE itfactory LOGIN PASSWORD 'choose-a-long-password';
+CREATE DATABASE itfactory OWNER itfactory ENCODING 'UTF8' TEMPLATE template0;
 ```
 
-In its `pg_hba.conf`, allow the Adminbox server:
+In its `pg_hba.conf`, allow the IT Factory server:
 
 ```
-hostssl  adminbox  adminbox  192.168.1.60/32  scram-sha-256
+hostssl  itfactory  itfactory  192.168.1.60/32  scram-sha-256
 ```
 
 In its `postgresql.conf`, check that `listen_addresses` lets it answer the network, and that `ssl = on` with a certificate. Open port 5432 in its firewall, and restart it. If that server runs Rocky Linux, first run `sudo restorecon -Rv /var/lib/pgsql`: without it, SELinux may stop PostgreSQL from reading a certificate you copied there.
 
 **2. Make a backup:** `sudo bash scripts/backup.sh`
 
-**3. Move.** In Adminbox: **Administration, Database**. Fill in the new server, press **Check this server**, then **Move everything**.
+**3. Move.** In IT Factory: **Administration, Database**. Fill in the new server, press **Check this server**, then **Move everything**.
 
 Choose **Encrypted, and its certificate is checked** if the certificate of PostgreSQL comes from your PKI. Otherwise, choose **without checking its certificate**.
 
@@ -1219,7 +1326,7 @@ Choose **Encrypted, and its certificate is checked** if the certificate of Postg
 **4. A few days later, stop the old database:**
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo docker compose stop db
 sudo sed -i 's/^COMPOSE_PROFILES=/#COMPOSE_PROFILES=/' .env
 sudo docker compose up -d
@@ -1228,7 +1335,7 @@ sudo bash scripts/check.sh
 
 Then press **Forget it** in **Administration, Database**.
 
-> **`scripts/backup.sh` does not work any more from here.** Turn it off with `sudo systemctl disable --now adminbox-backup.timer`, and back up the new PostgreSQL server instead.
+> **`scripts/backup.sh` does not work any more from here.** Turn it off with `sudo systemctl disable --now it-factory-backup.timer`, and back up the new PostgreSQL server instead.
 
 ## Migration 2. To another Docker server
 
@@ -1237,7 +1344,7 @@ You need two things from the old server: the **master key** and a **backup**.
 **1. On the old server:**
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo docker compose stop app
 sudo bash scripts/backup.sh
 ```
@@ -1245,21 +1352,21 @@ sudo bash scripts/backup.sh
 **2. On the new server**, do [step 1](#step-1-prepare-the-server), 2.3 and [step 3](#step-3-copy-the-code-to-the-server). Then put the **old** key in place, before anything else:
 
 ```bash
-sudo install -d -m 700 /etc/adminbox /opt/adminbox/backups
-sudo sh -c 'cat > /etc/adminbox/master.key'     # paste the key of the old server, press Enter, then Ctrl+D
-cd /opt/adminbox
-sudo bash scripts/setup.sh adminbox.myhomelab.local
+sudo install -d -m 700 /etc/it-factory /opt/it-factory/backups
+sudo sh -c 'cat > /etc/it-factory/master.key'     # paste the key of the old server, press Enter, then Ctrl+D
+cd /opt/it-factory
+sudo bash scripts/setup.sh it-factory.myhomelab.local
 sudo docker compose up -d --build
 ```
 
-The script must say `Master key:  kept`. Copy the backup file to `/opt/adminbox/backups/`, then:
+The script must say `Master key:  kept`. Copy the backup file to `/opt/it-factory/backups/`, then:
 
 ```bash
 sudo bash scripts/restore.sh backups/THE-FILE.dump
 sudo bash scripts/check.sh
 ```
 
-**3. Change the DNS name** `adminbox.myhomelab.local` to the new address.
+**3. Change the DNS name** `it-factory.myhomelab.local` to the new address.
 
 **Check:** sign in, and open one password. Keep the old server turned off for a week before deleting it.
 
@@ -1275,40 +1382,40 @@ sudo bash scripts/check.sh
 Both need Helm, an ingress controller, and the image in a registry that Kubernetes can reach. The image comes from [Option B](#option-b-the-image-comes-from-a-registry), or from the Docker server:
 
 ```bash
-sudo docker tag adminbox:local registry.myhomelab.local/jerem/adminbox:1.0d
-sudo docker push registry.myhomelab.local/jerem/adminbox:1.0d
+sudo docker tag it-factory:local registry.myhomelab.local/jerem/it-factory:1.0d
+sudo docker push registry.myhomelab.local/jerem/it-factory:1.0d
 ```
 
 **1. Create the secrets.** `master.key` is the file of your Docker server, copied for a moment to the machine where `kubectl` runs.
 
 ```bash
-kubectl create namespace adminbox
-kubectl -n adminbox create secret generic adminbox-master-key --from-file=master.key
-kubectl -n adminbox create secret tls adminbox-tls --cert=adminbox-full-chain.crt --key=adminbox.key
+kubectl create namespace it-factory
+kubectl -n it-factory create secret generic it-factory-master-key --from-file=master.key
+kubectl -n it-factory create secret tls it-factory-tls --cert=it-factory-full-chain.crt --key=it-factory.key
 ```
 
 Then one of these two lines:
 
 ```bash
 # Way A
-kubectl -n adminbox create secret generic adminbox-database --from-literal=url='postgresql://adminbox:PASSWORD@pg01.myhomelab.local:5432/adminbox?sslmode=require'
+kubectl -n it-factory create secret generic it-factory-database --from-literal=url='postgresql://itfactory:PASSWORD@pg01.myhomelab.local:5432/itfactory?sslmode=require'
 # Way B (letters and digits only)
-kubectl -n adminbox create secret generic adminbox-database --from-literal=password='LettersAndDigits'
+kubectl -n it-factory create secret generic it-factory-database --from-literal=password='LettersAndDigits'
 ```
 
 **2. Write your settings** in `my-values.yaml`:
 
 ```yaml
 image:
-  repository: registry.myhomelab.local/jerem/adminbox
-host: adminbox.myhomelab.local
+  repository: registry.myhomelab.local/jerem/it-factory
+host: it-factory.myhomelab.local
 database:
   external: true        # false for way B
 ingress:
   className: traefik    # or nginx
 ```
 
-**3. Stop Adminbox on Docker**, so that two copies never work at the same time:
+**3. Stop IT Factory on Docker**, so that two copies never work at the same time:
 
 ```bash
 sudo docker compose stop app
@@ -1319,43 +1426,43 @@ Way B only: also run `sudo bash scripts/backup.sh`, and copy the file it names t
 **4. Install:**
 
 ```bash
-helm upgrade --install adminbox helm/adminbox -n adminbox -f my-values.yaml
-kubectl -n adminbox rollout status deployment/adminbox
+helm upgrade --install it-factory helm/it-factory -n it-factory -f my-values.yaml
+kubectl -n it-factory rollout status deployment/it-factory
 ```
 
 **5. Way B only: put the data in.**
 
 ```bash
-kubectl -n adminbox scale deployment/adminbox --replicas=0
-kubectl -n adminbox exec adminbox-db-0 -- dropdb -U adminbox --if-exists --force adminbox
-kubectl -n adminbox exec adminbox-db-0 -- createdb -U adminbox adminbox
-kubectl -n adminbox exec -i adminbox-db-0 -- pg_restore -U adminbox -d adminbox --no-owner --exit-on-error < THE-FILE.dump
-kubectl -n adminbox scale deployment/adminbox --replicas=1
+kubectl -n it-factory scale deployment/it-factory --replicas=0
+kubectl -n it-factory exec it-factory-db-0 -- dropdb -U itfactory --if-exists --force itfactory
+kubectl -n it-factory exec it-factory-db-0 -- createdb -U itfactory itfactory
+kubectl -n it-factory exec -i it-factory-db-0 -- pg_restore -U itfactory -d itfactory --no-owner --exit-on-error < THE-FILE.dump
+kubectl -n it-factory scale deployment/it-factory --replicas=1
 ```
 
-**6. Change the DNS name** `adminbox.myhomelab.local` to the address of the ingress.
+**6. Change the DNS name** `it-factory.myhomelab.local` to the address of the ingress.
 
-**Check:** `kubectl -n adminbox get pods` shows everything `Running` and `1/1`. Sign in, and open one password. Then delete the copies of `master.key` and of the certificate key that you made for step 1.
+**Check:** `kubectl -n it-factory get pods` shows everything `Running` and `1/1`. Sign in, and open one password. Then delete the copies of `master.key` and of the certificate key that you made for step 1.
 
-**To go back, way A:** `helm uninstall adminbox -n adminbox`, change the DNS name back, then `sudo docker compose up -d` on the Docker server.
+**To go back, way A:** `helm uninstall it-factory -n it-factory`, change the DNS name back, then `sudo docker compose up -d` on the Docker server.
 
 ## Migration 4. Change the master key
 
-Do it if someone who knew the key leaves. Adminbox is closed for about a minute.
+Do it if someone who knew the key leaves. IT Factory is closed for about a minute.
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo bash scripts/backup.sh
 sudo docker compose stop app
-sudo bash -c 'umask 077; head -c 32 /dev/urandom | base64 > /etc/adminbox/new.key; chown 10001:10001 /etc/adminbox/new.key; chmod 400 /etc/adminbox/new.key'
-sudo docker compose run --rm -v /etc/adminbox/new.key:/run/secrets/new.key:ro,z app change-master-key /run/secrets/new.key
+sudo bash -c 'umask 077; head -c 32 /dev/urandom | base64 > /etc/it-factory/new.key; chown 10001:10001 /etc/it-factory/new.key; chmod 400 /etc/it-factory/new.key'
+sudo docker compose run --rm -v /etc/it-factory/new.key:/run/secrets/new.key:ro,z app change-master-key /run/secrets/new.key
 ```
 
 It must say how many secrets were encrypted again. Only then:
 
 ```bash
-sudo mv /etc/adminbox/master.key /etc/adminbox/old.key
-sudo mv /etc/adminbox/new.key /etc/adminbox/master.key
+sudo mv /etc/it-factory/master.key /etc/it-factory/old.key
+sudo mv /etc/it-factory/new.key /etc/it-factory/master.key
 sudo docker compose up -d --force-recreate app
 ```
 
@@ -1365,7 +1472,7 @@ sudo docker compose up -d --force-recreate app
 
 # Part 5. Replication and copies
 
-From 2.0. Adminbox holds the passwords that repair the lab: it must not live only on the server it protects. Choose one design or combine them. **Administration, Replication** shows where each one stands, and `/metrics` gives the same to Prometheus.
+From 2.0. IT Factory holds the passwords that repair the lab: it must not live only on the server it protects. Choose one design or combine them. **Administration, Replication** shows where each one stands, and `/metrics` gives the same to Prometheus.
 
 | Design | What you get | Data lost when server A dies | Back in service | Section |
 |---|---|---|---|---|
@@ -1381,7 +1488,7 @@ In every design the **master key** of server A is needed to open the data: copy 
 
 **Where:** Nutanix Objects (or any S3), then your browser: **Administration, Replication**.
 
-1. In Objects, make a bucket such as `adminbox-exports`, and an access key that can only write, list and delete in it. Turn on **versioning** or **WORM** on the bucket if you want copies nobody can change.
+1. In Objects, make a bucket such as `it-factory-exports`, and an access key that can only write, list and delete in it. Turn on **versioning** or **WORM** on the bucket if you want copies nobody can change.
 2. Publish the certificate authority of Objects in **Certificates** ([Step 26](#step-26-trust-the-ca-of-a-server-optional) reads it for you).
 3. **Encrypted export to S3:** the endpoint (`https://objects.emeagso2026.local`), the bucket, a folder, the access key and the secret key, and an **export password** of 12 characters or more. Choose how often and how many to keep, tick **Send an export on a schedule**, then **Save**.
 4. **Test the bucket** writes, lists and deletes a small file. **Export now** sends one at once; **List the exports** shows them.
@@ -1391,33 +1498,33 @@ Each export is the backup file of the **Database** page: locked with the export 
 **Restore an export** on a server with the same master key (a new one: Part 1 up to step 5, with the old key as in Migration 2):
 
 ```bash
-cd /opt/adminbox
-sudo docker compose exec app python -m adminbox s3-list
+cd /opt/it-factory
+sudo docker compose exec app python -m itfactory s3-list
 read -rp "Name of the export: " NAME
-sudo docker compose exec app python -m adminbox s3-get "$NAME" /tmp/export.adminbox
-sudo docker compose exec -it app python -m adminbox restore /tmp/export.adminbox --replace
+sudo docker compose exec app python -m itfactory s3-get "$NAME" /tmp/export.it-factory
+sudo docker compose exec -it app python -m itfactory restore /tmp/export.it-factory --replace
 ```
 
-On a new server whose Adminbox is still empty, give the bucket in the command instead, before `s3-list`: `sudo docker compose exec -e S3_ENDPOINT=https://objects.emeagso2026.local -e S3_BUCKET=adminbox-exports -e S3_PREFIX=adminbox/ -e S3_ACCESS_KEY=… -e S3_SECRET_KEY=… app python -m adminbox s3-list` (and the same for `s3-get`); the CA of Objects must be published, or given with `-e S3_CA_FILE=`.
+On a new server whose IT Factory is still empty, give the bucket in the command instead, before `s3-list`: `sudo docker compose exec -e S3_ENDPOINT=https://objects.emeagso2026.local -e S3_BUCKET=it-factory-exports -e S3_PREFIX=it-factory/ -e S3_ACCESS_KEY=… -e S3_SECRET_KEY=… app python -m itfactory s3-list` (and the same for `s3-get`); the CA of Objects must be published, or given with `-e S3_CA_FILE=`.
 
 ## 5.2 Standby from backups
 
-**Where:** two Rocky Linux servers: A, the one in use, and B, installed the same way (Part 1, steps 1 to 5, the same version) with the master key of A in `/etc/adminbox/master.key`.
+**Where:** two Rocky Linux servers: A, the one in use, and B, installed the same way (Part 1, steps 1 to 5, the same version) with the master key of A in `/etc/it-factory/master.key`.
 
 1. **On server B:**
    ```bash
-   cd /opt/adminbox
+   cd /opt/it-factory
    sudo bash scripts/standby.sh receiver
    ```
    Answer `r` to restore each copy as it comes. It asks for a line that server A prints in the next step: run step 2 in another window, then paste it. It ends with the SSH key of server B.
 2. **On server A:**
    ```bash
-   cd /opt/adminbox
+   cd /opt/it-factory
    sudo bash scripts/standby.sh sender
    ```
    Give the address of server B, paste the printed `ssh-ed25519` line on B, press Enter, check that the key of server B is the one B showed, and choose how often (every hour by default). The first copy is sent at once.
 
-Server A makes a backup (`scripts/backup.sh`) and sends it over SSH with its own key, which can only hand a copy to `standby.sh receive` on B: no shell, no forwarding. Server B checks the copy, restores it into a new database and swaps it in only when everything worked, and keeps the last 7. Its Adminbox stays stopped. Each copy is written in **Activity** (`Standby copy sent` or `Standby copy failed`) and shown in **Administration, Replication**.
+Server A makes a backup (`scripts/backup.sh`) and sends it over SSH with its own key, which can only hand a copy to `standby.sh receive` on B: no shell, no forwarding. Server B checks the copy, restores it into a new database and swaps it in only when everything worked, and keeps the last 7. Its IT Factory stays stopped. Each copy is written in **Activity** (`Standby copy sent` or `Standby copy failed`) and shown in **Administration, Replication**.
 
 `sudo bash scripts/standby.sh status` shows the next copy and the last ones, on either server. `sudo bash scripts/check.sh` on B says whether a copy came in the last 25 hours. To stop: `sudo bash scripts/standby.sh off` on A.
 
@@ -1427,32 +1534,32 @@ Server A makes a backup (`scripts/backup.sh`) and sends it over SSH with its own
 
 1. **On server A:**
    ```bash
-   cd /opt/adminbox
+   cd /opt/it-factory
    sudo bash scripts/replica.sh primary
    ```
-   Give the IP address of server B, and the address of A that B reaches. Adminbox restarts once (a few seconds). It prints a block to paste on B, the address of A, a replication password and the database password of A, shown only now.
+   Give the IP address of server B, and the address of A that B reaches. IT Factory restarts once (a few seconds). It prints a block to paste on B, the address of A, a replication password and the database password of A, shown only now.
 2. **On server B:** paste the block (the certificate of server A), then:
    ```bash
-   cd /opt/adminbox
+   cd /opt/it-factory
    sudo bash scripts/replica.sh standby
    ```
    Give the address of A and the two passwords, and type `yes`. It replaces the database of B with a live copy of A, then says `Server B follows server A`.
 
-How it is protected: the database of A is published on the address of A only, for server B only (`pg_hba.conf`: the `replicator` role, from B's address, over TLS, with SCRAM). B checks A's certificate (`verify-full`): nobody can stand in for A. Adminbox on A keeps its own internal network. A replication slot keeps the changes B has not received yet, up to 10 GB; after that, run step 2 again. The database of B is read-only and its Adminbox stays stopped.
+How it is protected: the database of A is published on the address of A only, for server B only (`pg_hba.conf`: the `replicator` role, from B's address, over TLS, with SCRAM). B checks A's certificate (`verify-full`): nobody can stand in for A. IT Factory on A keeps its own internal network. A replication slot keeps the changes B has not received yet, up to 10 GB; after that, run step 2 again. The database of B is read-only and its IT Factory stays stopped.
 
 **Administration, Replication** shows the replica and how far behind it is; `sudo bash scripts/replica.sh status` shows it on either server; `check.sh` checks it on both. To stop: `sudo bash scripts/replica.sh off` on A.
 
 ## 5.4 Both: streaming and copies
 
-Do 5.3, then 5.2. On B, `standby.sh receiver` sees the replica and keeps the copies as files instead of restoring them. If the replica is ever damaged, restore the last good copy: `sudo bash scripts/restore.sh /var/lib/adminbox-standby/copies/THE-FILE.dump` after a failover.
+Do 5.3, then 5.2. On B, `standby.sh receiver` sees the replica and keeps the copies as files instead of restoring them. If the replica is ever damaged, restore the last good copy: `sudo bash scripts/restore.sh /var/lib/it-factory-standby/copies/THE-FILE.dump` after a failover.
 
 ## 5.5 Two app servers on one highly available PostgreSQL
 
-**Where:** your PostgreSQL with Patroni (such as the NDB PostgreSQL 18 golden image: etcd, Patroni, HAProxy, Keepalived), two Adminbox servers A and B, and two small load balancers with HAProxy and Keepalived. Examples: `deploy/ha/`.
+**Where:** your PostgreSQL with Patroni (such as the NDB PostgreSQL 18 golden image: etcd, Patroni, HAProxy, Keepalived), two IT Factory servers A and B, and two small load balancers with HAProxy and Keepalived. Examples: `deploy/ha/`.
 
-1. On server A, move the database to the Patroni cluster: [Migration 1](#migration-1-to-your-own-postgresql-server), with the address of its HAProxy on the port that always leads to the primary (5000 in the golden image). Then, as a superuser of that PostgreSQL: `GRANT pg_monitor TO adminbox;` (the Replication page then shows its replicas).
-2. Install server B as in [Migration 2](#migration-2-to-another-docker-server), steps 2 and 3, with the master key of A, but **without** a restore: in its `.env`, the same `DATABASE_URL` as A, no `COMPOSE_PROFILES=builtin-db`, the same `ADMINBOX_HOST`, and `ADMINBOX_COPY_NAME` set to its own short name (`setup.sh` writes the host name there). Then `sudo docker compose up -d --build`.
-3. On the two load balancers: `deploy/ha/haproxy.cfg` and `deploy/ha/keepalived.conf`, with your addresses. Point the DNS name of Adminbox to the VIP.
+1. On server A, move the database to the Patroni cluster: [Migration 1](#migration-1-to-your-own-postgresql-server), with the address of its HAProxy on the port that always leads to the primary (5000 in the golden image). Then, as a superuser of that PostgreSQL: `GRANT pg_monitor TO itfactory;` (the Replication page then shows its replicas).
+2. Install server B as in [Migration 2](#migration-2-to-another-docker-server), steps 2 and 3, with the master key of A, but **without** a restore: in its `.env`, the same `DATABASE_URL` as A, no `COMPOSE_PROFILES=builtin-db`, the same `ITFACTORY_HOST`, and `ITFACTORY_COPY_NAME` set to its own short name (`setup.sh` writes the host name there). Then `sudo docker compose up -d --build`.
+3. On the two load balancers: `deploy/ha/haproxy.cfg` and `deploy/ha/keepalived.conf`, with your addresses. Point the DNS name of IT Factory to the VIP.
 4. **Administration, Replication** lists both copies, running, with their version.
 
 Both servers answer at once: sign-ins are kept in the database, so any server can answer any request. Scans, Prism readings and S3 exports start on one server only (each slot is taken under a lock in the database). Your own HTTPS certificate is kept in the database, so both servers show it. **Updates:** each server is updated on its own (its Updates page or `git pull`); update the second one right after the first. The Updates page warns while more than one copy runs. Migrations only add columns and tables, so the copy not yet updated keeps working for those minutes.
@@ -1462,11 +1569,11 @@ Both servers answer at once: sign-ins are kept in the database, so any server ca
 **When server A is lost** (designs 1, 2 and 3), on server B:
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo bash scripts/standby.sh failover
 ```
 
-Make sure first that server A is stopped or cut off for good: Adminbox must never run on both. The command promotes the database of B (streaming), starts Adminbox, runs `check.sh`, and tells you to move the DNS name (A and PTR records) or the VIP to B. Everyone signs in again. Later, protect server B in turn: reinstall the old A as its standby, with 5.2 or 5.3 in the other direction.
+Make sure first that server A is stopped or cut off for good: IT Factory must never run on both. The command promotes the database of B (streaming), starts IT Factory, runs `check.sh`, and tells you to move the DNS name (A and PTR records) or the VIP to B. Everyone signs in again. Later, protect server B in turn: reinstall the old A as its standby, with 5.2 or 5.3 in the other direction.
 
 **Test it once**, before you need it: on a copy of server B (a clone of the VM, on a network that cannot reach server A), run the failover, sign in with the emergency account, and open one password. Then delete the clone. Write down how long it took.
 
@@ -1480,7 +1587,7 @@ Instead of building on the server, GitLab or GitHub builds the image at each pus
 |---|---|---|
 | File used | `.gitlab-ci.yml` | `.github/workflows/ci.yml` |
 | Needs | The container registry turned on, and a runner of type `docker` with `privileged = true` | Nothing |
-| Image | `registry.myhomelab.local/jerem/adminbox:1.0d` | `ghcr.io/your-name/adminbox:1.0d` |
+| Image | `registry.myhomelab.local/jerem/it-factory:1.0d` | `ghcr.io/your-name/it-factory:1.0d` |
 | Password for the server | Settings, Repository, Deploy tokens, with `read_registry` | A personal token with `read:packages` |
 
 1. Push the tag `v1.0d`. The pipeline tests the code, then makes the image `1.0d`.
@@ -1489,11 +1596,11 @@ Instead of building on the server, GitLab or GitHub builds the image at each pus
    sudo mkdir -p /etc/docker/certs.d/registry.myhomelab.local
    sudo cp my-root-ca.crt /etc/docker/certs.d/registry.myhomelab.local/ca.crt
    ```
-3. Do steps 1 to 4 of Part 1. In `/opt/adminbox/.env`, remove the `#` in front of `ADMINBOX_IMAGE`, and write the address of the image.
+3. Do steps 1 to 4 of Part 1. In `/opt/it-factory/.env`, remove the `#` in front of `ITFACTORY_IMAGE`, and write the address of the image.
 4. Instead of step 5:
    ```bash
    sudo docker login registry.myhomelab.local
-   cd /opt/adminbox
+   cd /opt/it-factory
    sudo docker compose pull app
    sudo docker compose up -d --no-build
    ```
@@ -1508,9 +1615,9 @@ For an update, change the version in `.env` and run the last three lines again.
 
 | Copy | Where | Who changes it |
 |---|---|---|
-| Your PC | Your `adminbox` folder, such as `~/Documents/ADMINBOX/adminbox` | You. New versions come in here, as a bundle |
-| GitLab | `git@gitlab.myhomelab.local:jerem/adminbox.git` | Only your pushes |
-| The server | `/opt/adminbox` | Nobody by hand: it reads GitLab with a read-only key, or takes the updates you signed, through **Administration, Updates** |
+| Your PC | Your `it-factory` folder, such as `~/Documents/IT-FACTORY/it-factory` | You. New versions come in here, as a bundle |
+| GitLab | `git@gitlab.myhomelab.local:jerem/it-factory.git` | Only your pushes |
+| The server | `/opt/it-factory` | Nobody by hand: it reads GitLab with a read-only key, or takes the updates you signed, through **Administration, Updates** |
 
 A new version always goes the same way: **bundle → your PC → GitLab → the server**, or **bundle → your PC (signed) → Administration, Updates**, with a push to GitLab so that it stays in step. On all three, `git log --oneline -1` shows the same line when they are in step.
 
@@ -1535,42 +1642,42 @@ ssh -T git@gitlab.myhomelab.local
 
 ### The server's key
 
-It only reads one project. This is [step 2.3](#step-2-put-the-code-on-gitlab-or-github): the key `/root/.ssh/adminbox`, added to the project in **Settings, Repository, Deploy keys** with write access **off**.
+It only reads one project. This is [step 2.3](#step-2-put-the-code-on-gitlab-or-github): the key `/root/.ssh/it-factory`, added to the project in **Settings, Repository, Deploy keys** with write access **off**.
 
 - **It must be enabled on this project.** In **Deploy keys**, it must be in the **Enabled deploy keys** tab. In **Privately accessible deploy keys**, press **Enable**. A new project needs it again.
-- **Compare it with GitLab:** `sudo ssh-keygen -lf /root/.ssh/adminbox.pub` shows `SHA256:…`, which must be the one GitLab shows for the key.
-- **Git on the server uses it** through `sudo git -C /opt/adminbox config core.sshCommand 'ssh -i /root/.ssh/adminbox'`, set in [step 3](#step-3-copy-the-code-to-the-server).
+- **Compare it with GitLab:** `sudo ssh-keygen -lf /root/.ssh/it-factory.pub` shows `SHA256:…`, which must be the one GitLab shows for the key.
+- **Git on the server uses it** through `sudo git -C /opt/it-factory config core.sshCommand 'ssh -i /root/.ssh/it-factory'`, set in [step 3](#step-3-copy-the-code-to-the-server).
 
 ### Your signing key
 
-It signs the updates you install from the browser ([Install updates from the browser](#install-updates-from-the-browser)). It is an SSH key too, but a separate one: `~/.ssh/adminbox-release`, made by `bash scripts/sign-update.sh --new-key`. It is never sent to GitLab or to the server; the server only holds its public part, in `/etc/adminbox/update-signers`.
+It signs the updates you install from the browser ([Install updates from the browser](#install-updates-from-the-browser)). It is an SSH key too, but a separate one: `~/.ssh/it-factory-release`, made by `bash scripts/sign-update.sh --new-key`. It is never sent to GitLab or to the server; the server only holds its public part, in `/etc/it-factory/update-signers`.
 
 - **What it signs:** a tag `release-1.3` on the version `v1.3`. `sign-update.sh` makes the tag, then the file to upload. Push the tag to GitLab with the version, as in the commands above.
-- **A new key,** if the old one is lost or someone else may have it: `mv ~/.ssh/adminbox-release ~/.ssh/adminbox-release.old`, then `bash scripts/sign-update.sh --new-key` and `--server-line`, and paste the line on the server. The old key no longer works from that moment.
-- **Several people:** each makes their own key, and each line goes in `/etc/adminbox/update-signers`, one per line (`sudo tee -a` instead of `sudo tee`).
+- **A new key,** if the old one is lost or someone else may have it: `mv ~/.ssh/it-factory-release ~/.ssh/it-factory-release.old`, then `bash scripts/sign-update.sh --new-key` and `--server-line`, and paste the line on the server. The old key no longer works from that moment.
+- **Several people:** each makes their own key, and each line goes in `/etc/it-factory/update-signers`, one per line (`sudo tee -a` instead of `sudo tee`).
 
 ### When GitLab asks for a password
 
 GitLab never needs a password over SSH: a password prompt means it refused the key. To see why:
 
 ```bash
-sudo ssh -T -v -i /root/.ssh/adminbox -o IdentitiesOnly=yes git@gitlab.myhomelab.local 2>&1 | grep -E "Connecting to|Offering|Authentications that can continue|remote software version"
+sudo ssh -T -v -i /root/.ssh/it-factory -o IdentitiesOnly=yes git@gitlab.myhomelab.local 2>&1 | grep -E "Connecting to|Offering|Authentications that can continue|remote software version"
 ```
 
 | You see | Cause and solution |
 |---|---|
-| `Offering public key: /root/.ssh/adminbox`, then `Authentications that can continue: publickey,…,password` | GitLab does not know this key, or it is not enabled on this project. See the server's key above |
-| No `Offering public key` line | The key file is not there. `sudo ls -l /root/.ssh/adminbox*` |
-| `Connecting to … port 22` and GitLab uses another port, such as 2222 | GitLab runs in Docker with its SSH on another port. Add `-p 2222` to the test, and write the address as `ssh://git@gitlab.myhomelab.local:2222/jerem/adminbox.git` |
+| `Offering public key: /root/.ssh/it-factory`, then `Authentications that can continue: publickey,…,password` | GitLab does not know this key, or it is not enabled on this project. See the server's key above |
+| No `Offering public key` line | The key file is not there. `sudo ls -l /root/.ssh/it-factory*` |
+| `Connecting to … port 22` and GitLab uses another port, such as 2222 | GitLab runs in Docker with its SSH on another port. Add `-p 2222` to the test, and write the address as `ssh://git@gitlab.myhomelab.local:2222/jerem/it-factory.git` |
 | `Too many authentication failures` | SSH tried other keys first. Keep `-o IdentitiesOnly=yes` |
 | `Host key verification failed` | GitLab was reinstalled and has a new identity. `sudo ssh-keygen -R gitlab.myhomelab.local`, then test again and accept it |
 
 ## Start a new GitLab project
 
 1. **New project, Create blank project**, private, **without** "Initialize repository with a README".
-2. On your PC, in your `adminbox` folder:
+2. On your PC, in your `it-factory` folder:
    ```bash
-   git remote add origin git@gitlab.myhomelab.local:jerem/adminbox.git
+   git remote add origin git@gitlab.myhomelab.local:jerem/it-factory.git
    git push -u origin main --tags
    ```
    `remote origin already exists`: write `git remote set-url origin` instead of `git remote add origin`.
@@ -1598,6 +1705,22 @@ git reset --hard v1.0d
 git push -f origin main
 ```
 
+## Rename the projects to it-factory (2.2)
+
+Once, for the new name. GitLab and GitHub keep the history, the tags and the keys of the project; GitHub also sends the old address to the new one.
+
+1. **GitLab:** in the project `jerem/adminbox`, **Settings, General**: **Project name** `it-factory`, **Save changes**; then **Advanced, Change path**: `it-factory`, **Change path**.
+2. **GitHub:** in `jerem-nuta/adminbox`, **Settings**, **Repository name** `it-factory`, **Rename**.
+3. **On your PC**, in your folder of the code: every remote that ends with `/adminbox` or `/adminbox.git` now ends with `/it-factory`:
+
+```bash
+for r in $(git remote); do u=$(git remote get-url "$r"); n=$(printf '%s' "$u" | sed -E 's#/adminbox(\.git)?$#/it-factory\1#'); [ "$n" != "$u" ] && git remote set-url "$r" "$n" && echo "$r: $n"; done
+git fetch --all --tags
+git remote -v
+```
+
+The last line lists only `…/it-factory.git` addresses. The folder on your PC can keep its name. The new server clones `jerem/it-factory` ([step 3](#step-3-copy-the-code-to-the-server)); the old server keeps working with the old address until you stop it (GitLab answers it for a while, GitHub always).
+
 ## Keep the copies in step
 
 **See where your PC is:**
@@ -1613,14 +1736,14 @@ git status -sb
 | `## main...origin/main [behind 1]` | GitLab has a commit your PC does not have | `git pull --no-rebase` |
 | On the server, `## main...origin/main [ahead 3]` | An update from the browser that you did not push to GitLab | On your PC: `git push origin main --tags` |
 | `## main...origin/main [ahead 19, behind 1]` | Both changed | Look first: `git log --oneline main..origin/main` |
-| `## main` alone | Your folder does not know GitLab | `git remote add origin git@gitlab.myhomelab.local:jerem/adminbox.git`, then `git fetch origin` |
+| `## main` alone | Your folder does not know GitLab | `git remote add origin git@gitlab.myhomelab.local:jerem/it-factory.git`, then `git fetch origin` |
 
 **A new version:** pull the bundle into your folder, never replace the folder with a new zip ([Install a new version](#install-a-new-version)). A new zip has no GitLab address, and `git push` then says `No configured push destination`: add the address back as in the last line of the table.
 
-**On the server**, never change files in `/opt/adminbox`. If `git pull` says that local files would be overwritten, or after a forced push on GitLab:
+**On the server**, never change files in `/opt/it-factory`. If `git pull` says that local files would be overwritten, or after a forced push on GitLab:
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo git fetch origin
 sudo git reset --hard origin/main
 sudo git log --oneline -1
@@ -1634,24 +1757,24 @@ sudo git log --oneline -1
 git remote set-url origin git@gitlab.myhomelab.local:jerem/NEW-NAME.git
 ```
 
-On your PC, then on the server with `sudo git -C /opt/adminbox remote set-url origin …`. Enable the server's key on the new project too.
+On your PC, then on the server with `sudo git -C /opt/it-factory remote set-url origin …`. Enable the server's key on the new project too.
 
 ## Delete
 
 **A GitLab project:** **Settings, General, Advanced, Delete project**. If GitLab then says the name is still taken, it waits before removing it: give the new project another name, or rename the old one before deleting it.
 
-**The copy on the server.** Its folder holds `.env` and the backups, and Adminbox runs from it. Save them, stop Adminbox, and leave the folder before deleting it: a shell inside a deleted folder gives `getcwd: cannot access parent directories`, and Git fails there.
+**The copy on the server.** Its folder holds `.env` and the backups, and IT Factory runs from it. Save them, stop IT Factory, and leave the folder before deleting it: a shell inside a deleted folder gives `getcwd: cannot access parent directories`, and Git fails there.
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo docker compose down
-sudo cp -a .env /root/adminbox.env.save
-sudo cp -a backups /root/adminbox-backups.save
+sudo cp -a .env /root/it-factory.env.save
+sudo cp -a backups /root/it-factory-backups.save
 cd /
-sudo rm -rf /opt/adminbox
+sudo rm -rf /opt/it-factory
 ```
 
-`docker compose down` without `-v` keeps the database. To install again: [step 3](#step-3-copy-the-code-to-the-server), then put `.env` back with `sudo cp -a /root/adminbox.env.save /opt/adminbox/.env`, and `sudo docker compose up -d --build`. The master key stays in `/etc/adminbox`: never delete it while you need the data.
+`docker compose down` without `-v` keeps the database. To install again: [step 3](#step-3-copy-the-code-to-the-server), then put `.env` back with `sudo cp -a /root/it-factory.env.save /opt/it-factory/.env`, and `sudo docker compose up -d --build`. The master key stays in `/etc/it-factory`: never delete it while you need the data.
 
 ---
 
@@ -1660,22 +1783,21 @@ sudo rm -rf /opt/adminbox
 First look here:
 
 ```bash
-cd /opt/adminbox
+cd /opt/it-factory
 sudo bash scripts/check.sh
 sudo docker compose logs --tail 50 app
 ```
 
 | Problem | Cause and solution |
 |---|---|
-| After the switch from Strongbox, Adminbox is empty: no subnets, accounts or servers | 1.0d started a new database next to the old one. Nothing is lost: update to 1.0e, then do [step 2b](#from-strongbox-10c-to-adminbox-10d) |
-| `no configuration file provided: not found` | You are in another folder. Run `cd /opt/adminbox` first |
+| `no configuration file provided: not found` | You are in another folder. Run `cd /opt/it-factory` first |
 | Docker does not start | Do the [repair](#docker-does-not-start) below |
 | `git clone` on the server asks for a password | The server has no key, or GitLab does not know it. Do step 2.3 |
 | `git clone` on the server says that the project could not be found | Its address is wrong: do step 3.1. Or the key of step 2.3 is not in this project |
 | `git push` is refused | See the table in step 2.2 |
-| `Permission denied`, and `sudo ausearch -m avc -ts recent` shows something | SELinux blocked it. Do not turn SELinux off. Files you moved from another place: `sudo restorecon -Rv /opt/adminbox`. A folder of the server used by a container: add `:z` after its name |
+| `Permission denied`, and `sudo ausearch -m avc -ts recent` shows something | SELinux blocked it. Do not turn SELinux off. Files you moved from another place: `sudo restorecon -Rv /opt/it-factory`. A folder of the server used by a container: add `:z` after its name |
 | `The master key does not match this database` | The key was replaced. Put back the one saved in step 4 |
-| `The master key file ... exists but Adminbox may not read it` | Run `sudo bash scripts/setup.sh`: it corrects the rights |
+| `The master key file ... exists but IT Factory may not read it` | Run `sudo bash scripts/setup.sh`: it corrects the rights |
 | `This database was upgraded by a newer version` | See [Go back to the old version](#go-back-to-the-old-version) |
 | Test connection: `its name is unknown to the DNS` | The server does not use your DNS. Check with `getent hosts dc01.myhomelab.local` |
 | Test connection: `its certificate is not signed by a trusted CA` | Publish the Root CA **and** the Sub CA, as in step 6.3 |
@@ -1686,7 +1808,7 @@ sudo docker compose logs --tail 50 app
 | No one can sign in any more | Use the emergency account. If its password is lost, do step 6.1 again |
 | `Too many wrong passwords` | Wait 15 minutes. For the emergency account, step 6.1 removes the pause |
 | `port is already allocated` at start | Something else uses port 80 or 443. Change `HTTP_PORT` and `HTTPS_PORT` in `.env`, then `sudo docker compose up -d` |
-| `git pull` says that local files would be overwritten | Someone changed a file in `/opt/adminbox`. `sudo git stash`, then try again |
+| `git pull` says that local files would be overwritten | Someone changed a file in `/opt/it-factory`. `sudo git stash`, then try again |
 | The build cannot download Python packages | The server has no Internet access. In `.env`, use your own mirror: `PIP_INDEX_URL`, `BASE_IMAGE`, `POSTGRES_IMAGE` |
 | `denied` when pulling the image, option B | `sudo docker login` again, with a token that can read the registry |
 | `Someone must agree before you see this password` | The account needs approval. Press **Ask for access**, then wait for an answer in **Approvals** |
@@ -1702,24 +1824,24 @@ sudo docker compose logs --tail 50 app
 | `ssh` or `git` asks for a password for `git@gitlab…` | GitLab refused the key. See [When GitLab asks for a password](#when-gitlab-asks-for-a-password) |
 | `git status` or `git pull` lists `scripts/*.sh` as changed, and `git diff` shows only `old mode 100755` / `new mode 100644` | Windows cannot keep the "executable" flag. `git config core.filemode false` in your folder. Packages from 1.0e on come with it |
 | `from-strongbox.sh`: `This key does not open this Strongbox database` | Give the key of the same Strongbox: `sudo OLD_KEY=/root/strongbox-master.key bash scripts/from-strongbox.sh` |
-| `from-strongbox.sh`: `already readable by Adminbox` | The data was already brought over. Nothing was changed |
+| `from-strongbox.sh`: `already readable by IT Factory` | The data was already brought over. Nothing was changed |
 | `getcwd: cannot access parent directories` | Your shell is in a folder that was deleted. Run `cd /` and start again |
 | **Administration, Updates** says **Not installed** | Do [Install updates from the browser](#install-updates-from-the-browser). On Kubernetes, update with Helm instead |
-| Updates: `It is not an Adminbox update` | Upload the `-signed.bundle` made by `sign-update.sh`, not the `-update.bundle` I send |
-| Updates: `Not signed by an allowed key` | `sudo cat /etc/adminbox/update-signers` must show your key, exactly as printed by `bash scripts/sign-update.sh --server-line` on the PC that signed |
+| Updates: `It is not an IT Factory update` | Upload the `-signed.bundle` made by `sign-update.sh`, not the `-update.bundle` I send |
+| Updates: `Not signed by an allowed key` | `sudo cat /etc/it-factory/update-signers` must show your key, exactly as printed by `bash scripts/sign-update.sh --server-line` on the PC that signed |
 | Updates: `It needs an earlier update first` | The server is older than the version the file continues from. Install the missing version first, from the page or with `git pull` |
 | Updates: `It does not continue from the version in use` | The code on the server was changed by hand. Put it back on GitLab's version, as in [Keep the copies in step](#keep-the-copies-in-step) |
-| Updates: the page waits and nothing happens | The updater is not running. `sudo systemctl status adminbox-updater.path`, then `sudo journalctl -u adminbox-updater -n 50 --no-pager` |
-| Updates: the new version failed, and going back failed too | Adminbox may be down. Put back the version that worked and the backup the page named: `cd /opt/adminbox`, `sudo git reset --hard v1.0f`, `sudo docker compose up -d --build`, `sudo bash scripts/restore.sh backups/THE-FILE-THE-PAGE-NAMED.dump`, `sudo bash scripts/check.sh` |
+| Updates: the page waits and nothing happens | The updater is not running. `sudo systemctl status it-factory-updater.path`, then `sudo journalctl -u it-factory-updater -n 50 --no-pager` |
+| Updates: the new version failed, and going back failed too | IT Factory may be down. Put back the version that worked and the backup the page named: `cd /opt/it-factory`, `sudo git reset --hard v1.0f`, `sudo docker compose up -d --build`, `sudo bash scripts/restore.sh backups/THE-FILE-THE-PAGE-NAMED.dump`, `sudo bash scripts/check.sh` |
 | `sign-update.sh`: `Your folder has no version 1.1` | Pull its bundle into your folder first |
 | `sign-update.sh`: `error: Load key … incorrect passphrase` | The passphrase of your signing key. If it is lost, make a new key ([Your signing key](#your-signing-key)) |
 | `the database cannot connect out` is a PROBLEM in check.sh | Docker is too old to remove the server's address from the internal network. Update Docker, then `sudo docker compose down` and `sudo docker compose up -d` |
-| `standby.sh send`: `Not sent: Permission denied (publickey)` | On server B, `standby.sh receiver` was not run with the line of this server A, or it was run again since. Run it again on B and paste the line of `sudo cat /root/.ssh/adminbox-standby.pub` |
+| `standby.sh send`: `Not sent: Permission denied (publickey)` | On server B, `standby.sh receiver` was not run with the line of this server A, or it was run again since. Run it again on B and paste the line of `sudo cat /root/.ssh/it-factory-standby.pub` |
 | `standby.sh send`: `Host key verification failed` | Server B was reinstalled. On A: `sudo bash scripts/standby.sh sender` again, and check the key |
 | `replica.sh standby`: `could not connect … no pg_hba.conf entry` | The address of server B given on A is not the one B uses to reach A. On A: `sudo bash scripts/replica.sh primary` again, with the address B really has |
 | `replica.sh standby`: `certificate verify failed` | The block pasted on B is not the certificate of A, or the address of A given on B differs from the one in it. Paste the block again, and use the same address |
 | `replica.sh status` on A: `slot … waiting for server B`, and check.sh: `no replica connected` | Server B is stopped, or was away longer than 10 GB of changes. Start it; if it does not catch up: on B, `sudo bash scripts/replica.sh standby` again |
-| Replication page: `PostgreSQL hides the details from the adminbox user` | With your own PostgreSQL: `GRANT pg_monitor TO adminbox;` as a superuser |
+| Replication page: `PostgreSQL hides the details from the it-factory user` | With your own PostgreSQL: `GRANT pg_monitor TO itfactory;` as a superuser |
 | `Export to S3 failed: The clock of this server and the clock of the S3 endpoint differ` | Set the time with NTP on the server ([Step 16](#step-16-phone-codes-mfa-optional)) |
 | `Export to S3 failed: … not signed by a trusted CA` | Publish the CA of Objects in **Certificates**: [Step 26](#step-26-trust-the-ca-of-a-server-optional) |
 
@@ -1750,27 +1872,27 @@ sudo journalctl -u docker -b --no-pager | grep 'failed to start daemon' | tail -
 
 | What | Where | In the backup? |
 |---|---|---|
-| Master key | `/etc/adminbox/master.key` | **No. Save it yourself** |
-| Settings of the server | `/opt/adminbox/.env` | No |
-| Everything people enter | Docker volume `adminbox_db18` (PostgreSQL 18) | Yes |
-| Address of the database after migration 1 | Docker volume `adminbox_data`, encrypted | No |
-| Nightly backups | `/opt/adminbox/backups` | |
+| Master key | `/etc/it-factory/master.key` | **No. Save it yourself** |
+| Settings of the server | `/opt/it-factory/.env` | No |
+| Everything people enter | Docker volume `it-factory_db18` (PostgreSQL 18) | Yes |
+| Address of the database after migration 1 | Docker volume `it-factory_data`, encrypted | No |
+| Nightly backups | `/opt/it-factory/backups` | |
 | Categories, component types, their main names and icons | In the database | Yes |
-| Update files and the answers of the updater | `/var/lib/adminbox-updates` | No |
-| Keys that may sign updates | `/etc/adminbox/update-signers` | No |
-| The updater and its settings | `/usr/local/sbin/adminbox-updater`, `/etc/adminbox/updater.conf` | No |
-| Your signing key | `~/.ssh/adminbox-release`, on your PC | **No. Save it yourself** |
+| Update files and the answers of the updater | `/var/lib/it-factory-updates` | No |
+| Keys that may sign updates | `/etc/it-factory/update-signers` | No |
+| The updater and its settings | `/usr/local/sbin/it-factory-updater`, `/etc/it-factory/updater.conf` | No |
+| Your signing key | `~/.ssh/it-factory-release`, on your PC | **No. Save it yourself** |
 
 ## Commands
 
-| To | Command, in `/opt/adminbox` |
+| To | Command, in `/opt/it-factory` |
 |---|---|
 | Stop, start | `sudo docker compose stop`, `sudo docker compose up -d` |
 | See what happens | `sudo docker compose logs -f app` |
-| New emergency password | `sudo docker compose exec app python -m adminbox set-emergency-password` |
-| Turn the emergency account off | `sudo docker compose exec app python -m adminbox set-emergency-password --off` |
+| New emergency password | `sudo docker compose exec app python -m itfactory set-emergency-password` |
+| Turn the emergency account off | `sudo docker compose exec app python -m itfactory set-emergency-password --off` |
 | Install the updater, or remove it | `sudo bash scripts/install-updater.sh`, `sudo bash scripts/install-updater.sh --remove` |
-| What the updater did | `sudo journalctl -u adminbox-updater -n 50 --no-pager` |
-| Every other command | `sudo docker compose exec app python -m adminbox --help` |
+| What the updater did | `sudo journalctl -u it-factory-updater -n 50 --no-pager` |
+| Every other command | `sudo docker compose exec app python -m itfactory --help` |
 
 > **Never run `docker compose down -v`.** The `-v` deletes the database.

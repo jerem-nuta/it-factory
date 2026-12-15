@@ -2,7 +2,7 @@
 
 import pytest
 from conftest import audit, sql
-from adminbox import db
+from itfactory import db
 from test_components import add, change, parts
 from test_network import subnet, take
 
@@ -208,6 +208,6 @@ def test_version_1_0f_is_upgraded(admin):
         c.execute(text("INSERT INTO element (id, name, kind, descr, env, fqdns, ips, restricted, everything, groups, net) VALUES ('e1', 'ahv-prod', 'AHV cluster', '', '', '[]', '[\"10.1.0.45\"]', false, '', '[]', '[]')"))
     db.migrate(engine)
     with engine.connect() as c:
-        assert db.revision(engine) == db.newest_revision() == "0014"
+        assert db.revision(engine) == db.newest_revision() == "0016"
         assert [tuple(r) for r in c.execute(text("SELECT name, roles, ranges, nets, meta FROM element"))] == [("ahv-prod", {}, [], [], {})]
     engine.dispose()

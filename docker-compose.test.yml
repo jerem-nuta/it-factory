@@ -1,7 +1,7 @@
-# Runs every automated test in containers, on an empty database of their own. Nothing of your Adminbox is touched.
+# Runs every automated test in containers, on an empty database of their own. Nothing of your IT Factory is touched.
 #   sudo docker compose -f docker-compose.test.yml run --rm test
 #   sudo docker compose -f docker-compose.test.yml down -v
-name: adminbox-test
+name: it-factory-test
 
 services:
   test:
@@ -9,8 +9,8 @@ services:
     depends_on:
       db: { condition: service_healthy }
     environment:
-      TEST_DATABASE_URL: postgresql://adminbox:adminbox@db:5432/adminbox_test
-      TEST_DATABASE_URL_2: postgresql://adminbox:adminbox@db:5432/adminbox_test2
+      TEST_DATABASE_URL: postgresql://itfactory:it-factory@db:5432/itfactory_test
+      TEST_DATABASE_URL_2: postgresql://itfactory:it-factory@db:5432/itfactory_test2
       PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
@@ -22,18 +22,18 @@ services:
       - >-
         { (apt-get update -qq && apt-get install -y -qq git openssh-client) >/dev/null 2>&1 || echo 'No git here: the updater tests are skipped.'; } &&
         python -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt &&
-        /tmp/venv/bin/python -c "import os, psycopg; c = psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True); c.execute('DROP DATABASE IF EXISTS adminbox_test2'); c.execute('CREATE DATABASE adminbox_test2')" &&
+        /tmp/venv/bin/python -c "import os, psycopg; c = psycopg.connect(os.environ['TEST_DATABASE_URL'], autocommit=True); c.execute('DROP DATABASE IF EXISTS itfactory_test2'); c.execute('CREATE DATABASE itfactory_test2')" &&
         /tmp/venv/bin/python -m pytest -q -W ignore -p no:cacheprovider
   db:
     image: ${POSTGRES_IMAGE:-postgres:18}
     environment:
-      POSTGRES_USER: adminbox
-      POSTGRES_PASSWORD: adminbox
-      POSTGRES_DB: adminbox_test
+      POSTGRES_USER: itfactory
+      POSTGRES_PASSWORD: it-factory
+      POSTGRES_DB: itfactory_test
     tmpfs:
       - /var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U adminbox -d adminbox_test"]
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U itfactory -d itfactory_test"]
       interval: 3s
       timeout: 5s
       retries: 30

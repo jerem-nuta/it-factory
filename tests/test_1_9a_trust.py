@@ -1,4 +1,4 @@
-"""1.9a: trust the CA of a server. Adminbox reads the certificates a server sends, says whether it trusts it, and publishes its CA when an admin asks."""
+"""1.9a: trust the CA of a server. IT Factory reads the certificates a server sends, says whether it trusts it, and publishes its CA when an admin asks."""
 
 import datetime as dt
 import ipaddress
@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from conftest import audit
-from adminbox import web
+from itfactory import web
 
 
 def _cert(name, key, issuer, issuer_key, ca, sans=()):

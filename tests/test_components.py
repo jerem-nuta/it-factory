@@ -2,7 +2,7 @@
 
 import pytest
 from conftest import URL, audit, sql, whole_database
-from adminbox import db, dbmove, state
+from itfactory import db, dbmove, state
 
 
 def add(admin, name, needs=(), used=(), **more):

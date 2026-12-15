@@ -131,7 +131,7 @@ def test_encrypted_in_the_database(user, ahv):
 
 
 def test_a_new_master_key_opens_bookings(admin, user, ahv):
-    from adminbox import crypto, db, dbmove
+    from itfactory import crypto, db, dbmove
     from conftest import Browser
     i = book(user, [ahv["poc1"]], 2, 3).json()["id"]
     j = book(admin, [ahv["poc1"]], 3, 4).json()["id"]
@@ -155,7 +155,7 @@ def test_a_1_4_database_is_upgraded_without_losing_anything(admin, user):
     from sqlalchemy import inspect
     from test_encryption import content
     from test_licences import lic
-    from adminbox import db
+    from itfactory import db
     content(admin, user)
     assert lic(admin, {"prod": "w22std", "serial": "AAAAA-BBBBB", "end": "2027-06-30"}).status_code == 200
     keep = lambda st: {k: v for k, v in st.items() if k != "book"}  # noqa: E731
@@ -165,6 +165,6 @@ def test_a_1_4_database_is_upgraded_without_losing_anything(admin, user):
         command.downgrade(db._alembic(c), "0010")
     assert db.revision(engine) == "0010" and "booking" not in inspect(engine).get_table_names()
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0014"
+    assert db.revision(engine) == db.newest_revision() == "0016"
     assert keep(admin.state()) == before and keep(user.state()) == before_user
     assert user.state()["book"]["list"] == [] and user.state()["book"]["opts"][0] == "NKP (Kubernetes)"

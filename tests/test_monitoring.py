@@ -1,6 +1,6 @@
 """1.2: phone codes (TOTP), sign-in rules, Logs and monitoring, syslog and /metrics."""
 
-import adminbox
+import itfactory
 import socket
 import socketserver
 import threading
@@ -8,13 +8,13 @@ import time
 
 import pytest
 
-from adminbox import syslog, totp
+from itfactory import syslog, totp
 from conftest import Browser, audit, sql
 
 
 @pytest.fixture(autouse=True)
 def quiet_syslog():
-    from adminbox.routes import monitor
+    from itfactory.routes import monitor
     monitor._Cache.at = 0  # numbers are kept 15 seconds: not from one test to the next
     syslog.sender.conf = None
     yield
@@ -42,8 +42,8 @@ def test_rfc_6238_vector():
     assert totp.check(key, "287082", 1, at=59) is None, "a code works once"
     assert totp.check(key, "287082", 0, at=59 + 30) == 1, "one step late is fine"
     assert totp.check(key, "287082", 0, at=59 + 90) is None, "older is refused"
-    uri = totp.uri(key, "alice@lab.test", "Adminbox")
-    assert uri.startswith("otpauth://totp/Adminbox:alice@lab.test?secret=" + key) and "issuer=Adminbox" in uri
+    uri = totp.uri(key, "alice@lab.test", "IT Factory")
+    assert uri.startswith("otpauth://totp/IT%20Factory:alice@lab.test?secret=" + key) and "issuer=IT%20Factory" in uri
     codes = totp.recovery_codes()
     assert len(codes) == 10 and len(set(codes)) == 10 and all(len(c) == 9 and c[4] == "-" for c in codes)
     assert totp.clean(" AB2C-dE3f ") == "ab2cde3f"
@@ -68,9 +68,9 @@ def test_required_for_admins_set_up_at_sign_in(admin):
     assert bob.login("bob").json() == {"role": "User"}, "a user is not asked"
     b = Browser()
     r = b.login("alice")
-    assert r.status_code == 200 and r.json()["code"] == "setup" and "adminbox_session" not in b.cookies
+    assert r.status_code == 200 and r.json()["code"] == "setup" and "itfactory_session" not in b.cookies
     key = r.json()["key"]
-    assert r.json()["uri"].startswith("otpauth://totp/Adminbox:alice@lab.test?secret=" + key)
+    assert r.json()["uri"].startswith("otpauth://totp/IT%20Factory:alice@lab.test?secret=" + key)
     assert b.get("/api/state").status_code == 401, "no session before the code"
     assert b.post("/api/login/code", json={"code": "000000" if now_code(key) != "000000" else "111111"}).status_code == 401
     used = now_code(key)
@@ -179,26 +179,26 @@ def test_overview_and_metrics(admin, user, anyone):
     assert admin.put("/api/monitor", json={"on": True}).status_code == 200
     assert anyone.get("/metrics").status_code == 401
     token = admin.post("/api/monitor/token").json()["token"]
-    assert token.startswith("abx_") and token not in str(sql("SELECT value::text FROM setting"))
+    assert token.startswith("itf_") and token not in str(sql("SELECT value::text FROM setting"))
     assert anyone.get("/metrics", headers={"Authorization": "Bearer wrong"}).status_code == 401
     r = anyone.get("/metrics", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain; version=0.0.4")
     t = r.text
-    for line in (f'adminbox_info{{version="{adminbox.__version__}"}} 1', 'adminbox_signins_total{result="ok",way="ad"}', 'adminbox_signins_total{result="wrong_password",way="ad"} 1',
-                 'adminbox_signins_total{result="ok",way="emergency"} 1', 'adminbox_person_signins_total{person="bob@lab.test",result="wrong_password"} 1',
-                 'adminbox_person_last_signin_timestamp_seconds{person="bob@lab.test",ip="testclient",way="ad"}', 'adminbox_sessions_active ',
-                 'adminbox_mfa_rule_info{rule="Nobody"} 1', 'adminbox_mfa_people{state="off"}', 'adminbox_syslog_enabled 0', 'adminbox_activity_total{action="Signed in"}'):
+    for line in (f'itfactory_info{{version="{itfactory.__version__}"}} 1', 'itfactory_signins_total{result="ok",way="ad"}', 'itfactory_signins_total{result="wrong_password",way="ad"} 1',
+                 'itfactory_signins_total{result="ok",way="emergency"} 1', 'itfactory_person_signins_total{person="bob@lab.test",result="wrong_password"} 1',
+                 'itfactory_person_last_signin_timestamp_seconds{person="bob@lab.test",ip="testclient",way="ad"}', 'itfactory_sessions_active ',
+                 'itfactory_mfa_rule_info{rule="Nobody"} 1', 'itfactory_mfa_people{state="off"}', 'itfactory_syslog_enabled 0', 'itfactory_activity_total{action="Signed in"}'):
         assert line in t, line
     new = admin.post("/api/monitor/token").json()["token"]
     assert anyone.get("/metrics", headers={"Authorization": f"Bearer {token}"}).status_code == 401, "the old token stops"
     assert anyone.get("/metrics", headers={"Authorization": f"Bearer {new}"}).status_code == 200
     dash = admin.get("/api/monitor/dashboard.json")
-    assert dash.status_code == 200 and dash.json()["uid"] == "adminbox"
+    assert dash.status_code == 200 and dash.json()["uid"] == "itfactory"
     exprs = " ".join(t.get("expr", "") for p in dash.json()["panels"] for t in p.get("targets", []))
-    for name in ("adminbox_signins_total", "adminbox_person_last_signin_timestamp_seconds", "adminbox_mfa_people", "adminbox_syslog_up", "adminbox_activity_total"):
-        assert name in exprs and name in t.replace("adminbox_syslog_enabled", "") or name == "adminbox_syslog_up"
+    for name in ("itfactory_signins_total", "itfactory_person_last_signin_timestamp_seconds", "itfactory_mfa_people", "itfactory_syslog_up", "itfactory_activity_total"):
+        assert name in exprs and name in t.replace("itfactory_syslog_enabled", "") or name == "itfactory_syslog_up"
     y = admin.get("/api/monitor/prometheus.yml").text
-    assert "credentials_file: /etc/prometheus/adminbox.token" in y and "targets: ['" in y
+    assert "credentials_file: /etc/prometheus/it-factory.token" in y and "targets: ['" in y
 
 
 def test_names_nobody_uses_are_counted_together(admin, anyone):
@@ -247,10 +247,10 @@ def test_syslog_over_tcp(admin, user):
             break
         time.sleep(0.1)
     refused = next(x for x in catch.got if "Sign-in refused" in x)
-    assert refused.startswith("<164>1 ") and " adminbox - signin [adminbox@32473 " in refused, refused  # local4 (20) * 8 + warning (4)
+    assert refused.startswith("<164>1 ") and " itfactory - signin [itfactory@32473 " in refused, refused  # local4 (20) * 8 + warning (4)
     assert 'who="bob@lab.test"' in refused and 'detail="Wrong user name or password"' in refused
     assert any(x.startswith("<165>1 ") and "Signed out" in x for x in catch.got)
-    assert any("Adminbox test message" in x for x in catch.got)
+    assert any("IT Factory test message" in x for x in catch.got)
     st = admin.get("/api/monitor").json()["syslog"]
     assert st["status"]["up"] is True and st["status"]["sent"] >= 2 and st["port"] == port and not st["hasKey"]
     # sign-ins only
@@ -293,11 +293,11 @@ def test_line_escapes():
 def test_chart_and_dashboard_follow_the_version():
     import pathlib
     import re
-    from adminbox import __version__
+    from itfactory import __version__
     root = pathlib.Path(__file__).resolve().parent.parent
-    app_version = re.search(r'^appVersion: "([^"]+)"', (root / "helm/adminbox/Chart.yaml").read_text(), re.M).group(1)
+    app_version = re.search(r'^appVersion: "([^"]+)"', (root / "helm/it-factory/Chart.yaml").read_text(), re.M).group(1)
     assert app_version == __version__, "the image tag of the chart must be this version"
-    assert (root / "helm/adminbox/files/grafana-dashboard.json").read_bytes() == (root / "adminbox/monitoring/grafana-dashboard.json").read_bytes()
+    assert (root / "helm/it-factory/files/grafana-dashboard.json").read_bytes() == (root / "itfactory/monitoring/grafana-dashboard.json").read_bytes()
 
 
 def test_metrics_parse_as_prometheus_text(admin, anyone):
@@ -308,4 +308,4 @@ def test_metrics_parse_as_prometheus_text(admin, anyone):
     anyone.login("bob", 'wro"ng\\')
     text = anyone.get("/metrics", headers={"Authorization": f"Bearer {token}"}).text
     names = {f.name for f in parser.text_string_to_metric_families(text)}
-    assert {"adminbox_signins", "adminbox_person_last_signin_timestamp_seconds", "adminbox_syslog_up", "adminbox_activity"} <= names, names
+    assert {"itfactory_signins", "itfactory_person_last_signin_timestamp_seconds", "itfactory_syslog_up", "itfactory_activity"} <= names, names

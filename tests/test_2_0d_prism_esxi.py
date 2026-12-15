@@ -5,7 +5,7 @@ Its type is Nutanix ESXi cluster, its hosts' addresses are ESXi host, its nodes 
 
 import pytest
 from conftest import audit
-from adminbox import prism, web
+from itfactory import prism, web
 
 PW = "Viewer-Passw0rd-123"
 ANG = "angharad-uuid"

@@ -165,7 +165,7 @@ def test_new_choices_are_offered_to_the_admins(admin, user):
     assert admin.post(f"/api/demands/{d['id']}/done", json={"text": ""}).status_code == 200
 
 
-def test_who_can_ask_and_lists_from_adminbox(admin, user, carol):
+def test_who_can_ask_and_lists_from_itfactory(admin, user, carol):
     team = network_team(admin)
     form = subnet_form(approve=False, who={"mode": "teams", "teams": [team]})
     form["fields"] = [{"id": "t", "kind": "list", "label": "Team", "src": "ado", "data": "teams", "req": True},
@@ -188,7 +188,7 @@ def test_a_1_8_database_is_upgraded_without_losing_anything(admin, user):
     from alembic import command
     from sqlalchemy import inspect
     from test_encryption import content
-    from adminbox import db
+    from itfactory import db
     content(admin, user)
     keep = lambda st: {k: v for k, v in st.items() if k != "dem"}  # noqa: E731
     before, before_user = keep(admin.state()), keep(user.state())
@@ -197,7 +197,7 @@ def test_a_1_8_database_is_upgraded_without_losing_anything(admin, user):
         command.downgrade(db._alembic(c), "0011")
     assert db.revision(engine) == "0011" and "demand" not in inspect(engine).get_table_names()
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0014"
+    assert db.revision(engine) == db.newest_revision() == "0016"
     assert keep(admin.state()) == before and keep(user.state()) == before_user
     assert user.state()["dem"] == {"forms": [], "list": []}
     assert sql("SELECT count(*) FROM demand_form")[0][0] == 0

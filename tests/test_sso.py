@@ -15,10 +15,10 @@ from conftest import Browser, audit, sql
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from onelogin.saml2.utils import OneLogin_Saml2_Utils
-from adminbox import crypto, db, pki, sso, web
-from adminbox.tables import Directory, GroupRight
+from itfactory import crypto, db, pki, sso, web
+from itfactory.tables import Directory, GroupRight
 
-S, O, HOST = "5" * 16, "0" * 16, "https://adminbox.test"
+S, O, HOST = "5" * 16, "0" * 16, "https://it-factory.test"
 IDP, AUDIENCE = "https://auth.lab.test", f"{HOST}/sso/{S}"
 
 
@@ -41,14 +41,14 @@ bare = lambda pem: "".join(x for x in pem.split("\n") if "-----" not in x)  # no
 def providers(fresh):
     with db.session() as s:
         s.add(Directory(id=S, name="Authentik", type="SAML", config={"idp": {"entityId": IDP, "sso": IDP + "/saml/", "certs": [bare(CERT)]}}))
-        s.add(Directory(id=O, name="Authentik OIDC", type="OpenID Connect", config={"issuer": IDP + "/o/sb/", "client_id": "adminbox"}, secret=crypto.box().seal("client-secret", f"directory:{O}")))
+        s.add(Directory(id=O, name="Authentik OIDC", type="OpenID Connect", config={"issuer": IDP + "/o/sb/", "client_id": "itfactory"}, secret=crypto.box().seal("client-secret", f"directory:{O}")))
         s.flush()
         s.add_all([GroupRight(dir_id=S, name="vault-admins", right="Admin"), GroupRight(dir_id=S, name="vault-users", right="User"), GroupRight(dir_id=O, name="vault-users", right="User")])
         s.commit()
 
 
 def message(r):
-    found = re.search(r'adminbox_message="?([^;"]*)', "; ".join(r.headers.get_list("set-cookie")))
+    found = re.search(r'itfactory_message="?([^;"]*)', "; ".join(r.headers.get_list("set-cookie")))
     return unquote(found[1]) if found and r.headers["location"] == "/#Login" else ""
 
 
@@ -80,7 +80,7 @@ def answer(request_id, groups=("vault-users",), user="Zoe", key=KEY, cert=CERT, 
 
 
 def finish(b, xml, relay):
-    return b.post(f"/sso/{S}/acs", data={"SAMLResponse": base64.b64encode(xml.encode()).decode(), "RelayState": relay}, headers={"Origin": IDP, "X-Adminbox": ""}, follow_redirects=False)
+    return b.post(f"/sso/{S}/acs", data={"SAMLResponse": base64.b64encode(xml.encode()).decode(), "RelayState": relay}, headers={"Origin": IDP, "X-It-Factory": ""}, follow_redirects=False)
 
 
 @pytest.mark.parametrize("sign", ["assertion", "message"])
@@ -161,7 +161,7 @@ class Provider:
             return httpx.Response(200, json={"keys": [json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(RSA.public_key())) | {"kid": "k1", "alg": "RS256", "use": "sig"}]})
         if path == "/token/":
             self.seen = parse_qs(request.content.decode())
-            if request.headers["authorization"] != httpx.BasicAuth("adminbox", "client-secret")._auth_header:
+            if request.headers["authorization"] != httpx.BasicAuth("itfactory", "client-secret")._auth_header:
                 return httpx.Response(401)
             pem = self.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
             return httpx.Response(200, json={"access_token": "at", "id_token": jwt.encode(self.claims, pem, algorithm="RS256", headers={"kid": self.kid})})
@@ -180,7 +180,7 @@ def oidc(b, p, **change):
     q = {k: v[0] for k, v in parse_qs(urlsplit(r.headers["location"]).query).items()}
     assert q["redirect_uri"] == f"{HOST}/sso/{O}/callback" and q["code_challenge_method"] == "S256"
     now = int(time.time())
-    p.claims = {"iss": IDP + "/o/sb/", "aud": "adminbox", "sub": "1", "iat": now, "exp": now + 300, "nonce": q["nonce"], "preferred_username": "Zoe", "name": "Zoé Test", "groups": ["vault-users"], **change}
+    p.claims = {"iss": IDP + "/o/sb/", "aud": "itfactory", "sub": "1", "iat": now, "exp": now + 300, "nonce": q["nonce"], "preferred_username": "Zoe", "name": "Zoé Test", "groups": ["vault-users"], **change}
     p.claims = {k: v for k, v in p.claims.items() if v is not None}
     return b.get(f"/sso/{O}/callback", params={"code": "c", "state": q["state"]}, follow_redirects=False), q
 

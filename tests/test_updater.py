@@ -19,8 +19,8 @@ def sh(cwd, *cmd, env=None):
 
 
 def commit(repo, ver):
-    os.makedirs(f"{repo}/adminbox", exist_ok=True)
-    with open(f"{repo}/adminbox/__init__.py", "w") as f:
+    os.makedirs(f"{repo}/itfactory", exist_ok=True)
+    with open(f"{repo}/itfactory/__init__.py", "w") as f:
         f.write(f'__version__ = "{ver}"\n')
     with open(f"{repo}/README.md", "w") as f:
         f.write(f"| Version | What is new |\n|---|---|\n| {ver} | Something new in {ver}. Another thing. |\n")
@@ -49,9 +49,9 @@ def lab(tmp_path):
     (fake / "log").write_text("")
     log = fake / "log"
     (fake / "compose.sh").write_text(f'echo "compose $*" >> {log}\n')
-    (fake / "backup.sh").write_text(f'n=$(ls backups | wc -l); touch backups/adminbox-2026-12-12-08000$n.dump; echo "backup" >> {log}\n')
+    (fake / "backup.sh").write_text(f'n=$(ls backups | wc -l); touch backups/it-factory-2026-12-12-08000$n.dump; echo "backup" >> {log}\n')
     (fake / "restore.sh").write_text(f'echo "restore $*" >> {log}\n')
-    (fake / "check.sh").write_text(f'v=$(sed -n \'s/.*"\\(.*\\)"/\\1/p\' adminbox/__init__.py); [ -f {fake}/broken-$v ] && exit 1; echo \'OK HTTPS ({{"status":"ok","version":"\'$v\'"}})\'\n')
+    (fake / "check.sh").write_text(f'v=$(sed -n \'s/.*"\\(.*\\)"/\\1/p\' itfactory/__init__.py); [ -f {fake}/broken-$v ] && exit 1; echo \'OK HTTPS ({{"status":"ok","version":"\'$v\'"}})\'\n')
     conf = tmp_path / "updater.conf"
     conf.write_text("\n".join([f"app_dir={app}", f"updates_dir={up}", f"signers={keys / 'signers'}", f'compose=["bash", "{fake}/compose.sh"]',
                                f'backup=["bash", "{fake}/backup.sh"]', f'restore=["bash", "{fake}/restore.sh"]', f'check=["bash", "{fake}/check.sh"]', "wait=0", "self_update=no"]))
@@ -66,9 +66,9 @@ def lab(tmp_path):
     def sign(ver, key="good", prev=None, signed=True):
         tag = f"release-{ver}"
         if signed:
-            sh(pc, "git", "-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen", "-c", f"user.signingkey={keys / key}.pub", "-c", "user.name=J", "-c", "user.email=j@j", "tag", "-f", "-s", tag, "-m", f"Adminbox {ver}", f"v{ver}")
+            sh(pc, "git", "-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen", "-c", f"user.signingkey={keys / key}.pub", "-c", "user.name=J", "-c", "user.email=j@j", "tag", "-f", "-s", tag, "-m", f"IT Factory {ver}", f"v{ver}")
         else:
-            sh(pc, "git", "-c", "user.name=J", "-c", "user.email=j@j", "tag", "-f", "-a", tag, "-m", f"Adminbox {ver}", f"v{ver}")
+            sh(pc, "git", "-c", "user.name=J", "-c", "user.email=j@j", "tag", "-f", "-a", tag, "-m", f"IT Factory {ver}", f"v{ver}")
         out = tmp_path / f"{ver}-{key}-{signed}.bundle"
         sh(pc, "git", "bundle", "create", str(out), tag, f"^v{prev or {'1.0f': '1.0e', '1.0g': '1.0f'}[ver]}")
         return out
@@ -77,7 +77,7 @@ def lab(tmp_path):
         if bundle:
             shutil.copyfile(bundle, up / "inbox" / f"{job}.bundle")
         (up / "requests" / f"{job}.json").write_text(json.dumps({"id": job, "action": action, "by": "jerem@lab"}))
-        subprocess.run([sys.executable, f"{HERE}/scripts/updater.py"], env={**os.environ, "ADMINBOX_UPDATER_CONF": str(conf)}, check=True)
+        subprocess.run([sys.executable, f"{HERE}/scripts/updater.py"], env={**os.environ, "ITFACTORY_UPDATER_CONF": str(conf)}, check=True)
         return json.loads((up / "status" / f"{job}.json").read_text())
 
     L.sign, L.ask = sign, ask
@@ -93,7 +93,7 @@ def labels(st):
 def test_a_signed_update_passes_the_four_checks(lab):
     st = lab.ask("check", lab.sign("1.0f"))
     assert st["state"] == "checked", st
-    assert labels(st) == [(True, "It is an Adminbox update"), (True, "It continues from 1.0e, the version in use"), (True, "Signed by an allowed key"), (True, "Version 1.0f")]
+    assert labels(st) == [(True, "It is an IT Factory update"), (True, "It continues from 1.0e, the version in use"), (True, "Signed by an allowed key"), (True, "Version 1.0f")]
     assert st["signer"] == "jerem@dev01" and st["news"] == ["Something new in 1.0f", "Another thing"]
     assert lab.head() == lab.at("1.0e")  # a check changes nothing
     hello = json.loads((lab.up / "updater.json").read_text())
@@ -106,7 +106,7 @@ def test_what_is_refused(lab, case, tmp_path):
         bad = tmp_path / "x.bundle"
         bad.write_text("hello")
         st = lab.ask("check", bad)
-        assert labels(st)[0] == (False, "It is not an Adminbox update")
+        assert labels(st)[0] == (False, "It is not an IT Factory update")
     elif case == "skips":
         st = lab.ask("check", lab.sign("1.0g"))
         assert labels(st)[1] == (False, "It needs an earlier update first")
@@ -119,7 +119,7 @@ def test_what_is_refused(lab, case, tmp_path):
 def test_install_then_go_back(lab):
     st = lab.ask("install", lab.sign("1.0f"))
     assert st["state"] == "done", st
-    assert [s["state"] for s in st["steps"]] == ["done"] * 6 and st["backup"].startswith("backups/adminbox-")
+    assert [s["state"] for s in st["steps"]] == ["done"] * 6 and st["backup"].startswith("backups/it-factory-")
     assert lab.head() == lab.at("1.0f")
     assert "compose build app" in lab.log.read_text() and "compose up -d" in lab.log.read_text()
     hist = json.loads((lab.up / "history.json").read_text())
@@ -168,15 +168,15 @@ def test_sign_update_from(tmp_path):
     (pc / "scripts").mkdir()
     shutil.copyfile(f"{HERE}/scripts/sign-update.sh", pc / "scripts" / "sign-update.sh")
     sh(keys, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "k", "-f", str(keys / "k"))
-    env = {"ADMINBOX_SIGNING_KEY": str(keys / "k"), "ADMINBOX_OUT": str(out), "GIT_COMMITTER_NAME": "J", "GIT_COMMITTER_EMAIL": "j@j"}
+    env = {"ITFACTORY_SIGNING_KEY": str(keys / "k"), "ITFACTORY_OUT": str(out), "GIT_COMMITTER_NAME": "J", "GIT_COMMITTER_EMAIL": "j@j"}
     run = lambda *a: subprocess.run([shutil.which("bash"), "scripts/sign-update.sh", *a], cwd=pc, capture_output=True, text=True, env={**os.environ, **env})  # noqa: E731
     r = run("2.0a", "--from", "1.8a")
     assert r.returncode == 0 and "for a server on 1.8a, or on any version after it" in r.stdout, r.stderr
-    heads = sh(pc, "git", "bundle", "list-heads", str(out / "adminbox-2.0a-signed.bundle"))
+    heads = sh(pc, "git", "bundle", "list-heads", str(out / "it-factory-2.0a-signed.bundle"))
     assert "refs/tags/release-2.0a" in heads
     for v in ("1.8a", "1.9b"):  # a server on 1.8a or on 1.9b has what the file needs
         sh(tmp_path, "git", "clone", "-q", "-b", f"v{v}", str(pc), str(tmp_path / v))
-        sh(tmp_path / v, "git", "bundle", "verify", str(out / "adminbox-2.0a-signed.bundle"))
+        sh(tmp_path / v, "git", "bundle", "verify", str(out / "it-factory-2.0a-signed.bundle"))
     assert "(for a server on 1.9b" in run("2.0a").stdout  # without --from: the version just before
     for bad, says in ((("--from", "2.0a"), "does not come before"), (("--from", "1.7"), "no version 1.7"), (("--from",), "Give the version"), (("--since", "1.8a"), "Unknown option")):
         r = run("2.0a", *bad)

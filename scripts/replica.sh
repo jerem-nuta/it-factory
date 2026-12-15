@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Streaming replication of the built-in PostgreSQL to a second server (2.0: designs 2 and 3, DEPLOYMENT.md Part 5).
-# Server B gets every change of server A within a second, over TLS. Its Adminbox stays stopped until a failover.
+# Server B gets every change of server A within a second, over TLS. Its IT Factory stays stopped until a failover.
 #
 #   On server A, the one in use:        sudo bash scripts/replica.sh primary
 #   On server B, then:                  sudo bash scripts/replica.sh standby
@@ -10,9 +10,9 @@
 #   With your own PostgreSQL:           sudo bash scripts/replica.sh grant   (prints what the DBA runs)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-DIR=/etc/adminbox/replication            # certificates, pg_hba.conf and the role of this server
-OVR=/etc/adminbox/compose-replication.yml
-SLOT=adminbox_b
+DIR=/etc/it-factory/replication            # certificates, pg_hba.conf and the role of this server
+OVR=/etc/it-factory/compose-replication.yml
+SLOT=itfactory_b
 die() { echo "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "Run it with sudo."
 [ -f .env ] || die "Run scripts/setup.sh first."
@@ -21,11 +21,11 @@ set_env() { if grep -qE "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else ec
 add_file() { local cur; cur=$(get COMPOSE_FILE); cur=${cur:-docker-compose.yml}; [[ ":$cur:" == *":$1:"* ]] || set_env COMPOSE_FILE "$cur:$1"; }
 drop_file() { local cur; cur=$(get COMPOSE_FILE); [ -n "$cur" ] && set_env COMPOSE_FILE "$(echo "$cur" | tr ':' '\n' | grep -vxF "$1" | paste -sd:)"; return 0; }
 ip_ok() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
-sql() { docker compose exec -T db psql -U adminbox -d adminbox -v ON_ERROR_STOP=1 -Atq "$@"; }
+sql() { docker compose exec -T db psql -U itfactory -d itfactory -v ON_ERROR_STOP=1 -Atq "$@"; }
 builtin() { [[ ",$(get COMPOSE_PROFILES)," == *",builtin-db,"* ]]; }
 role() { cat "$DIR/role" 2>/dev/null || true; }
 IMAGE=$(get POSTGRES_IMAGE); IMAGE=${IMAGE:-postgres:18}
-PGDATA_IN=/var/lib/postgresql/18/docker  # where postgres:18 keeps its files, on the volume adminbox_db18
+PGDATA_IN=/var/lib/postgresql/18/docker  # where postgres:18 keeps its files, on the volume it-factory_db18
 
 wait_db() {
   for _ in $(seq 1 60); do
@@ -37,7 +37,7 @@ wait_db() {
 
 primary() {
   builtin || die "Streaming replication here is for the built-in database. With your own PostgreSQL, use its replication (Patroni): DEPLOYMENT.md, Part 5."
-  docker compose ps -q db | grep -q . || die "Start Adminbox first: sudo docker compose up -d"
+  docker compose ps -q db | grep -q . || die "Start IT Factory first: sudo docker compose up -d"
   [ "$(role)" = standby ] && die "This server is a standby. Run this on server A."
   read -rp "Address of server B (its IP address): " B
   ip_ok "$B" || die "$B is not an IP address."
@@ -45,20 +45,20 @@ primary() {
   read -rp "Address of this server that server B reaches [$MINE]: " A
   A=${A:-$MINE}
   ip_ok "$A" || die "$A is not an IP address."
-  NET=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' adminbox_database 2>/dev/null | awk '{print $1}')
-  [ -n "$NET" ] || die "The network adminbox_database was not found. Start Adminbox first."
+  NET=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' it-factory_database 2>/dev/null | awk '{print $1}')
+  [ -n "$NET" ] || die "The network it-factory_database was not found. Start IT Factory first."
 
   install -d -m 755 "$DIR"
   if [ ! -s "$DIR/server.key" ] || ! openssl x509 -in "$DIR/server.crt" -noout -ext subjectAltName 2>/dev/null | grep -q "IP Address:$A$"; then
     # The certificate of this server for replication only. Server B checks it (verify-full): nobody can stand in for A.
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj "/CN=adminbox-replication" \
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj "/CN=it-factory-replication" \
       -addext "subjectAltName=IP:$A" -keyout "$DIR/server.key" -out "$DIR/server.crt" 2>/dev/null
   fi
   cat > "$DIR/pg_hba.conf" <<EOF
-# Written by scripts/replica.sh primary. Who may connect to the database of Adminbox:
+# Written by scripts/replica.sh primary. Who may connect to the database of IT Factory:
 local   all          all                          trust          # tools inside the container (backup.sh, restore.sh)
 host    all          all         127.0.0.1/32     trust          # the health check, inside the container
-host    all          adminbox    $NET  scram-sha-256  # Adminbox, on its own Docker network
+host    all          itfactory     $NET  scram-sha-256  # IT Factory, on its own Docker network
 hostssl replication  replicator  $B/32  scram-sha-256  # server B, for replication only, over TLS
 EOF
   chown 999:999 "$DIR/server.key" "$DIR/server.crt" "$DIR/pg_hba.conf"   # 999: the postgres user of the image
@@ -81,10 +81,10 @@ services:
   db:
     command: ["postgres", "-c", "wal_level=replica", "-c", "max_wal_senders=5", "-c", "max_replication_slots=5",
               "-c", "max_slot_wal_keep_size=10GB",  # server B away for long: A keeps at most 10 GB for it, then B is copied again
-              "-c", "ssl=on", "-c", "ssl_cert_file=/etc/adminbox-replication/server.crt", "-c", "ssl_key_file=/etc/adminbox-replication/server.key",
-              "-c", "hba_file=/etc/adminbox-replication/pg_hba.conf"]
+              "-c", "ssl=on", "-c", "ssl_cert_file=/etc/it-factory-replication/server.crt", "-c", "ssl_key_file=/etc/it-factory-replication/server.key",
+              "-c", "hba_file=/etc/it-factory-replication/pg_hba.conf"]
     volumes:
-      - $DIR:/etc/adminbox-replication:ro,z
+      - $DIR:/etc/it-factory-replication:ro,z
     ports:
       - "$A:5432:5432"   # this address only; pg_hba.conf lets server B in for replication, and nobody else
     networks: [database, replication]
@@ -99,8 +99,8 @@ EOF
   docker compose up -d --force-recreate app
   cat <<EOF
 
-Server A is ready. Now on server B, with the same version of Adminbox in $PWD, setup.sh done,
-and the master key of this server in /etc/adminbox/master.key (DEPLOYMENT.md, Migration 2, step 2):
+Server A is ready. Now on server B, with the same version of IT Factory in $PWD, setup.sh done,
+and the master key of this server in /etc/it-factory/master.key (DEPLOYMENT.md, Migration 2, step 2):
 
 1. Paste this, as it is: the certificate of server A, that server B checks.
 
@@ -112,14 +112,14 @@ CRT
    It asks for this address:                       $A
    the replication password, shown only now:       $PW
    and the database password of server A:          $(get DB_PASSWORD)
-   (the copy holds the database of A with its own password: Adminbox on B needs it after a failover)
+   (the copy holds the database of A with its own password: IT Factory on B needs it after a failover)
 EOF
 }
 
 standby() {
   builtin || die "Server B uses the built-in database too: COMPOSE_PROFILES=builtin-db in .env."
   [ -s "$DIR/primary.crt" ] || die "First paste the certificate printed by 'replica.sh primary' on server A."
-  [ -s /etc/adminbox/master.key ] || die "Put the master key of server A in /etc/adminbox/master.key first: after a failover, it opens the data."
+  [ -s /etc/it-factory/master.key ] || die "Put the master key of server A in /etc/it-factory/master.key first: after a failover, it opens the data."
   [ "$(role)" = primary ] && die "This server is server A. Run this on server B."
   read -rp "Address of server A: " A
   ip_ok "$A" || die "$A is not an IP address."
@@ -134,14 +134,14 @@ standby() {
 
   cat > "$OVR" <<EOF
 # Written by scripts/replica.sh standby: the database of server B follows server A ($A), read-only.
-# Adminbox (app) stays stopped until a failover: sudo bash scripts/standby.sh failover
+# IT Factory (app) stays stopped until a failover: sudo bash scripts/standby.sh failover
 services:
   app:
     profiles: [promoted]
   db:
     command: ["postgres", "-c", "hot_standby=on", "-c", "wal_level=replica", "-c", "max_wal_senders=5", "-c", "max_replication_slots=5"]
     volumes:
-      - $DIR:/etc/adminbox-replication:ro,z
+      - $DIR:/etc/it-factory-replication:ro,z
     networks: [database, replication]   # replication: the way out to server A
 networks:
   replication: {}
@@ -150,20 +150,20 @@ EOF
   add_file "$OVR"
   docker compose stop app >/dev/null 2>&1 || true
   docker compose rm -sf db
-  docker volume rm -f adminbox_db18 >/dev/null
+  docker volume rm -f it-factory_db18 >/dev/null
   docker compose up --no-start db      # an empty volume, made by Compose, for the copy
   echo "Copying the database of server A..."
-  docker run --rm -v adminbox_db18:/var/lib/postgresql --entrypoint bash "$IMAGE" -c 'mkdir -p "$1" && chown postgres:postgres "$1" && chmod 700 "$1"' _ "$PGDATA_IN"
-  docker run --rm --user postgres --network host -v adminbox_db18:/var/lib/postgresql -v "$DIR:/etc/adminbox-replication:ro,z" -e PGPASSWORD="$PW" \
+  docker run --rm -v it-factory_db18:/var/lib/postgresql --entrypoint bash "$IMAGE" -c 'mkdir -p "$1" && chown postgres:postgres "$1" && chmod 700 "$1"' _ "$PGDATA_IN"
+  docker run --rm --user postgres --network host -v it-factory_db18:/var/lib/postgresql -v "$DIR:/etc/it-factory-replication:ro,z" -e PGPASSWORD="$PW" \
     --entrypoint pg_basebackup "$IMAGE" -D "$PGDATA_IN" -X stream -R -S "$SLOT" -c fast -P \
-    -d "host=$A port=5432 user=replicator sslmode=verify-full sslrootcert=/etc/adminbox-replication/primary.crt application_name=$SLOT"
-  set_env DB_PASSWORD "$DBPW"   # the copy is A's database, with A's password for the adminbox user
+    -d "host=$A port=5432 user=replicator sslmode=verify-full sslrootcert=/etc/it-factory-replication/primary.crt application_name=$SLOT"
+  set_env DB_PASSWORD "$DBPW"   # the copy is A's database, with A's password for the it-factory user
   echo standby > "$DIR/role"
   echo "$A" > "$DIR/peer"
   docker compose up -d db
   wait_db
   for _ in $(seq 1 15); do
-    [ "$(sql -c 'SELECT status FROM pg_stat_wal_receiver' 2>/dev/null)" = streaming ] && { echo "Server B follows server A. Adminbox stays stopped here until: sudo bash scripts/standby.sh failover"; return 0; }
+    [ "$(sql -c 'SELECT status FROM pg_stat_wal_receiver' 2>/dev/null)" = streaming ] && { echo "Server B follows server A. IT Factory stays stopped here until: sudo bash scripts/standby.sh failover"; return 0; }
     sleep 2
   done
   die "The copy is made, but server B does not receive the changes yet: sudo bash scripts/replica.sh status, and sudo docker compose logs --tail 30 db"
@@ -200,9 +200,9 @@ off() {
 
 grant() {
   if builtin; then
-    sql -c "GRANT pg_monitor TO adminbox" && echo "Adminbox can read the replication status."
+    sql -c "GRANT pg_monitor TO itfactory" && echo "IT Factory can read the replication status."
   else
-    echo "On your PostgreSQL, as a superuser:  GRANT pg_monitor TO adminbox;"
+    echo "On your PostgreSQL, as a superuser:  GRANT pg_monitor TO itfactory;"
   fi
 }
 

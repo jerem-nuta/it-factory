@@ -1,9 +1,9 @@
-// npm run build: writes the finished interface in ../adminbox/static
+// npm run build: writes the finished interface in ../itfactory/static
 import fs from 'fs';
 import crypto from 'crypto';
 import * as esbuild from 'esbuild';
 import './compile.mjs';
-const OUT = '../adminbox/static/';
+const OUT = '../itfactory/static/';
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
 const r = await esbuild.build({

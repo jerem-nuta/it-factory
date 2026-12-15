@@ -1,19 +1,19 @@
-# Adminbox architecture, in TOGAF views
+# IT Factory architecture, in TOGAF views
 
-Version 2.1, 15 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.2 (in progress), 15 December 2026. Called Adminbox until 2.1. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
-The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "Adminbox design register" in Claude, kept up to date with each version.
+The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "IT Factory design register" in Claude, kept up to date with each version.
 
 ## 1. Vision and principles (phase A)
 
-**What Adminbox is for.** One place, in the lab and owned by the team, for what an infrastructure team needs every day and must never lose: the passwords and keys of service accounts, the inventory of what runs (clusters, nodes, switches, networks, versions), who depends on what, and the work around it (approvals, projects, cluster bookings, licences, IT demands).
+**What IT Factory is for.** One place, in the lab and owned by the team, for what an infrastructure team needs every day and must never lose: the passwords and keys of service accounts, the inventory of what runs (clusters, nodes, switches, networks, versions), who depends on what, and the work around it (approvals, projects, cluster bookings, licences, IT demands).
 
 **Who it is for (stakeholders).**
 
 | Stakeholder | Concern |
 |---|---|
 | Infrastructure engineers (users) | Find a password or a way in fast; ask for what they need; know what runs where |
-| Admins | Keep the inventory true; decide who sees what; answer requests; keep Adminbox itself running |
+| Admins | Keep the inventory true; decide who sees what; answer requests; keep IT Factory itself running |
 | Managers | Approve what needs approving, never their own requests; see critical projects |
 | Security and audit | Every secret encrypted, every access recorded, nothing leaving the lab unless chosen |
 | The owner of the lab (Jerem) | Updates he signs himself; a design he can explain; no outside service by default |
@@ -23,14 +23,14 @@ The **design register** holds the details that change often: requirements (R-xx)
 | Principle | Rationale | Implications |
 |---|---|---|
 | P1. Nothing leaves the lab by default | The vault opens the lab: it must not depend on, or talk to, the Internet | No call home, no outside fonts or scripts; syslog may go outside over TLS when an admin chooses (D: syslog); AI add-ons talk to a model in the lab unless an admin allows another |
-| P2. Secrets are encrypted with a key outside the database | A stolen database or backup must give nothing secret | AES-256-GCM tied to each row, AES-SIV for names that must stay unique; the master key in `/etc/adminbox/master.key`, never in a backup |
+| P2. Secrets are encrypted with a key outside the database | A stolen database or backup must give nothing secret | AES-256-GCM tied to each row, AES-SIV for names that must stay unique; the master key in `/etc/it-factory/master.key`, never in a backup |
 | P3. Every action is recorded | Audit, and trust between admins | Activity for every change, reveal, approval and reading; Activity itself encrypted |
 | P4. Separation of duties | A person never approves their own request | Bookings, access to passwords, project dates and IT demands: another person answers |
 | P5. Least privilege | People see only what they need | Rights Admin, User, Manager from directory groups; restricted accounts and components; teams |
-| P6. Only signed code runs | Nobody can put code on the server through Adminbox | Updates are Git bundles signed with a key that never leaves the PC; checked before anything changes |
+| P6. Only signed code runs | Nobody can put code on the server through IT Factory | Updates are Git bundles signed with a key that never leaves the PC; checked before anything changes |
 | P7. Data between versions is only added | Any backup restores into a newer version | Migrations add tables and columns, never rename or drop; a test per version upgrades a full database of the previous one |
 | P8. Plain words | People act on what they read | Pages, messages, comments and this document say what happens, in plain English |
-| P9. Read before write with outside systems | Adminbox must not break what it describes | Prism, scans and imports only read; actions on other systems come only from forms a person sends: API forms, and the automation of IT demands once a demand is approved (1.9b) |
+| P9. Read before write with outside systems | IT Factory must not break what it describes | Prism, scans and imports only read; actions on other systems come only from forms a person sends: API forms, and the automation of IT demands once a demand is approved (1.9b) |
 
 ## 2. Business architecture (phase B)
 
@@ -67,7 +67,7 @@ sequenceDiagram
   actor P as Person
   actor M as Manager (not P)
   actor T as Team
-  participant A as Adminbox
+  participant A as IT Factory
   P->>A: fill a published form, send
   A-->>P: DEM-0012, waiting for a manager
   M->>A: approve, or refuse with a reason
@@ -120,13 +120,15 @@ Versions read from Prism are kept with each component (`meta.vers`, where each c
 
 **What runs on the clusters (2.1).** A cluster keeps its capacity and usage in `meta.cap` (cores, threads, GHz, memory, storage, what is used, its VMs and what they were given) and its storage in `meta.sto` (containers, volume groups), with the Prism Central that manages it in `meta.pc` and its vCenter in `meta.vc`; a Prism Central keeps its region in `meta.region`. The VMs of a cluster are in the setting `vms:<component id>` and the subnets of a Prism Central in `pcnets:<component id>`, out of the components so that every page does not carry them; both go with the component. A subnet keeps the name each cluster gives it in `subnet.aliases` (migration 0014); a VLAN that Prism has without addresses is kept in the setting `vlans`. VM names, owners and projects are clear, like component names: they are what Prism shows to its own viewers.
 
+**Traffic between VMs (2.2).** The hit logs of Flow Network Security become totals, never stored as lines: `flow_hour` (by hour and pair of addresses, port, protocol, action and policy; 14 days by default) and `flow_day` (by day; 90 days). Clear on purpose: addresses, ports and policy names, as elsewhere. Only the receiver writes them. They are neither backed up nor moved (not in `CONTENT`): the next hit logs count again. The setting `flows` holds the Prism Central addresses to read and the days kept; `flows_status` what the receiver saw in the last minute, with at most five lines it could not read, cut to 300 characters, replaced each minute.
+
 **Lifecycle.** Nightly backups (`scripts/backup.sh`) keep everything encrypted; restoring needs the master key. Activity is kept; sessions are not backed up.
 
 ## 4. Application architecture (phase C, applications)
 
 ```mermaid
 flowchart TB
-  B[Browser: pages compiled from frontend/pages, app.js] -->|HTTPS, JSON| W[Web application: FastAPI, adminbox/routes]
+  B[Browser: pages compiled from frontend/pages, app.js] -->|HTTPS, JSON| W[Web application: FastAPI, itfactory/routes]
   W --> ST[state.py: what one person may see]
   W --> CR[crypto.py: master key, AES-GCM, AES-SIV]
   W --> DB[(PostgreSQL 18)]
@@ -143,6 +145,10 @@ flowchart TB
   W --> SY[syslog.py: RFC 5424 over TLS]
   W --> M[/metrics for Prometheus/]
   U[Updater service on the host] -->|signed bundle, git, docker compose| W
+  PC2[Prism Central] -->|syslog: Security Policy Hitlogs, TCP or UDP 5514| FL[it-factory-flows: flows.py, the same image]
+  FL -->|totals each minute| DB
+  W --> ZC[ztf.py] -->|job, token, network addons| ZT[it-factory-ztf: ZTF 2.1.1 and jobs.py]
+  ZT -->|Foundation Central, Prism Central, IPMI| NX[Nutanix nodes and clusters]
 ```
 
 **Interfaces.** One REST API under `/api`, used only by the pages (a header proves the call comes from them); every route says who may call it in its docstring and is listed in `tests/test_rights.py`. Sign-in through the directory, or SAML and OpenID Connect. Outgoing: the directory, Prism (read), API forms (a person's own call), syslog, Prometheus reads `/metrics`. Every outgoing HTTPS call trusts only the certificate authorities published in Certificates, never the system's list; an admin reads what a server sends (`POST /api/certificates/inspect`, reading trusts nothing) and publishes one of its CAs after comparing its SHA-256 fingerprint (`POST /api/certificates/trust`, a server's own certificate is refused).
@@ -154,10 +160,12 @@ flowchart TB
 | Layer | Choice |
 |---|---|
 | Host | Rocky Linux 10 VM on Nutanix AHV; SELinux enforcing; firewalld |
-| Runtime | Docker Compose: `app` (Python 3.13), `db` (PostgreSQL 18) on an internal network the host itself cannot reach; optional Prometheus and Grafana |
+| Runtime | Docker Compose, project `it-factory`: `app` (Python 3.13), `db` (PostgreSQL 18) on an internal network the host itself cannot reach; optional Prometheus and Grafana (profile `monitoring`); from 2.2, `flows` (the receiver of Flow logs, the same image, profile `flows`) and `ztf` (ZTF 2.1.1 with a job server, profile `ztf`), each off by default |
+| Networks | `default` (browsers, directories, Prism, scans); `database` (internal: the database, IT Factory, and from 2.2 the flow receiver); `monitoring` (internal); `addons` (internal, 2.2: IT Factory and ZTF) |
+| Sizing (2.2) | 4 vCPU, 8 GB, a 100 GB XFS disk for Docker in a lab; 8 vCPU, 16 GB, 200 GB for 5 Prism Centrals and 10,000 VMs; CPU type of the host (x86-64-v3, AES-NI); `scripts/tune-rocky.sh` for the rest |
 | Alternative | Kubernetes with the Helm chart (NetworkPolicy for the database, ServiceMonitor) |
-| TLS | Your certificate, or a self-signed one Adminbox makes for its address |
-| Code | GitLab `jerem/adminbox` and GitHub `jerem-nuta/adminbox`; CI: lint (ruff, ESLint, Prettier), tests on PostgreSQL 18, image, Trivy and SBOM |
+| TLS | Your certificate, or a self-signed one IT Factory makes for its address |
+| Code | GitLab `jerem/it-factory` and GitHub `jerem-nuta/it-factory`; CI: lint (ruff, ESLint, Prettier), tests on PostgreSQL 18, image, Trivy and SBOM |
 | Updates | Signed `release-X` tags in Git bundles; the updater checks, backs up, builds, starts, checks, and goes back by itself on failure |
 
 ## 6. Opportunities, solutions and migration (phases E and F)
@@ -172,15 +180,15 @@ flowchart TB
 ```mermaid
 flowchart LR
   P[Person] --> AD[Add-on: IT demands helper, form designer helper, automation mapping, Ask the lab]
-  AD -->|only the data its scope allows; never secrets| GW[AI gateway in Adminbox: redaction, limits, Activity]
+  AD -->|only the data its scope allows; never secrets| GW[AI gateway in IT Factory: redaction, limits, Activity]
   GW -->|OpenAI-compatible API| LLM[Model in the lab: Ollama, vLLM, Nutanix Enterprise AI]
   GW -.->|only if an admin allows it| EXT[Outside provider]
   AD -->|a proposal| P
-  P -->|checks and confirms| A[Adminbox acts]
+  P -->|checks and confirms| A[IT Factory acts]
 ```
 
 - **Off by default.** Administration, AI: the model's address, the model, an API key kept in the vault, the add-ons turned on, a daily limit per person.
-- **Each add-on declares its scope**: the Adminbox data it may read (such as published forms, components, subnets). The gateway builds the context from that scope only; passwords, keys, serials and encrypted texts are never sent; a filter removes anything that looks like a secret.
+- **Each add-on declares its scope**: the IT Factory data it may read (such as published forms, components, subnets). The gateway builds the context from that scope only; passwords, keys, serials and encrypted texts are never sent; a filter removes anything that looks like a secret.
 - **The AI proposes, a person confirms.** No add-on changes anything by itself.
 - **Recorded:** every call in Activity (who, add-on, size), never the full prompt.
 - **First add-ons:** IT demands helper (describe the need in words: the form is chosen and filled, the person checks and sends); form designer helper (describe a form: fields, lists and rules are drafted); automation mapping (read a Swagger file, map the form's fields to the inputs); Ask the lab (questions on components, networks, versions and dependencies, answered from what the person may see).
@@ -190,9 +198,9 @@ flowchart LR
 ```mermaid
 flowchart LR
   subgraph A[Server A, in use]
-    APP_A[Adminbox] --> DB_A[(PostgreSQL)]
+    APP_A[IT Factory] --> DB_A[(PostgreSQL)]
   end
-  subgraph B[Server B, standby: Adminbox stopped]
+  subgraph B[Server B, standby: IT Factory stopped]
     DB_B[(PostgreSQL, read-only)]
     CP[copies, last 7]
   end
@@ -201,7 +209,7 @@ flowchart LR
   CP -->|restored when B is not a replica| DB_B
   APP_A -->|S3 export: locked file, scheduled| OBJ[(Nutanix Objects)]
   LB[HAProxy + Keepalived VIP] -.->|4. two app servers| APP_A
-  LB -.-> APP_C[Adminbox on server C]
+  LB -.-> APP_C[IT Factory on server C]
   APP_C -.-> PAT[(PostgreSQL with Patroni)]
 ```
 
@@ -209,7 +217,7 @@ flowchart LR
 2. **Streaming replica** (`scripts/replica.sh`): PostgreSQL physical replication over TLS, B checking A's certificate (`verify-full`), the `replicator` role allowed from B's address only, a slot capped at 10 GB. RPO about a second. B's app is held by a Compose profile (`promoted`) until the failover.
 3. **Both:** the replica, plus the copies kept as files on B.
 4. **Two app servers on HA PostgreSQL:** sessions, pauses and locks are already in the database; each copy writes a heartbeat (setting `copies`); the scheduler takes each slot under a row lock; updates are rolled one server after the other (migrations only add).
-5. **Encrypted export to S3:** the `.adminbox` backup file (password-locked, secrets still under the master key), sent by a scheduler slot on one copy only; Signature Version 4 written in Adminbox, checked against AWS's own library.
+5. **Encrypted export to S3:** the `.it-factory` backup file (password-locked, secrets still under the master key), sent by a scheduler slot on one copy only; Signature Version 4 written in IT Factory, checked against AWS's own library.
 
 Failover: `standby.sh failover` on B (promotes when streaming, starts the app, runs `check.sh`); the DNS name or the VIP moves to B. In every option: the same master key and version on both servers, and a failover tested once.
 
@@ -230,7 +238,7 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | New choices typed by people are offered, not added | Admins keep the lists clean |
 | Prism is read with a vault account that needs no approval, GET only | The server reads by itself, at night too; it must never change Prism |
 | A version typed by hand forgets that it came from Prism | The page never claims a source that is no longer true |
-| The address of Adminbox lives in the database | Changed from the page; `ADMINBOX_HOST` is only the first name |
+| The address of IT Factory lives in the database | Changed from the page; `ITFACTORY_HOST` is only the first name |
 | ruff, ESLint and Prettier gate CI; Prettier formats `app.js` | Readable code, the same style everywhere, mistakes found before tests |
 
 ## 9. Decisions of 1.9a and 1.9b
@@ -239,8 +247,8 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 |---|---|
 | Admins read a server's certificates and publish one of its CAs after comparing the fingerprint; a server's own certificate is refused | Trust stays explicit and checked against the PKI, never "accept this certificate" |
 | The automation of a demand is copied into the demand when it is sent (`demand.auto`) | The manager approves what will run; a later change of the form does not change it |
-| The address of each step is fixed by the admin; answers only fill the path (URL-encoded), headers and JSON body | A person cannot send Adminbox to another host through a demand (no SSRF through answers) |
-| Steps sign in with a vault account that opens without approval, never a password typed in the form; secrets in Swagger inputs come only from the vault | Secrets stay in the vault; Adminbox can run by itself, and Activity names the account |
+| The address of each step is fixed by the admin; answers only fill the path (URL-encoded), headers and JSON body | A person cannot send IT Factory to another host through a demand (no SSRF through answers) |
+| Steps sign in with a vault account that opens without approval, never a password typed in the form; secrets in Swagger inputs come only from the vault | Secrets stay in the vault; IT Factory can run by itself, and Activity names the account |
 | Each form chooses: the team presses Run, or it runs by itself after approval; optionally marks the demand done | Some actions need a person's eye, others are routine |
 | Calls run in a thread; a run is marked started in the request, so two never overlap; a run older than 15 minutes without an end is shown as stopped | Long calls (an AWX job) never hold a page or a database lock |
 | What was sent and answered is kept with the demand, encrypted, for the team and admins; the person who asked sees results only | Troubleshooting without exposing internal answers to everyone |
@@ -250,12 +258,12 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | Decision | Why |
 |---|---|
 | Replication is done by PostgreSQL and by two scripts on the servers, not by the app | The app container cannot change the host (read-only, no root); PostgreSQL's own replication is proven and fast |
-| On server A, the database is published on one address, for server B only (`pg_hba.conf`), over TLS with `verify-full` on B | The database network stays internal for Adminbox; replication cannot be used by anyone else, nor faked |
+| On server A, the database is published on one address, for server B only (`pg_hba.conf`), over TLS with `verify-full` on B | The database network stays internal for IT Factory; replication cannot be used by anyone else, nor faked |
 | The copy over SSH uses a key restricted to one command (`restrict,command=`) and a sudo rule for that command only | Server A can hand over a copy, and nothing else, even if its key is stolen |
 | B restores into a new database and swaps it in only when the restore worked | A damaged copy never replaces a good one |
-| Adminbox on B is held by a Compose profile until the failover | An update or a `docker compose up` on B never starts it against a read-only database |
+| IT Factory on B is held by a Compose profile until the failover | An update or a `docker compose up` on B never starts it against a read-only database |
 | The S3 export is the existing backup file, locked with an export password kept in the vault's settings (encrypted) | Two keys are needed to read it: the export password and the master key; neither is in the bucket |
-| S3 signing (Signature Version 4) is written in Adminbox, with no new dependency, and tested against vectors made by botocore | One less package to watch; the same signature as AWS |
+| S3 signing (Signature Version 4) is written in IT Factory, with no new dependency, and tested against vectors made by botocore | One less package to watch; the same signature as AWS |
 | Each copy of the app writes a heartbeat; the Updates and Replication pages warn while versions differ | Two app servers are updated one after the other, and nobody forgets the second |
 
 ## 11. Decisions of 2.0b
@@ -263,7 +271,7 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | Decision | Why |
 |---|---|
 | A dry run sends GET in place of a change, per step, chosen by the admin (check, not sent, sent) | Most REST APIs answer a GET on the same address: it proves the address, the sign-in and the certificate without changing anything. A step that only reads can be sent for real. |
-| AWX runs in check mode only when its template allows the job type on launch | AWX ignores `job_type` otherwise and would run for real: Adminbox asks the template first and says what to tick. |
+| AWX runs in check mode only when its template allows the job type on launch | AWX ignores `job_type` otherwise and would run for real: IT Factory asks the template first and says what to tick. |
 | A typed user name and password live for one run only | Prism Central has two sign-in pages (a Company ID, a Nutanix local account): the API takes both with Basic auth. The password is never saved, never in Activity, masked in the results. |
 | The Components tree is folders of types, defined by admins, separate from the main types of the menus | Vendors and products (Nutanix, then Prism Central) do not match the main types (Clusters, Management). One type, one folder; parts of a cluster always under their cluster. |
 | Clusters from Prism go through New cluster and Edit the whole cluster, run in a savepoint to show them and undone | One set of checks for every path; what the admin sees is what will happen, problems included. |
@@ -291,3 +299,19 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | The clusters shown at the top level are chosen by width, one more at a time to the Prism Central that hides the most, its AHV clusters and each vCenter in turn | Every Prism Central and every vCenter shows something; the rest is one click away (+N more) |
 | VPC traffic is drawn from the VPCs of Administration, VPCs and overlay, read-only for users unless admins hide it (setting `vpcflows`) | It explains the network people use; what a VPC is made of is not secret, and an admin can still keep it for admins |
 | User name and Password next to Open use the vault account linked to the component's row in Environments, through the vault's reveal, cleared from the clipboard after 30 seconds | A browser cannot fill another site's form; the vault's rules (who sees it, approvals, Activity) stay the only way to a password |
+
+## 13. Decisions of 2.2
+
+| Decision | Why |
+|---|---|
+| Adminbox is IT Factory everywhere (screens, package `itfactory`, paths `it-factory`, PostgreSQL `itfactory`, images, chart, metrics, units), and a new server imports an Adminbox one (`scripts/import-adminbox.sh`) rather than an update in place | Jerem asked for the new name everywhere and redeploys on a new environment; renaming folders, volumes and units under a running server is the riskiest kind of update |
+| The label that derives the keys stays `adminbox`; Adminbox backup files and `abx_` tokens still open | A new label would leave every sealed value unreadable; the name on screens does not need it |
+| Migration 0015 changes only the stored name "Adminbox"; a name an admin chose is kept | The name is a setting people may have changed on purpose |
+| VM traffic comes from syslog (Security Policy Hitlogs), not from the API | Jerem, 15 December: Prism Central 7.6 has no public API for its flows yet |
+| The flow receiver is its own container (the IT Factory image, another command), on the database network, without the master key | It must listen on a published port all day; a fault there never stops the web application, and it can read no secret |
+| The receiver checks the senders itself | Docker publishes ports past firewalld: a zone rule would not hold |
+| Totals by hour and by day, never lines; at most 100,000 different totals a minute, the rest folded and counted | The volume of 10,000 VMs (up to 17,000 lines a second) stays small and steady |
+| ZTF runs in a container of its own (profile `ztf`), built from ZTF's own Dockerfile at a pinned tag, with a job server in the Python standard library; never the Docker socket, no published port, a token on an internal network | Jerem asked for ZTF with Docker; the socket would make the container root on the host |
+| Passwords of a ZTF run go in a variables file in memory, never in `input.yml` or the state; a password written in the files is refused; the log masks them | ZTF reads `{var.*}` from `--var-file`; the state is kept for months, the variables only for the run |
+| PostgreSQL is sized with `ALTER SYSTEM`, not with options of its command | The streaming replica sets its own command in an override; settings kept with the data reach the replica too |
+| Each tuning change keeps the file it replaces, and `tune-rocky.sh undo` puts them back | Every change on the server has its undo, as in the development course |

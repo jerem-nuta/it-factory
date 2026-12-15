@@ -4,9 +4,9 @@ import time
 import pytest
 from conftest import URL, Browser, audit, erase, sql
 from sqlalchemy import text
-from adminbox import crypto, db, dbmove
-from adminbox.core import moving
-from adminbox.net import Refused
+from itfactory import crypto, db, dbmove
+from itfactory.core import moving
+from itfactory.net import Refused
 from test_vault import PW, account
 
 SECOND = os.environ.get("TEST_DATABASE_URL_2", "")
@@ -59,9 +59,9 @@ def test_a_backup_needs_the_same_master_key(admin):
 def test_backup_through_the_page(admin):
     account(admin)
     r = admin.post("/api/db/backup", json={"password": "a long password"})
-    assert r.status_code == 200 and r.content.startswith(crypto.BACKUP_MAGIC) and ".adminbox" in r.headers["content-disposition"]
+    assert r.status_code == 200 and r.content.startswith(crypto.BACKUP_MAGIC) and ".itfactory" in r.headers["content-disposition"]
     assert admin.post("/api/db/backup", json={"password": "short"}).status_code == 400
-    r = admin.post("/api/db/restore", files={"file": ("b.adminbox", r.content)}, data={"password": "a long password"})
+    r = admin.post("/api/db/restore", files={"file": ("b.itfactory", r.content)}, data={"password": "a long password"})
     assert r.status_code == 200, r.text
     assert Browser().login("alice").status_code == 200
 
@@ -156,24 +156,24 @@ def test_what_is_wrong_with_a_database_is_explained():
 def test_bringing_over_the_data_of_strongbox(admin, user):
     """1.0e: a database restored from Strongbox 1.0c is still under the labels and key of Strongbox. from-strongbox opens it."""
     i = content(admin, user)
-    adminbox, old_key = crypto._box, crypto.parse_key(crypto.new_key())
+    itfactory, old_key = crypto._box, crypto.parse_key(crypto.new_key())
     strongbox = crypto.Box(old_key, b"strongbox")
     sql("INSERT INTO setting (key, value) VALUES ('general', '{\"name\": \"Strongbox\", \"mode\": \"https\"}') ON CONFLICT (key) DO UPDATE SET value = excluded.value")
-    assert dbmove.change_key(db.db.engine, adminbox, strongbox) >= 3  # now it is what Strongbox 1.0c left
+    assert dbmove.change_key(db.db.engine, itfactory, strongbox) >= 3  # now it is what Strongbox 1.0c left
     with pytest.raises(crypto.KeyProblem):
         db.check_key(db.db.engine)  # 1.0d started empty next to it: this is why
     with pytest.raises(crypto.KeyProblem, match="does not open"):
-        dbmove.from_strongbox(db.db.engine, crypto.parse_key(crypto.new_key()), adminbox)
-    assert dbmove.from_strongbox(db.db.engine, old_key, adminbox) >= 3
+        dbmove.from_strongbox(db.db.engine, crypto.parse_key(crypto.new_key()), itfactory)
+    assert dbmove.from_strongbox(db.db.engine, old_key, itfactory) >= 3
     db.check_key(db.db.engine)
     with pytest.raises(crypto.KeyProblem, match="already readable"):
-        dbmove.from_strongbox(db.db.engine, old_key, adminbox)  # running it twice changes nothing
+        dbmove.from_strongbox(db.db.engine, old_key, itfactory)  # running it twice changes nothing
     assert sql("SELECT count(*) FROM session")[0][0] == 0
     b = Browser()
     assert b.login("alice").status_code == 200 and b.post(f"/api/accounts/{i}/reveal", json={}).json() == {"value": PW}
     st = b.state()
     assert [s["f"] for s in st["servers"]] == ["web01.lab.test"] and [s["name"] for s in st["subnets"]] == ["N"]
-    assert sql("SELECT value->>'name' FROM setting WHERE key = 'general'")[0][0] == "Adminbox" and b.get("/api/public").json()["app"] == "Adminbox"
+    assert sql("SELECT value->>'name' FROM setting WHERE key = 'general'")[0][0] == "IT Factory" and b.get("/api/public").json()["app"] == "IT Factory"
 
 
 def test_backup_and_fingerprint_with_dates(admin, user):

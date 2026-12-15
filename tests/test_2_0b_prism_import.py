@@ -5,7 +5,7 @@ a cluster; a problem stops that cluster only; the automatic scan adds only what 
 
 import pytest
 from conftest import audit
-from adminbox import prism, web
+from itfactory import prism, web
 
 PW = "Viewer-Passw0rd-123"
 PC, ANNA, VORT = "pc-uuid", "anna-uuid", "vort-uuid"

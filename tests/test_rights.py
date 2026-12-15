@@ -3,7 +3,7 @@
 import pytest
 from conftest import APP
 from fastapi.routing import APIRoute
-from adminbox import core
+from itfactory import core
 
 OPEN = {"GET /api/public", "POST /api/login", "POST /api/login/code", "POST /api/logout"}
 USERS = {
@@ -60,7 +60,7 @@ def test_there_are_routes():
 
 
 def test_every_address_is_in_one_list():
-    from adminbox.routes import workflows
+    from itfactory.routes import workflows
     admins = {k for k, r in API.items() if needs(r, core.admin)}
     managers = {k for k, r in API.items() if needs(r, workflows.manager)}
     assert managers == MANAGERS

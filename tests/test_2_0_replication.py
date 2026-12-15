@@ -20,8 +20,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from adminbox import __main__ as cli
-from adminbox import db, dbmove, replication, s3, web
+from itfactory import __main__ as cli
+from itfactory import db, dbmove, replication, s3, web
 
 ACCESS, SECRET, PASSWORD = "AKLAB0001", "Lab-Secret-Key-0123456789", "Export-Passw0rd-2026"
 
@@ -49,7 +49,7 @@ def _cert(name, key, issuer, ikey, ca):
 
 @pytest.fixture
 def objects(tmp_path, monkeypatch):
-    """The stand-in S3 endpoint: bucket "adminbox-lab" only, objects in memory."""
+    """The stand-in S3 endpoint: bucket "it-factory-lab" only, objects in memory."""
     rk, lk = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
     root = _cert("OBJECTS-ROOT", rk, x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "OBJECTS-ROOT")]), rk, True)
     (tmp_path / "c.pem").write_bytes(_cert("objects", lk, root.subject, rk, False).public_bytes(serialization.Encoding.PEM))
@@ -80,7 +80,7 @@ def objects(tmp_path, monkeypatch):
                 return self._reply(403, b"<Error><Code>SignatureDoesNotMatch</Code></Error>")
             p = urlsplit(self.path)
             parts = p.path.lstrip("/").split("/", 1)
-            if parts[0] != "adminbox-lab":
+            if parts[0] != "it-factory-lab":
                 return self._reply(404, b"<Error><Code>NoSuchBucket</Code></Error>")
             key = parts[1] if len(parts) > 1 else ""
             if self.command == "PUT":
@@ -111,7 +111,7 @@ def objects(tmp_path, monkeypatch):
 
 
 def settings(o, **more):
-    return {"on": True, "endpoint": o["endpoint"], "bucket": "adminbox-lab", "prefix": "lab", "region": "us-east-1", "access": ACCESS, "secret": SECRET,
+    return {"on": True, "endpoint": o["endpoint"], "bucket": "it-factory-lab", "prefix": "lab", "region": "us-east-1", "access": ACCESS, "secret": SECRET,
             "password": PASSWORD, "every": 24, "at": "02", "keep": 2} | more
 
 
@@ -125,7 +125,7 @@ def test_s3_settings_are_checked_and_secrets_never_shown(admin, user, objects):
     r = admin.put("/api/replication/s3", json=settings(objects))
     assert r.status_code == 200, r.text
     v = admin.get("/api/replication").json()["s3"]
-    assert v["hasSecret"] and v["hasPassword"] and v["bucket"] == "adminbox-lab" and v["next"] and "secret" not in v and "password" not in v
+    assert v["hasSecret"] and v["hasPassword"] and v["bucket"] == "it-factory-lab" and v["next"] and "secret" not in v and "password" not in v
     # saving again without retyping the keys keeps them
     assert admin.put("/api/replication/s3", json=settings(objects, secret="", password="", keep=3)).status_code == 200
     assert admin.get("/api/replication").json()["s3"]["hasSecret"] and admin.get("/api/replication").json()["s3"]["keep"] == 3
@@ -150,7 +150,7 @@ def test_test_the_bucket_then_export_keep_and_restore(admin, objects):
         assert r.status_code == 200, r.text
         keys.append(r.json()["key"])
         objects["store"][keys[-1]] = (objects["store"][keys[-1]][0], objects["store"][keys[-1]][1] - dt.timedelta(minutes=10 - len(keys)))  # in order
-    assert all(k.startswith("lab/adminbox-") and k.endswith(".adminbox") for k in keys)
+    assert all(k.startswith("lab/it-factory-") and k.endswith(".itfactory") for k in keys)
     assert sorted(objects["store"]) == sorted(keys[1:])  # keep 2: the oldest was deleted
     listed = admin.post("/api/replication/s3/list").json()["objects"]
     assert [o["key"] for o in listed] == [keys[2], keys[1]]
@@ -163,7 +163,7 @@ def test_test_the_bucket_then_export_keep_and_restore(admin, objects):
     data = objects["store"][keys[2]][0]
     with pytest.raises(Exception, match="Wrong backup password"):
         dbmove.read_backup(data, "another-password-1")
-    assert dbmove.read_backup(data, PASSWORD)["app"] == "adminbox"
+    assert dbmove.read_backup(data, PASSWORD)["app"] == "itfactory"
     counts = dbmove.restore(db.db.engine, data, PASSWORD)
     assert counts["setting"] >= 1
 
@@ -184,7 +184,7 @@ def test_the_schedule_takes_each_slot_once(admin, objects):
         assert replication.due(s, t)
         s.commit()
     with db.session() as s:
-        assert not replication.due(s, t + dt.timedelta(minutes=1))  # the same slot: another copy of Adminbox gets False
+        assert not replication.due(s, t + dt.timedelta(minutes=1))  # the same slot: another copy of IT Factory gets False
         assert replication.due(s, t + dt.timedelta(hours=6))
         s.commit()
     admin.put("/api/replication/s3", json=settings(objects, on=False))
@@ -197,7 +197,7 @@ def test_copies_of_the_app_say_they_are_alive(admin, monkeypatch):
     with db.session() as s:
         replication.heartbeat(s, t)
         s.commit()
-    monkeypatch.setattr(replication, "me", lambda: "adminbox-b")
+    monkeypatch.setattr(replication, "me", lambda: "it-factory-b")
     monkeypatch.setattr(replication, "__version__", "1.9b")
     with db.session() as s:
         replication.heartbeat(s, t - dt.timedelta(minutes=10))
@@ -205,14 +205,14 @@ def test_copies_of_the_app_say_they_are_alive(admin, monkeypatch):
     monkeypatch.undo()
     cs = admin.state()["copies"]
     assert [(x["name"] == replication.me(), x["alive"]) for x in cs if x["me"]] == [(True, True)]
-    other = next(x for x in cs if x["name"] == "adminbox-b")
+    other = next(x for x in cs if x["name"] == "it-factory-b")
     assert other["v"] == "1.9b" and not other["alive"]
 
 
 def test_streaming_and_standby_status(admin):
     st = admin.get("/api/replication").json()["streaming"]
     assert st["role"] in ("alone", "primary") and st["replicas"] == []
-    cli.standby_note(argparse.Namespace(ok=True, to="adminbox-b.emeagso2026.local", mode="restore", detail="adminbox-2026-12-14-0200.dump restored"))
+    cli.standby_note(argparse.Namespace(ok=True, to="it-factory-b.emeagso2026.local", mode="restore", detail="it-factory-2026-12-14-0200.dump restored"))
     sb = admin.get("/api/replication").json()["standby"]
-    assert sb["ok"] and sb["to"] == "adminbox-b.emeagso2026.local" and "restored" in sb["detail"]
+    assert sb["ok"] and sb["to"] == "it-factory-b.emeagso2026.local" and "restored" in sb["detail"]
     assert "Standby copy sent" in "\n".join(audit())

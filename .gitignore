@@ -1,7 +1,7 @@
 # secrets and settings of one server
 .env
 *.key
-*.adminbox
+*.it-factory
 backups/
 # the files that bring a new version
 *.bundle

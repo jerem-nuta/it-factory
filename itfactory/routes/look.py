@@ -1,0 +1,103 @@
+"""General settings, Sign-in page: a picture or the usual characters, a logo, a welcome text, and a notice that people may have to accept before they sign in (system use notice, NIST 800-53 AC-8).
+
+The pictures are served by IT Factory itself, so the sign-in page still loads nothing from outside.
+"""
+
+import hashlib
+
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from sqlalchemy import select
+
+from .. import pictures
+from ..core import Ctx, Stop, admin, get_setting, put_setting
+from ..tables import LookFile, now
+
+router = APIRouter()
+LIMITS = {"pic": (2 * 1024 * 1024, "2 MB"), "logo": (300 * 1024, "300 KB")}
+WORDS = {"pic": "picture", "logo": "logo"}
+DEFAULT = {"side": "chars", "welcome": "", "notice": "", "accept": False}
+
+
+def look(s) -> dict:
+    """The sign-in page as everyone sees it, before signing in."""
+    v = {**DEFAULT, **get_setting(s, "look", {})}
+    files = {f.kind: f for f in s.scalars(select(LookFile))}
+    pic = files.get("pic")
+    return {"side": v["side"] if pic else "chars", "welcome": v["welcome"], "notice": v["notice"], "accept": bool(v["accept"] and v["notice"]),
+            "pic": pic.hash if pic else "", "logo": files["logo"].hash if "logo" in files else ""}
+
+
+def look_admin(s) -> dict:
+    """The same, with the names and sizes of the pictures, for General settings."""
+    files = {f.kind: f for f in s.scalars(select(LookFile))}
+    about = lambda f: f"{f.name}, {f.width} × {f.height} pixels, {max(1, round(len(f.data) / 1024))} KB" if f else ""  # noqa: E731
+    return {**look(s), "picName": about(files.get("pic")), "logoName": about(files.get("logo"))}
+
+
+def must_accept(s) -> bool:
+    """Whether people must accept the notice of the sign-in page before signing in."""
+    return look(s)["accept"]
+
+
+def _read(kind: str, upload: UploadFile) -> LookFile:
+    most, words = LIMITS[kind]
+    data = upload.file.read(most + 1)
+    if len(data) > most:
+        raise Stop(400, f"This {WORDS[kind]} is larger than {words}.")
+    if not data:
+        raise Stop(400, f"This {WORDS[kind]} is empty.")
+    try:
+        typ, data, w, h = pictures.clean(data)
+    except pictures.BadPicture as e:
+        raise Stop(400, str(e)) from None
+    name = (upload.filename or WORDS[kind]).replace("\\", "/").rsplit("/", 1)[-1][:200]
+    return LookFile(kind=kind, type=typ, data=data, hash=hashlib.sha256(data).hexdigest()[:16], name=name, width=w, height=h, changed=now())
+
+
+@router.post("/api/look")
+def save_look(side: str = Form(pattern="^(chars|mine)$"), welcome: str = Form("", max_length=200), notice: str = Form("", max_length=800),
+              accept: bool = Form(False), drop_pic: bool = Form(False), drop_logo: bool = Form(False),
+              pic: UploadFile | None = File(None), logo: UploadFile | None = File(None), c: Ctx = Depends(admin)):
+    """Save look: POST /api/look. Admins only.
+
+    Activity: "Sign-in page changed".
+    """
+    changes = []
+    for kind, upload, drop in (("pic", pic, drop_pic), ("logo", logo, drop_logo)):
+        old = c.s.get(LookFile, kind)
+        if upload is not None and upload.filename:
+            new = _read(kind, upload)
+            if old is not None:
+                c.s.delete(old)
+                c.s.flush()
+            c.s.add(new)
+            changes.append(f"new {WORDS[kind]}: {new.name}, {new.width} × {new.height}")
+        elif drop and old is not None:
+            c.s.delete(old)
+            changes.append(f"{WORDS[kind]} removed")
+    c.s.flush()
+    if side == "mine" and c.s.get(LookFile, "pic") is None:
+        raise Stop(400, "Choose a picture, or keep the usual characters.")
+    welcome, notice = welcome.strip(), notice.strip()
+    before = {**DEFAULT, **get_setting(c.s, "look", {})}
+    after = {"side": side, "welcome": welcome, "notice": notice, "accept": bool(accept and notice)}
+    put_setting(c.s, "look", after)
+    changes += [f"{k}: {'on' if after[k] is True else 'off' if after[k] is False else after[k] or 'none'}" for k in ("side", "welcome", "notice", "accept") if before[k] != after[k]]
+    if changes:
+        c.audit("Sign-in page changed", "", "; ".join(changes)[:900])
+    return c.done()
+
+
+@router.get("/look/{kind}")
+def picture(kind: str, v: str = ""):
+    """Public: the sign-in page shows it before anyone signs in. Its address changes with it, so browsers may keep it."""
+    from .. import db
+    if kind not in LIMITS:
+        raise Stop(404, "Nothing here.")
+    with db.session() as s:
+        f = s.get(LookFile, kind)
+        if f is None:
+            raise Stop(404, "Nothing here.")
+        cache = "public, max-age=31536000, immutable" if v == f.hash else "no-cache"
+        return Response(f.data, media_type=f.type, headers={"Cache-Control": cache, "Content-Disposition": "inline", "X-Content-Type-Options": "nosniff",
+                                                            "Content-Security-Policy": "default-src 'none'; sandbox"})

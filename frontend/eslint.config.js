@@ -4,7 +4,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
-  { ignores: ['src/templates.js', 'node_modules/**', '../adminbox/static/**'] },
+  { ignores: ['src/templates.js', 'node_modules/**', '../itfactory/static/**'] },
   js.configs.recommended,
   {
     files: ['**/*.js', '**/*.mjs'],

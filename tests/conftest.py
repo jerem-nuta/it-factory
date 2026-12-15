@@ -8,19 +8,19 @@ import pathlib
 import sys
 import tempfile
 
-URL = os.environ.get("TEST_DATABASE_URL", "postgresql://adminbox:adminbox@localhost:5432/adminbox_test")
+URL = os.environ.get("TEST_DATABASE_URL", "postgresql://itfactory:itfactory@localhost:5432/itfactory_test")
 if "test" not in URL.rpartition("/")[2]:
     sys.exit("The name of the test database must contain the word test: everything in it is erased.")
-FOLDER = pathlib.Path(tempfile.mkdtemp(prefix="adminbox-test-"))
-os.environ.update(ADMINBOX_DATABASE_URL=URL, ADMINBOX_DATA=str(FOLDER), ADMINBOX_KEY_FILE=str(FOLDER / "master.key"), ADMINBOX_HOST="adminbox.test", TZ="UTC")
+FOLDER = pathlib.Path(tempfile.mkdtemp(prefix="it-factory-test-"))
+os.environ.update(ITFACTORY_DATABASE_URL=URL, ITFACTORY_DATA=str(FOLDER), ITFACTORY_KEY_FILE=str(FOLDER / "master.key"), ITFACTORY_HOST="it-factory.test", TZ="UTC")
 
 import pytest  # noqa: E402
 from sqlalchemy import select, text  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
-from adminbox import app as web_app, crypto, db, directory  # noqa: E402
-from adminbox.routes.sign_in import set_emergency  # noqa: E402
-from adminbox.tables import Directory, GroupRight  # noqa: E402
+from itfactory import app as web_app, crypto, db, directory  # noqa: E402
+from itfactory.routes.sign_in import set_emergency  # noqa: E402
+from itfactory.tables import Directory, GroupRight  # noqa: E402
 
 (FOLDER / "master.key").write_text(crypto.new_key())
 DIR, DOMAIN, EMERGENCY = "d" * 16, "lab.test", "emergency-password-for-tests"
@@ -51,7 +51,7 @@ def erase(url=URL):
 
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
-    """An empty Adminbox with one directory, for each test."""
+    """An empty IT Factory with one directory, for each test."""
     (FOLDER / "database.json").unlink(missing_ok=True)
     if db.db.engine is not None:
         db.db.engine.dispose()
@@ -75,7 +75,7 @@ APP = web_app.create()
 
 class Browser(TestClient):
     def __init__(self):
-        super().__init__(APP, base_url="https://adminbox.test", headers={"X-Adminbox": "1"}, raise_server_exceptions=False)
+        super().__init__(APP, base_url="https://it-factory.test", headers={"X-It-Factory": "1"}, raise_server_exceptions=False)
 
     def login(self, user, password=None):
         local = user == "emergency"
@@ -121,7 +121,7 @@ def sql(query, **args):
 
 def audit():
     """Activity as the application reads it: who, target and detail are encrypted in the database."""
-    from adminbox.tables import Audit
+    from itfactory.tables import Audit
     with db.session() as s:
         return [f"{x.who} {x.action} {x.target} {x.detail}" for x in s.scalars(select(Audit).order_by(Audit.at))]
 

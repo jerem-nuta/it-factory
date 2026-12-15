@@ -1,0 +1,10 @@
+# The dashboard of IT Factory (itfactory/monitoring/grafana-dashboard.json), in the folder "IT Factory".
+apiVersion: 1
+providers:
+  - name: IT Factory
+    folder: IT Factory
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards
