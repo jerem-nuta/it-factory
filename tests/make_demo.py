@@ -72,12 +72,18 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
     cluster("vortigern", 120, "Lab")
     comp({"name": "pc-workload1", "kind": "Prism Central", "fqdns": ["pc-workload1.emeagso2026.local"], "ips": ["10.68.40.100"], "needs": [{"id": dns, "k": "stop"}],
           "access": [{"kind": "web", "label": "Prism Central", "host": "pc-workload1.emeagso2026.local", "port": 9440, "user": "admin"}]})
+    comp({"name": "pc-workload2", "kind": "Prism Central", "fqdns": ["pc-workload2.emeagso2026.local"], "ips": ["10.68.40.101"], "needs": [{"id": dns, "k": "stop"}]})
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes")
     for name, vers, upd in [("anna", [["AOS", "7.0.1"], ["NCC", "5.1.0"]], {"AOS": "7.3"}), ("vortigern", [["AOS", "7.3"], ["NCC", "5.2.0"]], {}),
                             ("pc-workload1", [["Prism Central", "pc.7.6.0.10"], ["NCC", "5.2.0"]], {})]:
         meta = {"vers": [{"product": p, "version": v} for p, v in vers], "vsrc": {p: now for p, _ in vers}, "upd": upd}
         if name == "pc-workload1":
             meta["prism"] = {"url": "https://pc-workload1.emeagso2026.local:9440", "acc": prism_ro, "env": "", "on": True, "at": now, "seen": "2 clusters, 6 nodes, 14 LCM items"}
+        sql("UPDATE element SET meta = coalesce(meta, '{}'::jsonb) || CAST(:m AS jsonb) WHERE name = :n", m=json.dumps(meta), n=name)
+    # 2.2: each Prism Central in its region, each cluster under its Prism Central: Ask for a subnet picks a region, then its clusters
+    pcs = {e["name"]: e["id"] for e in admin.state()["elements"] if e["kind"] == "Prism Central"}
+    for name, meta in [("pc-workload1", {"region": "Paris · DC1"}), ("pc-workload2", {"region": "Paris · DC2"}), ("anna", {"pc": pcs["pc-workload1"]}),
+                       ("vortigern", {"pc": pcs["pc-workload2"]})]:
         sql("UPDATE element SET meta = coalesce(meta, '{}'::jsonb) || CAST(:m AS jsonb) WHERE name = :n", m=json.dumps(meta), n=name)
     today = dt.date.today()
     a("POST", "/api/projects", {"title": "Renew the Harbor certificate", "why": "It ends on 20 December",
@@ -98,11 +104,10 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
     ok(admin.post("/api/licences", data={"data": json.dumps({"contact": {"name": "Anne Reseller", "company": "Reseller SA", "email": "anne@reseller.example", "phone": "+33 5 56 00 00 01"},
                                                              "prod": "w22std", "serial": "QX7KD-2W9MB-HT4RC-PL3VN-XK3P8", "end": str(today + dt.timedelta(days=60))})}))
     fields = [{"id": "env", "kind": "list", "label": "Environment", "src": "ado", "data": "envs", "req": True},
-              {"id": "cluster", "kind": "list", "label": "Cluster", "src": "ado", "data": "ahv", "req": True},
-              {"id": "name", "kind": "text", "label": "Name of the subnet", "req": True, "pattern": "^[a-z0-9-]{3,30}$", "help": "Small letters, digits and dashes."},
-              {"id": "vlan", "kind": "number", "label": "VLAN", "min": 2, "max": 4094, "req": True},
+              {"id": "name", "kind": "text", "label": "Name", "req": True, "pattern": "^[a-z0-9-]{3,30}$", "help": "Small letters, digits and dashes."},
+              {"id": "ip", "kind": "text", "label": "Address", "req": True},
               {"id": "why", "kind": "long", "label": "Why", "req": True, "min": 10}]
-    fid = a("POST", "/api/demand-forms", {"name": "New subnet", "cat": "Network", "descr": "A subnet and its VLAN, created in Prism Central.", "icon": "net", "approve": True,
+    fid = a("POST", "/api/demand-forms", {"name": "DNS record", "cat": "Network", "descr": "An A record and its PTR, in the lab DNS.", "icon": "dns", "approve": True,
                                           "team": team, "time": "1 working day", "who": {"mode": "all", "teams": []}, "fields": fields})["id"]
     a("POST", f"/api/demand-forms/{fid}/publish")
     fw = a("POST", "/api/demand-forms", {"name": "Firewall opening", "cat": "Security", "descr": "Open a port between two zones.", "icon": "fw", "approve": True, "team": team,
@@ -115,15 +120,28 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
     u("POST", "/api/asks", {"account": backup, "why": "Restore test of the HR database", "hours": 1})
     u("POST", "/api/bookings", {"cl": [ids["vortigern"]], "start": str(today + dt.timedelta(days=3)), "end": str(today + dt.timedelta(days=7)), "what": opts[0], "size": "whole",
                                 "net": "vlan", "netText": "VLAN 50", "rep": False, "after": "clean", "why": "NKP upgrade tests before the production change."})
-    d1 = u("POST", "/api/demands", {"form": fid, "answers": {"env": "Lab", "cluster": ids["vortigern"], "name": "nkp-tests", "vlan": 120, "why": "A subnet for the NKP tests of next week."}})["id"]
+    d1 = u("POST", "/api/demands", {"form": fid, "answers": {"env": "Lab", "name": "nkp-tests", "ip": "10.68.50.70", "why": "The NKP tests of next week need a name."}})["id"]
+    # 2.2, Ask for a subnet: free subnets, two of them stretched; Bob asks for a stretched one, the manager approves, the team gives it
+    free = []
+    for name, cidr, gw, vlan, els in [("free-612", "10.68.66.0/26", "10.68.66.1", "612", []), ("free-620", "10.68.67.0/24", "10.68.67.1", "620", []),
+                                      ("free-640", "10.68.70.0/27", "10.68.70.1", "640", [ids["anna"]])]:
+        free.append(a("POST", "/api/subnets", {"name": name, "cidr": cidr, "gw": gw, "vlan": vlan, "envs": ["Production"], "els": els, "ranges": []})["id"])
+    for x in free[:2]:
+        a("PUT", f"/api/subnets/{x}/stretch", {"on": True, "how": "fvn", "sites": [{"region": "Paris · DC1", "cls": [ids["anna"]]}, {"region": "Paris · DC2", "cls": [ids["vortigern"]]}]})
+    a("PUT", "/api/free-subnets", {"ids": free, "free": True})
+    a("PUT", "/api/subnet-ask", {"on": True, "approve": True, "team": team, "time": "2 working days"})
+    d2 = u("POST", "/api/subnet-requests", {"env": "Production", "st": True, "ip": "pool", "sites": [{"region": "Paris · DC1", "cls": [ids["anna"]]}, {"region": "Paris · DC2", "cls": [ids["vortigern"]]}],
+                                            "answers": {"what": "Billing, front end", "n": 40, "why": "The billing front end must keep running if one site stops.",
+                                                        "fw": [{"to": "dc01.emeagso2026.local", "port": 636, "proto": "TCP"}]}})["id"]
+    ok(carol.post(f"/api/demands/{d2}/approve", json={}))
     u("POST", "/api/demands", {"form": fw, "answers": {"src": "Lab VMs", "dst": "harbor.emeagso2026.local", "port": 443, "why": "Pull images from Harbor during the NKP tests."}})
     ok(carol.post(f"/api/demands/{d1}/approve", json={}))
     a("PUT", "/api/syslog", {"on": True, "host": "siem.emeagso2026.local", "port": 6514, "proto": "tls", "fac": "local4", "what": "all"})
-    return {"subnets": [x["id"] for x in admin.state()["subnets"]], "clusters": [ids["anna"], ids["vortigern"]], "dir": DIR}
+    return {"subnets": [x["id"] for x in admin.state()["subnets"]], "clusters": [ids["anna"], ids["vortigern"]], "dir": DIR, "ask": d2}
 
 
 GETS_ADMIN = ["/api/public", "/api/state", "/api/monitor?period=day", "/api/monitor?period=week", "/api/monitor/dashboard.json", "/api/updates", "/api/replication",
-              "/api/db/job", "/api/scans", "/api/prism-subnets", "/api/audit?q="]
+              "/api/db/job", "/api/scans", "/api/prism-subnets", "/api/audit?q=", "/api/free-subnets/suggest"]
 GETS_USER = ["/api/public", "/api/state"]
 # The test directory is a stand-in with no LDAP server behind it: its two answers are written here, as a real one gives them.
 GROUP_LIST = [("Admins", 2), ("Users", 14), ("Network", 3), ("Platform", 4), ("Security", 2)]
@@ -152,7 +170,7 @@ def record(b: Browser, paths: list[str]) -> dict:
 def test_make_demo(admin, user, carol):
     ids = seed(admin, user, carol)
     more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]]
-    data = {"admin": record(admin, GETS_ADMIN + more) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more)}
+    data = {"admin": record(admin, GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"]) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more)}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     for role, rec in data.items():

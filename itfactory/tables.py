@@ -246,6 +246,13 @@ class Subnet(Base):
     scan: Mapped[dict | None] = mapped_column(Json)  # the last scan: when, by whom, and what answered
     # 2.1: its name on each cluster, as Prism Central gives it: [{"name": "vm-120", "clname": "anna", "cl": component id or ""}]
     aliases: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))
+    # 2.2: Ask for a subnet hands out only free subnets, already on the switches (routes/freesubnets.py)
+    free: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    free_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    # on two sites: {"on": true, "how": "fvn" | "fabric", "sites": [{"region": "Paris · DC1", "cls": [cluster ids]}, {...}]}
+    stretch: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
+    # given through a demand: {"demand", "num", "to", "at", "by"}; empty when not given that way
+    given: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
 
 
 class IpAddress(Base):
@@ -676,6 +683,8 @@ class Demand(Base):
     log: Mapped[str] = mapped_column(Sealed("demand.log"), default="[]")  # [[ISO time, name, text, "msg" | "event"]]
     auto: Mapped[dict] = mapped_column(Json, default=dict)  # the automation of the form when it was sent, with its fields: what the manager approves
     runs: Mapped[str | None] = mapped_column(Sealed("demand.runs"))  # [{"state", "at", "by", "steps": [{"name", "req", "status", "ok", "result", "answer", "kept"}]}]
+    # 2.2, Ask for a subnet: {"env", "st", "sites": [{"region", "cls"}], "n", "ip", "given"}; no text people wrote (that stays in answers)
+    ask: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
     at: Mapped[dt.datetime] = When()
     changed: Mapped[dt.datetime] = When()
 

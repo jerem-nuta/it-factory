@@ -143,6 +143,8 @@ def take(subnet_id: str, body: IpIn, c: Ctx = Depends(signed_in)):
     Activity: "Server renamed".
     """
     x, right = _subnet(c, subnet_id)
+    if x.free:
+        raise Stop(409, f"{x.name} is free: it waits to be given through Ask for a subnet. An admin marks it not free first.")
     if not net.is_v4(body.ip) or not x.lo <= net.num(body.ip) <= x.hi:
         raise Stop(400, f"This address is not in {x.cidr}.")
     fqdn, host = body.fqdn.strip().lower(), body.host.strip().lower()

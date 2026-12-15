@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from . import __version__, access, config, db, net, replication, scanner
 from .core import Ctx, general, get_setting, maintenance, rules
 from .routes import names as name_lists
-from .routes import bookings, demands, licences, network, vpcs
+from .routes import bookings, demands, freesubnets, licences, network, vpcs
 from .routes.codes import my_code
 from .routes.look import look, look_admin
 from .tables import (AccessRequest, Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
@@ -185,11 +185,11 @@ def subnets(c: Ctx) -> list[dict]:
     ips: dict[str, list] = {}
     for i in c.s.scalars(select(IpAddress)):
         ips.setdefault(i.subnet_id, []).append({"ip": i.ip, "host": i.host, "fqdn": i.fqdn, "fn": i.fn, "owner": i.owner})
-    out = []
+    out, cls = [], freesubnets.clusters(c.s, unseen)
     for x in c.s.scalars(select(Subnet).order_by(Subnet.lo, Subnet.name)):
         my = net.right_on(x, c.me, c.role, c.groups)
         if my:
-            out.append({"id": x.id, "name": x.name, "cidr": x.cidr, "gw": x.gw, "vlan": x.vlan, "who": x.who, "groups": x.groups, "user": x.person,
+            out.append(freesubnets.subnet_extra(c.s, x, cls) | {"id": x.id, "name": x.name, "cidr": x.cidr, "gw": x.gw, "vlan": x.vlan, "who": x.who, "groups": x.groups, "user": x.person,
                         "right": x.right, "my": my, "envs": x.envs, "els": [e for e in x.els if e not in unseen],
                         "ranges": [r | {"el": ""} if r.get("el") in unseen else r for r in x.ranges], "ips": ips.get(x.id, []), "scan": x.scan,
                         "aliases": x.aliases or []})
@@ -258,7 +258,7 @@ def build(c: Ctx) -> dict:
                   for x in s.scalars(select(ApiForm).order_by(func.lower(ApiForm.name))) if visible(x)],
         **workflows(c),
         "book": bookings.everything(c),
-        "dem": demands.everything(c),
+        "dem": demands.everything(c) | {"subnetAsk": freesubnets.view(c)},  # 2.2: Ask for a subnet, built in
         "scanFamilies": get_setting(s, "scan", {"families": scanner.FAMILIES}).get("families") or scanner.FAMILIES, "portNames": scanner.PORT_NAMES,
         "calls": [{"id": x.id, "when": moment(x.at), "form": x.form, "env": x.env, "by": x.by, "account": x.account, "result": x.result, "req": x.req, "resp": x.resp}
                   for x in s.scalars((select(ApiCall) if mine else select(ApiCall).where(ApiCall.by == c.me)).order_by(ApiCall.at.desc()).limit(200))],

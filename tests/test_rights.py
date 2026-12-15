@@ -26,6 +26,8 @@ USERS = {
     "POST /api/code/start", "POST /api/code/confirm", "POST /api/code/recovery", "DELETE /api/code",
     "GET /api/clusters/{cluster_id}/vms",  # 2.1: the VMs of a cluster, for anyone who sees it
     "GET /api/demo",  # 2.2: the sample answers of the demo; the admin view only for admins, checked inside
+    # 2.2, Ask for a subnet: anyone signed in asks when admins offer it; who sees and gives the subnets is checked inside
+    "POST /api/subnet-requests", "GET /api/demands/{demand_id}/subnets", "POST /api/demands/{demand_id}/subnet",
 }
 MANAGERS = {  # people in a group with the Manager right, whether they are admins or users
     "PUT /api/projects/{project_id}/critical", "PUT /api/projects/{project_id}/firm", "POST /api/due-requests/{request_id}/approve",
