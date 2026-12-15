@@ -46,24 +46,32 @@ function note(text) {
   shown = setTimeout(() => (n.style.opacity = 0), 3500);
 }
 
+// samples/it-factory-demo.html opens from a folder (file://), with no server. Every file address there has the same
+// opaque origin, and on Windows an address such as /api/state keeps the drive: file:///C:/api/state.
+const FILE = location.protocol === 'file:';
+function pathOf(url) {
+  return FILE ? url.pathname.replace(/^\/[A-Za-z]:(?=\/)/, '') : url.pathname;
+}
+
 window.fetch = async (input, o = {}) => {
   const url = new URL(typeof input === 'string' ? input : input.url, location.href),
+    path = pathOf(url),
     method = (o.method || (typeof input === 'string' ? 'GET' : input.method) || 'GET').toUpperCase();
-  if (url.origin !== location.origin || url.pathname.startsWith('/static/')) return real(input, o);
+  if ((FILE ? url.protocol !== 'file:' : url.origin !== location.origin) || path.startsWith('/static/')) return real(input, o);
   let rec;
   try {
     rec = await REC;
   } catch (e) {
     return answer(401, { error: 'Sign in to IT Factory first, then open the demo again from its menu.' });
   }
-  if (method === 'GET' || method === 'HEAD') return read(rec, url.pathname, url.search);
-  if (/\/(login|logout)$/.test(url.pathname)) return answer(200, { ok: true });
-  if (/\/(reveal|read-link)$/.test(url.pathname)) {
+  if (method === 'GET' || method === 'HEAD') return read(rec, path, url.search);
+  if (/\/(login|logout)$/.test(path)) return answer(200, { ok: true });
+  if (/\/(reveal|read-link)$/.test(path)) {
     note('Demo: a sample value, not a real password.');
     return answer(200, { value: 'demo-only-not-a-real-password' });
   }
   note('Demo: this change is not saved. Nothing leaves this window.');
-  if (/\/(key|csr|backup)$/.test(url.pathname)) return answer(200, 'Demo: no file here, nothing was made.', 'text/plain');
+  if (/\/(key|csr|backup)$/.test(path)) return answer(200, 'Demo: no file here, nothing was made.', 'text/plain');
   return answer(200, { ok: true, id: 'demo' + Date.now().toString(36), jobs: [], steps: [], groups: [] });
 };
 

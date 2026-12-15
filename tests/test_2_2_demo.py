@@ -53,4 +53,7 @@ def test_the_demo_answers_changes_in_the_browser():
     shim = (ROOT / "frontend" / "src" / "demo-shim.js").read_text()
     # the only call that goes to the server is the reading of the recordings
     assert shim.count("real(") == 2 and "real('/api/demo'" in shim and "return real(input, o)" in shim
-    assert "url.origin !== location.origin || url.pathname.startsWith('/static/')" in shim
+    assert "(FILE ? url.protocol !== 'file:' : url.origin !== location.origin) || path.startsWith('/static/')" in shim
+    # opened from a folder on Windows, /api/state is file:///C:/api/state: the drive is taken off (frontend/test)
+    assert "url.pathname.replace(/^\\/[A-Za-z]:(?=\\/)/, '')" in shim
+    assert '"test": "node --test test/*.test.mjs"' in (ROOT / "frontend" / "package.json").read_text()

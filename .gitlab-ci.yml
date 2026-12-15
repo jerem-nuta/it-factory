@@ -15,7 +15,7 @@ lint-pages:
   stage: lint
   image: node:22-slim
   script:
-    - cd frontend && npm ci --no-audit --no-fund && npm run lint && npm run format
+    - cd frontend && npm ci --no-audit --no-fund && npm run lint && npm run format && npm test
 
 test:
   stage: test

@@ -954,7 +954,7 @@ From 2.2. Nothing to install. In IT Factory, under your name in the menu, click 
 - **A change** (save, delete, turn on, approve) is shown but never sent: a yellow note says **Demo: this change is not saved**. **Show** on a password gives `demo-only-not-a-real-password`.
 - If the window does not open, allow pop-ups for your IT Factory address in the browser.
 
-To show IT Factory with no server (on a laptop, in a meeting), open `samples/it-factory-demo.html` in a browser: the same demo in one file.
+To show IT Factory with no server (on a laptop, in a meeting), open `samples/it-factory-demo.html` in a browser, with a double-click from its folder: the same demo in one file. It opens on the admin view; **See it as a user** switches. In the zips up to `it-factory-2.2-wip-8005338`, this file stopped on the sign-in page on Windows: use the one of a newer zip.
 
 **For the developer:** the sample lab is made by `tests/make_demo.py`, on an empty test database like the tests (its name must contain `test`: everything in it is erased). After a change of the interface or the API, make it again, then build:
 
@@ -987,8 +987,10 @@ From 1.9, GitLab and GitHub first check the code quality: `ruff check .` for Pyt
 
 ```bash
 pip install --user ruff==0.16.9 && ruff check .
-cd frontend && npm ci && npm run lint && npm run format
+cd frontend && npm ci && npm run lint && npm run format && npm test
 ```
+
+`npm test` (2.2) runs the demo with no server, as it opens from a folder on Windows, Linux and macOS, and from IT Factory.
 
 ## Test 2. The installation
 

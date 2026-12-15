@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: cd frontend && npm ci --no-audit --no-fund && npm run lint && npm run format
+      - run: cd frontend && npm ci --no-audit --no-fund && npm run lint && npm run format && npm test
 
   test:
     runs-on: ubuntu-latest
