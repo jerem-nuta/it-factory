@@ -64,6 +64,7 @@ KEEP_NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
 PATH = re.compile(r"^\$?(\.[A-Za-z0-9_$-]+|\[\d+\])*$")
 HEADER = re.compile(r"^[A-Za-z0-9-]{1,60}$")
 FORBIDDEN_HEADERS = {"host", "authorization", "cookie", "content-length", "transfer-encoding", "connection"}
+BROKEN_CLOSE = re.compile(r"\{\s*[A-Za-z][A-Za-z0-9_.]*\s*\}\}")
 PH = re.compile(r"\{\{\s*([A-Za-z][A-Za-z0-9_]*)(?:\.([A-Za-z0-9_]+))?\s*\}\}")
 DEMAND_ATTRS = ("num", "who", "whoName", "needed", "project", "form", "uuid")  # uuid: a new one for each call, as NTNX-Request-Id wants
 INPUTS = {"text", "long", "number", "date", "list", "multi", "yesno", "table"}
@@ -105,8 +106,10 @@ def _check_refs(where: str, text: str, fields: dict, kept: dict[str, set]) -> No
                 raise Refused(f"{where}: step {name[1:]} keeps no value called {part or '(none)'}.")
         elif name not in fields:
             raise Refused(f"{where}: {{{{{name}}}}} is not a field of this form.")
+    # What is left once the valid placeholders are out: "{{" is always a broken one; "}}" only after a name,
+    # such as {app}}. A JSON body that closes two objects at once ("...true}}") is fine (2.2).
     rest = PH.sub("", text or "")
-    if "{{" in rest or "}}" in rest:
+    if "{{" in rest or BROKEN_CLOSE.search(rest):
         raise Refused(f"{where}: a placeholder is not closed or not valid. Write it as {{{{field}}}} or {{{{field.part}}}}.")
 
 
