@@ -989,6 +989,14 @@ class CatMenu extends React.Component {
     );
   }
 }
+// The demo: the same interface on sample data, in a window of its own (Open the demo, in the menu). Inside it, the menu
+// entry is hidden.
+const DEMO = !!window.IT_FACTORY_DEMO_MODE;
+const openDemo = (e) => {
+  e.preventDefault();
+  const w = window.open('/demo#Main', 'it-factory-demo', 'popup,width=1440,height=900');
+  if (!w) toast('Your browser blocked the window. Allow pop-ups for ' + location.host + ', then try again.');
+};
 // the left side of the sign-in pages: the admin's picture, or the usual characters
 const picVals = () => {
   const l = (S.pub && S.pub.look) || {},
@@ -1014,6 +1022,8 @@ class Base extends React.Component {
       waiting: (S.role === 'Admin' && n) || '',
       demBadge: S.dem.list.filter((d) => d.canApprove || (d.canWork && d.st === 'todo' && (d.myTeam || !d.team))).length || '',
       signOut,
+      demoMenu: !DEMO,
+      openDemo,
       envNames: S.envNames,
       aq: this.state && this.state.aq,
       onAq: (e) => this.setState({ aq: e.target.value }),

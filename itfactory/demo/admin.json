@@ -1,0 +1,5111 @@
+{
+"GET /api/audit?q=": {
+"body": {
+"more": false,
+"rows": [
+{
+"action": "Syslog settings changed",
+"at": "2026-12-15T13:24:20.255053+00:00",
+"detail": "On, TLS",
+"id": "c31f814d79405e3f",
+"ip": "10.68.40.50",
+"target": "siem.emeagso2026.local:6514",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "IT demand approved",
+"at": "2026-12-15T13:24:20.214741+00:00",
+"detail": "",
+"id": "a232fbaa04deedaf",
+"ip": "10.68.40.50",
+"target": "DEM-0001 New subnet",
+"when": "15 December 2026, 13:24",
+"who": "carol@lab.test"
+},
+{
+"action": "IT demand sent",
+"at": "2026-12-15T13:24:20.172165+00:00",
+"detail": "waits for a manager",
+"id": "1ce62bc7843c5d28",
+"ip": "10.68.40.50",
+"target": "DEM-0002 Firewall opening",
+"when": "15 December 2026, 13:24",
+"who": "bob@lab.test"
+},
+{
+"action": "IT demand sent",
+"at": "2026-12-15T13:24:20.129294+00:00",
+"detail": "waits for a manager",
+"id": "8327690e042bd9e5",
+"ip": "10.68.40.50",
+"target": "DEM-0001 New subnet",
+"when": "15 December 2026, 13:24",
+"who": "bob@lab.test"
+},
+{
+"action": "Cluster booked",
+"at": "2026-12-15T13:24:20.087980+00:00",
+"detail": "2026-12-18 to 2026-12-22, NKP (Kubernetes)",
+"id": "cf2665587954b0e9",
+"ip": "10.68.40.50",
+"target": "vortigern",
+"when": "15 December 2026, 13:24",
+"who": "bob@lab.test"
+},
+{
+"action": "Access asked",
+"at": "2026-12-15T13:24:20.034439+00:00",
+"detail": "1 h: Restore test of the HR database",
+"id": "ed029dff3a2e03d1",
+"ip": "10.68.40.50",
+"target": "svc-backup",
+"when": "15 December 2026, 13:24",
+"who": "bob@lab.test"
+},
+{
+"action": "IT demand form published",
+"at": "2026-12-15T13:24:19.986321+00:00",
+"detail": "first time",
+"id": "3fb2ec8959ad00e7",
+"ip": "10.68.40.50",
+"target": "Firewall opening",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "IT demand form created",
+"at": "2026-12-15T13:24:19.946806+00:00",
+"detail": "4 fields",
+"id": "22880701528d86bc",
+"ip": "10.68.40.50",
+"target": "Firewall opening",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "IT demand form published",
+"at": "2026-12-15T13:24:19.900956+00:00",
+"detail": "first time",
+"id": "3d9d6c6e2f972b32",
+"ip": "10.68.40.50",
+"target": "New subnet",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "IT demand form created",
+"at": "2026-12-15T13:24:19.853598+00:00",
+"detail": "5 fields",
+"id": "157374fc8843bdae",
+"ip": "10.68.40.50",
+"target": "New subnet",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Licence added",
+"at": "2026-12-15T13:24:19.803163+00:00",
+"detail": "serial ending XK3P8, ends 2027-02-13, renewal Anne Reseller",
+"id": "3b86e24962686399",
+"ip": "10.68.40.50",
+"target": "Windows Server 2022 Standard",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "VPC added",
+"at": "2026-12-15T13:24:19.757623+00:00",
+"detail": "VPC, NAT, app 10.0.2.0/24",
+"id": "a85f790bc9cf37b4",
+"ip": "10.68.40.50",
+"target": "prod-vpc",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "External network added",
+"at": "2026-12-15T13:24:19.668787+00:00",
+"detail": "192.168.50.0/24, VLAN 60, NAT",
+"id": "127a98b4e4d5ba3b",
+"ip": "10.68.40.50",
+"target": "ext-nat",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "External network added",
+"at": "2026-12-15T13:24:19.613386+00:00",
+"detail": "172.16.100.0/24, VLAN 100, No-NAT, BGP",
+"id": "d237df5580b81989",
+"ip": "10.68.40.50",
+"target": "ext-routed",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Sign-in rules changed",
+"at": "2026-12-15T13:24:19.556868+00:00",
+"detail": "Phone code: Each person chooses. Sign out after 15 minutes. Pause of 30 minutes after 5 wrong tries.",
+"id": "ffa73e59db7bbf3d",
+"ip": "10.68.40.50",
+"target": "",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Cluster booking settings changed",
+"at": "2026-12-15T13:24:19.500332+00:00",
+"detail": "2 cluster(s) can be booked, at most 30 days, 8 choices",
+"id": "1a76518f99cfc247",
+"ip": "10.68.40.50",
+"target": "",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Team created",
+"at": "2026-12-15T13:24:19.361665+00:00",
+"detail": "Admins",
+"id": "cdced49f1f83f5f2",
+"ip": "10.68.40.50",
+"target": "Platform team",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Team created",
+"at": "2026-12-15T13:24:19.306588+00:00",
+"detail": "Network",
+"id": "8dba647086a5014f",
+"ip": "10.68.40.50",
+"target": "Network team",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Project created",
+"at": "2026-12-15T13:24:19.253066+00:00",
+"detail": "",
+"id": "02ddfb9e9c46157e",
+"ip": "10.68.40.50",
+"target": "Renew the Harbor certificate",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Component added",
+"at": "2026-12-15T13:24:19.174160+00:00",
+"detail": "Prism Central. Addresses: pc-workload1.emeagso2026.local, 10.68.40.100. Needs: DNS. Used by: nothing",
+"id": "c78de71683e60682",
+"ip": "10.68.40.50",
+"target": "pc-workload1",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Cluster created",
+"at": "2026-12-15T13:24:19.104312+00:00",
+"detail": "AHV cluster, 3 nodes, 3 controllers. Addresses: 10.68.40.120 Cluster virtual IP. Needs 2 of 3. 7 addresses taken, 1 added in Environments. depends on tor-a (limits). depends on tor-b (limits). Parts: vortigern-n1, vortigern-n2, vortigern-n3, vortigern-cvm1, vortigern-cvm2, vortigern-cvm3.",
+"id": "77ba6e824c7e1d3d",
+"ip": "10.68.40.50",
+"target": "vortigern",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Cluster created",
+"at": "2026-12-15T13:24:19.029659+00:00",
+"detail": "AHV cluster, 3 nodes, 3 controllers. Addresses: 10.68.40.110 Cluster virtual IP. Needs 2 of 3. 7 addresses taken, 1 added in Environments. depends on tor-a (limits). depends on tor-b (limits). Parts: anna-n1, anna-n2, anna-n3, anna-cvm1, anna-cvm2, anna-cvm3.",
+"id": "e33a5a35ca5413d2",
+"ip": "10.68.40.50",
+"target": "anna",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Account created",
+"at": "2026-12-15T13:24:18.931085+00:00",
+"detail": "password changed for every server",
+"id": "766d6220320a9640",
+"ip": "10.68.40.50",
+"target": "svc-prism-ro",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Account created",
+"at": "2026-12-15T13:24:18.873590+00:00",
+"detail": "password changed for every server, approval needed",
+"id": "97d75fee44e2c14f",
+"ip": "10.68.40.50",
+"target": "svc-backup",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Account created",
+"at": "2026-12-15T13:24:18.813674+00:00",
+"detail": "password changed for every server",
+"id": "d6416ab2e67a9641",
+"ip": "10.68.40.50",
+"target": "root (harbor)",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Account created",
+"at": "2026-12-15T13:24:18.756528+00:00",
+"detail": "password changed for every server",
+"id": "11a2064ac19601db",
+"ip": "10.68.40.50",
+"target": "svc-gitlab-runner",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Server added",
+"at": "2026-12-15T13:24:18.632026+00:00",
+"detail": "10.68.50.60, Lab",
+"id": "346e5e6f4a48ca13",
+"ip": "10.68.40.50",
+"target": "pve.emeagso2026.local",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Server added",
+"at": "2026-12-15T13:24:18.584331+00:00",
+"detail": "10.68.40.21, Production",
+"id": "82c39aefb7a0f783",
+"ip": "10.68.40.50",
+"target": "harbor.emeagso2026.local",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Server added",
+"at": "2026-12-15T13:24:18.529695+00:00",
+"detail": "10.68.40.20, Production",
+"id": "bf7db37391df9d47",
+"ip": "10.68.40.50",
+"target": "gitlab.emeagso2026.local",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Server added",
+"at": "2026-12-15T13:24:18.468645+00:00",
+"detail": "10.68.40.11, Production",
+"id": "d8c072d6ff8c0d8a",
+"ip": "10.68.40.50",
+"target": "dc01.emeagso2026.local",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "IP address taken",
+"at": "2026-12-15T13:24:18.401893+00:00",
+"detail": "harbor.emeagso2026.local, Container registry, for alice@lab.test",
+"id": "551da086218e109c",
+"ip": "10.68.40.50",
+"target": "10.68.40.21",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "IP address taken",
+"at": "2026-12-15T13:24:18.344304+00:00",
+"detail": "gitlab.emeagso2026.local, Source code, for alice@lab.test",
+"id": "0bd315f637cafd39",
+"ip": "10.68.40.50",
+"target": "10.68.40.20",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "IP address taken",
+"at": "2026-12-15T13:24:18.281006+00:00",
+"detail": "dc01.emeagso2026.local, Domain controller, for alice@lab.test",
+"id": "75a226ae2885ece3",
+"ip": "10.68.40.50",
+"target": "10.68.40.11",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Subnet created",
+"at": "2026-12-15T13:24:18.217048+00:00",
+"detail": "10.68.50.0/24",
+"id": "f6c35c4ad7799816",
+"ip": "10.68.40.50",
+"target": "Lab VMs",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Subnet created",
+"at": "2026-12-15T13:24:18.155708+00:00",
+"detail": "10.68.41.0/24",
+"id": "9b6ad9656caf19e3",
+"ip": "10.68.40.50",
+"target": "Storage",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Subnet created",
+"at": "2026-12-15T13:24:18.103152+00:00",
+"detail": "10.68.40.0/24",
+"id": "024dc44ea7d1ae56",
+"ip": "10.68.40.50",
+"target": "Management",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Component added",
+"at": "2026-12-15T13:24:18.048799+00:00",
+"detail": "Container registry. Addresses: harbor.emeagso2026.local, 10.68.40.21. Needs: DNS. Used by: nothing",
+"id": "42b07e2cfaa59586",
+"ip": "10.68.40.50",
+"target": "harbor",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Component added",
+"at": "2026-12-15T13:24:17.967208+00:00",
+"detail": "Application. Addresses: gitlab.emeagso2026.local, 10.68.40.20. Needs: DNS. Used by: nothing",
+"id": "39147b0b7ec16583",
+"ip": "10.68.40.50",
+"target": "gitlab",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Component added",
+"at": "2026-12-15T13:24:17.883359+00:00",
+"detail": "DNS service. Addresses: dc01.emeagso2026.local, 10.68.40.11. Needs: Core network. Used by: nothing",
+"id": "14b1556a6ba53314",
+"ip": "10.68.40.50",
+"target": "DNS",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Component added",
+"at": "2026-12-15T13:24:17.810312+00:00",
+"detail": "Network. Addresses: none. Needs: nothing. Used by: nothing",
+"id": "552dadc1d1f8487a",
+"ip": "10.68.40.50",
+"target": "Core network",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Component added",
+"at": "2026-12-15T13:24:17.735188+00:00",
+"detail": "Switch. Addresses: 10.68.40.3. Needs: nothing. Used by: nothing",
+"id": "cb987baabddf9b0a",
+"ip": "10.68.40.50",
+"target": "tor-b",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Component added",
+"at": "2026-12-15T13:24:17.663031+00:00",
+"detail": "Switch. Addresses: 10.68.40.2. Needs: nothing. Used by: nothing",
+"id": "a47539dc9d21abef",
+"ip": "10.68.40.50",
+"target": "tor-a",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Rights changed",
+"at": "2026-12-15T13:24:17.524297+00:00",
+"detail": "Network: no access to Manager",
+"id": "3d52b004572574e3",
+"ip": "10.68.40.50",
+"target": "",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+},
+{
+"action": "Signed in",
+"at": "2026-12-15T13:24:17.505014+00:00",
+"detail": "User",
+"id": "b6dae171e02751a7",
+"ip": "10.68.40.50",
+"target": "lab.test",
+"when": "15 December 2026, 13:24",
+"who": "carol@lab.test"
+},
+{
+"action": "Signed in",
+"at": "2026-12-15T13:24:17.483848+00:00",
+"detail": "User",
+"id": "ada7423891b4a30b",
+"ip": "10.68.40.50",
+"target": "lab.test",
+"when": "15 December 2026, 13:24",
+"who": "bob@lab.test"
+},
+{
+"action": "Signed in",
+"at": "2026-12-15T13:24:17.449182+00:00",
+"detail": "Admin",
+"id": "98f1c3033cd64291",
+"ip": "10.68.40.50",
+"target": "lab.test",
+"when": "15 December 2026, 13:24",
+"who": "alice@lab.test"
+}
+]
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/clusters/618926faaf9c38fd/vms": {
+"body": {
+"at": "",
+"pc": "",
+"vms": []
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/clusters/a239098939c424f9/vms": {
+"body": {
+"at": "",
+"pc": "",
+"vms": []
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/db/job": {
+"body": {
+"error": "",
+"state": "idle",
+"steps": []
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/dirs/dddddddddddddddd/groups?q=": {
+"body": {
+"groups": [
+{
+"dn": "CN=Admins,OU=Groups,DC=lab,DC=test",
+"m": 2,
+"n": "Admins",
+"ou": "Groups"
+},
+{
+"dn": "CN=Users,OU=Groups,DC=lab,DC=test",
+"m": 14,
+"n": "Users",
+"ou": "Groups"
+},
+{
+"dn": "CN=Network,OU=Groups,DC=lab,DC=test",
+"m": 3,
+"n": "Network",
+"ou": "Groups"
+},
+{
+"dn": "CN=Platform,OU=Groups,DC=lab,DC=test",
+"m": 4,
+"n": "Platform",
+"ou": "Groups"
+},
+{
+"dn": "CN=Security,OU=Groups,DC=lab,DC=test",
+"m": 2,
+"n": "Security",
+"ou": "Groups"
+}
+],
+"sso": false
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/dirs/dddddddddddddddd/status": {
+"body": {
+"status": "The server answers"
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/export/people?g=dddddddddddddddd%7CAdmins": {
+"body": {
+"people": [
+{
+"dir": "dddddddddddddddd",
+"groups": [
+"Admins"
+],
+"login": "alice@lab.test",
+"name": "Alice Admin",
+"of": [
+"Admins"
+],
+"sam": "alice",
+"status": "Active"
+},
+{
+"dir": "dddddddddddddddd",
+"groups": [
+"Users"
+],
+"login": "bob@lab.test",
+"name": "Bob User",
+"of": [
+"Users"
+],
+"sam": "bob",
+"status": "Active"
+},
+{
+"dir": "dddddddddddddddd",
+"groups": [
+"Network",
+"Users"
+],
+"login": "carol@lab.test",
+"name": "Carol User",
+"of": [
+"Network",
+"Users"
+],
+"sam": "carol",
+"status": "Active"
+},
+{
+"dir": "dddddddddddddddd",
+"groups": [
+"Platform",
+"Users"
+],
+"login": "dan@lab.test",
+"name": "Dan Ops",
+"of": [
+"Platform",
+"Users"
+],
+"sam": "dan",
+"status": "Active"
+},
+{
+"dir": "dddddddddddddddd",
+"groups": [
+"Security",
+"Users"
+],
+"login": "eve@lab.test",
+"name": "Eve Sec",
+"of": [
+"Security",
+"Users"
+],
+"sam": "eve",
+"status": "Active"
+}
+],
+"problems": []
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/monitor/dashboard.json": {
+"body": {
+"annotations": {
+"list": []
+},
+"description": "Sign-ins, phone codes, syslog and activity of IT Factory 1.2",
+"editable": true,
+"graphTooltip": 1,
+"links": [],
+"panels": [
+{
+"collapsed": false,
+"gridPos": {
+"h": 1,
+"w": 24,
+"x": 0,
+"y": 0
+},
+"id": 1,
+"panels": [],
+"title": "Sign-ins",
+"type": "row"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "Sign-ins that worked, in the time range.",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "blue",
+"value": null
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 4,
+"x": 0,
+"y": 1
+},
+"id": 2,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "sum(increase(itfactory_signins_total{result=\"ok\"}[$__range])) or vector(0)",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "Signed in",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "Wrong password, wrong code, no right, paused, or directory not available.",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "green",
+"value": null
+},
+{
+"color": "orange",
+"value": 1
+},
+{
+"color": "red",
+"value": 20
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 4,
+"x": 4,
+"y": 1
+},
+"id": 3,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "sum(increase(itfactory_signins_total{result!=\"ok\"}[$__range])) or vector(0)",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "Refused",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "Open sessions.",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "blue",
+"value": null
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 4,
+"x": 8,
+"y": 1
+},
+"id": 4,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "itfactory_sessions_active",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "Signed in now",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "Names that must wait after too many wrong passwords.",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "green",
+"value": null
+},
+{
+"color": "red",
+"value": 1
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 4,
+"x": 12,
+"y": 1
+},
+"id": 5,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "itfactory_paused_names",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "Paused names",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "The emergency account should almost never be used.",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "green",
+"value": null
+},
+{
+"color": "red",
+"value": 1
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 4,
+"x": 16,
+"y": 1
+},
+"id": 6,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "sum(increase(itfactory_signins_total{way=\"emergency\"}[$__range])) or vector(0)",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "Emergency sign-ins",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "purple",
+"value": null
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 4,
+"x": 20,
+"y": 1
+},
+"id": 7,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "name"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "itfactory_info",
+"instant": true,
+"legendFormat": "{{version}}",
+"refId": "A"
+}
+],
+"title": "Version",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"custom": {
+"drawStyle": "bars",
+"fillOpacity": 80,
+"lineWidth": 1,
+"stacking": {
+"group": "A",
+"mode": "normal"
+}
+},
+"decimals": 0,
+"unit": "none"
+},
+"overrides": [
+{
+"matcher": {
+"id": "byName",
+"options": "ok"
+},
+"properties": [
+{
+"id": "color",
+"value": {
+"fixedColor": "blue",
+"mode": "fixed"
+}
+}
+]
+},
+{
+"matcher": {
+"id": "byName",
+"options": "wrong_password"
+},
+"properties": [
+{
+"id": "color",
+"value": {
+"fixedColor": "red",
+"mode": "fixed"
+}
+}
+]
+},
+{
+"matcher": {
+"id": "byName",
+"options": "wrong_code"
+},
+"properties": [
+{
+"id": "color",
+"value": {
+"fixedColor": "dark-red",
+"mode": "fixed"
+}
+}
+]
+},
+{
+"matcher": {
+"id": "byName",
+"options": "paused"
+},
+"properties": [
+{
+"id": "color",
+"value": {
+"fixedColor": "orange",
+"mode": "fixed"
+}
+}
+]
+},
+{
+"matcher": {
+"id": "byName",
+"options": "no_right"
+},
+"properties": [
+{
+"id": "color",
+"value": {
+"fixedColor": "purple",
+"mode": "fixed"
+}
+}
+]
+},
+{
+"matcher": {
+"id": "byName",
+"options": "directory_down"
+},
+"properties": [
+{
+"id": "color",
+"value": {
+"fixedColor": "yellow",
+"mode": "fixed"
+}
+}
+]
+}
+]
+},
+"gridPos": {
+"h": 8,
+"w": 14,
+"x": 0,
+"y": 5
+},
+"id": 8,
+"interval": "1h",
+"options": {
+"legend": {
+"displayMode": "list",
+"placement": "bottom",
+"showLegend": true
+},
+"tooltip": {
+"mode": "multi",
+"sort": "desc"
+}
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "sum by (result) (increase(itfactory_signins_total[$__interval]))",
+"legendFormat": "{{result}}",
+"refId": "A"
+}
+],
+"title": "Sign-ins per hour",
+"type": "timeseries"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"custom": {
+"align": "auto",
+"cellOptions": {
+"type": "auto"
+}
+}
+},
+"overrides": []
+},
+"gridPos": {
+"h": 8,
+"w": 10,
+"x": 14,
+"y": 5
+},
+"id": 9,
+"options": {
+"cellHeight": "sm",
+"footer": {
+"fields": "",
+"reducer": [
+"sum"
+],
+"show": false
+},
+"showHeader": true,
+"sortBy": [
+{
+"desc": true,
+"displayName": "Sessions"
+}
+]
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "itfactory_person_sessions",
+"format": "table",
+"instant": true,
+"refId": "A"
+}
+],
+"title": "Signed in now",
+"transformations": [
+{
+"id": "organize",
+"options": {
+"excludeByName": {
+"Time": true,
+"__name__": true,
+"instance": true,
+"job": true
+},
+"indexByName": {},
+"renameByName": {
+"Value": "Sessions",
+"person": "Person"
+}
+}
+}
+],
+"type": "table"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"custom": {
+"align": "auto",
+"cellOptions": {
+"type": "auto"
+}
+}
+},
+"overrides": [
+{
+"matcher": {
+"id": "byName",
+"options": "Last sign-in"
+},
+"properties": [
+{
+"id": "unit",
+"value": "dateTimeAsIso"
+}
+]
+}
+]
+},
+"gridPos": {
+"h": 9,
+"w": 14,
+"x": 0,
+"y": 13
+},
+"id": 10,
+"options": {
+"cellHeight": "sm",
+"footer": {
+"fields": "",
+"reducer": [
+"sum"
+],
+"show": false
+},
+"showHeader": true,
+"sortBy": [
+{
+"desc": true,
+"displayName": "Last sign-in"
+}
+]
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "itfactory_person_last_signin_timestamp_seconds * 1000",
+"format": "table",
+"instant": true,
+"refId": "A"
+}
+],
+"title": "Last sign-in of each person",
+"transformations": [
+{
+"id": "organize",
+"options": {
+"excludeByName": {
+"Time": true,
+"__name__": true,
+"instance": true,
+"job": true
+},
+"indexByName": {},
+"renameByName": {
+"Value": "Last sign-in",
+"ip": "From",
+"person": "Person",
+"way": "How"
+}
+}
+}
+],
+"type": "table"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"custom": {
+"align": "auto",
+"cellOptions": {
+"type": "auto"
+}
+}
+},
+"overrides": []
+},
+"gridPos": {
+"h": 9,
+"w": 10,
+"x": 14,
+"y": 13
+},
+"id": 11,
+"options": {
+"cellHeight": "sm",
+"footer": {
+"fields": "",
+"reducer": [
+"sum"
+],
+"show": false
+},
+"showHeader": true,
+"sortBy": [
+{
+"desc": true,
+"displayName": "Refused"
+}
+]
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "sum by (person) (increase(itfactory_person_signins_total{result!=\"ok\"}[$__range])) > 0",
+"format": "table",
+"instant": true,
+"refId": "A"
+}
+],
+"title": "Refused, by person",
+"transformations": [
+{
+"id": "organize",
+"options": {
+"excludeByName": {
+"Time": true,
+"__name__": true,
+"instance": true,
+"job": true
+},
+"indexByName": {},
+"renameByName": {
+"Value": "Refused",
+"person": "Person"
+}
+}
+}
+],
+"type": "table"
+},
+{
+"collapsed": false,
+"gridPos": {
+"h": 1,
+"w": 24,
+"x": 0,
+"y": 22
+},
+"id": 12,
+"panels": [],
+"title": "Phone code (MFA)",
+"type": "row"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "purple",
+"value": null
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 6,
+"x": 0,
+"y": 23
+},
+"id": 13,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "name"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "itfactory_mfa_rule_info",
+"instant": true,
+"legendFormat": "{{rule}}",
+"refId": "A"
+}
+],
+"title": "Rule",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "green",
+"value": null
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 6,
+"x": 6,
+"y": 23
+},
+"id": 14,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "itfactory_mfa_people{state=\"on\"}",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "People with a code",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "orange",
+"value": null
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 6,
+"x": 12,
+"y": 23
+},
+"id": 15,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "itfactory_mfa_people{state=\"off\"}",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "People without",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "green",
+"value": null
+},
+{
+"color": "red",
+"value": 5
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 6,
+"x": 18,
+"y": 23
+},
+"id": 16,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "sum(increase(itfactory_signins_total{result=\"wrong_code\"}[$__range])) or vector(0)",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "Wrong codes",
+"type": "stat"
+},
+{
+"collapsed": false,
+"gridPos": {
+"h": 1,
+"w": 24,
+"x": 0,
+"y": 27
+},
+"id": 17,
+"panels": [],
+"title": "Syslog",
+"type": "row"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "1: the last line reached the server. 0: it could not.",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"mappings": [
+{
+"options": {
+"0": {
+"index": 0,
+"text": "Not reached"
+},
+"1": {
+"index": 1,
+"text": "Reached"
+}
+},
+"type": "value"
+}
+],
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "red",
+"value": null
+},
+{
+"color": "green",
+"value": 1
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 6,
+"x": 0,
+"y": 28
+},
+"id": 18,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "itfactory_syslog_up",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "Syslog server",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "blue",
+"value": null
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 6,
+"x": 6,
+"y": 28
+},
+"id": 19,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "sum(increase(itfactory_syslog_sent_total[$__range])) or vector(0)",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "Lines sent",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "green",
+"value": null
+},
+{
+"color": "orange",
+"value": 100
+},
+{
+"color": "red",
+"value": 5000
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 6,
+"x": 12,
+"y": 28
+},
+"id": 20,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "itfactory_syslog_waiting",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "Lines waiting",
+"type": "stat"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"color": {
+"mode": "thresholds"
+},
+"decimals": 0,
+"thresholds": {
+"mode": "absolute",
+"steps": [
+{
+"color": "green",
+"value": null
+},
+{
+"color": "red",
+"value": 1
+}
+]
+},
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 4,
+"w": 6,
+"x": 18,
+"y": 28
+},
+"id": 21,
+"options": {
+"colorMode": "background",
+"graphMode": "none",
+"justifyMode": "center",
+"orientation": "auto",
+"reduceOptions": {
+"calcs": [
+"lastNotNull"
+],
+"fields": "",
+"values": false
+},
+"textMode": "value"
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "sum(increase(itfactory_syslog_dropped_total[$__range])) or vector(0)",
+"instant": true,
+"legendFormat": "",
+"refId": "A"
+}
+],
+"title": "Lines dropped",
+"type": "stat"
+},
+{
+"collapsed": false,
+"gridPos": {
+"h": 1,
+"w": 24,
+"x": 0,
+"y": 32
+},
+"id": 22,
+"panels": [],
+"title": "Activity",
+"type": "row"
+},
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"description": "",
+"fieldConfig": {
+"defaults": {
+"custom": {
+"drawStyle": "bars",
+"fillOpacity": 80,
+"lineWidth": 1,
+"stacking": {
+"group": "A",
+"mode": "normal"
+}
+},
+"decimals": 0,
+"unit": "none"
+},
+"overrides": []
+},
+"gridPos": {
+"h": 9,
+"w": 24,
+"x": 0,
+"y": 33
+},
+"id": 23,
+"interval": "1h",
+"options": {
+"legend": {
+"displayMode": "list",
+"placement": "bottom",
+"showLegend": true
+},
+"tooltip": {
+"mode": "multi",
+"sort": "desc"
+}
+},
+"targets": [
+{
+"datasource": {
+"type": "prometheus",
+"uid": "${datasource}"
+},
+"expr": "topk(10, sum by (action) (increase(itfactory_activity_total[$__interval])))",
+"legendFormat": "{{action}}",
+"refId": "A"
+}
+],
+"title": "What people do, per hour (10 most frequent)",
+"type": "timeseries"
+}
+],
+"refresh": "1m",
+"schemaVersion": 39,
+"tags": [
+"itfactory"
+],
+"templating": {
+"list": [
+{
+"current": {},
+"hide": 0,
+"label": "Prometheus",
+"name": "datasource",
+"options": [],
+"query": "prometheus",
+"refresh": 1,
+"type": "datasource"
+}
+]
+},
+"time": {
+"from": "now-24h",
+"to": "now"
+},
+"timezone": "browser",
+"title": "IT Factory",
+"uid": "itfactory",
+"version": 1
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/monitor?period=day": {
+"body": {
+"monitor": {
+"made": "",
+"on": false,
+"url": "https://it-factory.test/metrics"
+},
+"signins": {
+"bars": [
+{
+"at": "2026-12-14T15:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-14T16:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-14T17:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-14T18:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-14T19:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-14T20:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-14T21:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-14T22:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-14T23:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T00:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T01:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T02:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T03:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T04:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T05:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T06:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T07:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T08:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T09:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T10:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T11:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T12:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T13:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T14:00:00+01:00",
+"no": 0,
+"ok": 3
+}
+],
+"emergency": 0,
+"now": 3,
+"ok": 3,
+"paused": [],
+"people": [
+{
+"code": "off",
+"id": "carol@lab.test",
+"ip": "10.68.40.50",
+"last": "2026-12-15T13:24:17.504376+00:00",
+"name": "Carol User",
+"refused": 0,
+"sessions": 1,
+"way": "Active Directory"
+},
+{
+"code": "off",
+"id": "bob@lab.test",
+"ip": "10.68.40.50",
+"last": "2026-12-15T13:24:17.483185+00:00",
+"name": "Bob User",
+"refused": 0,
+"sessions": 1,
+"way": "Active Directory"
+},
+{
+"code": "off",
+"id": "alice@lab.test",
+"ip": "10.68.40.50",
+"last": "2026-12-15T13:24:17.447778+00:00",
+"name": "Alice Admin",
+"refused": 0,
+"sessions": 1,
+"way": "Active Directory"
+}
+],
+"refused": 0
+},
+"syslog": {
+"cc": false,
+"cert": "",
+"fac": "local4",
+"hasKey": false,
+"host": "siem.emeagso2026.local",
+"on": true,
+"port": 6514,
+"proto": "tls",
+"status": {
+"dropped": 0,
+"problem": "",
+"problemAt": "",
+"sent": 0,
+"up": null,
+"waiting": 0
+},
+"what": "all"
+}
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/monitor?period=week": {
+"body": {
+"monitor": {
+"made": "",
+"on": false,
+"url": "https://it-factory.test/metrics"
+},
+"signins": {
+"bars": [
+{
+"at": "2026-12-09T00:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-10T00:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-11T00:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-12T00:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-13T00:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-14T00:00:00+01:00",
+"no": 0,
+"ok": 0
+},
+{
+"at": "2026-12-15T00:00:00+01:00",
+"no": 0,
+"ok": 3
+}
+],
+"emergency": 0,
+"now": 3,
+"ok": 3,
+"paused": [],
+"people": [
+{
+"code": "off",
+"id": "carol@lab.test",
+"ip": "10.68.40.50",
+"last": "2026-12-15T13:24:17.504376+00:00",
+"name": "Carol User",
+"refused": 0,
+"sessions": 1,
+"way": "Active Directory"
+},
+{
+"code": "off",
+"id": "bob@lab.test",
+"ip": "10.68.40.50",
+"last": "2026-12-15T13:24:17.483185+00:00",
+"name": "Bob User",
+"refused": 0,
+"sessions": 1,
+"way": "Active Directory"
+},
+{
+"code": "off",
+"id": "alice@lab.test",
+"ip": "10.68.40.50",
+"last": "2026-12-15T13:24:17.447778+00:00",
+"name": "Alice Admin",
+"refused": 0,
+"sessions": 1,
+"way": "Active Directory"
+}
+],
+"refused": 0
+},
+"syslog": {
+"cc": false,
+"cert": "",
+"fac": "local4",
+"hasKey": false,
+"host": "siem.emeagso2026.local",
+"on": true,
+"port": 6514,
+"proto": "tls",
+"status": {
+"dropped": 0,
+"problem": "",
+"problemAt": "",
+"sent": 0,
+"up": null,
+"waiting": 0
+},
+"what": "all"
+}
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/prism-subnets": {
+"body": {
+"rows": []
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/public": {
+"body": {
+"app": "IT Factory",
+"dirs": [
+{
+"id": "dddddddddddddddd",
+"name": "lab.test",
+"type": "Active Directory"
+}
+],
+"emergency": true,
+"look": {
+"accept": false,
+"logo": "",
+"notice": "",
+"pic": "",
+"side": "chars",
+"welcome": ""
+},
+"maint": {
+"mode": "closed",
+"msg": "We are doing some maintenance. Please come back later.",
+"on": false,
+"until": ""
+},
+"version": "2.2"
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/replication": {
+"body": {
+"copies": [],
+"me": "vm",
+"s3": {
+"access": "",
+"at": "02",
+"bucket": "",
+"endpoint": "",
+"every": 24,
+"hasPassword": false,
+"hasSecret": false,
+"keep": 14,
+"lastErr": "",
+"lastKey": "",
+"lastOk": "",
+"lastSize": 0,
+"lastTry": "",
+"next": "",
+"on": false,
+"prefix": "itfactory/",
+"region": "us-east-1"
+},
+"standby": {},
+"streaming": {
+"error": "",
+"replicas": [],
+"role": "alone"
+}
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/scans": {
+"body": {
+"jobs": {}
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/state": {
+"body": {
+"accounts": [
+{
+"approval": null,
+"cats": [],
+"desc": "Local root of the registry VM",
+"has": [
+""
+],
+"hasKey": false,
+"id": "4e6206a2c27997ad",
+"key": "",
+"name": "root (harbor)",
+"pwMode": "one",
+"restricted": false,
+"seenNote": "",
+"srv": [
+"8447d18597f57bfd"
+],
+"teams": []
+},
+{
+"approval": {
+"by": "",
+"max": 4
+},
+"cats": [],
+"desc": "Nightly backups of the databases",
+"has": [
+""
+],
+"hasKey": false,
+"id": "15152e016260ba13",
+"key": "",
+"name": "svc-backup",
+"pwMode": "one",
+"restricted": false,
+"seenNote": "",
+"srv": [
+"1d60201e4e23f656"
+],
+"teams": []
+},
+{
+"approval": null,
+"cats": [],
+"desc": "Registers the CI runners",
+"has": [
+""
+],
+"hasKey": false,
+"id": "c2bf5e246874e0ff",
+"key": "",
+"name": "svc-gitlab-runner",
+"pwMode": "one",
+"restricted": false,
+"seenNote": "",
+"srv": [
+"5ec720ce6e2a354c"
+],
+"teams": []
+},
+{
+"approval": null,
+"cats": [],
+"desc": "Viewer in Prism Central",
+"has": [
+""
+],
+"hasKey": false,
+"id": "e5ca87382d5ebff0",
+"key": "",
+"name": "svc-prism-ro",
+"pwMode": "one",
+"restricted": false,
+"seenNote": "",
+"srv": [],
+"teams": []
+}
+],
+"apiEnvs": [],
+"app": "IT Factory",
+"asks": [
+{
+"acc": "svc-backup",
+"account": "15152e016260ba13",
+"at": 1797341060033,
+"by": "",
+"byName": "",
+"canAnswer": true,
+"hours": 1,
+"how": "",
+"id": "afe632dd8b8a86b8",
+"mine": false,
+"note": "",
+"seeable": true,
+"status": "wait",
+"until": null,
+"who": "bob@lab.test",
+"whoName": "Bob User",
+"why": "Restore test of the HR database"
+}
+],
+"autoscan": {
+"at": "02",
+"every": 6,
+"ids": [],
+"last": "",
+"next": "",
+"on": false,
+"report": true,
+"which": "all"
+},
+"book": {
+"clusters": [
+{
+"desc": "",
+"id": "a239098939c424f9",
+"name": "anna",
+"note": "3 nodes, 96 cores, 1.5 TB",
+"on": true
+},
+{
+"desc": "",
+"id": "618926faaf9c38fd",
+"name": "vortigern",
+"note": "3 nodes, for tests",
+"on": true
+}
+],
+"list": [
+{
+"after": "clean",
+"cl": [
+"618926faaf9c38fd"
+],
+"cpu": "",
+"disk": "",
+"end": "2026-12-22",
+"id": "48b6060ea915c64a",
+"log": [
+[
+"2026-12-15T13:24:20+00:00",
+"asked by Bob User, booked at once"
+]
+],
+"mem": "",
+"net": "vlan",
+"netText": "VLAN 50",
+"reason": "",
+"rep": false,
+"size": "whole",
+"st": "booked",
+"start": "2026-12-18",
+"what": "NKP (Kubernetes)",
+"who": "bob@lab.test",
+"whoName": "Bob User",
+"why": "NKP upgrade tests before the production change."
+}
+],
+"maxDays": 30,
+"opts": [
+"NKP (Kubernetes)",
+"NDB (databases)",
+"Objects",
+"Files",
+"Flow Virtual Networking",
+"AOS or AHV upgrade tests",
+"Customer demo",
+"Other"
+],
+"today": "2026-12-15"
+},
+"calls": [],
+"certs": [],
+"code": {
+"here": true,
+"left": 0,
+"must": false,
+"on": false,
+"rule": "choose"
+},
+"copies": [],
+"db": {
+"host": "127.0.0.1",
+"kind": "External PostgreSQL server",
+"name": "strongbox_test",
+"port": "5432"
+},
+"dem": {
+"admin": {
+"forms": [
+{
+"approve": true,
+"auto": {},
+"cat": "Security",
+"changed": 1797341059986,
+"changedSince": false,
+"descr": "Open a port between two zones.",
+"fields": [
+{
+"help": "",
+"id": "src",
+"kind": "text",
+"label": "From",
+"max": null,
+"min": null,
+"req": true
+},
+{
+"help": "",
+"id": "dst",
+"kind": "text",
+"label": "To",
+"max": null,
+"min": null,
+"req": true
+},
+{
+"help": "",
+"id": "port",
+"kind": "number",
+"label": "Port",
+"max": 65535.0,
+"min": 1.0,
+"req": true
+},
+{
+"help": "",
+"id": "why",
+"kind": "long",
+"label": "Why",
+"max": null,
+"min": null,
+"req": true
+}
+],
+"icon": "fw",
+"id": "ca0bad64b183f7bf",
+"n": 1,
+"name": "Firewall opening",
+"offers": [],
+"on": true,
+"published": true,
+"team": "23b160c668744e4a",
+"time": "2 working days",
+"who": {
+"mode": "all",
+"teams": []
+}
+},
+{
+"approve": true,
+"auto": {},
+"cat": "Network",
+"changed": 1797341059900,
+"changedSince": false,
+"descr": "A subnet and its VLAN, created in Prism Central.",
+"fields": [
+{
+"data": "envs",
+"help": "",
+"id": "env",
+"kind": "list",
+"label": "Environment",
+"new": false,
+"of": "",
+"req": true,
+"src": "ado"
+},
+{
+"data": "ahv",
+"help": "",
+"id": "cluster",
+"kind": "list",
+"label": "Cluster",
+"new": false,
+"of": "",
+"req": true,
+"src": "ado"
+},
+{
+"help": "Small letters, digits and dashes.",
+"id": "name",
+"kind": "text",
+"label": "Name of the subnet",
+"max": null,
+"min": null,
+"pattern": "^[a-z0-9-]{3,30}$",
+"req": true
+},
+{
+"help": "",
+"id": "vlan",
+"kind": "number",
+"label": "VLAN",
+"max": 4094.0,
+"min": 2.0,
+"req": true
+},
+{
+"help": "",
+"id": "why",
+"kind": "long",
+"label": "Why",
+"max": null,
+"min": 10.0,
+"req": true
+}
+],
+"icon": "net",
+"id": "b6589c2cf86e298b",
+"n": 1,
+"name": "New subnet",
+"offers": [],
+"on": true,
+"published": true,
+"team": "23b160c668744e4a",
+"time": "1 working day",
+"who": {
+"mode": "all",
+"teams": []
+}
+}
+],
+"managers": true
+},
+"forms": [
+{
+"approve": true,
+"cat": "Security",
+"descr": "Open a port between two zones.",
+"fields": [
+{
+"help": "",
+"id": "src",
+"kind": "text",
+"label": "From",
+"max": null,
+"min": null,
+"req": true
+},
+{
+"help": "",
+"id": "dst",
+"kind": "text",
+"label": "To",
+"max": null,
+"min": null,
+"req": true
+},
+{
+"help": "",
+"id": "port",
+"kind": "number",
+"label": "Port",
+"max": 65535.0,
+"min": 1.0,
+"req": true
+},
+{
+"help": "",
+"id": "why",
+"kind": "long",
+"label": "Why",
+"max": null,
+"min": null,
+"req": true
+}
+],
+"icon": "fw",
+"id": "ca0bad64b183f7bf",
+"name": "Firewall opening",
+"team": "Network team",
+"time": "2 working days"
+},
+{
+"approve": true,
+"cat": "Network",
+"descr": "A subnet and its VLAN, created in Prism Central.",
+"fields": [
+{
+"data": "envs",
+"help": "",
+"id": "env",
+"kind": "list",
+"label": "Environment",
+"new": false,
+"of": "",
+"req": true,
+"src": "ado"
+},
+{
+"data": "ahv",
+"help": "",
+"id": "cluster",
+"kind": "list",
+"label": "Cluster",
+"new": false,
+"of": "",
+"req": true,
+"src": "ado"
+},
+{
+"help": "Small letters, digits and dashes.",
+"id": "name",
+"kind": "text",
+"label": "Name of the subnet",
+"max": null,
+"min": null,
+"pattern": "^[a-z0-9-]{3,30}$",
+"req": true
+},
+{
+"help": "",
+"id": "vlan",
+"kind": "number",
+"label": "VLAN",
+"max": 4094.0,
+"min": 2.0,
+"req": true
+},
+{
+"help": "",
+"id": "why",
+"kind": "long",
+"label": "Why",
+"max": null,
+"min": 10.0,
+"req": true
+}
+],
+"icon": "net",
+"id": "b6589c2cf86e298b",
+"name": "New subnet",
+"team": "Network team",
+"time": "1 working day"
+}
+],
+"list": [
+{
+"answers": [
+{
+"f": "src",
+"kind": "text",
+"label": "From",
+"show": "Lab VMs",
+"v": "Lab VMs"
+},
+{
+"f": "dst",
+"kind": "text",
+"label": "To",
+"show": "harbor.emeagso2026.local",
+"v": "harbor.emeagso2026.local"
+},
+{
+"f": "port",
+"kind": "number",
+"label": "Port",
+"show": "443",
+"v": 443
+},
+{
+"f": "why",
+"kind": "long",
+"label": "Why",
+"show": "Pull images from Harbor during the NKP tests.",
+"v": "Pull images from Harbor during the NKP tests."
+}
+],
+"approve": true,
+"at": 1797341060171,
+"auto": false,
+"canApprove": false,
+"canWork": false,
+"changed": 1797341060171,
+"form": "Firewall opening",
+"formId": "ca0bad64b183f7bf",
+"icon": "fw",
+"id": "fd5272ed263b5bc4",
+"log": [
+[
+"2026-12-15T13:24:20+00:00",
+"Bob User",
+"Sent; a manager approves first",
+"event"
+]
+],
+"mgrName": "",
+"mine": false,
+"myTeam": false,
+"needed": "",
+"num": "DEM-0002",
+"project": "",
+"reason": "",
+"st": "wait",
+"takerName": "",
+"team": "Network team",
+"who": "bob@lab.test",
+"whoName": "Bob User"
+},
+{
+"answers": [
+{
+"f": "env",
+"kind": "list",
+"label": "Environment",
+"show": "Lab",
+"v": "Lab"
+},
+{
+"f": "cluster",
+"kind": "list",
+"label": "Cluster",
+"show": "vortigern",
+"v": "618926faaf9c38fd"
+},
+{
+"f": "name",
+"kind": "text",
+"label": "Name of the subnet",
+"show": "nkp-tests",
+"v": "nkp-tests"
+},
+{
+"f": "vlan",
+"kind": "number",
+"label": "VLAN",
+"show": "120",
+"v": 120
+},
+{
+"f": "why",
+"kind": "long",
+"label": "Why",
+"show": "A subnet for the NKP tests of next week.",
+"v": "A subnet for the NKP tests of next week."
+}
+],
+"approve": true,
+"at": 1797341060128,
+"auto": false,
+"canApprove": false,
+"canWork": true,
+"changed": 1797341060214,
+"form": "New subnet",
+"formId": "b6589c2cf86e298b",
+"icon": "net",
+"id": "bf267f1cd0477e49",
+"log": [
+[
+"2026-12-15T13:24:20+00:00",
+"Bob User",
+"Sent; a manager approves first",
+"event"
+],
+[
+"2026-12-15T13:24:20+00:00",
+"Carol User",
+"Approved; to the Network team",
+"event"
+]
+],
+"mgrName": "Carol User",
+"mine": false,
+"myTeam": false,
+"needed": "",
+"num": "DEM-0001",
+"project": "",
+"reason": "",
+"st": "todo",
+"takerName": "",
+"team": "Network team",
+"who": "bob@lab.test",
+"whoName": "Bob User"
+}
+]
+},
+"dirs": [
+{
+"config": {
+"enc": "LDAPS",
+"servers": [
+"dc.lab.test"
+]
+},
+"enc": "LDAPS",
+"hasPass": false,
+"id": "dddddddddddddddd",
+"name": "lab.test",
+"on": true,
+"seen": [],
+"servers": [
+"dc.lab.test"
+],
+"type": "Active Directory"
+}
+],
+"dreqs": [],
+"elements": [
+{
+"access": [
+{
+"extra": "",
+"host": "anna.emeagso2026.local",
+"kind": "web",
+"label": "Prism Element",
+"port": 9440,
+"user": "admin"
+}
+],
+"all": "",
+"deps": [
+{
+"id": "2d310d2d491b6da1",
+"k": "stop"
+},
+{
+"id": "14dcdb107b03b6e0",
+"k": "limit"
+},
+{
+"id": "966f589adcbc73d2",
+"k": "limit"
+},
+{
+"ids": [
+"9dac97616be7a96e",
+"7dba7ba53e78c7b6",
+"f50622b5421bd536"
+],
+"k": "stop",
+"need": 2
+}
+],
+"desc": "",
+"env": "Production",
+"fqdns": [
+"anna.emeagso2026.local"
+],
+"id": "a239098939c424f9",
+"ips": [
+"10.68.40.110"
+],
+"kind": "AHV cluster",
+"meta": {
+"platform": "nutanix",
+"upd": {
+"AOS": "7.3"
+},
+"vers": [
+{
+"product": "AOS",
+"version": "7.0.1"
+},
+{
+"product": "NCC",
+"version": "5.1.0"
+}
+],
+"vsrc": {
+"AOS": "2026-12-15T13:24+00:00",
+"NCC": "2026-12-15T13:24+00:00"
+}
+},
+"name": "anna",
+"net": [],
+"nets": [],
+"part": "",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.110": "Cluster virtual IP"
+}
+},
+{
+"access": [
+{
+"extra": "nutanix",
+"host": "anna-cvm1.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [
+{
+"id": "6e56f639641599d4",
+"k": "stop"
+}
+],
+"desc": "Controller of anna-n1",
+"env": "Production",
+"fqdns": [
+"anna-cvm1.emeagso2026.local"
+],
+"id": "9dac97616be7a96e",
+"ips": [
+"10.68.40.114"
+],
+"kind": "CVM",
+"meta": {},
+"name": "anna-cvm1",
+"net": [],
+"nets": [],
+"part": "a239098939c424f9",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.114": "CVM"
+}
+},
+{
+"access": [
+{
+"extra": "nutanix",
+"host": "anna-cvm2.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [
+{
+"id": "633d28dbb15aa62f",
+"k": "stop"
+}
+],
+"desc": "Controller of anna-n2",
+"env": "Production",
+"fqdns": [
+"anna-cvm2.emeagso2026.local"
+],
+"id": "7dba7ba53e78c7b6",
+"ips": [
+"10.68.40.115"
+],
+"kind": "CVM",
+"meta": {},
+"name": "anna-cvm2",
+"net": [],
+"nets": [],
+"part": "a239098939c424f9",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.115": "CVM"
+}
+},
+{
+"access": [
+{
+"extra": "nutanix",
+"host": "anna-cvm3.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [
+{
+"id": "a3dd83ba83972d7f",
+"k": "stop"
+}
+],
+"desc": "Controller of anna-n3",
+"env": "Production",
+"fqdns": [
+"anna-cvm3.emeagso2026.local"
+],
+"id": "f50622b5421bd536",
+"ips": [
+"10.68.40.116"
+],
+"kind": "CVM",
+"meta": {},
+"name": "anna-cvm3",
+"net": [],
+"nets": [],
+"part": "a239098939c424f9",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.116": "CVM"
+}
+},
+{
+"access": [
+{
+"extra": "root",
+"host": "anna-n1.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [],
+"desc": "Node 1 of anna",
+"env": "Production",
+"fqdns": [
+"anna-n1.emeagso2026.local"
+],
+"id": "6e56f639641599d4",
+"ips": [
+"10.68.40.111",
+"10.68.42.111"
+],
+"kind": "Node",
+"meta": {},
+"name": "anna-n1",
+"net": [
+{
+"bond": "br0-up",
+"mode": "active-backup",
+"name": "vs0",
+"nics": [
+{
+"nic": "eth0",
+"port": "Ethernet1/30",
+"sw": "966f589adcbc73d2"
+},
+{
+"nic": "eth1",
+"port": "Ethernet1/30",
+"sw": "14dcdb107b03b6e0"
+}
+],
+"stop": true,
+"use": "Management and CVM"
+}
+],
+"nets": [],
+"part": "a239098939c424f9",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.111": "AHV host",
+"10.68.42.111": "IPMI"
+}
+},
+{
+"access": [
+{
+"extra": "root",
+"host": "anna-n2.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [],
+"desc": "Node 2 of anna",
+"env": "Production",
+"fqdns": [
+"anna-n2.emeagso2026.local"
+],
+"id": "633d28dbb15aa62f",
+"ips": [
+"10.68.40.112",
+"10.68.42.112"
+],
+"kind": "Node",
+"meta": {},
+"name": "anna-n2",
+"net": [
+{
+"bond": "br0-up",
+"mode": "active-backup",
+"name": "vs0",
+"nics": [
+{
+"nic": "eth0",
+"port": "Ethernet1/31",
+"sw": "966f589adcbc73d2"
+},
+{
+"nic": "eth1",
+"port": "Ethernet1/31",
+"sw": "14dcdb107b03b6e0"
+}
+],
+"stop": true,
+"use": "Management and CVM"
+}
+],
+"nets": [],
+"part": "a239098939c424f9",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.112": "AHV host",
+"10.68.42.112": "IPMI"
+}
+},
+{
+"access": [
+{
+"extra": "root",
+"host": "anna-n3.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [],
+"desc": "Node 3 of anna",
+"env": "Production",
+"fqdns": [
+"anna-n3.emeagso2026.local"
+],
+"id": "a3dd83ba83972d7f",
+"ips": [
+"10.68.40.113",
+"10.68.42.113"
+],
+"kind": "Node",
+"meta": {},
+"name": "anna-n3",
+"net": [
+{
+"bond": "br0-up",
+"mode": "active-backup",
+"name": "vs0",
+"nics": [
+{
+"nic": "eth0",
+"port": "Ethernet1/32",
+"sw": "966f589adcbc73d2"
+},
+{
+"nic": "eth1",
+"port": "Ethernet1/32",
+"sw": "14dcdb107b03b6e0"
+}
+],
+"stop": true,
+"use": "Management and CVM"
+}
+],
+"nets": [],
+"part": "a239098939c424f9",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.113": "AHV host",
+"10.68.42.113": "IPMI"
+}
+},
+{
+"access": [],
+"all": "stop",
+"deps": [],
+"desc": "",
+"env": "",
+"fqdns": [],
+"id": "d6ed4065e1eaefb3",
+"ips": [],
+"kind": "Network",
+"meta": {},
+"name": "Core network",
+"net": [],
+"nets": [],
+"part": "",
+"ranges": [],
+"restricted": false,
+"roles": {}
+},
+{
+"access": [],
+"all": "",
+"deps": [
+{
+"id": "d6ed4065e1eaefb3",
+"k": "stop"
+}
+],
+"desc": "",
+"env": "",
+"fqdns": [
+"dc01.emeagso2026.local"
+],
+"id": "2d310d2d491b6da1",
+"ips": [
+"10.68.40.11"
+],
+"kind": "DNS service",
+"meta": {},
+"name": "DNS",
+"net": [],
+"nets": [],
+"part": "",
+"ranges": [],
+"restricted": false,
+"roles": {}
+},
+{
+"access": [
+{
+"extra": "",
+"host": "gitlab.emeagso2026.local",
+"kind": "web",
+"label": "GitLab",
+"port": null
+},
+{
+"extra": "git",
+"host": "gitlab.emeagso2026.local",
+"kind": "ssh",
+"label": "Git over SSH",
+"port": null
+}
+],
+"all": "",
+"deps": [
+{
+"id": "2d310d2d491b6da1",
+"k": "stop"
+}
+],
+"desc": "",
+"env": "",
+"fqdns": [
+"gitlab.emeagso2026.local"
+],
+"id": "faf2e5fe0b0bf3ef",
+"ips": [
+"10.68.40.20"
+],
+"kind": "Application",
+"meta": {},
+"name": "gitlab",
+"net": [],
+"nets": [],
+"part": "",
+"ranges": [],
+"restricted": false,
+"roles": {}
+},
+{
+"access": [
+{
+"extra": "",
+"host": "harbor.emeagso2026.local",
+"kind": "web",
+"label": "Harbor",
+"port": null
+}
+],
+"all": "",
+"deps": [
+{
+"id": "2d310d2d491b6da1",
+"k": "stop"
+}
+],
+"desc": "",
+"env": "",
+"fqdns": [
+"harbor.emeagso2026.local"
+],
+"id": "6afe44f0e65e36d5",
+"ips": [
+"10.68.40.21"
+],
+"kind": "Container registry",
+"meta": {},
+"name": "harbor",
+"net": [],
+"nets": [],
+"part": "",
+"ranges": [],
+"restricted": false,
+"roles": {}
+},
+{
+"access": [
+{
+"extra": "",
+"host": "pc-workload1.emeagso2026.local",
+"kind": "web",
+"label": "Prism Central",
+"port": 9440,
+"user": "admin"
+}
+],
+"all": "",
+"deps": [
+{
+"id": "2d310d2d491b6da1",
+"k": "stop"
+}
+],
+"desc": "",
+"env": "",
+"fqdns": [
+"pc-workload1.emeagso2026.local"
+],
+"id": "9e07359afa1ee082",
+"ips": [
+"10.68.40.100"
+],
+"kind": "Prism Central",
+"meta": {
+"prism": {
+"acc": "e5ca87382d5ebff0",
+"at": "2026-12-15T13:24+00:00",
+"env": "",
+"on": true,
+"seen": "2 clusters, 6 nodes, 14 LCM items",
+"url": "https://pc-workload1.emeagso2026.local:9440"
+},
+"upd": {},
+"vers": [
+{
+"product": "Prism Central",
+"version": "pc.7.6.0.10"
+},
+{
+"product": "NCC",
+"version": "5.2.0"
+}
+],
+"vsrc": {
+"NCC": "2026-12-15T13:24+00:00",
+"Prism Central": "2026-12-15T13:24+00:00"
+}
+},
+"name": "pc-workload1",
+"net": [],
+"nets": [],
+"part": "",
+"ranges": [],
+"restricted": false,
+"roles": {}
+},
+{
+"access": [],
+"all": "",
+"deps": [],
+"desc": "",
+"env": "",
+"fqdns": [],
+"id": "966f589adcbc73d2",
+"ips": [
+"10.68.40.2"
+],
+"kind": "Switch",
+"meta": {},
+"name": "tor-a",
+"net": [],
+"nets": [],
+"part": "",
+"ranges": [],
+"restricted": false,
+"roles": {}
+},
+{
+"access": [],
+"all": "",
+"deps": [],
+"desc": "",
+"env": "",
+"fqdns": [],
+"id": "14dcdb107b03b6e0",
+"ips": [
+"10.68.40.3"
+],
+"kind": "Switch",
+"meta": {},
+"name": "tor-b",
+"net": [],
+"nets": [],
+"part": "",
+"ranges": [],
+"restricted": false,
+"roles": {}
+},
+{
+"access": [
+{
+"extra": "",
+"host": "vortigern.emeagso2026.local",
+"kind": "web",
+"label": "Prism Element",
+"port": 9440,
+"user": "admin"
+}
+],
+"all": "",
+"deps": [
+{
+"id": "2d310d2d491b6da1",
+"k": "stop"
+},
+{
+"id": "14dcdb107b03b6e0",
+"k": "limit"
+},
+{
+"id": "966f589adcbc73d2",
+"k": "limit"
+},
+{
+"ids": [
+"5f793c16d83672d7",
+"53dc7510dd41bea4",
+"b230f7523d786edf"
+],
+"k": "stop",
+"need": 2
+}
+],
+"desc": "",
+"env": "Lab",
+"fqdns": [
+"vortigern.emeagso2026.local"
+],
+"id": "618926faaf9c38fd",
+"ips": [
+"10.68.40.120"
+],
+"kind": "AHV cluster",
+"meta": {
+"platform": "nutanix",
+"upd": {},
+"vers": [
+{
+"product": "AOS",
+"version": "7.3"
+},
+{
+"product": "NCC",
+"version": "5.2.0"
+}
+],
+"vsrc": {
+"AOS": "2026-12-15T13:24+00:00",
+"NCC": "2026-12-15T13:24+00:00"
+}
+},
+"name": "vortigern",
+"net": [],
+"nets": [],
+"part": "",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.120": "Cluster virtual IP"
+}
+},
+{
+"access": [
+{
+"extra": "nutanix",
+"host": "vortigern-cvm1.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [
+{
+"id": "14461283c1d33207",
+"k": "stop"
+}
+],
+"desc": "Controller of vortigern-n1",
+"env": "Lab",
+"fqdns": [
+"vortigern-cvm1.emeagso2026.local"
+],
+"id": "5f793c16d83672d7",
+"ips": [
+"10.68.40.124"
+],
+"kind": "CVM",
+"meta": {},
+"name": "vortigern-cvm1",
+"net": [],
+"nets": [],
+"part": "618926faaf9c38fd",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.124": "CVM"
+}
+},
+{
+"access": [
+{
+"extra": "nutanix",
+"host": "vortigern-cvm2.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [
+{
+"id": "388a6ded84dfee10",
+"k": "stop"
+}
+],
+"desc": "Controller of vortigern-n2",
+"env": "Lab",
+"fqdns": [
+"vortigern-cvm2.emeagso2026.local"
+],
+"id": "53dc7510dd41bea4",
+"ips": [
+"10.68.40.125"
+],
+"kind": "CVM",
+"meta": {},
+"name": "vortigern-cvm2",
+"net": [],
+"nets": [],
+"part": "618926faaf9c38fd",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.125": "CVM"
+}
+},
+{
+"access": [
+{
+"extra": "nutanix",
+"host": "vortigern-cvm3.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [
+{
+"id": "07c5604c989b2f01",
+"k": "stop"
+}
+],
+"desc": "Controller of vortigern-n3",
+"env": "Lab",
+"fqdns": [
+"vortigern-cvm3.emeagso2026.local"
+],
+"id": "b230f7523d786edf",
+"ips": [
+"10.68.40.126"
+],
+"kind": "CVM",
+"meta": {},
+"name": "vortigern-cvm3",
+"net": [],
+"nets": [],
+"part": "618926faaf9c38fd",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.126": "CVM"
+}
+},
+{
+"access": [
+{
+"extra": "root",
+"host": "vortigern-n1.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [],
+"desc": "Node 1 of vortigern",
+"env": "Lab",
+"fqdns": [
+"vortigern-n1.emeagso2026.local"
+],
+"id": "14461283c1d33207",
+"ips": [
+"10.68.40.121",
+"10.68.42.121"
+],
+"kind": "Node",
+"meta": {},
+"name": "vortigern-n1",
+"net": [
+{
+"bond": "br0-up",
+"mode": "active-backup",
+"name": "vs0",
+"nics": [
+{
+"nic": "eth0",
+"port": "Ethernet1/40",
+"sw": "966f589adcbc73d2"
+},
+{
+"nic": "eth1",
+"port": "Ethernet1/40",
+"sw": "14dcdb107b03b6e0"
+}
+],
+"stop": true,
+"use": "Management and CVM"
+}
+],
+"nets": [],
+"part": "618926faaf9c38fd",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.121": "AHV host",
+"10.68.42.121": "IPMI"
+}
+},
+{
+"access": [
+{
+"extra": "root",
+"host": "vortigern-n2.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [],
+"desc": "Node 2 of vortigern",
+"env": "Lab",
+"fqdns": [
+"vortigern-n2.emeagso2026.local"
+],
+"id": "388a6ded84dfee10",
+"ips": [
+"10.68.40.122",
+"10.68.42.122"
+],
+"kind": "Node",
+"meta": {},
+"name": "vortigern-n2",
+"net": [
+{
+"bond": "br0-up",
+"mode": "active-backup",
+"name": "vs0",
+"nics": [
+{
+"nic": "eth0",
+"port": "Ethernet1/41",
+"sw": "966f589adcbc73d2"
+},
+{
+"nic": "eth1",
+"port": "Ethernet1/41",
+"sw": "14dcdb107b03b6e0"
+}
+],
+"stop": true,
+"use": "Management and CVM"
+}
+],
+"nets": [],
+"part": "618926faaf9c38fd",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.122": "AHV host",
+"10.68.42.122": "IPMI"
+}
+},
+{
+"access": [
+{
+"extra": "root",
+"host": "vortigern-n3.emeagso2026.local",
+"kind": "ssh",
+"label": "",
+"port": null
+}
+],
+"all": "",
+"deps": [],
+"desc": "Node 3 of vortigern",
+"env": "Lab",
+"fqdns": [
+"vortigern-n3.emeagso2026.local"
+],
+"id": "07c5604c989b2f01",
+"ips": [
+"10.68.40.123",
+"10.68.42.123"
+],
+"kind": "Node",
+"meta": {},
+"name": "vortigern-n3",
+"net": [
+{
+"bond": "br0-up",
+"mode": "active-backup",
+"name": "vs0",
+"nics": [
+{
+"nic": "eth0",
+"port": "Ethernet1/42",
+"sw": "966f589adcbc73d2"
+},
+{
+"nic": "eth1",
+"port": "Ethernet1/42",
+"sw": "14dcdb107b03b6e0"
+}
+],
+"stop": true,
+"use": "Management and CVM"
+}
+],
+"nets": [],
+"part": "618926faaf9c38fd",
+"ranges": [],
+"restricted": false,
+"roles": {
+"10.68.40.123": "AHV host",
+"10.68.42.123": "IPMI"
+}
+}
+],
+"emergency": {
+"changed": "15 December 2026",
+"on": true
+},
+"envNames": [
+"Production",
+"Staging",
+"Lab"
+],
+"forms": [],
+"groupNames": {
+"dddddddddddddddd|Admins": "lab.test",
+"dddddddddddddddd|Network": "lab.test",
+"dddddddddddddddd|Users": "lab.test"
+},
+"lic": {
+"list": [
+{
+"comps": [],
+"contact": {
+"company": "Reseller SA",
+"email": "anne@reseller.example",
+"name": "Anne Reseller",
+"phone": "+33 5 56 00 00 01"
+},
+"end": "2027-02-13",
+"file": null,
+"hasSerial": true,
+"id": "2886dccc7c5c2472",
+"note": "",
+"pc": "",
+"prod": "w22std",
+"qty": "",
+"tail": "XK3P8",
+"vc": ""
+}
+],
+"products": [
+{
+"cat": "",
+"id": "nutanix",
+"keep": "file",
+"name": "Nutanix Cloud Infrastructure",
+"rule": "pc",
+"type": "",
+"unit": "CPU cores",
+"vendor": "Nutanix"
+},
+{
+"cat": "",
+"id": "vcenter",
+"keep": "serial",
+"name": "VMware vCenter Server",
+"rule": "vc",
+"type": "",
+"unit": "",
+"vendor": "Broadcom"
+},
+{
+"cat": "",
+"id": "esxi",
+"keep": "serial",
+"name": "VMware vSphere ESXi",
+"rule": "vcc",
+"type": "",
+"unit": "CPU cores",
+"vendor": "Broadcom"
+},
+{
+"cat": "w2k22ServerDc",
+"id": "w22dc",
+"keep": "serial",
+"name": "Windows Server 2022 Datacenter",
+"rule": "cat",
+"type": "",
+"unit": "servers",
+"vendor": "Microsoft"
+},
+{
+"cat": "w2k22ServerStd",
+"id": "w22std",
+"keep": "serial",
+"name": "Windows Server 2022 Standard",
+"rule": "cat",
+"type": "",
+"unit": "servers",
+"vendor": "Microsoft"
+},
+{
+"cat": "w2k25ServerDc",
+"id": "w25dc",
+"keep": "serial",
+"name": "Windows Server 2025 Datacenter",
+"rule": "cat",
+"type": "",
+"unit": "servers",
+"vendor": "Microsoft"
+},
+{
+"cat": "w2k25ServerStd",
+"id": "w25std",
+"keep": "serial",
+"name": "Windows Server 2025 Standard",
+"rule": "cat",
+"type": "",
+"unit": "servers",
+"vendor": "Microsoft"
+}
+],
+"vcenters": []
+},
+"look": {
+"accept": false,
+"logo": "",
+"logoName": "",
+"notice": "",
+"pic": "",
+"picName": "",
+"side": "chars",
+"welcome": ""
+},
+"maint": {
+"mode": "closed",
+"msg": "We are doing some maintenance. Please come back later.",
+"on": false,
+"since": "",
+"until": ""
+},
+"manager": false,
+"map": {
+"dddddddddddddddd|Admins": "Admin",
+"dddddddddddddddd|Network": "Manager",
+"dddddddddddddddd|Users": "User"
+},
+"me": {
+"emergency": false,
+"id": "alice@lab.test",
+"name": "Alice Admin"
+},
+"models": [],
+"myTeams": [
+"cc90b7f8e0629ac9"
+],
+"names": {
+"cat": {
+"icons": {},
+"items": [],
+"mains": [],
+"map": {}
+},
+"type": {
+"icons": {},
+"items": [
+"Network",
+"Switch",
+"Firewall",
+"Node",
+"CVM",
+"Nodes",
+"Server",
+"AHV cluster",
+"VMware cluster",
+"Proxmox cluster",
+"Kubernetes",
+"Prism Central",
+"Nutanix Central",
+"vCenter",
+"DNS service",
+"Directory",
+"Database service",
+"Application",
+"Storage",
+"Object storage",
+"Backup",
+"Other"
+],
+"mains": [
+"Network",
+"Compute",
+"Clusters",
+"Management",
+"Services",
+"Storage"
+],
+"map": {
+"AHV cluster": "Clusters",
+"Application": "Services",
+"Backup": "Storage",
+"CVM": "Compute",
+"DNS service": "Services",
+"Database service": "Services",
+"Directory": "Services",
+"Firewall": "Network",
+"Kubernetes": "Clusters",
+"Network": "Network",
+"Node": "Compute",
+"Nodes": "Compute",
+"Nutanix Central": "Management",
+"Object storage": "Storage",
+"Prism Central": "Management",
+"Proxmox cluster": "Clusters",
+"Server": "Compute",
+"Storage": "Storage",
+"Switch": "Network",
+"VMware cluster": "Clusters",
+"vCenter": "Management"
+}
+}
+},
+"people": [
+"alice@lab.test",
+"bob@lab.test",
+"carol@lab.test"
+],
+"persons": [
+{
+"dir": "dddddddddddddddd",
+"id": "alice@lab.test",
+"name": "Alice Admin"
+},
+{
+"dir": "dddddddddddddddd",
+"id": "bob@lab.test",
+"name": "Bob User"
+},
+{
+"dir": "dddddddddddddddd",
+"id": "carol@lab.test",
+"name": "Carol User"
+}
+],
+"portNames": {
+"1433": "SQL Server",
+"1521": "Oracle",
+"2049": "NFS",
+"22": "SSH",
+"27017": "MongoDB",
+"3260": "iSCSI",
+"3306": "MySQL",
+"3389": "RDP",
+"389": "LDAP",
+"443": "HTTPS",
+"445": "SMB",
+"53": "DNS",
+"5432": "PostgreSQL",
+"5985": "WinRM",
+"5986": "WinRM",
+"636": "LDAPS",
+"6379": "Redis",
+"80": "HTTP",
+"8006": "Proxmox",
+"8080": "HTTP",
+"8443": "HTTPS",
+"88": "Kerberos",
+"902": "ESXi",
+"9440": "Prism"
+},
+"prefs": {},
+"preqs": [],
+"prevDb": null,
+"projects": [
+{
+"admin": "alice@lab.test",
+"adminName": "Alice Admin",
+"canChange": true,
+"critical": false,
+"due": "2026-12-23",
+"files": [],
+"firm": "",
+"id": "27cbfad897683b5a",
+"links": [],
+"log": [
+{
+"at": 1797341059254,
+"text": "Created by Alice Admin"
+}
+],
+"objective": "Replace the Harbor certificate before it ends, without stopping the image pulls.",
+"owner": {
+"u": "alice@lab.test"
+},
+"ownerName": "Alice Admin",
+"past": [],
+"start": "2026-12-15",
+"status": "todo",
+"title": "Renew the Harbor certificate",
+"urls": [],
+"why": "It ends on 20 December"
+}
+],
+"reqs": [],
+"role": "Admin",
+"rules": {
+"idle": 15,
+"mfa": "choose",
+"pause": 30
+},
+"scanFamilies": [
+{
+"name": "Databases",
+"ports": [
+1521,
+5432,
+1433,
+3306,
+27017,
+6379
+]
+},
+{
+"name": "Web apps",
+"ports": [
+80,
+443,
+8080,
+8443
+]
+},
+{
+"name": "Directory",
+"ports": [
+53,
+88,
+389,
+636
+]
+},
+{
+"name": "Remote access",
+"ports": [
+22,
+3389,
+5985,
+5986
+]
+},
+{
+"name": "Virtualization",
+"ports": [
+9440,
+8006,
+902
+]
+},
+{
+"name": "Storage",
+"ports": [
+445,
+2049,
+3260
+]
+}
+],
+"secrets": [],
+"servers": [
+{
+"cats": [],
+"env": "Production",
+"f": "anna.emeagso2026.local",
+"id": "7440b3cd26127a01",
+"ip": "10.68.40.110"
+},
+{
+"cats": [],
+"env": "Production",
+"f": "dc01.emeagso2026.local",
+"id": "1d60201e4e23f656",
+"ip": "10.68.40.11"
+},
+{
+"cats": [],
+"env": "Production",
+"f": "gitlab.emeagso2026.local",
+"id": "5ec720ce6e2a354c",
+"ip": "10.68.40.20"
+},
+{
+"cats": [],
+"env": "Production",
+"f": "harbor.emeagso2026.local",
+"id": "8447d18597f57bfd",
+"ip": "10.68.40.21"
+},
+{
+"cats": [],
+"env": "Lab",
+"f": "pve.emeagso2026.local",
+"id": "6fabf720470ca34e",
+"ip": "10.68.50.60"
+},
+{
+"cats": [],
+"env": "Lab",
+"f": "vortigern.emeagso2026.local",
+"id": "07a43d202a0c6d83",
+"ip": "10.68.40.120"
+}
+],
+"subnets": [
+{
+"aliases": [],
+"cidr": "10.68.40.0/24",
+"els": [
+"a239098939c424f9",
+"618926faaf9c38fd"
+],
+"envs": [
+"Production"
+],
+"groups": [],
+"gw": "10.68.40.1",
+"id": "10a66de6302f1bc6",
+"ips": [
+{
+"fn": "Domain controller",
+"fqdn": "dc01.emeagso2026.local",
+"host": "dc01",
+"ip": "10.68.40.11",
+"owner": "alice@lab.test"
+},
+{
+"fn": "Source code",
+"fqdn": "gitlab.emeagso2026.local",
+"host": "gitlab",
+"ip": "10.68.40.20",
+"owner": "alice@lab.test"
+},
+{
+"fn": "Container registry",
+"fqdn": "harbor.emeagso2026.local",
+"host": "harbor",
+"ip": "10.68.40.21",
+"owner": "alice@lab.test"
+},
+{
+"fn": "Cluster virtual IP, anna",
+"fqdn": "anna.emeagso2026.local",
+"host": "anna",
+"ip": "10.68.40.110",
+"owner": "alice@lab.test"
+},
+{
+"fn": "AHV host, anna",
+"fqdn": "anna-n1.emeagso2026.local",
+"host": "anna-n1",
+"ip": "10.68.40.111",
+"owner": "alice@lab.test"
+},
+{
+"fn": "AHV host, anna",
+"fqdn": "anna-n2.emeagso2026.local",
+"host": "anna-n2",
+"ip": "10.68.40.112",
+"owner": "alice@lab.test"
+},
+{
+"fn": "AHV host, anna",
+"fqdn": "anna-n3.emeagso2026.local",
+"host": "anna-n3",
+"ip": "10.68.40.113",
+"owner": "alice@lab.test"
+},
+{
+"fn": "CVM, anna",
+"fqdn": "anna-cvm1.emeagso2026.local",
+"host": "anna-cvm1",
+"ip": "10.68.40.114",
+"owner": "alice@lab.test"
+},
+{
+"fn": "CVM, anna",
+"fqdn": "anna-cvm2.emeagso2026.local",
+"host": "anna-cvm2",
+"ip": "10.68.40.115",
+"owner": "alice@lab.test"
+},
+{
+"fn": "CVM, anna",
+"fqdn": "anna-cvm3.emeagso2026.local",
+"host": "anna-cvm3",
+"ip": "10.68.40.116",
+"owner": "alice@lab.test"
+},
+{
+"fn": "Cluster virtual IP, vortigern",
+"fqdn": "vortigern.emeagso2026.local",
+"host": "vortigern",
+"ip": "10.68.40.120",
+"owner": "alice@lab.test"
+},
+{
+"fn": "AHV host, vortigern",
+"fqdn": "vortigern-n1.emeagso2026.local",
+"host": "vortigern-n1",
+"ip": "10.68.40.121",
+"owner": "alice@lab.test"
+},
+{
+"fn": "AHV host, vortigern",
+"fqdn": "vortigern-n2.emeagso2026.local",
+"host": "vortigern-n2",
+"ip": "10.68.40.122",
+"owner": "alice@lab.test"
+},
+{
+"fn": "AHV host, vortigern",
+"fqdn": "vortigern-n3.emeagso2026.local",
+"host": "vortigern-n3",
+"ip": "10.68.40.123",
+"owner": "alice@lab.test"
+},
+{
+"fn": "CVM, vortigern",
+"fqdn": "vortigern-cvm1.emeagso2026.local",
+"host": "vortigern-cvm1",
+"ip": "10.68.40.124",
+"owner": "alice@lab.test"
+},
+{
+"fn": "CVM, vortigern",
+"fqdn": "vortigern-cvm2.emeagso2026.local",
+"host": "vortigern-cvm2",
+"ip": "10.68.40.125",
+"owner": "alice@lab.test"
+},
+{
+"fn": "CVM, vortigern",
+"fqdn": "vortigern-cvm3.emeagso2026.local",
+"host": "vortigern-cvm3",
+"ip": "10.68.40.126",
+"owner": "alice@lab.test"
+}
+],
+"my": "manage",
+"name": "Management",
+"ranges": [
+{
+"el": "",
+"from": "10.68.40.2",
+"id": "c3521bf6c6a4d5be",
+"note": "Switches",
+"to": "10.68.40.9",
+"type": "reserved"
+},
+{
+"el": "",
+"from": "10.68.40.200",
+"id": "72434febb60f1f44",
+"note": "",
+"to": "10.68.40.250",
+"type": "dhcp"
+}
+],
+"right": "take",
+"scan": null,
+"user": "",
+"vlan": "40",
+"who": "all"
+},
+{
+"aliases": [],
+"cidr": "10.68.41.0/24",
+"els": [],
+"envs": [
+"Production"
+],
+"groups": [],
+"gw": "10.68.41.1",
+"id": "960758f2e189382c",
+"ips": [],
+"my": "manage",
+"name": "Storage",
+"ranges": [],
+"right": "take",
+"scan": null,
+"user": "",
+"vlan": "41",
+"who": "all"
+},
+{
+"aliases": [],
+"cidr": "10.68.50.0/24",
+"els": [],
+"envs": [
+"Lab"
+],
+"groups": [],
+"gw": "10.68.50.1",
+"id": "d19aa8fabc621146",
+"ips": [],
+"my": "manage",
+"name": "Lab VMs",
+"ranges": [],
+"right": "take",
+"scan": null,
+"user": "",
+"vlan": "50",
+"who": "all"
+}
+],
+"teams": [
+{
+"groups": [
+"dddddddddddddddd|Network"
+],
+"id": "23b160c668744e4a",
+"name": "Network team"
+},
+{
+"groups": [
+"dddddddddddddddd|Admins"
+],
+"id": "cc90b7f8e0629ac9",
+"name": "Platform team"
+}
+],
+"textDef": {},
+"totals": {
+"personal secret": 0
+},
+"tree": {
+"folders": [
+{
+"id": "nutanix",
+"name": "Nutanix",
+"parent": "",
+"types": []
+},
+{
+"id": "nutanix-pc",
+"name": "Prism Central",
+"parent": "nutanix",
+"types": [
+"Prism Central",
+"Nutanix Central"
+]
+},
+{
+"id": "nutanix-pe",
+"name": "Prism Element",
+"parent": "nutanix",
+"types": [
+"AHV cluster",
+"Nutanix ESXi cluster",
+"Nutanix Hyper-V cluster"
+]
+},
+{
+"id": "nutanix-ndb",
+"name": "NDB",
+"parent": "nutanix",
+"types": [
+"Database service"
+]
+},
+{
+"id": "vmware",
+"name": "VMware",
+"parent": "",
+"types": []
+},
+{
+"id": "vmware-vc",
+"name": "vCenter",
+"parent": "vmware",
+"types": [
+"vCenter"
+]
+},
+{
+"id": "vmware-cl",
+"name": "Clusters",
+"parent": "vmware",
+"types": [
+"VMware cluster"
+]
+},
+{
+"id": "hyperv",
+"name": "Microsoft Hyper-V",
+"parent": "",
+"types": [
+"Windows failover cluster"
+]
+},
+{
+"id": "k8s",
+"name": "Kubernetes",
+"parent": "",
+"types": [
+"Kubernetes"
+]
+},
+{
+"id": "db",
+"name": "Database",
+"parent": "",
+"types": []
+},
+{
+"id": "db-oracle",
+"name": "Oracle",
+"parent": "db",
+"types": [
+"Oracle RAC",
+"Oracle database"
+]
+},
+{
+"id": "db-mssql",
+"name": "Microsoft SQL Server",
+"parent": "db",
+"types": [
+"SQL Server"
+]
+},
+{
+"id": "db-pg",
+"name": "PostgreSQL",
+"parent": "db",
+"types": [
+"PostgreSQL"
+]
+},
+{
+"id": "db-mysql",
+"name": "MySQL",
+"parent": "db",
+"types": [
+"MySQL"
+]
+},
+{
+"id": "db-mariadb",
+"name": "MariaDB",
+"parent": "db",
+"types": [
+"MariaDB"
+]
+},
+{
+"id": "db-mongo",
+"name": "MongoDB",
+"parent": "db",
+"types": [
+"MongoDB"
+]
+},
+{
+"id": "network",
+"name": "Network",
+"parent": "",
+"types": [
+"Network",
+"Switch fabric",
+"Switch",
+"Firewall"
+]
+},
+{
+"id": "services",
+"name": "Services",
+"parent": "",
+"types": [
+"DNS service",
+"Directory",
+"Application"
+]
+},
+{
+"id": "storage",
+"name": "Storage",
+"parent": "",
+"types": [
+"Storage",
+"Object storage",
+"Backup"
+]
+},
+{
+"id": "servers",
+"name": "Servers",
+"parent": "",
+"types": [
+"Server",
+"Node",
+"Nodes",
+"CVM",
+"ESXi host",
+"Hyper-V host",
+"RAC node"
+]
+},
+{
+"id": "clusters",
+"name": "Other clusters",
+"parent": "",
+"types": [
+"Proxmox cluster"
+]
+}
+],
+"saved": false,
+"usual": [
+{
+"id": "nutanix",
+"name": "Nutanix",
+"parent": "",
+"types": []
+},
+{
+"id": "nutanix-pc",
+"name": "Prism Central",
+"parent": "nutanix",
+"types": [
+"Prism Central",
+"Nutanix Central"
+]
+},
+{
+"id": "nutanix-pe",
+"name": "Prism Element",
+"parent": "nutanix",
+"types": [
+"AHV cluster",
+"Nutanix ESXi cluster",
+"Nutanix Hyper-V cluster"
+]
+},
+{
+"id": "nutanix-ndb",
+"name": "NDB",
+"parent": "nutanix",
+"types": [
+"Database service"
+]
+},
+{
+"id": "vmware",
+"name": "VMware",
+"parent": "",
+"types": []
+},
+{
+"id": "vmware-vc",
+"name": "vCenter",
+"parent": "vmware",
+"types": [
+"vCenter"
+]
+},
+{
+"id": "vmware-cl",
+"name": "Clusters",
+"parent": "vmware",
+"types": [
+"VMware cluster"
+]
+},
+{
+"id": "hyperv",
+"name": "Microsoft Hyper-V",
+"parent": "",
+"types": [
+"Windows failover cluster"
+]
+},
+{
+"id": "k8s",
+"name": "Kubernetes",
+"parent": "",
+"types": [
+"Kubernetes"
+]
+},
+{
+"id": "db",
+"name": "Database",
+"parent": "",
+"types": []
+},
+{
+"id": "db-oracle",
+"name": "Oracle",
+"parent": "db",
+"types": [
+"Oracle RAC",
+"Oracle database"
+]
+},
+{
+"id": "db-mssql",
+"name": "Microsoft SQL Server",
+"parent": "db",
+"types": [
+"SQL Server"
+]
+},
+{
+"id": "db-pg",
+"name": "PostgreSQL",
+"parent": "db",
+"types": [
+"PostgreSQL"
+]
+},
+{
+"id": "db-mysql",
+"name": "MySQL",
+"parent": "db",
+"types": [
+"MySQL"
+]
+},
+{
+"id": "db-mariadb",
+"name": "MariaDB",
+"parent": "db",
+"types": [
+"MariaDB"
+]
+},
+{
+"id": "db-mongo",
+"name": "MongoDB",
+"parent": "db",
+"types": [
+"MongoDB"
+]
+},
+{
+"id": "network",
+"name": "Network",
+"parent": "",
+"types": [
+"Network",
+"Switch fabric",
+"Switch",
+"Firewall"
+]
+},
+{
+"id": "services",
+"name": "Services",
+"parent": "",
+"types": [
+"DNS service",
+"Directory",
+"Application"
+]
+},
+{
+"id": "storage",
+"name": "Storage",
+"parent": "",
+"types": [
+"Storage",
+"Object storage",
+"Backup"
+]
+},
+{
+"id": "servers",
+"name": "Servers",
+"parent": "",
+"types": [
+"Server",
+"Node",
+"Nodes",
+"CVM",
+"ESXi host",
+"Hyper-V host",
+"RAC node"
+]
+},
+{
+"id": "clusters",
+"name": "Other clusters",
+"parent": "",
+"types": [
+"Proxmox cluster"
+]
+}
+]
+},
+"vlans": [],
+"vpc": {
+"externals": [
+{
+"cidr": "192.168.50.0/24",
+"id": "1de3f1444bbe53c0",
+"name": "ext-nat",
+"nat": true,
+"vlan": "60"
+},
+{
+"cidr": "172.16.100.0/24",
+"id": "aec95cca597fcf2b",
+"name": "ext-routed",
+"nat": false,
+"vlan": "100"
+}
+],
+"list": [
+{
+"bgp": {
+"asn": "65010",
+"gws": [],
+"peers": []
+},
+"ext": "1de3f1444bbe53c0",
+"fips": [
+{
+"ext": "192.168.50.10",
+"int": "10.0.2.10",
+"vm": "web01"
+}
+],
+"id": "0b494fb9f7ef95d9",
+"mode": "nat",
+"name": "prod-vpc",
+"plat": "nutanix",
+"subnets": [
+{
+"cidr": "10.0.2.0/24",
+"gw": "10.0.2.1",
+"name": "app",
+"stretch": false
+}
+],
+"t0": ""
+}
+],
+"under": {
+"asn": "",
+"excl": "",
+"hosts": "",
+"mtu": "",
+"tep": "",
+"torA": "",
+"torB": ""
+}
+},
+"vpcFlows": {
+"list": [
+{
+"bgp": {
+"asn": "65010",
+"gws": [],
+"peers": []
+},
+"ext": {
+"cidr": "192.168.50.0/24",
+"name": "ext-nat",
+"nat": true,
+"vlan": "60"
+},
+"fips": [
+{
+"ext": "192.168.50.10",
+"int": "10.0.2.10",
+"vm": "web01"
+}
+],
+"mode": "nat",
+"name": "prod-vpc",
+"plat": "nutanix",
+"subnets": [
+{
+"cidr": "10.0.2.0/24",
+"gw": "10.0.2.1",
+"name": "app"
+}
+]
+}
+],
+"tep": "",
+"users": true
+},
+"web": {
+"behind": false,
+"cert": "self",
+"envHttp": "80",
+"envHttps": "443",
+"host": "it-factory.test",
+"http": "80",
+"https": "443",
+"mode": "https",
+"platform": "other",
+"selfExp": ""
+}
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/subnets/10a66de6302f1bc6/scan": {
+"body": {
+"done": 0,
+"found": 0,
+"running": false,
+"total": 0
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/subnets/960758f2e189382c/scan": {
+"body": {
+"done": 0,
+"found": 0,
+"running": false,
+"total": 0
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/subnets/d19aa8fabc621146/scan": {
+"body": {
+"done": 0,
+"found": 0,
+"running": false,
+"total": 0
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/updates": {
+"body": {
+"gone": [],
+"history": [],
+"last": null,
+"ready": false,
+"signers": [],
+"version": "2.2"
+},
+"status": 200,
+"type": "application/json"
+},
+"_recorded": "2026-12-15T13:24:20+00:00"
+}

@@ -1,0 +1,165 @@
+"""The data of the demo: sample lab data put in through the real API, then every page's answers recorded.
+
+Not a test of the suite (its name does not start with test_). Run it on purpose, with the test database:
+    python -m pytest -q -p no:cacheprovider tests/make_demo.py
+It writes itfactory/demo/admin.json and itfactory/demo/user.json: what IT Factory answers to an admin (Alice) and to
+a user (Bob), for every address the pages read. The demo (Open the demo, in the menu) replays them in the browser: the
+real interface, sample data, nothing saved. `npm run build` also puts them in samples/it-factory-demo.html, the demo
+that opens with no server. Only sample data goes in: no real name, address or secret.
+"""
+
+import datetime as dt
+import json
+import pathlib
+
+from conftest import DIR, Browser, sql
+
+OUT = pathlib.Path(__file__).resolve().parents[1] / "itfactory" / "demo"
+RIGHTS = {f"{DIR}|Admins": "Admin", f"{DIR}|Users": "User", f"{DIR}|Network": "Manager"}
+
+
+def ok(r):
+    assert r.status_code < 300, (r.request.method, r.request.url, r.status_code, r.text[:300])
+    return r.json() if r.headers.get("content-type", "").startswith("application/json") else r.text
+
+
+def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
+    """A small lab: two Nutanix clusters, a Prism Central, switches, subnets, servers, accounts, and the work around them."""
+    a = lambda m, u, body=None: ok(admin.request(m, u, json=body))  # noqa: E731
+    ok(admin.put("/api/rights", json={"map": RIGHTS}))
+    comp = lambda body: a("POST", "/api/components", {"fqdns": [], "ips": [], "needs": [], "used": [], **body})["id"]  # noqa: E731
+    sa = comp({"name": "tor-a", "kind": "Switch", "ips": ["10.68.40.2"]})
+    sb = comp({"name": "tor-b", "kind": "Switch", "ips": ["10.68.40.3"]})
+    core = comp({"name": "Core network", "kind": "Network", "all": "stop"})
+    dns = comp({"name": "DNS", "kind": "DNS service", "fqdns": ["dc01.emeagso2026.local"], "ips": ["10.68.40.11"], "needs": [{"id": core, "k": "stop"}]})
+    comp({"name": "gitlab", "kind": "Application", "fqdns": ["gitlab.emeagso2026.local"], "ips": ["10.68.40.20"], "needs": [{"id": dns, "k": "stop"}],
+          "access": [{"kind": "web", "label": "GitLab", "host": "gitlab.emeagso2026.local"}, {"kind": "ssh", "label": "Git over SSH", "host": "gitlab.emeagso2026.local", "extra": "git"}]})
+    comp({"name": "harbor", "kind": "Container registry", "fqdns": ["harbor.emeagso2026.local"], "ips": ["10.68.40.21"], "needs": [{"id": dns, "k": "stop"}],
+          "access": [{"kind": "web", "label": "Harbor", "host": "harbor.emeagso2026.local"}]})
+    sid = a("POST", "/api/subnets", {"name": "Management", "cidr": "10.68.40.0/24", "gw": "10.68.40.1", "vlan": "40", "envs": ["Production"],
+                                     "ranges": [{"type": "reserved", "from": "10.68.40.2", "to": "10.68.40.9", "note": "Switches"}, {"type": "dhcp", "from": "10.68.40.200", "to": "10.68.40.250"}]})["id"]
+    a("POST", "/api/subnets", {"name": "Storage", "cidr": "10.68.41.0/24", "gw": "10.68.41.1", "vlan": "41", "envs": ["Production"], "ranges": []})
+    a("POST", "/api/subnets", {"name": "Lab VMs", "cidr": "10.68.50.0/24", "gw": "10.68.50.1", "vlan": "50", "envs": ["Lab"], "ranges": []})
+    for ip, f, fn in [("10.68.40.11", "dc01.emeagso2026.local", "Domain controller"), ("10.68.40.20", "gitlab.emeagso2026.local", "Source code"),
+                      ("10.68.40.21", "harbor.emeagso2026.local", "Container registry")]:
+        a("PUT", f"/api/subnets/{sid}/ips", {"ip": ip, "fqdn": f, "fn": fn})
+    for f, ip, env in [("dc01.emeagso2026.local", "10.68.40.11", "Production"), ("gitlab.emeagso2026.local", "10.68.40.20", "Production"),
+                       ("harbor.emeagso2026.local", "10.68.40.21", "Production"), ("pve.emeagso2026.local", "10.68.50.60", "Lab")]:
+        a("POST", "/api/servers", {"f": f, "ip": ip, "env": env, "cats": []})
+    st = admin.state()
+    srv = {x["f"]: x["id"] for x in st["servers"]}
+    acc = lambda body: a("POST", "/api/accounts", body)["id"]  # noqa: E731
+    acc({"name": "svc-gitlab-runner", "desc": "Registers the CI runners", "passwords": {"": "Demo-Runner-Passw0rd-1"}, "srv": [srv["gitlab.emeagso2026.local"]]})
+    acc({"name": "root (harbor)", "desc": "Local root of the registry VM", "passwords": {"": "Demo-Harbor-Passw0rd-2"}, "srv": [srv["harbor.emeagso2026.local"]]})
+    backup = acc({"name": "svc-backup", "desc": "Nightly backups of the databases", "passwords": {"": "Demo-Backup-Passw0rd-3"}, "srv": [srv["dc01.emeagso2026.local"]],
+                  "approval": {"by": "", "max": 4}})
+    prism_ro = acc({"name": "svc-prism-ro", "desc": "Viewer in Prism Central", "passwords": {"": "Demo-Viewer-Passw0rd-4"}})
+
+    def cluster(name, base, env):
+        return a("POST", "/api/clusters", {
+            "platform": "nutanix", "name": name, "kind": "AHV cluster", "domain": "emeagso2026.local", "env": env, "need": 2, "deps": [dns], "take": True,
+            "ips": [{"role": "Cluster virtual IP", "ip": f"10.68.40.{base}"}],
+            "access": [{"kind": "web", "label": "Prism Element", "host": f"{name}.emeagso2026.local", "port": 9440, "user": "admin"}],
+            "nodes": [{"name": f"{name}-n{i + 1}", "kind": "Node", "ips": [{"role": "AHV host", "ip": f"10.68.40.{base + 1 + i}"}, {"role": "IPMI", "ip": f"10.68.42.{base + 1 + i}"}],
+                       "access": [{"kind": "ssh", "host": f"{name}-n{i + 1}.emeagso2026.local", "extra": "root"}],
+                       "net": [{"name": "vs0", "use": "Management and CVM", "bond": "br0-up", "mode": "active-backup", "stop": True,
+                                "nics": [{"nic": "eth0", "sw": sa, "port": f"Ethernet1/{base - 80 + i}"}, {"nic": "eth1", "sw": sb, "port": f"Ethernet1/{base - 80 + i}"}]}]}
+                      for i in range(3)],
+            "ctls": [{"name": f"{name}-cvm{i + 1}", "kind": "CVM", "on": i, "ips": [{"role": "CVM", "ip": f"10.68.40.{base + 4 + i}"}],
+                      "access": [{"kind": "ssh", "host": f"{name}-cvm{i + 1}.emeagso2026.local", "extra": "nutanix"}]} for i in range(3)],
+            "servers": [name], "cats": []})
+    cluster("anna", 110, "Production")
+    cluster("vortigern", 120, "Lab")
+    comp({"name": "pc-workload1", "kind": "Prism Central", "fqdns": ["pc-workload1.emeagso2026.local"], "ips": ["10.68.40.100"], "needs": [{"id": dns, "k": "stop"}],
+          "access": [{"kind": "web", "label": "Prism Central", "host": "pc-workload1.emeagso2026.local", "port": 9440, "user": "admin"}]})
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes")
+    for name, vers, upd in [("anna", [["AOS", "7.0.1"], ["NCC", "5.1.0"]], {"AOS": "7.3"}), ("vortigern", [["AOS", "7.3"], ["NCC", "5.2.0"]], {}),
+                            ("pc-workload1", [["Prism Central", "pc.7.6.0.10"], ["NCC", "5.2.0"]], {})]:
+        meta = {"vers": [{"product": p, "version": v} for p, v in vers], "vsrc": {p: now for p, _ in vers}, "upd": upd}
+        if name == "pc-workload1":
+            meta["prism"] = {"url": "https://pc-workload1.emeagso2026.local:9440", "acc": prism_ro, "env": "", "on": True, "at": now, "seen": "2 clusters, 6 nodes, 14 LCM items"}
+        sql("UPDATE element SET meta = coalesce(meta, '{}'::jsonb) || CAST(:m AS jsonb) WHERE name = :n", m=json.dumps(meta), n=name)
+    today = dt.date.today()
+    a("POST", "/api/projects", {"title": "Renew the Harbor certificate", "why": "It ends on 20 December",
+                                "objective": "Replace the Harbor certificate before it ends, without stopping the image pulls.", "start": str(today), "due": str(today + dt.timedelta(days=8)), "links": []})
+    team = a("POST", "/api/teams", {"name": "Network team", "groups": [f"{DIR}|Network"]})["id"]
+    a("POST", "/api/teams", {"name": "Platform team", "groups": [f"{DIR}|Admins"]})
+    st = admin.state()
+    ids = {e["name"]: e["id"] for e in st["elements"]}
+    opts = st["book"]["opts"]
+    a("PUT", "/api/booking-settings", {"clusters": {ids["anna"]: {"on": True, "note": "3 nodes, 96 cores, 1.5 TB"}, ids["vortigern"]: {"on": True, "note": "3 nodes, for tests"}},
+                                       "maxDays": 30, "opts": opts})
+    a("PUT", "/api/signin-rules", {"mfa": "choose", "idle": 15, "pause": 30})
+    for x in ({"name": "ext-routed", "cidr": "172.16.100.0/24", "vlan": "100", "nat": False}, {"name": "ext-nat", "cidr": "192.168.50.0/24", "vlan": "60", "nat": True}):
+        a("POST", "/api/vpc-externals", x)
+    ext = {x["name"]: x["id"] for x in admin.state()["vpc"]["externals"]}
+    a("POST", "/api/vpcs", {"name": "prod-vpc", "plat": "nutanix", "mode": "nat", "ext": ext["ext-nat"], "t0": "", "subnets": [{"name": "app", "cidr": "10.0.2.0/24", "gw": "10.0.2.1"}],
+                            "fips": [{"ext": "192.168.50.10", "int": "10.0.2.10", "vm": "web01"}], "bgp": {"asn": "65010", "gws": [], "peers": []}})
+    ok(admin.post("/api/licences", data={"data": json.dumps({"contact": {"name": "Anne Reseller", "company": "Reseller SA", "email": "anne@reseller.example", "phone": "+33 5 56 00 00 01"},
+                                                             "prod": "w22std", "serial": "QX7KD-2W9MB-HT4RC-PL3VN-XK3P8", "end": str(today + dt.timedelta(days=60))})}))
+    fields = [{"id": "env", "kind": "list", "label": "Environment", "src": "ado", "data": "envs", "req": True},
+              {"id": "cluster", "kind": "list", "label": "Cluster", "src": "ado", "data": "ahv", "req": True},
+              {"id": "name", "kind": "text", "label": "Name of the subnet", "req": True, "pattern": "^[a-z0-9-]{3,30}$", "help": "Small letters, digits and dashes."},
+              {"id": "vlan", "kind": "number", "label": "VLAN", "min": 2, "max": 4094, "req": True},
+              {"id": "why", "kind": "long", "label": "Why", "req": True, "min": 10}]
+    fid = a("POST", "/api/demand-forms", {"name": "New subnet", "cat": "Network", "descr": "A subnet and its VLAN, created in Prism Central.", "icon": "net", "approve": True,
+                                          "team": team, "time": "1 working day", "who": {"mode": "all", "teams": []}, "fields": fields})["id"]
+    a("POST", f"/api/demand-forms/{fid}/publish")
+    fw = a("POST", "/api/demand-forms", {"name": "Firewall opening", "cat": "Security", "descr": "Open a port between two zones.", "icon": "fw", "approve": True, "team": team,
+                                         "time": "2 working days", "who": {"mode": "all", "teams": []},
+                                         "fields": [{"id": "src", "kind": "text", "label": "From", "req": True}, {"id": "dst", "kind": "text", "label": "To", "req": True},
+                                                    {"id": "port", "kind": "number", "label": "Port", "min": 1, "max": 65535, "req": True}, {"id": "why", "kind": "long", "label": "Why", "req": True}]})["id"]
+    a("POST", f"/api/demand-forms/{fw}/publish")
+    # the user asks; the manager answers
+    u = lambda m, url, body=None: ok(user.request(m, url, json=body))  # noqa: E731
+    u("POST", "/api/asks", {"account": backup, "why": "Restore test of the HR database", "hours": 1})
+    u("POST", "/api/bookings", {"cl": [ids["vortigern"]], "start": str(today + dt.timedelta(days=3)), "end": str(today + dt.timedelta(days=7)), "what": opts[0], "size": "whole",
+                                "net": "vlan", "netText": "VLAN 50", "rep": False, "after": "clean", "why": "NKP upgrade tests before the production change."})
+    d1 = u("POST", "/api/demands", {"form": fid, "answers": {"env": "Lab", "cluster": ids["vortigern"], "name": "nkp-tests", "vlan": 120, "why": "A subnet for the NKP tests of next week."}})["id"]
+    u("POST", "/api/demands", {"form": fw, "answers": {"src": "Lab VMs", "dst": "harbor.emeagso2026.local", "port": 443, "why": "Pull images from Harbor during the NKP tests."}})
+    ok(carol.post(f"/api/demands/{d1}/approve", json={}))
+    a("PUT", "/api/syslog", {"on": True, "host": "siem.emeagso2026.local", "port": 6514, "proto": "tls", "fac": "local4", "what": "all"})
+    return {"subnets": [x["id"] for x in admin.state()["subnets"]], "clusters": [ids["anna"], ids["vortigern"]], "dir": DIR}
+
+
+GETS_ADMIN = ["/api/public", "/api/state", "/api/monitor?period=day", "/api/monitor?period=week", "/api/monitor/dashboard.json", "/api/updates", "/api/replication",
+              "/api/db/job", "/api/scans", "/api/prism-subnets", "/api/audit?q="]
+GETS_USER = ["/api/public", "/api/state"]
+# The test directory is a stand-in with no LDAP server behind it: its two answers are written here, as a real one gives them.
+GROUP_LIST = [("Admins", 2), ("Users", 14), ("Network", 3), ("Platform", 4), ("Security", 2)]
+
+
+def directory_answers(dir_id: str) -> dict:
+    groups = [{"n": n, "dn": f"CN={n},OU=Groups,DC=lab,DC=test", "ou": "Groups", "m": m} for n, m in GROUP_LIST]
+    ok = lambda body: {"status": 200, "type": "application/json", "body": body}  # noqa: E731
+    people = [{"dir": dir_id, "name": name, "sam": sam, "login": f"{sam}@lab.test", "status": "Active", "groups": of, "of": of}
+              for name, sam, of in [("Alice Admin", "alice", ["Admins"]), ("Bob User", "bob", ["Users"]), ("Carol User", "carol", ["Network", "Users"]),
+                                    ("Dan Ops", "dan", ["Platform", "Users"]), ("Eve Sec", "eve", ["Security", "Users"])]]
+    return {f"GET /api/dirs/{dir_id}/status": ok({"status": "The server answers"}), f"GET /api/dirs/{dir_id}/groups?q=": ok({"sso": False, "groups": groups}),
+            f"GET /api/export/people?g={dir_id}%7CAdmins": ok({"people": people, "problems": []})}
+
+
+def record(b: Browser, paths: list[str]) -> dict:
+    """What IT Factory answers to each address: its status and its JSON (or text)."""
+    out = {}
+    for p in paths:
+        r = b.get(p)
+        kind = r.headers.get("content-type", "")
+        out["GET " + p] = {"status": r.status_code, "type": kind.split(";")[0], "body": r.json() if "json" in kind else r.text}
+    return out
+
+
+def test_make_demo(admin, user, carol):
+    ids = seed(admin, user, carol)
+    more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]]
+    data = {"admin": record(admin, GETS_ADMIN + more) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more)}
+    OUT.mkdir(exist_ok=True)
+    at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    for role, rec in data.items():
+        # the test client signs in from "testclient": a lab address reads better
+        text = json.dumps({"_recorded": at, **rec}, ensure_ascii=False, sort_keys=True, indent=0).replace('"testclient"', '"10.68.40.50"')
+        for secret in ("Demo-Runner-Passw0rd-1", "Demo-Harbor-Passw0rd-2", "Demo-Backup-Passw0rd-3", "Demo-Viewer-Passw0rd-4"):
+            assert secret not in text, f"a password of the sample vault is in the {role} recording"
+        (OUT / f"{role}.json").write_text(text + "\n", encoding="utf-8")
+    bad = [f"{role}: {k} answered {v['status']}" for role, rec in data.items() for k, v in rec.items() if v["status"] != 200]
+    assert not bad, bad

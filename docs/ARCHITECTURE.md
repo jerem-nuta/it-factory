@@ -148,6 +148,8 @@ flowchart TB
   PC2[Prism Central] -->|syslog: Security Policy Hitlogs, TCP or UDP 5514| FL[it-factory-flows: flows.py, the same image]
   FL -->|totals each minute| DB
   W --> ZC[ztf.py] -->|job, token, network addons| ZT[it-factory-ztf: ZTF 2.1.1 and jobs.py]
+  DW[Demo window: demo.js = demo-shim.js + app.js] -->|GET /api/demo, once| W
+  DW -.->|every other call answered in the browser| DW
   ZT -->|Foundation Central, Prism Central, IPMI| NX[Nutanix nodes and clusters]
 ```
 
@@ -314,5 +316,7 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | ZTF runs in a container of its own (profile `ztf`), built from ZTF's own Dockerfile at a pinned tag, with a job server in the Python standard library; never the Docker socket, no published port, a token on an internal network | Jerem asked for ZTF with Docker; the socket would make the container root on the host |
 | Passwords of a ZTF run go in a variables file in memory, never in `input.yml` or the state; a password written in the files is refused; the log masks them | ZTF reads `{var.*}` from `--var-file`; the state is kept for months, the variables only for the run |
 | The AWX step is removed; a form or demand that still holds one keeps it, shows it as removed, and never runs it | AWX has had no release since July 2024 (Jerem, 15 December). Data is never dropped (P7): an old step is shown with the reason, and the form must be changed before it is saved or published. Ansible, OpenTofu and ZTF come back as one step kind, An automation script, run by the add-on `it-factory-runner` (planned) |
+| The demo is the real interface replaying recorded answers of a sample lab, in a window of its own; the browser answers every call, only `/api/demo` reaches the server; an admin gets both views, a user only hers | Jerem, 15 December: the demo must show the Administration and configuration pages as they are, opened apart from the interface. A hand-made copy drifts from the real pages at each version; a recording made by the tests (`tests/make_demo.py`) through the real API stays true. Answering in the browser means a click in the demo can never change real data |
+| The recordings live in `itfactory/demo/`, read by a route that needs a sign-in, not in `static/` | `static/` is served to anyone; the admin view is only for admins |
 | PostgreSQL is sized with `ALTER SYSTEM`, not with options of its command | The streaming replica sets its own command in an override; settings kept with the data reach the replica too |
 | Each tuning change keeps the file it replaces, and `tune-rocky.sh undo` puts them back | Every change on the server has its undo, as in the development course |

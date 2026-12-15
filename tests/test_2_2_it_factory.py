@@ -2,6 +2,7 @@
 
 import base64
 import os
+import pathlib
 import shutil
 
 import pytest
@@ -86,3 +87,24 @@ def test_a_new_signing_key_is_an_it_factory_one_even_beside_the_adminbox_key(tmp
     line = run("--server-line").stdout
     assert "jeremie.moreau@nutanix.com namespaces=\"git\" ssh-ed25519 " in line and pub.split()[1] in line
     assert "You already have a signing key" in run("--new-key").stdout
+
+
+def test_the_image_build_sees_every_file_it_copies():
+    """The rename once left "!it-factory" in .dockerignore: the build saw no itfactory folder and stopped."""
+    import fnmatch
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    rules = [x.strip() for x in (root / ".dockerignore").read_text().splitlines() if x.strip() and not x.startswith("#")]
+
+    def kept(path: str) -> bool:
+        out = True
+        for r in rules:
+            neg, pat = r.startswith("!"), r.lstrip("!")
+            if fnmatch.fnmatch(path, pat) or fnmatch.fnmatch(path, pat.removeprefix("**/")):
+                out = neg
+        return out
+
+    sources = [w for line in (root / "Dockerfile").read_text().splitlines() if line.startswith("COPY ") and "--from" not in line for w in line.split()[1:-1]]
+    assert sources == ["requirements.txt", "itfactory"]
+    for src in sources:
+        assert (root / src).exists() and kept(src), f"{src} is left out of the build"

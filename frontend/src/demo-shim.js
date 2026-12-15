@@ -1,0 +1,104 @@
+// The demo: the real interface on sample data. It runs before app.js and answers every call the interface makes,
+// here in the browser. A reading gets the answer recorded from a sample lab; a change is shown as done but is not
+// sent and not saved. Only /api/demo (the recordings this person may see) goes to the server.
+const real = window.fetch.bind(window);
+const here = new URLSearchParams(location.search);
+window.IT_FACTORY_DEMO_MODE = true;
+
+const DATA = window.IT_FACTORY_DEMO ? Promise.resolve(window.IT_FACTORY_DEMO) : real('/api/demo', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)));
+const ROLE = DATA.then((d) => (here.get('as') === 'user' || !d.admin ? 'user' : 'admin'));
+// The recordings were made on one day; every date in them moves forward by the time since, so a booking "in three
+// days" stays in three days and a sign-in "2 minutes ago" stays recent.
+const ISO = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+function moved(x, ms, days) {
+  if (typeof x === 'string' && ISO.test(x)) {
+    if (x.length === 10) return new Date(Date.parse(x + 'T12:00:00Z') + days * 864e5).toISOString().slice(0, 10);
+    const t = Date.parse(x);
+    return isNaN(t) ? x : new Date(t + ms).toISOString().replace('.000Z', x.endsWith('Z') ? 'Z' : '+00:00');
+  }
+  if (Array.isArray(x)) return x.map((y) => moved(y, ms, days));
+  if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, moved(y, ms, days)]));
+  return x;
+}
+const REC = Promise.all([DATA, ROLE]).then(([d, role]) => {
+  const rec = d[role],
+    at = Date.parse(rec._recorded || ''),
+    ms = isNaN(at) ? 0 : Date.now() - at;
+  return ms > 6e4 ? moved(rec, ms, Math.round(ms / 864e5)) : rec;
+});
+
+const answer = (status, body, type = 'application/json') => new Response(type === 'application/json' ? JSON.stringify(body) : body, { status, headers: { 'content-type': type } });
+
+// A reading: the same address, else the same page with other filters, else nothing recorded.
+function read(rec, path, query) {
+  const hit = rec['GET ' + path + query] || rec[Object.keys(rec).find((k) => k.split('?')[0] === 'GET ' + path)];
+  if (hit) return answer(hit.status, hit.body, hit.type || 'application/json');
+  return answer(404, { error: 'Not in the demo: this page reads live data from your lab.' });
+}
+
+let shown = 0;
+function note(text) {
+  const n = document.getElementById('demo-note');
+  if (!n) return;
+  n.textContent = text;
+  n.style.opacity = 1;
+  clearTimeout(shown);
+  shown = setTimeout(() => (n.style.opacity = 0), 3500);
+}
+
+window.fetch = async (input, o = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href),
+    method = (o.method || (typeof input === 'string' ? 'GET' : input.method) || 'GET').toUpperCase();
+  if (url.origin !== location.origin || url.pathname.startsWith('/static/')) return real(input, o);
+  let rec;
+  try {
+    rec = await REC;
+  } catch (e) {
+    return answer(401, { error: 'Sign in to IT Factory first, then open the demo again from its menu.' });
+  }
+  if (method === 'GET' || method === 'HEAD') return read(rec, url.pathname, url.search);
+  if (/\/(login|logout)$/.test(url.pathname)) return answer(200, { ok: true });
+  if (/\/(reveal|read-link)$/.test(url.pathname)) {
+    note('Demo: a sample value, not a real password.');
+    return answer(200, { value: 'demo-only-not-a-real-password' });
+  }
+  note('Demo: this change is not saved. Nothing leaves this window.');
+  if (/\/(key|csr|backup)$/.test(url.pathname)) return answer(200, 'Demo: no file here, nothing was made.', 'text/plain');
+  return answer(200, { ok: true, id: 'demo' + Date.now().toString(36), jobs: [], steps: [], groups: [] });
+};
+
+// The bar at the bottom: what this window is, which view, and the switch between the two views.
+function bar(d, role) {
+  const b = document.createElement('div');
+  b.id = 'demo-bar';
+  b.setAttribute('role', 'region');
+  b.setAttribute('aria-label', 'Demo');
+  const t = document.createElement('span');
+  t.textContent = 'Demo, ' + (role === 'admin' ? 'admin view' : 'user view') + '. Sample data, nothing is saved.';
+  b.appendChild(t);
+  if (d.admin) {
+    const a = document.createElement('a');
+    a.href = role === 'admin' ? '?as=user#Main' : '?#Main';
+    a.textContent = role === 'admin' ? 'See it as a user' : 'See it as an admin';
+    b.appendChild(a);
+  }
+  const n = document.createElement('div');
+  n.id = 'demo-note';
+  n.setAttribute('role', 'status');
+  const box = { position: 'fixed', zIndex: 2000, borderRadius: '14px', font: '500 15px/1.4 Onest, "Segoe UI", sans-serif', boxShadow: '0 6px 24px rgba(0,0,0,.25)' };
+  Object.assign(b.style, box, { right: '12px', bottom: '12px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '14px', padding: '10px 16px', background: '#14213d', color: '#ffffff' });
+  [...b.querySelectorAll('a')].forEach((a) => Object.assign(a.style, { color: '#ffd166', fontWeight: 700 }));
+  Object.assign(n.style, box, { right: '12px', bottom: '64px', padding: '10px 16px', background: '#ffd166', color: '#14213d', opacity: 0, transition: 'opacity .3s', pointerEvents: 'none' });
+  document.body.append(b, n);
+}
+function stopped() {
+  document.body.textContent = '';
+  const p = document.createElement('p');
+  p.id = 'demo-stop';
+  p.textContent = 'Sign in to IT Factory first, then open the demo again from its menu.';
+  Object.assign(p.style, { margin: '15vh auto', maxWidth: '520px', font: '18px/1.5 Onest, "Segoe UI", sans-serif', textAlign: 'center' });
+  document.body.appendChild(p);
+}
+const ready = () => Promise.all([DATA, ROLE]).then(([d, role]) => bar(d, role), stopped);
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready);
+else ready();
