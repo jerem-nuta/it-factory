@@ -191,7 +191,8 @@ def subnets(c: Ctx) -> list[dict]:
         if my:
             out.append({"id": x.id, "name": x.name, "cidr": x.cidr, "gw": x.gw, "vlan": x.vlan, "who": x.who, "groups": x.groups, "user": x.person,
                         "right": x.right, "my": my, "envs": x.envs, "els": [e for e in x.els if e not in unseen],
-                        "ranges": [r | {"el": ""} if r.get("el") in unseen else r for r in x.ranges], "ips": ips.get(x.id, []), "scan": x.scan})
+                        "ranges": [r | {"el": ""} if r.get("el") in unseen else r for r in x.ranges], "ips": ips.get(x.id, []), "scan": x.scan,
+                        "aliases": x.aliases or []})
     return out
 
 
@@ -244,6 +245,8 @@ def build(c: Ctx) -> dict:
         "names": {w: name_lists.lists(s, w) for w in ("cat", "type")},
         "tree": name_lists.tree(s),
         "subnets": subnets(c),
+        "vlans": get_setting(s, "vlans", {"list": []}).get("list") or [],  # 2.1: VLANs Prism has without addresses
+        "vpcFlows": vpcs.flows(s) if mine or vpcs.flows_for_users(s) else None,  # 2.1: Network, VPC traffic
         "dirs": directories(c),
         "groupNames": {f"{r.dir_id}|{r.name}": names.get(r.dir_id, "") for r in s.scalars(select(GroupRight))} if mine else {},
         "map": {f"{r.dir_id}|{r.name}": r.right for r in s.scalars(select(GroupRight).order_by(GroupRight.right, GroupRight.name))} if mine else {},

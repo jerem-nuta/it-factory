@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, or_, select
 
 from .. import config, net, prism, web
 from ..core import Ctx, Stop, admin, client_ip
-from ..tables import Dependency, Element, Server, Subnet, new_id
+from ..tables import Dependency, Element, Server, Setting, Subnet, new_id
 
 router = APIRouter(prefix="/api")
 
@@ -127,6 +127,10 @@ class ComponentIn(BaseModel):
     access: list[WayIn] = Field(default_factory=list, max_length=12)
     vnics: list[CardIn] | None = Field(None, max_length=16)  # None keeps the cards it has
     vers: list[VerIn] | None = Field(None, max_length=20)  # None keeps the versions it has
+    # 2.1, the dependency map by levels: the region of a Prism Central; the Prism Central and the vCenter of a Nutanix cluster. None keeps them.
+    region: str | None = Field(None, max_length=60)
+    pc: str | None = Field(None, max_length=32)
+    vc: str | None = Field(None, max_length=32)
 
 
 def _cards(c: Ctx, x: Element, cards: list[CardIn]) -> list[dict]:
@@ -218,7 +222,26 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
             if k in meta:
                 meta[k] = {p: w for p, w in meta[k].items() if p in now_ and now_[p] == before.get(p)}
         x.meta = {**meta, "vers": vers} if vers else meta
+    _levels(c, x, body)
     _parts(c, x, body)
+
+
+def _levels(c: Ctx, x: Element, body: "ComponentIn") -> None:
+    """2.1: where it sits on the map by levels. A region for a Prism Central; a Prism Central and a vCenter for a Nutanix cluster."""
+    meta = dict(x.meta or {})
+    if body.region is not None and x.kind == "Prism Central":
+        meta["region"] = " ".join(body.region.split())
+    for key, kind, word in (("pc", "Prism Central", "Prism Central"), ("vc", "vCenter", "vCenter")):
+        v = getattr(body, key)
+        if v is None or x.kind not in prism.NX_KINDS:
+            continue
+        o = c.s.get(Element, v) if v else None
+        if v and (o is None or o.kind != kind):
+            raise Stop(400, f"Choose a {word} among the components.")
+        meta[key] = v
+    meta = {k: v for k, v in meta.items() if v not in ("", None) or k not in ("region", "pc", "vc")}
+    if meta != (x.meta or {}):
+        x.meta = meta
 
 
 def follow_switches(c: Ctx, cluster_id: str | None) -> list[str]:
@@ -437,6 +460,9 @@ def delete_component(component_id: str, c: Ctx = Depends(admin)):
             if o.part:
                 moved.add(o.part)
     c.audit("Component deleted", x.name, x.kind)
+    for key in (prism.vms_key(x), prism.nets_key(x)):  # 2.1: what Prism said of it goes with it
+        if (row := c.s.get(Setting, key)) is not None:
+            c.s.delete(row)
     c.s.delete(x)
     for cl in moved - {x.id}:  # A cluster whose nodes lost a NIC follows their switches again
         follow_switches(c, cl)

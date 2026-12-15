@@ -244,6 +244,8 @@ class Subnet(Base):
     els: Mapped[list] = mapped_column(Json, default=list)
     ranges: Mapped[list] = mapped_column(Json, default=list)
     scan: Mapped[dict | None] = mapped_column(Json)  # the last scan: when, by whom, and what answered
+    # 2.1: its name on each cluster, as Prism Central gives it: [{"name": "vm-120", "clname": "anna", "cl": component id or ""}]
+    aliases: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))
 
 
 class IpAddress(Base):

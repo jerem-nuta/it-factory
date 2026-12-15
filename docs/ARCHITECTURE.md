@@ -1,6 +1,6 @@
 # Adminbox architecture, in TOGAF views
 
-Version 2.0e, 14 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.1, 15 December 2026. This document describes Adminbox as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "Adminbox design register" in Claude, kept up to date with each version.
 
@@ -118,6 +118,8 @@ erDiagram
 
 Versions read from Prism are kept with each component (`meta.vers`, where each came from in `meta.vsrc`, updates offered in `meta.upd`, firmware in `meta.fw`); how to read a Prism is in `meta.prism` with the id of a vault account, never a password.
 
+**What runs on the clusters (2.1).** A cluster keeps its capacity and usage in `meta.cap` (cores, threads, GHz, memory, storage, what is used, its VMs and what they were given) and its storage in `meta.sto` (containers, volume groups), with the Prism Central that manages it in `meta.pc` and its vCenter in `meta.vc`; a Prism Central keeps its region in `meta.region`. The VMs of a cluster are in the setting `vms:<component id>` and the subnets of a Prism Central in `pcnets:<component id>`, out of the components so that every page does not carry them; both go with the component. A subnet keeps the name each cluster gives it in `subnet.aliases` (migration 0014); a VLAN that Prism has without addresses is kept in the setting `vlans`. VM names, owners and projects are clear, like component names: they are what Prism shows to its own viewers.
+
 **Lifecycle.** Nightly backups (`scripts/backup.sh`) keep everything encrypted; restoring needs the master key. Activity is kept; sessions are not backed up.
 
 ## 4. Application architecture (phase C, applications)
@@ -133,7 +135,9 @@ flowchart TB
   W --> DIR[directory.py: AD, LDAP, FreeIPA] 
   W --> SSO[sso.py: SAML, OpenID Connect, Authentik]
   W --> API[apiforms.py: API forms, person's own account]
-  PZ -->|GET only, Viewer account| PRISM[Prism Central v4 / Prism Element v2.0]
+  PZ -->|GET, and the v3 VM list; Viewer account| PRISM[Prism Central v4 / Prism Element v2.0]
+  W --> INV[routes/inventory.py: VMs of a cluster, subnets from Prism]
+  B --> LV[levels.js: the map by levels, laid out in the page]
   W --> AU[automation.py: IT demand steps, in a thread]
   AU -->|vault account without approval, HTTPS, published CAs| EXT2[Prism Central, AWX, webhooks]
   W --> SY[syslog.py: RFC 5424 over TLS]
@@ -273,3 +277,17 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | A category in use can be deleted, taken off its servers and accounts (`?everywhere=true`); a component type in use cannot (2.0d) | A category only sorts things: removing it loses nothing else. A component always needs a type: join it into another instead |
 | A Nutanix cluster's type follows its hypervisor: AHV cluster, Nutanix ESXi cluster, Nutanix Hyper-V cluster, with the host role and New cluster platform to match; Prism says which from each host (2.0e) | An ESXi cluster called AHV, its hosts AHV host, misleads people and the AHV-only screens (OVS bridges, bond modes). Prism's virtual switches are AHV only: on ESXi the network stays what the admin entered |
 | Fabrics are made in Administration, Components, from a dedicated editor, with suggestions from the switch names (2.0d) | The generic component form would let a fabric hold anything; the editor only offers free switches, and the usual names (-sw1, -sw2) make a pair in one click |
+
+## 12. Decisions of 2.1
+
+| Decision | Why |
+|---|---|
+| The inventory (subnets, VMs, containers, volume groups, statistics) is read at each reading of a Prism Central, each part on its own; a part refused keeps what was read before | A Viewer account, an older Prism or a missing licence can refuse one API: the others still come, and a bad night never empties a page |
+| The project of a VM comes from the v3 list (`POST /api/nutanix/v3/vms/list`), the owner from v4 IAM, then v3 | The v4 VM has the owner's id but no project; the v3 list is a read, allowed to the Viewer role, even though it is a POST |
+| VMs are kept in a setting per cluster, served by `GET /api/clusters/{id}/vms`, not in the state | Thousands of VMs in the state would slow every page; the VMs view asks for one cluster when it opens |
+| Subnets from Prism are compared, never added by themselves; a match by range adds only the cluster's name for it (`subnet.aliases`) | The same VLAN often has another name on each cluster; Network keeps one subnet per range, and the admin decides |
+| A VLAN without addresses is kept apart (setting `vlans`), not as a subnet | A subnet needs a range: everything in Network (IPAM, scans, conflicts) counts on it |
+| The map by levels is laid out in the page from what the components say (`meta.pc`, `meta.vc`, `meta.region`, the dependencies), with no new table | The levels follow the window's width; the same data still draws Map, Tree and List |
+| The clusters shown at the top level are chosen by width, one more at a time to the Prism Central that hides the most, its AHV clusters and each vCenter in turn | Every Prism Central and every vCenter shows something; the rest is one click away (+N more) |
+| VPC traffic is drawn from the VPCs of Administration, VPCs and overlay, read-only for users unless admins hide it (setting `vpcflows`) | It explains the network people use; what a VPC is made of is not secret, and an admin can still keep it for admins |
+| User name and Password next to Open use the vault account linked to the component's row in Environments, through the vault's reveal, cleared from the clipboard after 30 seconds | A browser cannot fill another site's form; the vault's rules (who sees it, approvals, Activity) stay the only way to a password |

@@ -7,6 +7,7 @@ import * as T from './templates.js';
 import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from './models.js';
 import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS, shapeOf } from './map.js';
+import { LevelMap } from './levels.js';
 const h = React.createElement;
 const RED = [
   'DemandForms',
@@ -139,7 +140,8 @@ const NOBODY = () => ({
   netEdit: null,
   formId: null,
   apiTab: 'forms',
-  mapView: 'map',
+  mapView: 'levels', // 2.1: the map by levels first
+  mapLv: null,
   mapSel: null,
   mapAlso: [],
   unfold: [],
@@ -3413,6 +3415,85 @@ const usage = (x) => {
   for (let n = c.lo; n <= c.hi; n++) k[at(n).t]++;
   return k;
 };
+// 2.1: VPC traffic in Network: for admins, and for users unless admins hide it; users see it only when there is a VPC
+const vpcFlowsShown = () => !!S.vpcFlows && (S.role === 'Admin' || S.vpcFlows.list.length > 0);
+// 2.1: sizes as Prism shows them, in binary units
+const gib = (n) => (!n ? '0 GiB' : n >= 1024 ** 4 ? (n / 1024 ** 4).toFixed(1) + ' TiB' : n >= 1024 ** 3 ? Math.round(n / 1024 ** 3) + ' GiB' : Math.round(n / 1024 ** 2) + ' MiB');
+// 2.1: Network by VLAN. Each VLAN groups its subnets (one range, or several on two sites) and the VLANs Prism has without addresses
+function vlanGroups(subs, only) {
+  const by = new Map(),
+    add = (v, row) => (by.has(v) ? by.get(v).push(row) : by.set(v, [row]));
+  subs.forEach((k) => add(k.vlan || '', { sub: k }));
+  only.forEach((v) => add(v.vlan, { only: v }));
+  return [...by.keys()]
+    .sort((a, b) => (a === '') - (b === '') || +a - +b)
+    .map((v) => {
+      const rows = by.get(v),
+        ss = rows.filter((r) => r.sub).map((r) => r.sub),
+        names = uniq(rows.flatMap((r) => (r.sub ? [r.sub.name, ...(r.sub.aliases || []).map((a) => a.name)] : r.only.names.map((a) => a.name)))),
+        cls = uniq(
+          rows
+            .flatMap((r) =>
+              r.sub
+                ? [
+                    ...(r.sub.aliases || []).map((a) => a.clname),
+                    ...r.sub.els
+                      .map(elOf)
+                      .filter(Boolean)
+                      .map((e) => e.name),
+                  ]
+                : r.only.names.map((a) => a.clname),
+            )
+            .filter(Boolean),
+        );
+      return {
+        key: 'v' + v,
+        vlan: v,
+        id: v === '' ? 'No VLAN' : v === '0' ? 'VLAN 0' : 'VLAN ' + v,
+        names: names.join(', '),
+        line: [ss.map((k) => k.cidr + (k.gw ? ' gw ' + k.gw : '')).join('; ') || 'No IP range yet', cls.join(', ')].filter(Boolean).join(' · '),
+        warn: ss.length > 1 ? ss.length + ' ranges on this VLAN' : !ss.length ? 'No IP range yet' : '',
+        rows,
+      };
+    });
+}
+function subnetRow(k, open) {
+  const admin = S.role === 'Admin',
+    seen = new Set((k.aliases || []).map((a) => a.cl).filter(Boolean));
+  const cls = (k.aliases || [])
+    .map((a, i) => ({
+      t: (a.clname || '') + (a.name !== k.name ? (a.clname ? ' (as ' + a.name + ')' : 'as ' + a.name) : ''),
+      can: admin,
+      no: !admin,
+      al: 'Remove the name ' + a.name + (a.clname ? ' on ' + a.clname : ''),
+      rm: () => act('DELETE', '/api/subnets/' + k.id + '/aliases/' + i, undefined, 'Name ' + a.name + ' removed'),
+    }))
+    .concat(
+      k.els
+        .filter((id) => !seen.has(id))
+        .map(elOf)
+        .filter(Boolean)
+        .map((e) => ({ t: e.name, can: false, no: true })),
+    );
+  return { can: true, only: false, name: k.name, cidr: k.cidr, gw: k.gw || '—', cls, noCl: !cls.length, who: whoText(k), ...freeInfo(k), bar: true, canForget: false, open: () => open(k) };
+}
+function vlanOnlyRow(v) {
+  const admin = S.role === 'Admin';
+  return {
+    can: false,
+    only: true,
+    name: uniq(v.names.map((a) => a.name)).join(', '),
+    cidr: '—',
+    gw: '—',
+    cls: v.names.map((a) => ({ t: (a.clname || '?') + ' (as ' + a.name + ')', can: false, no: true })),
+    noCl: !v.names.length,
+    who: '—',
+    free: 'No range yet',
+    bar: false,
+    canForget: admin,
+    forget: () => act('DELETE', '/api/vlans/' + v.vlan, undefined, 'VLAN ' + v.vlan + ' forgotten'),
+  };
+}
 const freeInfo = (x) => {
   const c = cidrOf(x.cidr),
     k = usage(x);
@@ -3790,6 +3871,376 @@ class Network extends Base {
     S.netIp = ip;
     this.setState(this.load(x, ip));
   }
+  // 2.1: the subnets the Prism Centrals have, compared with Network; nothing changes until an admin ticks and adds
+  async prismLoad() {
+    this.setState((st) => ({ pr: { ...(st.pr || {}), open: true, busy: true } }));
+    try {
+      const d = await call('GET', '/api/prism-subnets');
+      this.setState((st) => ({ pr: { ...st.pr, rows: d.rows, busy: false, off: {} } }));
+    } catch (e) {
+      toast(e.message);
+      this.setState((st) => ({ pr: { ...st.pr, busy: false } }));
+    }
+  }
+  fromPrism() {
+    const p = this.state.pr || {},
+      can = S.role === 'Admin' && S.elements.some((e) => e.kind === 'Prism Central');
+    if (!can) return { can: false };
+    const rows = p.rows || [],
+      shown = rows.filter((r) => r.state !== 'same'),
+      todo = shown.filter((r) => r.state !== 'clash'),
+      ticked = todo.filter((r) => !(p.off || {})[r.key]),
+      same = rows.length - shown.length;
+    const TAG = { new: ['New', '#dff3e6', '#1f5a33'], alias: ['Adds a name', '#e3e9ff', '#1730b0'], vlan: ['VLAN only', '#fff1cc', '#5a3d00'], clash: ['Check first', '#ffe0de', '#8a1c14'] };
+    const at = rows
+      .map((r) => r.at)
+      .sort()
+      .pop();
+    const add = async () => {
+      if (!ticked.length || p.busy) return;
+      this.setState({ pr: { ...p, busy: true } });
+      const r = await act('POST', '/api/prism-subnets/add', { keys: ticked.map((x) => x.key) });
+      if (r) toast(nOf(r.added, 'change', 'changes') + ' made in Network');
+      await this.prismLoad();
+    };
+    return {
+      can,
+      open: !!p.open,
+      btn: p.open ? 'Close' : p.rows ? 'Open' : 'Compare with Prism',
+      toggle: () => (p.open ? this.setState({ pr: { ...p, open: false } }) : p.rows ? this.setState({ pr: { ...p, open: true } }) : this.prismLoad()),
+      title: !p.rows ? 'From Prism Central' : todo.length ? 'From Prism: ' + nOf(todo.length, 'subnet', 'subnets') + ' to add' : 'From Prism: nothing to add',
+      note: p.busy
+        ? 'Comparing…'
+        : !p.rows
+          ? 'The VLAN subnets your Prism Centrals have, compared with Network. They are read with each Prism Central, with its read-only account.'
+          : (at ? 'Read ' + moment_(at) + '. ' : '') + (same ? nOf(same, 'subnet is', 'subnets are') + ' already in Network. ' : '') + 'Nothing changes until you tick and add.',
+      rows: shown.map((r, i) => {
+        const tg = TAG[r.state],
+          off = r.state === 'clash';
+        return {
+          id: 'pr' + i,
+          name: r.name,
+          where: (r.vlan && r.vlan !== '0' ? 'VLAN ' + r.vlan : 'no VLAN') + ' · on ' + (r.clname || 'a cluster not in Components') + ' · ' + r.pc,
+          net: r.cidr ? r.cidr + (r.gw ? ' · gw ' + r.gw : '') + (r.pool.length ? ' · IPAM pool ' + r.pool.map((x) => x[0] + '–' + x[1]).join(', ') : '') : 'No IP range in Prism',
+          tag: tg[0],
+          tagBg: tg[1],
+          tagFg: tg[2],
+          said: r.said,
+          on: !off && !(p.off || {})[r.key],
+          off,
+          tick: () => this.setState({ pr: { ...p, off: { ...(p.off || {}), [r.key]: !(p.off || {})[r.key] } } }),
+        };
+      }),
+      empty: p.rows && !shown.length ? 'Every VLAN subnet of your Prism Centrals is in Network.' : '',
+      add,
+      cant: !ticked.length || !!p.busy,
+      addLabel: ticked.length ? 'Add ' + nOf(ticked.length, 'line', 'lines') : 'Add',
+      reload: () => this.prismLoad(),
+      hint: 'A new subnet keeps its VLAN, gateway and IPAM pool. A network already in Network only gets the name it has on that cluster.',
+    };
+  }
+  // 2.1: how traffic goes through one VPC, north-south and east-west, drawn from what Administration, VPCs and overlay holds
+  flowView() {
+    const F = S.vpcFlows,
+      list = F.list,
+      admin = S.role === 'Admin',
+      st = this.state.fl || { flow: 'out' },
+      up = (o) => this.setState({ fl: { ...st, ...o } });
+    const base = {
+      admin,
+      users: !!F.users,
+      onUsers: () => act('PUT', '/api/vpc-flows', { users: !F.users }, F.users ? 'Users no longer see VPC traffic' : 'Users now see VPC traffic in Network'),
+    };
+    if (!list.length)
+      return { ...base, has: false, none: 'No VPC is described yet.' + (admin ? ' Describe them in Administration, VPCs and overlay: their subnets, their external network, NAT or BGP.' : '') };
+    const v = list.find((x) => x.name === st.vpc) || list[0],
+      flow = st.flow || 'out',
+      nat = v.mode === 'nat',
+      nsx = v.plat === 'nsx',
+      router = nsx ? 'Tier-1 gateway' : 'VPC router';
+    const at = (cidr, k, dflt) => {
+      if (!cidr) return dflt;
+      const c = cidrOf(cidr);
+      return c.hi - c.lo > k + 1 ? n2ip(c.lo + k) : n2ip(c.lo + 1);
+    };
+    const sub = v.subnets[0] || { name: '', cidr: '', gw: '' },
+      fipA = v.fips.find((f) => cidrOf(sub.cidr || '0.0.0.0/32').lo <= ip2n(f.int) && ip2n(f.int) <= cidrOf(sub.cidr || '0.0.0.0/32').hi) || v.fips[0];
+    const a = fipA ? fipA.int : at(sub.cidr, 21, 'VM A'),
+      b = at(sub.cidr, 22, 'VM B'),
+      fip = fipA ? fipA.ext : '',
+      ext = v.ext,
+      extName = ext ? ext.name : 'the external network',
+      extLine = ext ? [ext.vlan ? 'VLAN ' + ext.vlan : '', ext.cidr].filter(Boolean).join(' · ') : 'not chosen yet';
+    const other = list.find((o) => o !== v && o.ext && ext && o.ext.name === ext.name) || list.find((o) => o !== v),
+      oSub = other && other.subnets[0],
+      oFip = other && other.fips[0] ? other.fips[0] : null,
+      c = oFip ? oFip.int : oSub ? at(oSub.cidr, 31, 'VM C') : 'VM C',
+      cFip = oFip ? oFip.ext : '',
+      otherName = other ? other.name : 'another VPC';
+    const gws = v.bgp.gws.map((g) => g.ip).filter(Boolean),
+      peers = v.bgp.peers.map((g) => g.name || g.ip).filter(Boolean),
+      ranges = v.subnets.map((x) => x.cidr).filter(Boolean),
+      vt = F.tep ? [at(F.tep, 11, ''), at(F.tep, 12, '')] : ['', ''];
+    const fipW = fip || 'its floating IP',
+      snat = 'the SNAT address of ' + v.name;
+    const D = {
+      out: {
+        lead: 'North-south, out: VM A opens a connection to a server on the Internet, 1.1.1.1.',
+        order: ['hostA', 'router', 'mid', 'ext', 'up'],
+        lines: ['l1', 'l2', 'l3', 'l4'],
+        N: {
+          note: 'Outside, nobody sees ' + a + '. Two NAT VPCs may use the same range.',
+          steps: [
+            ['VM A sends to its gateway: the ' + router + ', which runs on its own host.', a + ' → 1.1.1.1'],
+            ['The ' + router + ' sends it toward ' + extName + '.'],
+            ['Source NAT: the source becomes ' + snat + '.', 'SNAT → 1.1.1.1'],
+            ['It leaves on ' + extName + (ext && ext.vlan ? ', VLAN ' + ext.vlan : '') + (nsx ? ', from the NSX Edge.' : ', from the host that holds the SNAT address.')],
+            ['The upstream router takes it out. The answer comes back to the SNAT address and is changed back for VM A.', '1.1.1.1 → SNAT → ' + a],
+          ],
+        },
+        R: {
+          note: 'The VM is known by its own address everywhere: its range must be unique, and Adminbox refuses an overlap.',
+          steps: [
+            ['VM A sends to its gateway: the ' + router + ', which runs on its own host.', a + ' → 1.1.1.1'],
+            ['The ' + router + ' sends it toward ' + extName + '.'],
+            [
+              'No NAT: the source stays the VM’s own address. ' + (gws.length ? 'The BGP gateways ' + gws.join(' and ') : 'BGP') + ' announce ' + (ranges.join(', ') || 'its range') + '.',
+              a + ' → 1.1.1.1',
+            ],
+            ['It leaves on ' + extName + (ext && ext.vlan ? ', VLAN ' + ext.vlan : '') + '.'],
+            ['The upstream router learned the range by BGP, so the answer finds its way back. The firewall makes the NAT for the Internet.', '1.1.1.1 → ' + a],
+          ],
+        },
+      },
+      in: {
+        lead: 'North-south, in: a client of the company network opens a connection to VM A.',
+        order: ['up', 'ext', 'mid', 'router', 'hostA'],
+        lines: ['l1', 'l2', 'l3', 'l4'],
+        N: {
+          note: 'Without a floating IP, nobody outside can open a connection to a VM of a NAT VPC.',
+          steps: [
+            ['The client sends to ' + (fip ? 'the floating IP of VM A.' : 'a floating IP of VM A (none is recorded yet).'), 'client → ' + fipW],
+            ['The upstream router sends it on ' + extName + '. The host that answers ARP for the floating IP takes it.'],
+            ['Destination NAT: the floating IP becomes VM A’s address.', 'client → ' + a],
+            ['The ' + router + ' sends it to VM A’s host, in Geneve when it is another host.'],
+            ['VM A answers; on the way out its address becomes the floating IP again.', fipW + ' → client'],
+          ],
+        },
+        R: {
+          note: 'No floating IP needed: protect the VMs with security policies instead.',
+          steps: [
+            ['The client sends to VM A’s own address.', 'client → ' + a],
+            ['The upstream router has the route from BGP and sends it on ' + extName + '.'],
+            ['No NAT: nothing changes. Security policies decide what may pass.'],
+            ['The ' + router + ' sends it to VM A’s host, in Geneve when it is another host.'],
+            ['VM A answers with its own address.', a + ' → client'],
+          ],
+        },
+      },
+      vm: {
+        lead: 'East-west, same VPC: VM A on host 1 talks to VM B on host 2.',
+        order: ['hostA', 'router', 'hostB'],
+        lines: ['l1', 'lg'],
+        X: {
+          note: 'Inside one VPC, NAT or not, the traffic never leaves the overlay: no NAT, no external network.',
+          steps: [
+            ['VM A sends to VM B.', a + ' → ' + b],
+            ['The ' + router + ' on host 1 finds VM B on host 2 and wraps the packet in Geneve.', (vt[0] ? 'VTEP ' + vt[0] + ' → ' + vt[1] : 'VTEP → VTEP') + ', UDP 6081'],
+            ['Host 2 unwraps it and hands it to VM B. On the same host, it does not even leave the host.'],
+          ],
+        },
+      },
+      vpc: {
+        lead: 'East-west, between VPCs: VM A talks to VM C, in ' + otherName + '.',
+        order: ['hostA', 'router', 'mid', 'ext', 'other'],
+        lines: ['l1', 'l2', 'l3', 'lx'],
+        N: {
+          note: 'Each VPC only sees the other’s NAT addresses, so both may use the same range. Without a floating IP, VM C cannot be reached.',
+          steps: [
+            ['VM A sends to ' + (cFip ? 'the floating IP of VM C' : 'a floating IP of VM C') + ': its own address means nothing outside ' + otherName + '.', a + ' → ' + (cFip || 'floating IP')],
+            ['The ' + router + ' sends it toward ' + extName + '.'],
+            ['Source NAT: the source becomes ' + snat + '.', 'SNAT → ' + (cFip || 'floating IP')],
+            ['On ' + extName + ', the host that holds the floating IP takes it. With another external network, the upstream router routes it there.'],
+            [otherName + ' changes its floating IP into VM C’s address and hands it over.', 'SNAT → ' + c],
+          ],
+        },
+        R: {
+          note: 'The addresses are kept from end to end: both ranges must be unique, and security policies on both sides decide what passes.',
+          steps: [
+            ['VM A sends to VM C’s own address.', a + ' → ' + c],
+            ['The ' + router + ' sends it toward ' + extName + '.'],
+            ['No NAT: nothing changes.'],
+            ['On ' + extName + ', it goes to ' + otherName + (oSub ? ', whose range ' + oSub.cidr + ' is announced' : '') + '. With another external network, the upstream router routes it there.'],
+            [otherName + ' hands it to VM C.', a + ' → ' + c],
+          ],
+        },
+      },
+    };
+    const d = D[flow],
+      txt = d.X || (nat ? d.N : d.R),
+      NUM = ['① ', '② ', '③ ', '④ ', '⑤ ', '⑥ '];
+    const cardText = {
+      up: [
+        peers.length && !nat ? peers.join(', ') : 'Upstream router and firewall',
+        (nat ? '' : 'BGP' + (v.bgp.peers[0] && v.bgp.peers[0].asn ? ' AS ' + v.bgp.peers[0].asn : '') + ' · ') + 'Internet 1.1.1.1 · clients of the company network',
+      ],
+      ext: [extName, extLine],
+      mid: nat
+        ? ['NAT', 'SNAT address on ' + extName + (fip ? ' · floating IP ' + fip + ' → VM A' : ' · ' + nOf(v.fips.length, 'floating IP', 'floating IPs'))]
+        : ['No NAT · BGP', (gws.length ? 'gateways ' + gws.join(', ') + ' announce ' : 'announces ') + (ranges.slice(0, 2).join(', ') || 'its ranges')],
+      router: [router + ', on every host', sub.gw ? 'gateway ' + sub.gw : sub.cidr],
+      hostA: ['Host 1', 'VM A ' + a + (vt[0] ? ' · VTEP ' + vt[0] : '')],
+      hostB: ['Host 2', 'VM B ' + b + (vt[1] ? ' · VTEP ' + vt[1] : '')],
+      other: [otherName + (other ? (other.mode === 'nat' ? ', NAT' : ', No NAT') : ''), 'VM C ' + c + (cFip ? ' · floating IP ' + cFip : '')],
+    };
+    const cc = {},
+      ll = {};
+    Object.entries(cardText).forEach(([k, [title, s]]) => {
+      const i = d.order.indexOf(k);
+      cc[k] = { k: i >= 0 ? '#2346e8' : '#dce1ee', f: i >= 0 ? '#e3e9ff' : '#ffffff', n: i >= 0 ? NUM[i] : '', t: title, s };
+    });
+    ['l1', 'l2', 'l3', 'l4', 'lg', 'lx'].forEach((l) => {
+      const on = d.lines.includes(l);
+      ll[l] = { k: on ? '#2346e8' : '#c9d1ea', w: on ? 3 : 2 };
+    });
+    const btn = ([id, name]) => ({ name, on: flow === id, fw: flow === id ? 650 : 500, bg: flow === id ? '#ffffff' : 'transparent', pick: () => up({ flow: id }) });
+    return {
+      ...base,
+      has: true,
+      none: '',
+      many: list.length > 1,
+      vpc: v.name,
+      vpcs: list.map((x) => ({ v: x.name, t: x.name + ' · ' + (x.mode === 'nat' ? 'NAT' : 'No NAT') })),
+      onVpc: (e) => up({ vpc: e.target.value }),
+      ns: [
+        ['out', 'VM to outside'],
+        ['in', 'Outside to a VM'],
+      ].map(btn),
+      ew: [
+        ['vm', 'VM to VM, same VPC'],
+        ['vpc', 'VPC to VPC'],
+      ].map(btn),
+      lead: d.lead,
+      name: v.name,
+      tag: nat ? 'NAT' : 'No NAT, BGP',
+      tagBg: nat ? '#fff1cc' : '#dff3e6',
+      tagFg: nat ? '#4a2f00' : '#1f5a33',
+      sub: [
+        (nsx ? 'NSX Tier-1 gateway' : 'Nutanix VPC') + ' · overlay ' + (ranges.join(', ') || 'no subnet yet'),
+        'external ' + extName + (ext && ext.vlan ? ', VLAN ' + ext.vlan : ''),
+        nat ? nOf(v.fips.length, 'floating IP', 'floating IPs') : gws.length ? 'BGP gateways ' + gws.join(', ') + (v.bgp.asn ? ', AS ' + v.bgp.asn : '') : 'no BGP gateway recorded',
+      ].join(' · '),
+      c: cc,
+      l: ll,
+      side:
+        'All in software. The ' +
+        router +
+        (nsx ? '’s distributed part runs on every ESXi host; NAT and the uplink run on the NSX Edge.' : ' runs in the virtual switch of every AHV host, next to its VMs.') +
+        (nat ? '' : ' Nothing is translated.'),
+      steps: txt.steps.map((x, i) => ({ n: i + 1, t: x[0], p: x[1] || '' })),
+      note: txt.note,
+      diff: [
+        ['What outside sees', 'The SNAT address of the VPC, never the VM', 'The VM’s own address'],
+        ['Reaching a VM from outside', 'Only through a floating IP', 'Directly, as the security policies allow'],
+        ['Between two VPCs', 'Through the external network, SNAT to a floating IP; both may use the same range', 'Through the external network, addresses kept; every range must be unique'],
+        ['Inside one VPC', 'The overlay, between the hosts', 'The overlay, between the hosts'],
+        ['What the upstream router needs', 'A route to the external network', 'BGP sessions with the gateways, which announce each range'],
+      ].map(([x, y, z]) => ({ a: x, b: y, c: z })),
+    };
+  }
+  async vmLoad(id) {
+    try {
+      const d = await call('GET', '/api/clusters/' + id + '/vms');
+      S.vmCache = { ...(S.vmCache || {}), [id]: d };
+    } catch (e) {
+      S.vmCache = { ...(S.vmCache || {}), [id]: { vms: [], err: e.message } };
+    }
+    this.vmBusy = '';
+    this.setState({});
+  }
+  vmView() {
+    const st = this.state.vm || { by: 'subnet', q: '', n: 200 },
+      up = (o) => this.setState({ vm: { ...st, ...o } });
+    const cls = S.elements.filter((e) => NX_KINDS.includes(e.kind)).sort((a, b) => ((b.meta.cap || {}).vms != null) - ((a.meta.cap || {}).vms != null) || a.name.localeCompare(b.name));
+    if (!cls.length) return { cls: [], none: 'No Nutanix cluster in Components yet.', sections: [], status: '' };
+    const cl = cls.find((e) => e.id === (st.cl || S.vmCl)) || cls[0],
+      cache = (S.vmCache || {})[cl.id];
+    if (!cache && this.vmBusy !== cl.id) {
+      this.vmBusy = cl.id;
+      Promise.resolve().then(() => this.vmLoad(cl.id));
+    }
+    const q = (st.q || '').trim().toLowerCase(),
+      all = (cache && cache.vms) || [],
+      subOf = (x) => x.name + (x.vlan ? ' (VLAN ' + x.vlan + ')' : ''),
+      vms = all.filter((v) => !q || [v.n, ...v.ips, v.o, v.pj, ...v.subs.map((x) => x.name + ' ' + x.cidr)].join(' ').toLowerCase().includes(q));
+    const key = { subnet: (v) => (v.subs.length ? v.subs.map((x) => subOf(x)) : ['No subnet']), project: (v) => [v.pj || 'No project'], owner: (v) => [v.o || 'No owner'] }[st.by];
+    const groups = new Map();
+    vms.forEach((v) => [...new Set(key(v))].forEach((k) => (groups.has(k) ? groups.get(k).push(v) : groups.set(k, [v]))));
+    const order = [...groups.keys()].sort((a, b) => /^No /.test(a) - /^No /.test(b) || a.localeCompare(b));
+    let left = st.n || 200,
+      hidden = 0;
+    const sections = [];
+    order.forEach((k) => {
+      const list = groups.get(k),
+        sub = st.by === 'subnet' ? (list[0].subs.find((x) => subOf(x) === k) || {}).cidr || '' : '';
+      const take = list.slice(0, Math.max(0, left));
+      hidden += list.length - take.length;
+      left -= take.length;
+      if (!take.length) return;
+      const on = list.filter((v) => v.p === 'ON').length;
+      sections.push({
+        title: k,
+        sub: [sub, nOf(list.length, 'VM', 'VMs'), on + ' on'].filter(Boolean).join(' · '),
+        col: st.by === 'subnet' ? 'Other subnets' : 'Subnets',
+        rows: take.map((v) => ({
+          name: v.n,
+          power: v.p === 'ON' ? 'On' : v.p === 'OFF' ? 'Off' : v.p ? v.p.charAt(0) + v.p.slice(1).toLowerCase() : 'Unknown',
+          dot: v.p === 'ON' ? '#2f9e5b' : '#9aa3b8',
+          where: (st.by === 'subnet' ? v.subs.filter((x) => subOf(x) !== k) : v.subs).map(subOf).join(', ') || '—',
+          ip: v.ips.join(', ') || 'No address',
+          size: v.cpu + ' vCPU · ' + gib(v.mem),
+          owner: v.o || '—',
+          project: v.pj || '—',
+        })),
+      });
+    });
+    return {
+      cl: cl.id,
+      cls: cls.map((e) => ({ v: e.id, t: e.name + ((e.meta.cap || {}).vms != null ? ' · ' + nOf(e.meta.cap.vms, 'VM', 'VMs') : ' · not read yet') })),
+      onCl: (e) => {
+        S.vmCl = e.target.value;
+        up({ cl: e.target.value, n: 200 });
+      },
+      groups: [
+        ['subnet', 'Subnet'],
+        ['project', 'Project'],
+        ['owner', 'Owner'],
+      ].map(([id, name]) => ({ name, on: st.by === id, bg: st.by === id ? '#ffffff' : 'transparent', fw: st.by === id ? 650 : 500, pick: () => up({ by: id, n: 200 }) })),
+      q: st.q || '',
+      onQ: (e) => up({ q: e.target.value, n: 200 }),
+      status: !cache
+        ? 'Reading the VMs of ' + cl.name + '…'
+        : cache.err
+          ? cache.err
+          : !cache.at
+            ? cl.name + ': not read from Prism Central yet. Set its Prism Central to be read (Components, the Prism Central, Read from Prism).'
+            : nOf(all.length, 'VM', 'VMs') +
+              ' on ' +
+              cl.name +
+              ', ' +
+              all.filter((v) => v.p === 'ON').length +
+              ' powered on. Read from ' +
+              cache.pc +
+              ', ' +
+              moment_(cache.at) +
+              '.' +
+              (q ? ' ' + vms.length + ' match.' : ''),
+      sections,
+      none: cache && cache.at && !vms.length ? (q ? 'No VM matches this search on ' + cl.name + '.' : 'Prism Central has no VM on ' + cl.name + '.') : '',
+      more: hidden ? 'Show 200 more (' + hidden + ' not shown)' : '',
+      showMore: () => up({ n: (st.n || 200) + 200 }),
+    };
+  }
   renderVals() {
     const s = this.state,
       x = this.sub();
@@ -3823,16 +4274,62 @@ class Network extends Base {
             )
             .slice(0, 20)
         : [];
+      const nview = S.netView || 'vlan',
+        only = (S.vlans || []).filter((v) => !q || ('vlan ' + v.vlan + ' ' + v.names.map((a) => a.name + ' ' + a.clname).join(' ')).toLowerCase().includes(q)),
+        groups = vlanGroups(subs, only),
+        isOpen = (id) => !!q || (S.netVlOpen ? S.netVlOpen.includes(id) : groups.length <= 6),
+        setOpen = (ids) => {
+          S.netVlOpen = ids;
+          this.setState({});
+        };
       return {
         listing: true,
         detail: false,
         q: s.q,
         onQ: (e) => this.setState({ q: e.target.value }),
-        hasSubs: subs.length > 0,
-        subs: subs.map((k) => ({ ...k, ...freeInfo(k), used: usedText(k), who: whoText(k), open: () => this.open(k) })),
+        nviews: [
+          ['vlan', 'Subnets by VLAN'],
+          ['vms', 'VMs'],
+          ['flows', 'VPC traffic'],
+        ]
+          .filter(([id]) => id !== 'flows' || vpcFlowsShown())
+          .map(([id, name]) => ({
+            name,
+            on: nview === id,
+            bg: nview === id ? '#ffffff' : 'transparent',
+            fw: nview === id ? 650 : 500,
+            pick: () => {
+              S.netView = id;
+              this.setState({});
+            },
+          })),
+        vlView: nview === 'vlan',
+        vmView: nview === 'vms',
+        flowView: nview === 'flows' && vpcFlowsShown(),
+        vsum:
+          nOf(groups.filter((g) => g.vlan).length, 'VLAN', 'VLANs') +
+          ', ' +
+          nOf(subs.length, 'subnet', 'subnets') +
+          (only.length ? ', ' + nOf(only.length, 'VLAN', 'VLANs') + ' without addresses' : ''),
+        openAll: () => setOpen(groups.map((g) => g.key)),
+        closeAll: () => setOpen([]),
+        vlans: groups.map((g) => {
+          const o = isOpen(g.key);
+          return {
+            ...g,
+            open: o,
+            rot: o ? 'rotate(90deg)' : 'none',
+            bg: o ? '#eef2ff' : '#ffffff',
+            toggle: () => setOpen(o ? (S.netVlOpen || groups.filter((x) => isOpen(x.key)).map((x) => x.key)).filter((k) => k !== g.key) : (S.netVlOpen || []).concat(g.key)),
+            rows: g.rows.map((r) => (r.sub ? subnetRow(r.sub, (k) => this.open(k)) : vlanOnlyRow(r.only))),
+          };
+        }),
+        pr: this.fromPrism(),
+        vm: nview === 'vms' ? this.vmView() : {},
+        flows: nview === 'flows' && vpcFlowsShown() ? this.flowView() : {},
         hasHits: hits.length > 0,
         hits,
-        nothing: !subs.length && !hits.length,
+        nothing: !subs.length && !hits.length && !only.length,
       };
     }
     const right = rightOn(x),
@@ -4959,11 +5456,25 @@ class DepMap extends Base {
       q: S.mapQ,
       onQ,
       views: [
+        ['levels', 'By levels'],
         ['map', 'Map'],
         ['tree', 'Tree'],
         ['list', 'List'],
         ['order', 'Start order'],
       ].map(([id, n]) => ({ name: n, on: view === id, bg: view === id ? '#ffffff' : 'transparent', fw: view === id ? 600 : 500, pick: () => set({ mapView: id }) })),
+      // 2.1: Nutanix Central, Prism Centrals by region, vCenters, clusters, others by type, fabrics; then a Prism Central, a cluster, a CVM
+      vLevels: view === 'levels' && list.length > 0,
+      levelsView:
+        view === 'levels'
+          ? h(LevelMap, {
+              list,
+              view: S.mapLv || { v: 'all' },
+              setView: (v) => set({ mapLv: v }),
+              open: (id) => go(compHref(id)),
+              byType: (k) => set({ mapView: 'map', mapOnly: [k], mapDrill: null }),
+              match: q ? (c) => compText(c).includes(q) : null,
+            })
+          : null,
       empty: !list.length,
       none: !!q && !found.length && shown.length > 0,
       vMap: view === 'map' && shown.length > 0,
@@ -4971,7 +5482,7 @@ class DepMap extends Base {
       vTree: view === 'tree' && found.length > 0,
       treeView: h(CompTree, { list: shown, q: S.mapQ, t: BLUE, keepKey: 'map.open' }),
       vOrder: view === 'order' && list.length > 0,
-      notOrder: view !== 'order' && list.length > 0,
+      notOrder: !['order', 'levels'].includes(view) && list.length > 0,
       // focus
       isFocus: !!f,
       fName: fc ? fc.name : '',
@@ -5219,7 +5730,7 @@ const wayName = (w) => (w.label || '').trim() || WAYS[w.kind][0];
 const wayButtons = (c) =>
   (c.access || [])
     .filter((w) => wayLink(w))
-    .map((w) => {
+    .map((w, k) => {
       const href = wayLink(w),
         cmd = wayCmd(w),
         name = wayName(w),
@@ -5243,8 +5754,56 @@ const wayButtons = (c) =>
         cmd,
         copy: () => copyText(cmd, 'Command'),
         cl: 'Copy the command ' + cmd,
+        ...signIn(c, w, k),
       };
     });
+// 2.1: next to Open, the user name and the password of a vault account that signs in there: an account linked to its row in
+// Environments, that this person may see. The password comes through the vault, with its rules (approval) and in Activity; it is
+// cleared from the clipboard after 30 seconds. A browser cannot fill another site's sign-in form: this is the safe way.
+function signIn(c, w, k) {
+  if (!['web', 'ssh', 'rdp'].includes(w.kind)) return { sign: false };
+  const names = new Set([...(c.fqdns || []), ...(c.ips || []), (w.host || '').trim()].map((x) => String(x).toLowerCase()).filter(Boolean));
+  const rows = S.servers.filter(
+    (x) =>
+      names.has(x.f.toLowerCase()) ||
+      String(x.ip || '')
+        .split(/[\s,;]+/)
+        .some((ip) => names.has(ip.toLowerCase())),
+  );
+  const accs = S.accounts.filter((a) => a.has.length && a.srv.some((id) => rows.some((x) => x.id === id)));
+  if (!accs.length) return { sign: false };
+  const key = c.id + '#' + k,
+    a = accs.find((x) => x.id === (S.signAs || {})[key]) || accs[0],
+    row = rows.find((x) => a.srv.includes(x.id)),
+    env = row && a.has.includes(row.env) ? row.env : a.has.includes('') ? '' : a.has[0];
+  return {
+    sign: true,
+    many: accs.length > 1,
+    acc: a.id,
+    accs: accs.map((x) => ({ v: x.id, t: x.name + (x.approval ? ' (approval)' : '') })),
+    onAcc: (e) => set({ signAs: { ...(S.signAs || {}), [key]: e.target.value } }),
+    selAl: 'The account to sign in to ' + c.name + ' with ' + wayName(w),
+    copyUser: () => copyText(a.name, 'User name'),
+    cuAl: 'Copy the user name ' + a.name,
+    copyPw: async () => {
+      const got = await copyLater(async () => {
+        try {
+          return (await call('POST', '/api/accounts/' + a.id + '/reveal', { env, how: 'copy' })).value;
+        } catch (e) {
+          toast(e.message);
+          return null;
+        }
+      }, 'Password of ' + a.name);
+      if (!got) return;
+      clearTimeout(signIn.t);
+      signIn.t = setTimeout(() => {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText('').catch(() => {});
+      }, 30000);
+      setTimeout(() => toast('Password of ' + a.name + ' copied. It leaves the clipboard in 30 seconds.'), 50);
+    },
+    cpAl: 'Copy the password of ' + a.name + (env ? ', ' + env : '') + (a.approval ? '. It needs an approval first' : ''),
+  };
+}
 // what the last scans found open on its addresses, and is not a way to access it yet
 const foundWays = (c) => {
   const out = [],
@@ -5279,6 +5838,100 @@ const toAccess = (list) =>
     user: w.kind === 'web' ? (w.user || '').trim() : '',
   }));
 
+// 2.1: what Prism Central said of a Nutanix cluster: CPU, memory and storage, its VMs, its containers and volume groups
+function capacityOf(c) {
+  const cap = (c.meta || {}).cap || {},
+    sto = (c.meta || {}).sto || {};
+  if (!cap.at && !sto.at) return { hasCap: false };
+  const pc = (a, b) => (a != null && b ? Math.min(100, Math.round((100 * a) / b)) : null),
+    col = (p) => (p >= 85 ? '#c62828' : p >= 70 ? '#c98a00' : '#2346e8'),
+    tile = (label, value, sub, p) => ({ label, value, sub, bar: p != null, pct: (p || 0) + '%', col: col(p || 0), al: label + ': ' + p + '% used' });
+  const tiles = [];
+  if (cap.cores || cap.hz || cap.cpuPct != null)
+    tiles.push(
+      tile(
+        'CPU',
+        cap.cpuPct != null ? cap.cpuPct + '% used' : nOf(cap.cores || 0, 'core', 'cores'),
+        [cap.cores ? nOf(cap.cores, 'core', 'cores') + (cap.threads ? ', ' + cap.threads + ' threads' : '') : '', cap.hz ? (cap.hz / 1e9).toFixed(0) + ' GHz' : '', cap.model || '']
+          .filter(Boolean)
+          .join(' · '),
+        cap.cpuPct != null ? Math.round(cap.cpuPct) : null,
+      ),
+    );
+  if (cap.mem)
+    tiles.push(
+      tile(
+        'Memory',
+        cap.memUsed != null ? gib(cap.memUsed) + ' of ' + gib(cap.mem) : gib(cap.mem),
+        cap.memUsed != null ? pc(cap.memUsed, cap.mem) + '% used' : 'in the nodes',
+        pc(cap.memUsed, cap.mem),
+      ),
+    );
+  if (cap.sto)
+    tiles.push(
+      tile(
+        'Storage',
+        cap.stoUsed != null ? gib(cap.stoUsed) + ' of ' + gib(cap.sto) : gib(cap.sto),
+        [cap.stoUsed != null ? pc(cap.stoUsed, cap.sto) + '% used' : '', cap.stoFree != null ? gib(cap.stoFree) + ' free' : '', cap.logical ? gib(cap.logical) + ' written by the VMs' : '']
+          .filter(Boolean)
+          .join(' · '),
+        pc(cap.stoUsed, cap.sto),
+      ),
+    );
+  if (cap.vms != null)
+    tiles.push(
+      tile(
+        'VMs',
+        nOf(cap.vms, 'VM', 'VMs'),
+        [
+          (cap.vmsOn || 0) + ' on',
+          cap.vcpu ? cap.vcpu + ' vCPU given' + (cap.threads ? ' (' + (cap.vcpu / cap.threads).toFixed(1) + ' per thread)' : '') : '',
+          cap.vmem ? gib(cap.vmem) + ' memory given' + (cap.mem ? ' (' + pc(cap.vmem, cap.mem) + '%)' : '') : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        null,
+      ),
+    );
+  const conts = (sto.containers || [])
+    .slice()
+    .sort((a, b) => a.internal - b.internal || a.name.localeCompare(b.name))
+    .map((x) => ({
+      name: x.name,
+      sys: !!x.internal,
+      max: x.max ? gib(x.max) : '—',
+      used: x.used != null ? gib(x.used) : '—',
+      rf: x.rf ? 'RF' + x.rf : '—',
+      save: [x.comp ? 'compression' : '', x.dedup && x.dedup !== 'NONE' ? 'deduplication' : '', x.ec && x.ec !== 'OFF' ? 'erasure coding' : ''].filter(Boolean).join(', ') || 'none',
+    }));
+  const vgAll = (sto.vgs || []).slice().sort((a, b) => (b.size || 0) - (a.size || 0)),
+    vgs = vgAll.slice(0, 20).map((x) => ({
+      name: x.name,
+      size: x.size != null ? gib(x.size) : '—',
+      disks: x.disks != null ? String(x.disks) : '—',
+      share: x.share === 'SHARED' ? 'Shared' : x.share === 'NOT_SHARED' ? 'Not shared' : x.share || '—',
+    }));
+  const n = sto.vgn != null ? sto.vgn : vgAll.length,
+    when = [cap.at, sto.at].filter(Boolean).sort().pop();
+  return {
+    hasCap: true,
+    capNote:
+      'Read from Prism Central, ' + demWhen(Date.parse(when)) + (cap.statsAt ? '. Usage: the last hour.' : cap.cpuPct == null && cap.at ? '. Prism gave no usage: only what the nodes have.' : '.'),
+    capTiles: tiles,
+    hasConts: conts.length > 0,
+    conts,
+    hasVgs: vgs.length > 0,
+    vgs,
+    vgNote: nOf(n, 'volume group', 'volume groups') + (n > vgs.length ? ', the ' + vgs.length + ' largest shown' : '') + '.',
+    hasVmLink: cap.vms != null,
+    vmLink: 'See its ' + nOf(cap.vms || 0, 'VM', 'VMs') + ' in Network',
+    openVms: () => {
+      S.netView = 'vms';
+      S.vmCl = c.id;
+      S.netOpen = '';
+    },
+  };
+}
 class CompPage extends Base {
   state = {};
   constructor(p) {
@@ -5400,6 +6053,7 @@ class CompPage extends Base {
       verRows,
       hasFw: fwRows.length > 0,
       fwRows,
+      ...capacityOf(c),
       canNet: S.role === 'Admin' && netNodes.length > 0,
       editNet: () => {
         S.netOf = c.id;
@@ -7191,8 +7845,16 @@ class CompEdit extends Base {
     this.first = { needs: { ...needs }, used: { ...used } };
     this.state = {
       d: c
-        ? { ...c, net: (c.net || []).map((v) => ({ ...v, nics: v.nics.map((n) => ({ ...n })) })), part: c.part || '', vers: versOf(c) }
-        : { name: '', kind: '', desc: '', env: '', fqdns: [], ips: [], restricted: false, all: '', deps: [], net: [], part: '', vers: [] },
+        ? {
+            ...c,
+            net: (c.net || []).map((v) => ({ ...v, nics: v.nics.map((n) => ({ ...n })) })),
+            part: c.part || '',
+            vers: versOf(c),
+            region: (c.meta || {}).region || '',
+            lvPc: (c.meta || {}).pc || '',
+            lvVc: (c.meta || {}).vc || '',
+          }
+        : { name: '', kind: '', desc: '', env: '', fqdns: [], ips: [], restricted: false, all: '', deps: [], net: [], part: '', vers: [], region: '', lvPc: '', lvVc: '' },
       groups: c ? c.deps.filter((d) => d.ids).map((d) => ({ ...d, ids: [...d.ids] })) : [],
       needs,
       used,
@@ -7449,6 +8111,29 @@ class CompEdit extends Base {
       ...this.vers(),
       pa: this.partsAccess(),
       pr: this.prismVals(),
+      lvl: (() => {
+        // 2.1: where it sits on the map by levels
+        const k = d.kind.trim(),
+          up2 = (o) => this.setState((z) => ({ d: { ...z.d, ...o } }));
+        const isPc = k === 'Prism Central',
+          isCl = NX_KINDS.includes(k);
+        return {
+          on: isPc || isCl,
+          isPc,
+          isCl,
+          region: d.region || '',
+          onRegion: (e) => up2({ region: e.target.value }),
+          regions: uniq(S.elements.map((x) => (x.kind === 'Prism Central' && x.id !== this.id ? ((x.meta || {}).region || '').trim() : '')).filter(Boolean)).sort(),
+          pc: d.lvPc || '',
+          onPc: (e) => up2({ lvPc: e.target.value }),
+          pcs: [{ v: '', t: 'None' }].concat(S.elements.filter((x) => x.kind === 'Prism Central').map((x) => ({ v: x.id, t: x.name }))),
+          vc: d.lvVc || '',
+          onVc: (e) => up2({ lvVc: e.target.value }),
+          vcs: [{ v: '', t: 'None' }].concat(S.elements.filter((x) => x.kind === 'vCenter').map((x) => ({ v: x.id, t: x.name }))),
+          hasVc: k !== 'AHV cluster' || !!d.lvVc,
+          pcNote: (this.old && (this.old.meta || {}).pc) === d.lvPc && d.lvPc ? 'Set by the last reading of that Prism Central.' : 'Reading a Prism Central sets it for each of its clusters.',
+        };
+      })(),
       cantSave: !d.name.trim() || taken || s.busy || this.ways().waysBad || (this.netMode() === 'ports' && this.portBad) || this.cardBad || this.paBad || this.verBad,
       cancel: done,
       save: async () => {
@@ -7469,6 +8154,8 @@ class CompEdit extends Base {
               restricted: d.restricted,
               all: d.all,
               vers: (d.vers || []).map((x) => ({ product: x.p, version: x.v.trim() })),
+              ...(d.kind.trim() === 'Prism Central' ? { region: d.region.trim() } : {}),
+              ...(NX_KINDS.includes(d.kind.trim()) ? { pc: d.lvPc, vc: d.lvVc } : {}),
               needs: list('needs'),
               used: list('used'),
               part: d.part,

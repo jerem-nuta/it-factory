@@ -362,3 +362,40 @@ def save_underlay(body: UnderIn, c: Ctx = Depends(admin)):
     if changed:
         c.audit("Underlay changed", "", "; ".join(changed)[:900])
     return c.done()
+
+
+# ---------- 2.1: traffic flows, in Network, for everyone unless admins hide them
+
+def flows_for_users(s) -> bool:
+    """Whether users see VPC traffic in Network. On by default; admins always see it."""
+    return bool(get_setting(s, "vpcflows", {"users": True}).get("users"))
+
+
+def flows(s) -> dict:
+    """What Network, VPC traffic draws: each VPC with its external network and BGP, read-only. No component a user may not see is named."""
+    ext = {x.id: x for x in s.scalars(select(VpcExternal))}
+    return {"users": flows_for_users(s), "list": [
+        {"name": v.name, "plat": v.platform, "mode": v.mode,
+         "ext": {"name": e.name, "cidr": e.cidr, "vlan": e.vlan, "nat": e.nat} if (e := ext.get(v.external)) else None,
+         "subnets": [{"name": x.get("name", ""), "cidr": x.get("cidr", ""), "gw": x.get("gw", "")} for x in v.subnets or []],
+         "fips": [{"ext": f.get("ext", ""), "int": f.get("int", ""), "vm": f.get("vm", "")} for f in v.fips or []][:20],
+         "bgp": {"asn": (v.bgp or {}).get("asn", ""), "gws": [{"name": g.get("name", ""), "ip": g.get("ip", "")} for g in (v.bgp or {}).get("gws") or []],
+                 "peers": [{"name": g.get("name", ""), "ip": g.get("ip", ""), "asn": g.get("asn", "")} for g in (v.bgp or {}).get("peers") or []]}}
+        for v in s.scalars(select(Vpc).order_by(func.lower(Vpc.name)))],
+        "tep": get_setting(s, "underlay", {}).get("tep", "")}
+
+
+class FlowsIn(BaseModel):
+    """What the browser sends to PUT /api/vpc-flows."""
+    users: bool
+
+
+@router.put("/vpc-flows")
+def show_flows(body: FlowsIn, c: Ctx = Depends(admin)):
+    """Show VPC traffic to users, or not: PUT /api/vpc-flows. Admins only.
+
+    Activity: "VPC traffic shown to users" or "VPC traffic hidden from users".
+    """
+    put_setting(c.s, "vpcflows", {"users": body.users})
+    c.audit("VPC traffic shown to users" if body.users else "VPC traffic hidden from users", "Network")
+    return c.done()
