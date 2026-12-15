@@ -20,7 +20,7 @@ WARN=0
 say() { if [ "$2" = ok ]; then echo "OK      $1"; else echo "CHANGE  $1${3:+: $3}"; WARN=$((WARN + 1)); fi; }
 
 check() {
-  local cpus mem_gb flags disk_gb nic q
+  local cpus mem_gb flags disk_gb sys_gb root nic q
   cpus=$(nproc); mem_gb=$(awk '/MemTotal/ {printf "%d", $2 / 1048576 + 0.5}' /proc/meminfo)
   flags=$(grep -m1 '^flags' /proc/cpuinfo)
   echo "This server: $cpus vCPU, $mem_gb GB of memory, $(. /etc/os-release && echo "$PRETTY_NAME"), kernel $(uname -r)"
@@ -28,10 +28,20 @@ check() {
   [[ " $flags " == *" avx2 "* && " $flags " == *" bmi2 "* && " $flags " == *" fma "* ]] && say "CPU level x86-64-v3 (AVX2, BMI2, FMA)" ok || say "CPU level x86-64-v3" no "missing: Rocky Linux 10 needs it. On AHV: acli vm.update <name> cpu_passthrough=true (VM off)"
   [[ " $flags " == *" aes "* ]] && say "AES-NI, for the encryption of every secret and of HTTPS" ok || say "AES-NI" no "missing: give the VM the host's CPU type"
   [ "$cpus" -ge 4 ] && say "4 vCPU or more ($cpus)" ok || say "4 vCPU or more" no "$cpus: 4 for a lab, 8 with 10,000 VMs and Flow logs"
-  [ "$mem_gb" -ge 8 ] && say "8 GB of memory or more ($mem_gb GB)" ok || say "8 GB of memory or more" no "$mem_gb GB: 8 for a lab, 16 with 10,000 VMs"
-  disk_gb=$(df -BG --output=avail /var/lib/docker 2>/dev/null | tail -1 | tr -dc 0-9); disk_gb=${disk_gb:-0}
-  [ "$disk_gb" -ge 40 ] && say "40 GB free or more for Docker and the database (/var/lib/docker: $disk_gb GB)" ok || say "40 GB free for /var/lib/docker" no "$disk_gb GB: give it a disk of its own, 100 GB, XFS"
-  [ "$(findmnt -no FSTYPE --target /var/lib/docker 2>/dev/null)" = xfs ] && say "/var/lib/docker is on XFS" ok || say "/var/lib/docker is on XFS" no "$(findmnt -no FSTYPE --target /var/lib/docker 2>/dev/null)"
+  [ "$mem_gb" -ge 15 ] && say "16 GB of memory ($mem_gb GB)" ok || say "16 GB of memory" no "$mem_gb GB: give it 16 GB"
+  # Docker keeps everything in its root folder: /data/docker on the second disk (DEPLOYMENT.md, step 1.0).
+  root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null) || root=""
+  [ -n "$root" ] || root=$(sed -n 's/.*"data-root" *: *"\([^"]*\)".*/\1/p' "$DAEMON" 2>/dev/null | head -1) || true
+  root=${root:-/var/lib/docker}
+  [ -d "$root" ] && [ "$(findmnt -no SOURCE --target "$root" 2>/dev/null)" != "$(findmnt -no SOURCE --target / 2>/dev/null)" ] && say "Docker ($root) is on a disk of its own" ok || say "Docker ($root) is on a disk of its own" no "it is on the system disk: mount the second disk on /data, step 1.0"
+  disk_gb=$(df -BG --output=avail "$root" 2>/dev/null | tail -1 | tr -dc 0-9) || true; disk_gb=${disk_gb:-0}
+  [ "$disk_gb" -ge 40 ] && say "40 GB free or more for Docker and the database ($root: $disk_gb GB)" ok || say "40 GB free for $root" no "$disk_gb GB: a second disk of 100 GB, XFS, on /data"
+  [ "$(findmnt -no FSTYPE --target "$root" 2>/dev/null)" = xfs ] && say "$root is on XFS" ok || say "$root is on XFS" no "$(findmnt -no FSTYPE --target "$root" 2>/dev/null)"
+  if [[ "$root" == /data/* ]]; then
+    systemctl show docker -p RequiresMountsFor --value 2>/dev/null | grep -qw /data && say "Docker waits for /data (it never starts on an empty folder)" ok || say "Docker waits for /data" no "missing /etc/systemd/system/docker.service.d/it-factory-data.conf: step 1.0"
+  fi
+  sys_gb=$(df -BG --output=avail / 2>/dev/null | tail -1 | tr -dc 0-9) || true; sys_gb=${sys_gb:-0}
+  [ "$sys_gb" -ge 5 ] && say "5 GB free or more on the system disk, for the backups and the logs (/: $sys_gb GB)" ok || say "5 GB free on the system disk" no "$sys_gb GB: copy the old backups off, then delete them"
   systemctl is-enabled fstrim.timer > /dev/null 2>&1 && say "fstrim each week: freed blocks go back to the Nutanix container" ok || say "fstrim.timer" no "off"
   [ "$(tuned-adm active 2>/dev/null | awk -F': ' '{print $2}')" = it-factory-vm ] && say "tuned profile it-factory-vm" ok || say "tuned profile it-factory-vm" no "$(tuned-adm active 2>/dev/null | awk -F': ' '{print $2}')"
   [ -f "$NET" ] && say "network settings ($NET)" ok || say "network settings" no "$NET is missing"

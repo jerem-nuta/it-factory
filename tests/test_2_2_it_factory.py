@@ -108,3 +108,18 @@ def test_the_image_build_sees_every_file_it_copies():
     assert sources == ["requirements.txt", "itfactory"]
     for src in sources:
         assert (root / src).exists() and kept(src), f"{src} is left out of the build"
+
+
+def test_docker_keeps_everything_on_the_second_disk_and_waits_for_it():
+    """Step 1.0: sdb on /data, Docker in /data/docker, and Docker never starts on an empty folder of the system disk."""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    guide = (root / "DEPLOYMENT.md").read_text(encoding="utf-8")
+    step = guide[guide.index("**1.0 The disk `/data`"):guide.index("**1.3 Give it a name**")]
+    assert "LABEL=data /data xfs defaults,noatime,nofail 0 0" in step
+    assert '"data-root": "/data/docker"' in step and '"selinux-enabled": true' in step
+    assert "RequiresMountsFor=/data" in step and "docker.service.d/it-factory-data.conf" in step
+    assert "semanage fcontext -a -e /var/lib/docker /data/docker" in step and "restorecon -R /data/docker" in step
+    assert step.index("RequiresMountsFor=/data") < step.index("enable --now docker"), "Docker must wait for /data from its first start"
+    tune = (root / "scripts" / "tune-rocky.sh").read_text()
+    assert "{{.DockerRootDir}}" in tune and '"data-root"' in tune and "RequiresMountsFor" in tune
+    assert "df -BG --output=avail /var/lib/docker" not in tune, "the check must follow Docker's real folder"

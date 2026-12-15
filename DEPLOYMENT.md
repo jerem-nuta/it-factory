@@ -31,7 +31,7 @@ Version 2.2, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your
 | Installation | The server copies the code from Git and builds the image itself. | Nothing else to install: no registry, no runner. | [Option B](#option-b-the-image-comes-from-a-registry) |
 | Database | PostgreSQL 18, in a container next to IT Factory. Its files are in `/var/lib/postgresql/18/docker`, on the Docker volume `it-factory_db18`. | Simplest start. | [Migration 1](#migration-1-to-your-own-postgresql-server) |
 | Database network | The database publishes no port, and is alone with IT Factory on the internal Docker network `it-factory_database`: it cannot connect to anything, not the LAN, not the Internet, not even the server. From 2.2, the receiver of Flow logs (the same image, another command, no master key) is there too, to write its totals. On Kubernetes, a NetworkPolicy does the same. | If the database were ever broken into, it could not send data anywhere. | |
-| Server size (2.2) | 4 vCPU, 8 GB, a 100 GB disk for Docker for a lab; 8 vCPU and 16 GB for 5 Prism Centrals and 10,000 VMs with Flow logs. CPU type of the host (Rocky Linux 10 needs x86-64-v3). `scripts/tune-rocky.sh` sets the rest, and undoes it. | Rocky Linux 10 does not start on an older CPU model; the rest keeps syslog bursts and the database fast. | [Step 1](#step-1-prepare-the-server) |
+| Server size (2.2) | 4 vCPU, 16 GB, a 30 GB system disk, and a second disk (`sdb`) mounted on `/data`, where Docker keeps everything (`/data/docker`). 8 vCPU for 5 Prism Centrals and 10,000 VMs with Flow logs. CPU type of the host (Rocky Linux 10 needs x86-64-v3). `scripts/tune-rocky.sh` sets the rest, and undoes it. | The database and the images never fill the system disk; Docker does not start without `/data`, so it never starts on an empty folder. Rocky Linux 10 does not start on an older CPU model; the rest keeps syslog bursts and the database fast. | [Step 1](#step-1-prepare-the-server) |
 | Flow logs (2.2) | Off. When on: a container `it-factory-flows` listens on port 5514, TCP and UDP, on the address of the server, and reads only the Prism Centrals you list. It keeps totals (by hour 14 days, by day 90 days), never the lines. | VM traffic on the Dependency map without an API that Prism Central does not have yet. Docker publishes the port past firewalld, so the receiver checks the senders itself. | [Step 28](#step-28-flow-logs-optional) |
 | ZTF (2.2) | Off. When on: a container `it-factory-ztf`, built from ZTF 2.1.1 at its GitHub tag. It never gets the Docker socket and publishes no port; IT Factory gives it each job with a token on an internal network, the passwords of a run only in memory. | Cluster deployment with the Zero Touch Framework, without a runner VM. | [Step 29](#step-29-ztf-for-cluster-deployment-optional) |
 | Sign-in | Active Directory, two servers, always encrypted. | You asked for it. | [Step 7](#step-7-connect-active-directory) |
@@ -65,7 +65,7 @@ Version 2.2, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your
 
 | Tested | Not tested yet |
 |---|---|
-| The application, with 642 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, phone codes (set up, recovery codes, wrong codes, reset), Logs and monitoring (syslog to a real listener, /metrics with its token, Grafana and Prometheus files), ways in, New cluster from a scan, component types and categories, teams, approvals, projects, critical projects, subnet import and scan, the sign-in page and VPCs (1.3), licences (1.4), cluster booking (1.5), scans of every subnet, Network of the nodes, How to access its parts and the Categories list (1.6), Edit the whole cluster, network cards, text size and font, column widths and Export filters (1.7), the AHV bond modes, trunk network cards and Versions (1.8), the network of the nodes in Edit the whole cluster and the switches that follow it (1.8a), IT demands from the designer to done, Versions from Prism (with Prism's answers played from its official client), the address of IT Factory, and code quality checks (1.9), and trusting the CA of a server, from a Prism error too (1.9a), and the automation of IT demands against a stand-in Prism Central and a webhook over HTTPS (1.9b; the AWX step was removed in 2.2), the Replication page and the exports to a stand-in S3 endpoint that checks every signature (2.0), and for 2.2 the new name (old backups and old tokens still open, the stored name changes, the old key label is kept), the Flow logs receiver (TCP and UDP framing, JSON and key=value lines, the allow-list, totals by hour and day, folding above 100,000 pairs, cleaning, health and metrics) and the ZTF job server with a stand-in `ztf` command (token, one job per cluster, passwords masked in the log, stop, refusals). The demo: the menu entry on every page, its own window, an admin gets both views and a user only hers, no secret in the recordings, and nothing sent to the API (a change in the demo was checked against the real server: maintenance stayed off). Streaming replication was played on PostgreSQL 18.7 with the same certificate, pg_hba.conf, role, slot and pg_basebackup options as the script: TLS only, live changes, a read-only standby, promotion. A database made by the real 1.4 then opened by 1.5: nothing changed, the bookings start empty. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. Every test ran on PostgreSQL 18.7; GitLab and GitHub run them again on PostgreSQL 18 at each push. The 2.2 add-on images were not built in my workspace (no Docker there): their files were checked with `docker compose config`, `bash -n` and ShellCheck, so build them once with Test 1 and steps 28 and 29 | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| The application, with 643 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, phone codes (set up, recovery codes, wrong codes, reset), Logs and monitoring (syslog to a real listener, /metrics with its token, Grafana and Prometheus files), ways in, New cluster from a scan, component types and categories, teams, approvals, projects, critical projects, subnet import and scan, the sign-in page and VPCs (1.3), licences (1.4), cluster booking (1.5), scans of every subnet, Network of the nodes, How to access its parts and the Categories list (1.6), Edit the whole cluster, network cards, text size and font, column widths and Export filters (1.7), the AHV bond modes, trunk network cards and Versions (1.8), the network of the nodes in Edit the whole cluster and the switches that follow it (1.8a), IT demands from the designer to done, Versions from Prism (with Prism's answers played from its official client), the address of IT Factory, and code quality checks (1.9), and trusting the CA of a server, from a Prism error too (1.9a), and the automation of IT demands against a stand-in Prism Central and a webhook over HTTPS (1.9b; the AWX step was removed in 2.2), the Replication page and the exports to a stand-in S3 endpoint that checks every signature (2.0), and for 2.2 the new name (old backups and old tokens still open, the stored name changes, the old key label is kept), the Flow logs receiver (TCP and UDP framing, JSON and key=value lines, the allow-list, totals by hour and day, folding above 100,000 pairs, cleaning, health and metrics) and the ZTF job server with a stand-in `ztf` command (token, one job per cluster, passwords masked in the log, stop, refusals). The demo: the menu entry on every page, its own window, an admin gets both views and a user only hers, no secret in the recordings, and nothing sent to the API (a change in the demo was checked against the real server: maintenance stayed off). Streaming replication was played on PostgreSQL 18.7 with the same certificate, pg_hba.conf, role, slot and pg_basebackup options as the script: TLS only, live changes, a read-only standby, promotion. A database made by the real 1.4 then opened by 1.5: nothing changed, the bookings start empty. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. Every test ran on PostgreSQL 18.7; GitLab and GitHub run them again on PostgreSQL 18 at each push. The 2.2 add-on images were not built in my workspace (no Docker there): their files were checked with `docker compose config`, `bash -n` and ShellCheck, so build them once with Test 1 and steps 28 and 29. The `/data` disk of step 1.0 (mount, `data-root`, Docker waiting for `/data`, SELinux labels) was checked in the guide and with `tune-rocky.sh check`, not on a real Rocky Linux 10 server: run its Check once | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
 | Every Docker command of this guide: install, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:18`. My workspace cannot download them, so I used equivalents. PostgreSQL 18 itself: run Part 2 on your server |
 | SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux. The updater building and restarting real containers. The Prometheus and Grafana containers of `scripts/setup-monitoring.sh` and the Helm ServiceMonitor: their files were checked, not run. A real phone app: codes were computed as the apps do (RFC 6238 test values) |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers |
@@ -96,13 +96,15 @@ Replace them with yours.
 
 **Size of the VM** (2.2):
 
-| | Lab, a few clusters | 5 Prism Centrals, 10,000 VMs, Flow logs on |
+| | Your server | 5 Prism Centrals, 10,000 VMs, Flow logs on |
 |---|---|---|
 | vCPU | 4 | 8 |
-| Memory | 8 GB | 16 GB |
-| System disk | 30 GB | 30 GB |
-| Second disk, for Docker (`/var/lib/docker`: images, the database, the traffic totals) | 100 GB | 200 GB |
+| Memory | 16 GB | 16 GB |
+| System disk (`/`: Rocky Linux, `/opt/it-factory`, the nightly backups) | 30 GB | 30 GB |
+| Second disk, `sdb`, mounted on `/data` (Docker in `/data/docker`: images, the database, the traffic totals, the add-ons) | 100 GB | 200 GB |
 | Network card | 1, with 2 queues | 1, with 4 queues |
+
+The nightly backups stay on the system disk, apart from the database: if one disk is lost, the other still has a copy. Copy them off the server too (Step 9).
 
 The CPU type matters: Rocky Linux 10 needs x86-64-v3 (AVX2), and the encryption of every secret uses AES-NI. On Nutanix AHV, with the VM off, from a CVM (as `nutanix`):
 
@@ -114,18 +116,28 @@ acli vm.nic_get "$VM"
 
 Then, with the MAC address the last line shows, give its card 4 queues: `acli vm.nic_update "$VM" <that MAC> queues=4` (2 for a lab). On Proxmox, set its CPU type to `host`.
 
-**1.0 The disk for Docker**, before Docker is installed. The command formats only a disk with nothing on it, and stops otherwise:
+**1.0 The disk `/data`, for Docker**, before Docker is installed. The first command formats only a disk with nothing on it, and stops otherwise:
 
 ```bash
 lsblk -dno NAME,SIZE,TYPE | awk '$3 == "disk"'
-read -rp "Disk for Docker, as listed above (such as sdb): " DISK
-[ -b "/dev/$DISK" ] && [ -z "$(lsblk -no FSTYPE,MOUNTPOINT "/dev/$DISK" | tr -d ' \n')" ] && sudo mkfs.xfs -q -L docker "/dev/$DISK" && echo "Formatted /dev/$DISK" || echo "Stop: /dev/$DISK is not an empty disk."
-grep -q 'LABEL=docker' /etc/fstab || echo 'LABEL=docker /var/lib/docker xfs defaults,noatime 0 0' | sudo tee -a /etc/fstab
-sudo mkdir -p /var/lib/docker && sudo systemctl daemon-reload && sudo mount /var/lib/docker && sudo restorecon -R /var/lib/docker
-df -h /var/lib/docker
+read -rp "Second disk, as listed above (such as sdb): " DISK
+[ -b "/dev/$DISK" ] && [ -z "$(lsblk -no FSTYPE,MOUNTPOINT "/dev/$DISK" | tr -d ' \n')" ] && sudo mkfs.xfs -q -L data "/dev/$DISK" && echo "Formatted /dev/$DISK" || echo "Stop: /dev/$DISK is not an empty disk."
 ```
 
-The last line shows the size of the new disk on `/var/lib/docker`.
+Then mount it on `/data`, tell Docker to keep everything in `/data/docker`, and stop Docker from starting when `/data` is not there:
+
+```bash
+grep -q 'LABEL=data' /etc/fstab || echo 'LABEL=data /data xfs defaults,noatime,nofail 0 0' | sudo tee -a /etc/fstab
+sudo mkdir -p /data && sudo systemctl daemon-reload && { mountpoint -q /data || sudo mount /data; } && sudo mkdir -p /data/docker
+sudo mkdir -p /etc/docker /etc/systemd/system/docker.service.d
+printf '{\n  "data-root": "/data/docker",\n  "selinux-enabled": true\n}\n' | sudo tee /etc/docker/daemon.json
+printf '[Unit]\nRequiresMountsFor=/data\n' | sudo tee /etc/systemd/system/docker.service.d/it-factory-data.conf
+df -h /data
+```
+
+The last line shows the size of the second disk on `/data`.
+
+Why `nofail` and `RequiresMountsFor`: if `sdb` is missing one day, the server still starts and you can sign in to it, but Docker stays stopped. Without this, Docker would start on an empty `/data/docker` on the system disk, and IT Factory would come up with an empty database.
 
 **1.1 Install Docker.** The first line matters on Rocky Linux 10: without `kernel-modules-extra` and `iptables-nft`, Docker cannot set up its network and does not start.
 
@@ -138,7 +150,9 @@ sudo reboot
 
 ```bash
 sudo dnf config-manager --add-repo https://download.docker.com/linux/rocky/docker-ce.repo
-sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin policycoreutils-python-utils
+sudo semanage fcontext -l -C | grep -q '^/data/docker = /var/lib/docker' || sudo semanage fcontext -a -e /var/lib/docker /data/docker
+sudo restorecon -R /data/docker
 sudo systemctl enable --now docker
 ```
 
@@ -154,23 +168,15 @@ sudo docker -H unix:///var/run/docker.sock info
 
 You see a `Client:` part, then a `Server:` part. If a line fails, the next ones do not run: see [Docker does not start](#docker-does-not-start).
 
-**1.2 Keep SELinux on, and let Docker use it.** Rocky Linux turns SELinux on by itself, but Docker does not use it for its containers unless you ask.
+**1.2 Keep SELinux on, and let Docker use it.** Rocky Linux turns SELinux on by itself, but Docker does not use it for its containers unless you ask: `"selinux-enabled": true` in `daemon.json` (step 1.0) asks for it. The `semanage` line of step 1.1 gives `/data/docker` the SELinux labels of `/var/lib/docker`, the folder Docker uses by default.
 
 ```bash
 getenforce
-ls /etc/docker/daemon.json
+sudo docker info --format '{{.DockerRootDir}} {{.SecurityOptions}}'
 ```
 
-You see `Enforcing`, then `No such file or directory`. Now:
+You see `Enforcing`, then `/data/docker` and a list with `name=selinux`.
 
-```bash
-sudo mkdir -p /etc/docker
-echo '{ "selinux-enabled": true }' | sudo tee /etc/docker/daemon.json
-sudo systemctl restart docker
-```
-
-> **If `daemon.json` already exists**, do not run the `echo` line: add `"selinux-enabled": true` inside the file instead.
->
 > **If other containers already run on this server**, the setting applies to them too. Those that use a folder of the server need `:z` after its name, or they get `Permission denied`.
 
 There is nothing else to set: the files of IT Factory already carry their SELinux label, and Docker may use any port.
@@ -187,12 +193,13 @@ The reverse zone of the subnet must exist. On FreeIPA, if it does not: `ipa dnsz
 **Check:**
 
 ```bash
-sudo docker info --format '{{.SecurityOptions}}'
+sudo docker info --format '{{.DockerRootDir}} {{.SecurityOptions}}'
+systemctl show docker -p RequiresMountsFor
 sudo docker run --rm hello-world
 getent hosts it-factory.myhomelab.local dc01.myhomelab.local dc02.myhomelab.local
 ```
 
-You see a line with `name=selinux`, then `Hello from Docker!`, then three addresses. There is nothing to open in the firewall: Docker opens ports 80 and 443 itself.
+You see `/data/docker` with `name=selinux`, then `RequiresMountsFor=/data`, then `Hello from Docker!`, then three addresses. There is nothing to open in the firewall: Docker opens ports 80 and 443 itself.
 
 ## Step 2. Put the code on GitLab or GitHub
 
@@ -974,7 +981,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `642 passed`. If the test container cannot reach the Debian mirror to install Git and ssh-keygen, you see `631 passed, 11 skipped`: the 10 tests of the updater and the test of the signing key need them. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `643 passed`. If the test container cannot reach the Debian mirror to install Git and ssh-keygen, you see `632 passed, 11 skipped`: the 10 tests of the updater and the test of the signing key need them. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 From 1.9, GitLab and GitHub first check the code quality: `ruff check .` for Python (rules in `ruff.toml`: errors, likely bugs, security, docstrings) and, in `frontend`, `npm run lint` (ESLint) and `npm run format` (Prettier). To run them on your PC, in the folder of the code:
 
@@ -1900,15 +1907,24 @@ Still not? This line gives the real reason:
 sudo journalctl -u docker -b --no-pager | grep 'failed to start daemon' | tail -1
 ```
 
+If `systemctl status docker` says `Dependency failed`, `/data` is not mounted: Docker waits for it on purpose (step 1.0). Look at the disk, then start Docker again:
+
+```bash
+lsblk -o NAME,SIZE,LABEL,MOUNTPOINT
+sudo mount /data && sudo systemctl start docker
+```
+
+If `sdb` no longer shows, put the disk back on the VM in Prism; if it is lost, install a new disk with step 1.0 and restore the last backup ([Test 7](#test-7-the-backup-works)).
+
 ## Where things are
 
 | What | Where | In the backup? |
 |---|---|---|
 | Master key | `/etc/it-factory/master.key` | **No. Save it yourself** |
 | Settings of the server | `/opt/it-factory/.env` | No |
-| Everything people enter | Docker volume `it-factory_db18` (PostgreSQL 18) | Yes |
+| Everything people enter | Docker volume `it-factory_db18` (PostgreSQL 18), in `/data/docker/volumes` on the second disk | Yes |
 | Address of the database after migration 1 | Docker volume `it-factory_data`, encrypted | No |
-| Nightly backups | `/opt/it-factory/backups` | |
+| Nightly backups | `/opt/it-factory/backups`, on the system disk | |
 | Categories, component types, their main names and icons | In the database | Yes |
 | Update files and the answers of the updater | `/var/lib/it-factory-updates` | No |
 | Keys that may sign updates | `/etc/it-factory/update-signers` | No |
