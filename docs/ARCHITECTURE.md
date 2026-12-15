@@ -164,7 +164,7 @@ flowchart TB
 | Host | Rocky Linux 10 VM on Nutanix AHV; SELinux enforcing; firewalld |
 | Runtime | Docker Compose, project `it-factory`: `app` (Python 3.13), `db` (PostgreSQL 18) on an internal network the host itself cannot reach; optional Prometheus and Grafana (profile `monitoring`); from 2.2, `flows` (the receiver of Flow logs, the same image, profile `flows`) and `ztf` (ZTF 2.1.1 with a job server, profile `ztf`), each off by default |
 | Networks | `default` (browsers, directories, Prism, scans); `database` (internal: the database, IT Factory, and from 2.2 the flow receiver); `monitoring` (internal); `addons` (internal, 2.2: IT Factory and ZTF) |
-| Sizing (2.2) | 4 vCPU, 8 GB, a 100 GB XFS disk for Docker in a lab; 8 vCPU, 16 GB, 200 GB for 5 Prism Centrals and 10,000 VMs; CPU type of the host (x86-64-v3, AES-NI); `scripts/tune-rocky.sh` for the rest |
+| Sizing (2.2) | Jerem's server: 4 vCPU, 16 GB, 30 GB for `/`, and `sdb` (XFS, 100 GB or more) on `/data`, where Docker keeps everything (`data-root: /data/docker`; Docker waits for `/data`); 8 vCPU and 200 GB for 5 Prism Centrals and 10,000 VMs; CPU type of the host (x86-64-v3, AES-NI); `scripts/tune-rocky.sh` for the rest |
 | Alternative | Kubernetes with the Helm chart (NetworkPolicy for the database, ServiceMonitor) |
 | TLS | Your certificate, or a self-signed one IT Factory makes for its address |
 | Code | GitLab `jerem/it-factory` and GitHub `jerem-nuta/it-factory`; CI: lint (ruff, ESLint, Prettier), tests on PostgreSQL 18, image, Trivy and SBOM |
