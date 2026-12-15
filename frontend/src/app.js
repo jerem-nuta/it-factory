@@ -14687,6 +14687,36 @@ class Demands extends Base {
   }
   // While its automation runs, the open demand is read again every 2 seconds.
   // 2.2, Ask for a subnet: the free subnets that fit, the smallest first; the others by hand. Read when the demand opens.
+  // 2.2: where the subnet was created in Prism, cluster by cluster; Create in Prism again where it failed
+  prismVals(d, guard) {
+    const rows = (d.ask && d.ask.prism) || [];
+    if (!rows.length) return { inPrism: false };
+    const busy = rows.some((r) => r.state === 'waiting' || r.state === 'running'),
+      failed = rows.filter((r) => r.state === 'failed');
+    this.follow(busy);
+    const W = {
+      waiting: ['Waiting', '#eef1f8', '#55607f'],
+      running: ['Creating…', '#e3e9ff', '#101a3a'],
+      created: ['Created', '#dff3e4', '#14532d'],
+      exists: ['Already there', '#dff3e4', '#14532d'],
+      failed: ['Not created', '#fde2e1', '#7a1712'],
+    };
+    return {
+      inPrism: true,
+      prismRows: rows.map((r) => ({
+        name: r.name,
+        where: r.region + (r.pc ? ' · ' + r.pc : ''),
+        st: W[r.state][0],
+        stBg: W[r.state][1],
+        stFg: W[r.state][2],
+        detail: r.detail,
+      })),
+      prismBusy: busy ? 'Prism Central is working on it. This page follows it.' : '',
+      canAgain: !busy && failed.length > 0 && d.canTeam,
+      againLabel: 'Create in Prism again on ' + failed.map((r) => r.name).join(', '),
+      again: guard(() => act('POST', '/api/demands/' + d.id + '/subnet/prism', { clusters: failed.map((r) => r.cl) }, 'Prism Central is asked again')),
+    };
+  }
   giveVals(d, guard) {
     if (!d.ask || !d.canWork) return { give: false };
     const g = this.state.gv;
@@ -14696,6 +14726,7 @@ class Demands extends Base {
     }
     if (!g.data) return { give: true, giveLoading: !g.err, giveErr: g.err || '', giveOpts: [], giveOthers: [] };
     const up = (o) => this.setState({ gv: { ...g, ...o } });
+    const inPrism = (g.data.prism || []).filter((t) => t.ok && (g.pr || {})[t.id]);
     const all = g.data.fits.concat(g.hand ? g.data.others : []),
       sel = all.find((x) => x.id === g.pick) || g.data.fits[0] || null;
     const row = (x, other) => ({
@@ -14705,7 +14736,7 @@ class Demands extends Base {
       head: (x.vlan ? 'VLAN ' + x.vlan + ' · ' : '') + x.cidr,
       tag: other ? 'By hand' : x.best ? 'Smallest that fits' : x.room >= g.data.need * 4 ? 'Larger than needed' : 'Fits',
       tagBg: other ? '#fff4d6' : x.best ? '#dff3e4' : '#eef1f8',
-      line: nOf(x.room, 'address', 'addresses') + (x.gw ? ' · gateway ' + x.gw : '') + (x.st ? ' · stretched: ' + x.sites.join(' and ') + (x.how ? ', ' + x.how : '') : ' · one site'),
+      line: nOf(x.room, 'address', 'addresses') + (x.gw ? ' · gateway ' + x.gw : '') + (x.st ? ' · stretched: ' + andList(x.sites) + (x.how ? ', ' + x.how : '') : ' · one site'),
       reach: x.reach.length ? 'Reaches ' + x.reach.join(', ') : 'Not used on a cluster yet',
       border: !!sel && sel.id === x.id ? '#2346e8' : '#dce1ee',
       bg: !!sel && sel.id === x.id ? '#f3f6ff' : '#ffffff',
@@ -14735,12 +14766,29 @@ class Demands extends Base {
       askerName: d.whoName,
       teamOwner: team,
       cantGive: !sel || !(g.name || '').trim(),
-      giveLabel: sel ? 'Give ' + (sel.vlan ? 'VLAN ' + sel.vlan : sel.cidr) : 'Give it',
+      giveLabel: sel ? 'Give ' + (sel.vlan ? 'VLAN ' + sel.vlan : sel.cidr) + (inPrism.length ? ' and create it in Prism on ' + inPrism.map((t) => t.name).join(', ') : '') : 'Give it',
+      prismTargets: (g.data.prism || []).map((t) => ({
+        domId: 'dg-p-' + t.id,
+        name: t.name,
+        where: t.region + (t.pc ? ' · through ' + t.pc : ''),
+        on: !!(g.pr || {})[t.id] && t.ok,
+        off: !t.ok,
+        why: t.why,
+        toggle: () => up({ pr: { ...(g.pr || {}), [t.id]: !(g.pr || {})[t.id] } }),
+      })),
+      hasPrism: (g.data.prism || []).length > 0,
+      showPool: g.data.pool && inPrism.length > 0,
+      poolFrom: g.pf || (sel && sel.pool ? sel.pool[0] : ''),
+      poolTo: g.pt || (sel && sel.pool ? sel.pool[1] : ''),
+      onPoolFrom: (e) => up({ pf: e.target.value.trim() }),
+      onPoolTo: (e) => up({ pt: e.target.value.trim() }),
+      poolHelp: sel ? 'Inside ' + sel.cidr + ', without the gateway' + (sel.gw ? ' ' + sel.gw : '') + '. The VMs of each cluster get their address from it.' : '',
       giveIt: guard(async () => {
         if (!sel) return;
-        const other = !g.data.fits.some((x) => x.id === sel.id);
+        const other = !g.data.fits.some((x) => x.id === sel.id),
+          pool = g.data.pool && inPrism.length ? { poolFrom: g.pf || (sel.pool || [])[0] || '', poolTo: g.pt || (sel.pool || [])[1] || '' } : {};
         try {
-          const r = await call('POST', '/api/demands/' + d.id + '/subnet', { subnet: sel.id, name: (g.name || '').trim(), owner: g.owner, byHand: other });
+          const r = await call('POST', '/api/demands/' + d.id + '/subnet', { subnet: sel.id, name: (g.name || '').trim(), owner: g.owner, byHand: other, prism: inPrism.map((t) => t.id), ...pool });
           if (r.state) set(r.state);
           toast('Given: ' + sel.cidr + '. The demand is done.');
           this.setState({ gv: null });
@@ -14762,7 +14810,8 @@ class Demands extends Base {
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
         .slice(0, 40);
-      this.setState({ gv: { id, data, pick: (data.fits[0] || {}).id || '', name, owner: 'asker', hand: false, err: '' } });
+      const pr = Object.fromEntries((data.prism || []).filter((t) => t.ok).map((t) => [t.id, true]));
+      this.setState({ gv: { id, data, pick: (data.fits[0] || {}).id || '', name, owner: 'asker', hand: false, err: '', pr, pf: '', pt: '' } });
     } catch (e) {
       this.setState({ gv: { id, data: null, err: e.message } });
     }
@@ -14857,6 +14906,7 @@ class Demands extends Base {
         canCancel: d.mine && live,
         ...demAutoVals(d, s.rerun === d.id),
         ...this.giveVals(d, guard),
+        ...this.prismVals(d, guard),
       },
       note: s.note,
       onNote: (e) => this.setState({ note: e.target.value }),
@@ -15285,9 +15335,12 @@ const demNum = (v) => (v === '' || v === null || v === undefined || isNaN(+v) ? 
 // 2.2: Ask for a subnet. People never type a VLAN or a range: the team gives a free subnet, already on the switches.
 // A region first (the region of a Prism Central), then the clusters of that region; two sites when stretched.
 const SA_ROOM = (n) => Math.ceil(Math.max(1, n) * ((DEM().subnetAsk || {}).grow || 1.2));
+const SA_SITES = 4; // stretched: two production sites, and up to two more (a witness site, a cloud...)
+// "A and B", "A, B and C": the sites of a stretched subnet, read as a sentence
+const andList = (xs) => (xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]);
 const SA_SIZE = (need) => [30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20].find((p) => 2 ** (32 - p) - 3 >= need) || 20;
 class SubnetAsk extends Base {
-  state = { env: '', st: false, r: ['', ''], on: [{}, {}], what: '', n: '', ip: 'pool', fw: [], why: '', needed: '', err: '', busy: false };
+  state = { env: '', st: false, ns: 2, r: ['', '', '', ''], on: [{}, {}, {}, {}], what: '', n: '', ip: 'pool', fw: [], why: '', needed: '', err: '', busy: false };
   renderVals() {
     const s = this.state,
       A = DEM().subnetAsk || { on: false, regions: [], free: [], envs: [] },
@@ -15296,10 +15349,13 @@ class SubnetAsk extends Base {
     const back = () => go('Demands');
     if (!A.on) return { off: true, on: false, back };
     const env = s.env || A.envs[0] || '',
-      count = s.st ? 2 : 1;
-    const regionAt = (i) => (names.includes(s.r[i]) && !(i === 1 && s.r[1] === regionAt(0)) ? s.r[i] : i === 1 ? names.find((x) => x !== regionAt(0)) || '' : names[0] || '');
+      count = s.st ? Math.min(SA_SITES, Math.max(2, s.ns), Math.max(2, names.length)) : 1;
+    // each site in a region of its own: a region taken by an earlier site is not offered again
+    const regs = [];
+    for (let k = 0; k < count; k++) regs.push(names.includes(s.r[k]) && !regs.includes(s.r[k]) ? s.r[k] : names.find((x) => !regs.includes(x)) || '');
+    const regionAt = (i) => regs[i] || '';
     const picked = [];
-    const sites = [0, 1].slice(0, count).map((i) => {
+    const sites = [0, 1, 2, 3].slice(0, count).map((i) => {
       const region = regionAt(i),
         reg = R.find((x) => x.name === region) || { clusters: [] };
       const clusters = reg.clusters.map((c) => {
@@ -15323,21 +15379,30 @@ class SubnetAsk extends Base {
         title: s.st ? 'Site ' + (i + 1) : 'Site',
         selId: 'sa-r' + i,
         region,
-        regions: names.filter((x) => i === 0 || x !== regionAt(0)).map((x) => ({ v: x, t: x })),
+        regions: names.filter((x) => !regs.slice(0, i).includes(x)).map((x) => ({ v: x, t: x })),
+        canRemove: s.st && i >= 2,
+        removeAria: 'Remove site ' + (i + 1),
+        remove: () =>
+          this.setState({
+            ns: count - 1,
+            r: s.r.filter((_, k) => k !== i).concat(''),
+            on: s.on.filter((_, k) => k !== i).concat({}),
+          }),
         clLabel: 'Clusters to apply it to, in ' + region,
         clusters,
         none: reg.clusters.length ? '' : 'No cluster in this region.',
         onRegion: (e) => {
-          const r = [regionAt(0), regionAt(1)],
+          const r = [0, 1, 2, 3].map((k) => regionAt(k)),
             o = s.on.slice();
           r[i] = e.target.value;
           o[i] = {};
-          if (i === 0 && r[1] === r[0]) o[1] = {};
           this.setState({ r, on: o, err: '' });
         },
       };
     });
-    const sitesOut = [0, 1].slice(0, count).map((i) => ({ region: regionAt(i), cls: ((R.find((g) => g.name === regionAt(i)) || {}).clusters || []).filter((c) => s.on[i][c.id]).map((c) => c.id) }));
+    const sitesOut = [0, 1, 2, 3]
+      .slice(0, count)
+      .map((i) => ({ region: regionAt(i), cls: ((R.find((g) => g.name === regionAt(i)) || {}).clusters || []).filter((c) => s.on[i][c.id]).map((c) => c.id) }));
     const n = +s.n || 0,
       need = SA_ROOM(n || 1),
       fits = A.free.filter((f) => f.st === s.st && (!f.envs.length || f.envs.includes(env)) && f.room >= need && picked.every((id) => f.reach.includes(id))).length;
@@ -15407,7 +15472,12 @@ class SubnetAsk extends Base {
       stFw: s.st ? 650 : 500,
       toOne: () => this.setState({ st: false, err: '' }),
       toSt: () => this.setState({ st: true, err: '' }),
-      whereHelp: s.st ? 'Your VMs keep the same addresses on both sites. For each site, pick a region, then its clusters.' : 'Pick the region, then the clusters where your VMs run.',
+      whereHelp: s.st
+        ? 'Your VMs keep the same addresses on every site: the two production sites, and a third or fourth if needed (a witness site, a cloud). For each site, pick a region, then its clusters.'
+        : 'Pick the region, then the clusters where your VMs run.',
+      canAdd: s.st && count < Math.min(SA_SITES, names.length),
+      addSite: () => this.setState({ ns: count + 1 }),
+      addHelp: 'Up to ' + SA_SITES + ' sites, each in a region of its own.',
       sites,
       what: s.what,
       onWhat: (e) => this.setState({ what: e.target.value }),
@@ -15470,9 +15540,10 @@ class FreeSubnets extends Base {
   renderVals() {
     const s = this.state,
       A = DEM().subnetAsk || { on: false, approve: true, team: '', time: '', regions: [] },
-      ask = s.ask || { on: A.on, approve: A.approve, team: A.team, time: A.time },
+      ask = s.ask || { on: A.on, approve: A.approve, team: A.team, time: A.time, prismAcc: A.prismAcc || '', dns: (A.dns || []).join(', '), domain: A.domain || '' },
       upAsk = (o) => this.setState({ ask: { ...ask, ...o } }),
-      changedAsk = JSON.stringify([ask.on, ask.approve, ask.team, ask.time]) !== JSON.stringify([A.on, A.approve, A.team, A.time]);
+      keysAsk = (o) => JSON.stringify([o.on, o.approve, o.team, o.time, o.prismAcc || '', typeof o.dns === 'string' ? o.dns : (o.dns || []).join(', '), o.domain || '']),
+      changedAsk = keysAsk(ask) !== keysAsk(A);
     const R = A.regions,
       clName = (id) => (R.flatMap((g) => g.clusters).find((c) => c.id === id) || {}).name,
       els = (x) => uniq(x.els.map((i) => clName(i) || (S.elements.find((e) => e.id === i) || {}).name).filter(Boolean));
@@ -15505,22 +15576,27 @@ class FreeSubnets extends Base {
     if (edX) {
       const e = s.ed,
         names = R.map((g) => g.name),
-        regionAt = (i) => (names.includes(e.r[i]) && !(i === 1 && e.r[1] === regionAt(0)) ? e.r[i] : i === 1 ? names.find((x) => x !== regionAt(0)) || '' : names[0] || '');
+        count = Math.min(SA_SITES, Math.max(2, e.n || 2), Math.max(2, names.length)),
+        regs = [];
+      for (let k = 0; k < count; k++) regs.push(names.includes(e.r[k]) && !regs.includes(e.r[k]) ? e.r[k] : names.find((x) => !regs.includes(x)) || '');
+      const regionAt = (i) => regs[i] || '';
       const upEd = (o) => this.setState({ ed: { ...e, ...o }, edErr: '' });
       const edSites = e.st
-        ? [0, 1].map((i) => {
+        ? [0, 1, 2, 3].slice(0, count).map((i) => {
             const reg = R.find((g) => g.name === regionAt(i)) || { clusters: [] };
             return {
               title: 'Site ' + (i + 1),
               selId: 'fs-r' + i,
               region: regionAt(i),
-              regions: names.filter((x) => i === 0 || x !== regionAt(0)).map((x) => ({ v: x, t: x })),
+              regions: names.filter((x) => !regs.slice(0, i).includes(x)).map((x) => ({ v: x, t: x })),
+              canRemove: i >= 2,
+              removeAria: 'Remove site ' + (i + 1),
+              remove: () => upEd({ n: count - 1, r: e.r.filter((_, k) => k !== i).concat(''), on: e.on.filter((_, k) => k !== i).concat({}) }),
               onRegion: (ev) => {
-                const r = [regionAt(0), regionAt(1)],
+                const r = [0, 1, 2, 3].map((k) => regionAt(k)),
                   on = e.on.slice();
                 r[i] = ev.target.value;
                 on[i] = {};
-                if (i === 0 && r[1] === r[0]) on[1] = {};
                 upEd({ r, on });
               },
               clusters: reg.clusters.map((c) => ({
@@ -15543,6 +15619,8 @@ class FreeSubnets extends Base {
         toggleEdSt: () => upEd({ st: !e.st }),
         edOne: e.st ? '' : 'On one site: it works on the clusters of Used on (' + (els(edX).join(', ') || 'none yet') + '). Change them in Edit, in Network.',
         edSites,
+        edCanAdd: e.st && count < Math.min(SA_SITES, names.length),
+        edAdd: () => upEd({ n: count + 1 }),
         edFvn: e.how !== 'fabric',
         edFab: e.how === 'fabric',
         pickFvn: () => upEd({ how: 'fvn' }),
@@ -15556,7 +15634,9 @@ class FreeSubnets extends Base {
             ? {
                 on: true,
                 how: e.how,
-                sites: [0, 1].map((i) => ({ region: regionAt(i), cls: ((R.find((g) => g.name === regionAt(i)) || {}).clusters || []).filter((c) => e.on[i][c.id]).map((c) => c.id) })),
+                sites: [0, 1, 2, 3]
+                  .slice(0, count)
+                  .map((i) => ({ region: regionAt(i), cls: ((R.find((g) => g.name === regionAt(i)) || {}).clusters || []).filter((c) => e.on[i][c.id]).map((c) => c.id) })),
               }
             : { on: false };
           try {
@@ -15579,8 +15659,9 @@ class FreeSubnets extends Base {
           id: x.id,
           st,
           how: x.stretch.how || 'fvn',
-          r: [0, 1].map((i) => (sites[i] || {}).region || ''),
-          on: [0, 1].map((i) => Object.fromEntries(((sites[i] || {}).cls || []).map((c) => [c, true]))),
+          n: Math.max(2, sites.length),
+          r: [0, 1, 2, 3].map((i) => (sites[i] || {}).region || ''),
+          on: [0, 1, 2, 3].map((i) => Object.fromEntries(((sites[i] || {}).cls || []).map((c) => [c, true]))),
         },
       });
     };
@@ -15595,11 +15676,24 @@ class FreeSubnets extends Base {
       teamOpts: [{ v: '', t: 'The admins' }].concat(S.teams.map((t) => ({ v: t.id, t: t.name }))),
       askTime: ask.time,
       onAskTime: (e) => upAsk({ time: e.target.value }),
+      askAcc: ask.prismAcc,
+      onAskAcc: (e) => upAsk({ prismAcc: e.target.value }),
+      accOpts: [{ v: '', t: 'None: give without creating in Prism' }].concat(S.accounts.filter((a) => !a.approval).map((a) => ({ v: a.id, t: a.name }))),
+      askDns: ask.dns,
+      onAskDns: (e) => upAsk({ dns: e.target.value }),
+      askDomain: ask.domain,
+      onAskDomain: (e) => upAsk({ domain: e.target.value }),
       cantSaveAsk: !changedAsk,
       askNote: A.on ? 'Offered now. People find it in IT demands, Forms, Network.' : 'Not offered yet.',
       saveAsk: async () => {
         if (readOnly()) return roToast();
-        if (await act('PUT', '/api/subnet-ask', ask, ask.on ? 'Ask for a subnet is offered' : 'Ask for a subnet is not offered')) this.setState({ ask: null });
+        const body = {
+          ...ask,
+          dns: String(ask.dns || '')
+            .split(/[\s,;]+/)
+            .filter(Boolean),
+        };
+        if (await act('PUT', '/api/subnet-ask', body, ask.on ? 'Ask for a subnet is offered' : 'Ask for a subnet is not offered')) this.setState({ ask: null });
       },
       hasStock: stock.length > 0,
       noStock: stock.length ? '' : 'No free subnet yet. Mark some free below, or among those that look free.',
@@ -15637,7 +15731,7 @@ class FreeSubnets extends Base {
           rowBg: s.ed && s.ed.id === x.id ? '#fdf6f5' : '#ffffff',
           name: x.name,
           net: x.cidr + (x.vlan ? ' · VLAN ' + x.vlan : '') + ' · ' + nOf(x.room, 'address', 'addresses'),
-          where: x.stretch.on ? 'Stretched: ' + x.stretch.sites.map((t) => t.region).join(' and ') : 'One site',
+          where: x.stretch.on ? 'Stretched: ' + andList(x.stretch.sites.map((t) => t.region)) : 'One site',
           reach: x.stretch.on
             ? x.stretch.sites.map((t) => t.names.join(', ')).join(' · ') + (x.stretch.howText ? ' · ' + x.stretch.howText : '')
             : els(x).length

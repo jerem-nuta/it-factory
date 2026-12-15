@@ -2,12 +2,12 @@
 
 A person cannot know the VLAN or the range (Jerem, 15 December), so the form never asks for them. They say:
 - the environment;
-- one site, or stretched across two sites;
+- one site, or stretched across sites: two production sites, and up to two more (a witness site, a cloud...);
 - for each site, a region (the region of a Prism Central), then the clusters of that region to apply it to;
 - what it is for, about how many machines, cluster pool or fixed addresses, firewall openings, and why.
 
 IT Factory never computes a new range or VLAN (Jerem's choice). An admin marks subnets Free; a stretched subnet is defined
-by an admin too: its two sites, the clusters it reaches on each, and how it is stretched. After the manager approves, the
+by an admin too: its sites (two to four), the clusters it reaches on each, and how it is stretched. After the manager approves, the
 team that answers gets the free subnets that fit, the smallest first, gives one, and the demand is done.
 
 What fits a demand:
@@ -26,15 +26,17 @@ import ipaddress
 import json
 import math
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import config, net, prism
-from ..core import Ctx, Stop, admin, get_setting, put_setting, signed_in
-from ..tables import Demand, Element, IpAddress, Setting, Subnet, Team, now
+from .. import automation, config, db, net, prism, prismnet, web
+from ..core import Ctx, Stop, admin, client_ip, get_setting, put_setting, record, signed_in
+from ..tables import Account, Demand, Element, IpAddress, Setting, Subnet, Team, now
 from . import demands
 
 router = APIRouter(prefix="/api")
@@ -42,7 +44,9 @@ router = APIRouter(prefix="/api")
 FORM_ID = "subnet"  # demands sent with Ask for a subnet; no form row: the form is built in
 FORM_NAME = "Ask for a subnet"
 NOREG = "Without a region"  # clusters whose Prism Central has no region (2.1, Edit, On the map by levels)
-ASK = {"on": False, "approve": True, "team": "", "time": "2 working days"}
+ASK = {"on": False, "approve": True, "team": "", "time": "2 working days", "prismAcc": "", "dns": [], "domain": ""}
+AT_ONCE = 4  # clusters created in Prism at the same time
+MIN_SITES, MAX_SITES = 2, 4  # stretched: two production sites, and up to two more (a witness site, a cloud...), Jerem 15 December
 GROW = 1.2  # room for a fifth more machines
 HOW = {"fvn": "Flow Virtual Networking layer-2 stretch", "fabric": "the VLAN on both fabrics"}
 IP = {"pool": "From the cluster pool (IPAM)", "fixed": "Fixed: set on each VM"}
@@ -100,7 +104,7 @@ def reach(x: Subnet) -> set[str]:
 
 
 def stretched(x: Subnet) -> bool:
-    """Whether an admin defined it as stretched across two sites."""
+    """Whether an admin defined it as stretched across sites."""
     return bool((x.stretch or {}).get("on"))
 
 
@@ -158,7 +162,7 @@ def checks(s, x: Subnet, cls: dict[str, dict]) -> list[dict]:
     if not st.get("on"):
         return []
     sites = st.get("sites", [])
-    out = [{"ok": len(sites) == 2 and all(site.get("cls") for site in sites), "text": "Reaches a cluster on each site"},
+    out = [{"ok": MIN_SITES <= len(sites) <= MAX_SITES and all(site.get("cls") for site in sites), "text": f"Reaches a cluster on each of its {len(sites)} sites"},
            {"ok": all(cls.get(c, {}).get("region") == site.get("region") for site in sites for c in site.get("cls", [])),
             "text": "Each cluster is in the region of its site"}]
     ex = _excluded(s, x)
@@ -180,6 +184,8 @@ def view(c: Ctx) -> dict:
             for x in s.scalars(select(Subnet).where(Subnet.free)) if not x.given]
     out = {"on": bool(cfg.get("on")), "approve": bool(cfg.get("approve", True)), "team": team.id if team else "", "teamName": team.name if team else "",
            "time": cfg.get("time", ""), "regions": regions(cls), "envs": config.ENVIRONMENTS, "free": free, "grow": GROW}
+    if c.is_admin:
+        out |= {"prismAcc": cfg.get("prismAcc", ""), "dns": cfg.get("dns", []), "domain": cfg.get("domain", "")}
     return out
 
 
@@ -201,6 +207,9 @@ class AskIn(BaseModel):
     approve: bool = True
     team: str = Field("", max_length=32)
     time: str = Field("", max_length=40)
+    prism_acc: str = Field("", alias="prismAcc", max_length=32)  # the vault account that creates subnets in Prism Central
+    dns: list[str] = Field(default_factory=list, max_length=6)  # DNS servers given with the pool
+    domain: str = Field("", max_length=200)
 
 
 @router.put("/subnet-ask")
@@ -213,7 +222,20 @@ def save_ask(body: AskIn, c: Ctx = Depends(admin)):
         raise Stop(400, "This team does not exist any more.")
     if body.on and body.approve and not demands._managers_exist(c):
         raise Stop(409, "No group has the Manager right: nobody could approve. Give it to a group in Groups and rights, or untick A manager approves first.")
-    put_setting(c.s, "subnetask", {"on": body.on, "approve": body.approve, "team": body.team, "time": body.time.strip()})
+    if body.prism_acc:
+        a = c.s.get(Account, body.prism_acc)
+        if a is None:
+            raise Stop(400, "This vault account does not exist any more.")
+        if a.approval:
+            raise Stop(400, f"{a.name} needs an approval to open: IT Factory cannot use it by itself. Choose an account without approval.")
+    dns = [d.strip() for d in body.dns if d.strip()]
+    if any(not net.is_v4(d) for d in dns):
+        raise Stop(400, "DNS servers: IPv4 addresses, such as 10.68.40.11.")
+    domain = body.domain.strip().lower()
+    if domain and not net.is_fqdn(domain):
+        raise Stop(400, "Domain: a name such as emeagso2026.local.")
+    put_setting(c.s, "subnetask", {"on": body.on, "approve": body.approve, "team": body.team, "time": body.time.strip(), "prismAcc": body.prism_acc, "dns": dns,
+                                   "domain": domain})
     c.audit("Ask for a subnet changed", "IT demands", ("offered" if body.on else "not offered") + (", a manager approves first" if body.approve else ""))
     return c.done()
 
@@ -276,12 +298,12 @@ class StretchIn(BaseModel):
     """What the browser sends to PUT /api/subnets/{subnet_id}/stretch."""
     on: bool
     how: str = Field("fvn", pattern="^(fvn|fabric)$")
-    sites: list[SiteIn] = Field(default_factory=list, max_length=2)
+    sites: list[SiteIn] = Field(default_factory=list, max_length=4)
 
 
 @router.put("/subnets/{subnet_id}/stretch")
 def save_stretch(subnet_id: str, body: StretchIn, c: Ctx = Depends(admin)):
-    """Stretched across two sites, or not: its two regions, the clusters it reaches on each, and how. Admins only.
+    """Stretched across sites, or not: its regions (two to four), the clusters it reaches on each, and how. Admins only.
 
     Activity: "Subnet stretched" or "Subnet on one site".
     """
@@ -295,8 +317,8 @@ def save_stretch(subnet_id: str, body: StretchIn, c: Ctx = Depends(admin)):
         c.audit("Subnet on one site", x.name)
         return c.done()
     cls = clusters(c.s)
-    if len(body.sites) != 2 or body.sites[0].region == body.sites[1].region:
-        raise Stop(400, "A stretched subnet works on two sites: choose two different regions.")
+    if not MIN_SITES <= len(body.sites) <= MAX_SITES or len({x.region for x in body.sites}) != len(body.sites):
+        raise Stop(400, "A stretched subnet works on two to four sites: choose a different region for each.")
     sites = []
     for i, site in enumerate(body.sites, 1):
         ids = list(dict.fromkeys(site.cls))
@@ -307,7 +329,7 @@ def save_stretch(subnet_id: str, body: StretchIn, c: Ctx = Depends(admin)):
             raise Stop(400, f"Site {i}: {', '.join(cls[w]['name'] if w in cls else 'a cluster that is gone' for w in wrong)} is not in {site.region}.")
         sites.append({"region": site.region, "cls": ids})
     x.stretch = {"on": True, "how": body.how, "sites": sites}
-    c.audit("Subnet stretched", x.name, f"{sites[0]['region']} and {sites[1]['region']}, {HOW[body.how]}")
+    c.audit("Subnet stretched", x.name, f"{', '.join(x_['region'] for x_ in sites[:-1])} and {sites[-1]['region']}, {HOW[body.how]}")
     return c.done()
 
 
@@ -335,14 +357,14 @@ def release(subnet_id: str, c: Ctx = Depends(admin)):
 class AskSiteIn(BaseModel):
     """Part of what the browser sends."""
     region: str = Field(max_length=80)
-    cls: list[str] = Field(min_length=1, max_length=20)
+    cls: list[str] = Field(min_length=1, max_length=40)
 
 
 class RequestIn(BaseModel):
     """What the browser sends to POST /api/subnet-requests."""
     env: str = Field(max_length=40)
     st: bool = False
-    sites: list[AskSiteIn] = Field(min_length=1, max_length=2)
+    sites: list[AskSiteIn] = Field(min_length=1, max_length=4)
     ip: str = Field("pool", pattern="^(pool|fixed)$")
     answers: dict = Field(default_factory=dict)  # what, n, fw, why: checked like any IT demand form
     needed: dt.date | None = None
@@ -360,10 +382,10 @@ def ask(body: RequestIn, c: Ctx = Depends(signed_in)):
         raise Stop(404, "Ask for a subnet is not offered.")
     if body.env not in config.ENVIRONMENTS:
         raise Stop(400, "Choose the environment.")
-    if len(body.sites) != (2 if body.st else 1):
-        raise Stop(400, "A stretched subnet needs two sites, each with its region and its clusters." if body.st else "Choose one region and its clusters.")
-    if body.st and body.sites[0].region == body.sites[1].region:
-        raise Stop(400, "The two sites must be in two different regions.")
+    if (not MIN_SITES <= len(body.sites) <= MAX_SITES) if body.st else len(body.sites) != 1:
+        raise Stop(400, "A stretched subnet needs two to four sites, each with its region and its clusters." if body.st else "Choose one region and its clusters.")
+    if len({x.region for x in body.sites}) != len(body.sites):
+        raise Stop(400, "Each site must be in a region of its own.")
     hidden = set() if c.is_admin else set(s.scalars(select(Element.id).where(Element.restricted)))
     cls = clusters(s, hidden)
     sites = []
@@ -375,8 +397,8 @@ def ask(body: RequestIn, c: Ctx = Depends(signed_in)):
     answers, _ = demands.check_answers(c, {"fields": FIELDS}, body.answers)
     n = next(a["v"] for a in answers if a["f"] == "n")
     where = [{"f": "env", "label": "Environment", "kind": "text", "show": body.env, "v": body.env},
-             {"f": "where", "label": "Where it must work", "kind": "text", "show": "Stretched across two sites" if body.st else "On one site",
-              "v": "Stretched across two sites" if body.st else "On one site"}]
+             {"f": "where", "label": "Where it must work", "kind": "text", "show": f"Stretched across {len(sites)} sites" if body.st else "On one site",
+              "v": f"Stretched across {len(sites)} sites" if body.st else "On one site"}]
     for i, site in enumerate(sites, 1):
         text = f"{site['region']}: {', '.join(cls[x]['name'] for x in site['cls'])}"
         where.append({"f": f"site{i}", "label": f"Site {i}" if body.st else "Site", "kind": "text", "show": text, "v": text})
@@ -412,7 +434,25 @@ def _row(x: Subnet, cls: dict[str, dict], best: bool = False) -> dict:
     st = x.stretch or {}
     names = sorted({cls[i]["name"] for i in reach(x) if i in cls})
     return {"id": x.id, "name": x.name, "cidr": x.cidr, "vlan": x.vlan, "gw": x.gw, "room": room(x), "st": stretched(x), "how": HOW.get(st.get("how", ""), ""),
-            "sites": [site.get("region", "") for site in st.get("sites", [])] if st.get("on") else [], "reach": names, "envs": x.envs or [], "best": best}
+            "sites": [site.get("region", "") for site in st.get("sites", [])] if st.get("on") else [], "reach": names, "envs": x.envs or [], "best": best,
+            "pool": list(prismnet.default_pool(x.cidr, x.gw))}
+
+
+def prism_targets(s, ids: list[str]) -> list[dict]:
+    """For each cluster: its Prism Central, and whether IT Factory can create a subnet there (and why not)."""
+    cfg = get_setting(s, "subnetask", ASK)
+    out = []
+    for i in ids:
+        e = s.get(Element, i)
+        if e is None:
+            continue
+        pc = s.get(Element, (e.meta or {}).get("pc", "")) if (e.meta or {}).get("pc") else None
+        url = ((pc.meta or {}).get("prism") or {}).get("url", "") if pc else ""
+        why = ("Choose the account that creates subnets, in Administration, Network, Free subnets." if not cfg.get("prismAcc") else
+               f"{e.name} has no Prism Central: set it in Components (Managed by the Prism Central)." if pc is None else
+               f"{pc.name} has no address: set it in Components, Versions from Prism." if not url else "")
+        out.append({"id": e.id, "name": e.name, "pc": pc.name if pc else "", "region": ((pc.meta or {}).get("region") if pc else "") or NOREG, "ok": not why, "why": why})
+    return out
 
 
 @router.get("/demands/{demand_id}/subnets")
@@ -428,8 +468,9 @@ def choices(demand_id: str, c: Ctx = Depends(signed_in)):
     fit = fitting(c.s, d.ask)
     ids = {x.id for x in fit}
     others = [_row(x, cls) for x in c.s.scalars(select(Subnet).where(Subnet.free).order_by(Subnet.lo)) if not x.given and x.id not in ids]
+    asked = [i for site in d.ask.get("sites", []) for i in site.get("cls", [])]
     return {"fits": [_row(x, cls, i == 0) for i, x in enumerate(fit)], "others": others, "need": need(d.ask.get("n", 1)), "ask": d.ask,
-            "given": d.ask.get("given") or None}
+            "given": d.ask.get("given") or None, "prism": prism_targets(c.s, asked), "pool": d.ask.get("ip") == "pool"}
 
 
 class GiveIn(BaseModel):
@@ -438,6 +479,9 @@ class GiveIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
     owner: str = Field("asker", pattern="^(asker|team|all)$")
     by_hand: bool = Field(False, alias="byHand")
+    prism: list[str] = Field(default_factory=list, max_length=80)  # the clusters to create it on, in Prism Central
+    pool_from: str = Field("", alias="poolFrom", max_length=15)
+    pool_to: str = Field("", alias="poolTo", max_length=15)
 
 
 @router.post("/demands/{demand_id}/subnet")
@@ -461,6 +505,7 @@ def give(demand_id: str, body: GiveIn, c: Ctx = Depends(signed_in)):
     if busy(c.s, x):
         raise Stop(409, f"{x.name} is in use: {busy(c.s, x)}. Choose another.")
     ask = dict(d.ask)
+    prism_on = _check_prism(c, x, ask, body)
     team = c.s.get(Team, d.team) if d.team else None
     x.name = body.name.strip()
     if body.owner == "asker":
@@ -475,11 +520,148 @@ def give(demand_id: str, body: GiveIn, c: Ctx = Depends(signed_in)):
         x.envs = [e for e in config.ENVIRONMENTS if e in (x.envs or []) + [ask["env"]]]
     x.free, x.free_at = False, None
     x.given = {"demand": d.id, "num": demands.label(d), "to": d.who_name or d.who, "at": now().date().isoformat(), "by": c.name}
-    ask["given"] = {"subnet": x.id, "name": x.name, "cidr": x.cidr, "vlan": x.vlan, "gw": x.gw, "byHand": not fitted}
+    ask["given"] = {"subnet": x.id, "name": x.name, "cidr": x.cidr, "vlan": x.vlan, "gw": x.gw, "byHand": not fitted} | prism_on.get("given", {})
+    ask["prism"] = prism_on.get("rows", [])
     d.ask = ask
     text = f"Given: {x.name}, " + (f"VLAN {x.vlan}, " if x.vlan else "") + x.cidr + (f", gateway {x.gw}" if x.gw else "") + (", chosen by hand" if ask["given"]["byHand"] else "")
     d.st, d.taker, d.reason = "done", d.taker or c.me, text
     demands._note(c, d, text)
     c.audit("Subnet given", x.name, f"{x.cidr} for {demands.label(d)}" + (", chosen by hand" if ask["given"]["byHand"] else ""))
     c.audit("IT demand done", f"{demands.label(d)} {FORM_NAME}", text)
-    return c.done()
+    out = c.done()
+    if ask["prism"]:
+        start(d.id, [r["cl"] for r in ask["prism"]], c.me, c.name, client_ip(c.request))
+    return out
+
+
+# ---------- Give it and create it in Prism
+
+def _check_prism(c: Ctx, x: Subnet, ask: dict, body: GiveIn) -> dict:
+    """The clusters to create the subnet on, and its pool, checked before anything is given."""
+    if not body.prism:
+        return {}
+    cfg = get_setting(c.s, "subnetask", ASK)
+    if not cfg.get("prismAcc"):
+        raise Stop(409, "No account creates subnets in Prism yet: choose it in Administration, Network, Free subnets. Or give it without Prism.")
+    if not x.vlan:
+        raise Stop(409, f"{x.name} has no VLAN: Prism needs one. Give it a VLAN in Network first.")
+    asked = [i for site in ask.get("sites", []) for i in site.get("cls", [])]
+    ids = list(dict.fromkeys(body.prism))
+    if any(i not in asked and i not in reach(x) for i in ids):
+        raise Stop(400, "Create it in Prism only on the clusters asked for, or the ones it reaches.")
+    targets = prism_targets(c.s, ids)
+    bad = [t for t in targets if not t["ok"]]
+    if bad:
+        raise Stop(409, bad[0]["why"])
+    pool = None
+    if ask.get("ip") == "pool":
+        lo, hi = (body.pool_from.strip(), body.pool_to.strip()) if body.pool_from or body.pool_to else prismnet.default_pool(x.cidr, x.gw)
+        if not (net.is_v4(lo) and net.is_v4(hi) and x.lo < net.num(lo) <= net.num(hi) < x.hi):
+            raise Stop(400, f"The pool must be inside {x.cidr}, without its first and last address, from the lower address to the higher.")
+        if x.gw and net.num(lo) <= net.num(x.gw) <= net.num(hi):
+            raise Stop(400, f"The pool must not hold the gateway {x.gw}.")
+        pool = [lo, hi]
+    rows = [{"cl": t["id"], "name": t["name"], "pc": t["pc"], "region": t["region"], "state": "waiting", "detail": "", "at": ""} for t in targets]
+    return {"rows": rows, "given": {"pool": pool, "dns": cfg.get("dns", []), "domain": cfg.get("domain", "")}}
+
+
+def start(demand_id: str, ids: list[str], by: str, by_name: str, ip: str) -> None:
+    """Create the subnet on each cluster, AT_ONCE at a time, in a thread: Prism Central takes seconds for each."""
+    if prismnet.INLINE:
+        _work(demand_id, ids, by, by_name, ip)
+        return
+    threading.Thread(target=_work, args=(demand_id, ids, by, by_name, ip), name="subnet-in-prism", daemon=True).start()
+
+
+def _set(demand_id: str, cl: str, **row) -> None:
+    """Change the line of one cluster on the demand, under a lock: several clusters finish at the same time."""
+    with db.session() as s:
+        d = s.get(Demand, demand_id, with_for_update=True)
+        if d is None:
+            return
+        ask = dict(d.ask)
+        ask["prism"] = [r | row if r["cl"] == cl else r for r in ask.get("prism", [])]
+        d.ask = ask
+        s.commit()
+
+
+def _one(demand_id: str, cl: str, by: str, by_name: str, ip: str) -> None:
+    """One cluster: read what is needed, call Prism Central with no database session open, then write the result."""
+    with db.session() as s:
+        d = s.get(Demand, demand_id)
+        e = s.get(Element, cl)
+        if d is None or e is None:
+            return
+        g, cfg = d.ask.get("given") or {}, get_setting(s, "subnetask", ASK)
+        pc = s.get(Element, (e.meta or {}).get("pc", "")) if (e.meta or {}).get("pc") else None
+        url = ((pc.meta or {}).get("prism") or {}).get("url", "") if pc else ""
+        try:
+            login, password = automation._account(s, {"acc": cfg.get("prismAcc", ""), "env": "", "name": "Create in Prism"})
+        except net.Refused as x:
+            login, password, url = "", "", ""
+            why = str(x)
+        else:
+            why = "" if url else "Its Prism Central has no address any more."
+        cas, label = web.published_cas(s), demands.label(d)
+        args = (e.name, int(g.get("vlan") or 0), g.get("name", ""), g.get("cidr", ""), g.get("gw", ""), tuple(g["pool"]) if g.get("pool") else None,
+                g.get("dns", []), g.get("domain", ""), f"{label}: {d.who_name or d.who}")
+    _set(demand_id, cl, state="running", detail="", at=now().isoformat(timespec="seconds"))
+    res = {"state": "failed", "detail": why} if why else prismnet.create(url, login, password, cas, *args)
+    detail = res.get("detail", "").replace(password, "••••••") if password else res.get("detail", "")
+    _set(demand_id, cl, state=res["state"], detail=detail, at=now().isoformat(timespec="seconds"), ext=res.get("ext", ""))
+    with db.session() as s:
+        d = s.get(Demand, demand_id, with_for_update=True)
+        if d is not None:
+            word = {"created": "Created in Prism on", "exists": "Already in Prism on", "failed": "Not created in Prism on"}[res["state"]]
+            demands._note(type("C", (), {"name": by_name})(), d, f"{word} {e.name}" + (f": {detail}" if res["state"] != "created" else ""))
+            record(s, by, ip, "Subnet created in Prism" if res["state"] == "created" else "Subnet already in Prism" if res["state"] == "exists" else "Subnet not created in Prism",
+                   f"{args[2]} on {e.name}", f"VLAN {args[1]}, {args[3]}" + ("" if res["state"] == "created" else f"; {detail}"))
+            s.commit()
+
+
+def _work(demand_id: str, ids: list[str], by: str, by_name: str, ip: str) -> None:
+    def safe(cl):
+        try:
+            _one(demand_id, cl, by, by_name, ip)
+        except Exception as e:  # noqa: BLE001  never leave a cluster "running": say it failed, and why
+            _set(demand_id, cl, state="failed", detail=f"Stopped: {type(e).__name__}.", at=now().isoformat(timespec="seconds"))
+    if prismnet.INLINE:
+        for cl in ids:
+            safe(cl)
+        return
+    with ThreadPoolExecutor(max_workers=AT_ONCE, thread_name_prefix="subnet-in-prism") as pool:
+        list(pool.map(safe, ids))
+
+
+class AgainIn(BaseModel):
+    """What the browser sends to POST /api/demands/{demand_id}/subnet/prism."""
+    clusters: list[str] = Field(min_length=1, max_length=80)
+
+
+@router.post("/demands/{demand_id}/subnet/prism")
+def again(demand_id: str, body: AgainIn, c: Ctx = Depends(signed_in)):
+    """Create in Prism again, on the clusters where it failed. The team that answers, or admins.
+
+    Activity: "Subnet created in Prism", or "Subnet not created in Prism" with the reason.
+    """
+    d = _demand(c, demand_id)
+    if not demands.can_work(c, d):
+        raise Stop(403, "Only the team that answers can create it in Prism.")
+    rows = {r["cl"]: r for r in d.ask.get("prism", [])}
+    if not d.ask.get("given") or not rows:
+        raise Stop(409, "This demand gave no subnet to create in Prism.")
+    if any(r["state"] in ("waiting", "running") for r in rows.values()):
+        raise Stop(409, "Prism Central is still working on it. Wait for the end.")
+    ids = [i for i in dict.fromkeys(body.clusters) if i in rows and rows[i]["state"] == "failed"]
+    if not ids:
+        raise Stop(409, "Nothing failed on these clusters.")
+    bad = [t for t in prism_targets(c.s, ids) if not t["ok"]]
+    if bad:
+        raise Stop(409, bad[0]["why"])
+    ask = dict(d.ask)
+    ask["prism"] = [r | {"state": "waiting", "detail": ""} if r["cl"] in ids else r for r in ask["prism"]]
+    d.ask = ask
+    demands._note(c, d, "Create in Prism again on " + ", ".join(rows[i]["name"] for i in ids))
+    out = c.done()
+    start(d.id, ids, c.me, c.name, client_ip(c.request))
+    return out

@@ -859,7 +859,7 @@ def everything(c: Ctx) -> dict:
                     "team": d.tname, "st": d.st, "mgrName": access.name_of(s, d.mgr, names) if d.mgr else "", "takerName": access.name_of(s, d.taker, names) if d.taker else "",
                     "reason": d.reason, "log": _history(d), "at": access.ms(d.at), "changed": access.ms(d.changed),
                     "mine": d.who == c.me, "canApprove": can_approve(c, d), "canWork": can_work(c, d) and d.st in ("todo", "doing"),
-                    "myTeam": bool(d.team) and d.team in mine_teams, "ask": d.ask or None} | _automation_view(c, d))
+                    "myTeam": bool(d.team) and d.team in mine_teams, "ask": d.ask or None, "canTeam": can_work(c, d)} | _automation_view(c, d))
     res = {"forms": offered, "list": out}
     if c.is_admin:
         counts = dict(s.execute(select(Demand.form_id, func.count()).group_by(Demand.form_id)).all())

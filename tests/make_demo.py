@@ -13,6 +13,9 @@ import json
 import pathlib
 
 from conftest import DIR, Browser, sql
+from test_2_2_free_subnets import FakePrism
+
+from itfactory import prismnet, web
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "itfactory" / "demo"
 RIGHTS = {f"{DIR}|Admins": "Admin", f"{DIR}|Users": "User", f"{DIR}|Network": "Manager"}
@@ -54,6 +57,7 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
     backup = acc({"name": "svc-backup", "desc": "Nightly backups of the databases", "passwords": {"": "Demo-Backup-Passw0rd-3"}, "srv": [srv["dc01.emeagso2026.local"]],
                   "approval": {"by": "", "max": 4}})
     prism_ro = acc({"name": "svc-prism-ro", "desc": "Viewer in Prism Central", "passwords": {"": "Demo-Viewer-Passw0rd-4"}})
+    prism_net = acc({"name": "svc-prism-net", "desc": "Creates the subnets in Prism Central (Network Infra Admin)", "passwords": {"": "Demo-Net-Passw0rd-5"}})
 
     def cluster(name, base, env):
         return a("POST", "/api/clusters", {
@@ -82,7 +86,7 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
         sql("UPDATE element SET meta = coalesce(meta, '{}'::jsonb) || CAST(:m AS jsonb) WHERE name = :n", m=json.dumps(meta), n=name)
     # 2.2: each Prism Central in its region, each cluster under its Prism Central: Ask for a subnet picks a region, then its clusters
     pcs = {e["name"]: e["id"] for e in admin.state()["elements"] if e["kind"] == "Prism Central"}
-    for name, meta in [("pc-workload1", {"region": "Paris · DC1"}), ("pc-workload2", {"region": "Paris · DC2"}), ("anna", {"pc": pcs["pc-workload1"]}),
+    for name, meta in [("pc-workload1", {"region": "Paris · DC1"}), ("pc-workload2", {"region": "Paris · DC2", "prism": {"url": "https://pc-workload2.emeagso2026.local:9440"}}), ("anna", {"pc": pcs["pc-workload1"]}),
                        ("vortigern", {"pc": pcs["pc-workload2"]})]:
         sql("UPDATE element SET meta = coalesce(meta, '{}'::jsonb) || CAST(:m AS jsonb) WHERE name = :n", m=json.dumps(meta), n=name)
     today = dt.date.today()
@@ -129,11 +133,16 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
     for x in free[:2]:
         a("PUT", f"/api/subnets/{x}/stretch", {"on": True, "how": "fvn", "sites": [{"region": "Paris · DC1", "cls": [ids["anna"]]}, {"region": "Paris · DC2", "cls": [ids["vortigern"]]}]})
     a("PUT", "/api/free-subnets", {"ids": free, "free": True})
-    a("PUT", "/api/subnet-ask", {"on": True, "approve": True, "team": team, "time": "2 working days"})
+    a("PUT", "/api/subnet-ask", {"on": True, "approve": True, "team": team, "time": "2 working days", "prismAcc": prism_net, "dns": ["10.68.40.11"], "domain": "emeagso2026.local"})
     d2 = u("POST", "/api/subnet-requests", {"env": "Production", "st": True, "ip": "pool", "sites": [{"region": "Paris · DC1", "cls": [ids["anna"]]}, {"region": "Paris · DC2", "cls": [ids["vortigern"]]}],
                                             "answers": {"what": "Billing, front end", "n": 40, "why": "The billing front end must keep running if one site stops.",
                                                         "fw": [{"to": "dc01.emeagso2026.local", "port": 636, "proto": "TCP"}]}})["id"]
     ok(carol.post(f"/api/demands/{d2}/approve", json={}))
+    # One already given and created in Prism on anna, through a stand-in Prism Central (nothing leaves the test)
+    d3 = u("POST", "/api/subnet-requests", {"env": "Production", "st": False, "ip": "pool", "sites": [{"region": "Paris · DC1", "cls": [ids["anna"]]}],
+                                            "answers": {"what": "Reports, batch", "n": 12, "why": "The nightly report jobs need their own subnet."}})["id"]
+    ok(carol.post(f"/api/demands/{d3}/approve", json={}))
+    ok(carol.post(f"/api/demands/{d3}/subnet", json={"subnet": free[2], "name": "reports-batch", "owner": "asker", "byHand": False, "prism": [ids["anna"]]}))
     u("POST", "/api/demands", {"form": fw, "answers": {"src": "Lab VMs", "dst": "harbor.emeagso2026.local", "port": 443, "why": "Pull images from Harbor during the NKP tests."}})
     ok(carol.post(f"/api/demands/{d1}/approve", json={}))
     a("PUT", "/api/syslog", {"on": True, "host": "siem.emeagso2026.local", "port": 6514, "proto": "tls", "fac": "local4", "what": "all"})
@@ -167,7 +176,11 @@ def record(b: Browser, paths: list[str]) -> dict:
     return out
 
 
-def test_make_demo(admin, user, carol):
+def test_make_demo(admin, user, carol, monkeypatch):
+    monkeypatch.setattr(prismnet, "INLINE", True)
+    monkeypatch.setattr(prismnet, "sleep", lambda s: None)
+    monkeypatch.setattr(prismnet, "_http", FakePrism({"anna", "vortigern"}))
+    monkeypatch.setattr(web, "check_target", lambda url: None)  # the sample names are not in any DNS
     ids = seed(admin, user, carol)
     more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]]
     data = {"admin": record(admin, GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"]) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more)}
