@@ -1271,15 +1271,18 @@ An update installed from the browser is undone from the same page ([above](#inst
 
 ```bash
 cd /opt/it-factory
-sudo git checkout v1.0d
+sudo ls -t backups/ | head -3
+read -rp "Backup made just before the update (a name from the list above): " F
+read -rp "Tag of the version you had before (such as v2.2): " TAG
+sudo git checkout "$TAG"
 sudo docker compose build
-sudo bash scripts/restore.sh backups/FILE-MADE-BEFORE-THE-UPDATE.dump
+sudo bash scripts/restore.sh "backups/$F"
 sudo bash scripts/check.sh
 ```
 
 Later, to follow the new versions again: `sudo git checkout main`.
 
-Write the tag of the version you had before, such as `v1.0d`. Going back from 1.0d to 1.0c is not possible this way: 1.0c is Strongbox, with other folders and volumes. Your Strongbox data is still there until step 5 above.
+Going back from IT Factory 2.2 to Adminbox 2.1 is not possible this way: 2.1 has other folders, volumes and names. That is why 2.2 goes on a new server and the Adminbox server is kept until IT Factory is checked ([From Adminbox 2.1 to IT Factory 2.2](#from-adminbox-21-to-it-factory-22-a-new-server)).
 
 If you forget the restore, nothing breaks: IT Factory refuses to start, and its log says that the database was upgraded by a newer version.
 
