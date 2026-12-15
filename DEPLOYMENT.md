@@ -208,12 +208,21 @@ You see a line with `name=selinux`, then `Hello from Docker!`, then three addres
 
 Is your address different? Use yours instead, here and in 2.2.
 
-**2.2 Send the code.** Unzip `it-factory-1.0d.zip` on your PC and open `it-factory.code-workspace` with Visual Studio Code. The folder is already a Git repository with every version in it, but without the address of your GitLab. In **Terminal, New Terminal**:
+**2.2 Send the code.** On your PC, the Git folder and the code are apart (2.2): `Documents/NUTANIX/it-factory/.git` holds the history, `Documents/NUTANIX/it-factory/sources` the code. Unzip the sources zip you received (`it-factory-2.2-wip-…-sources.zip`) into `Documents/NUTANIX/it-factory`: it makes `sources`. Then, in Git Bash, once:
 
 ```bash
+cd ~/Documents/NUTANIX/it-factory
+git init -b main
+git config core.worktree ../sources
+git config core.autocrlf false
+git config core.filemode false
+git add -A
+git commit -m "IT Factory 2.2"
 git remote add origin git@gitlab.myhomelab.local:jerem/it-factory.git
-git push -u origin main --tags
+git push -u origin main
 ```
+
+For each new version: delete what is in `sources`, unzip the new zip in the same place, then `cd ~/Documents/NUTANIX/it-factory && git add -A && git commit -m "IT Factory 2.2 (next)" && git push`. Git sees the files that changed, the new ones and the ones gone.
 
 Your PC needs its own SSH key in GitLab first: see [Your PC's key](#your-pcs-key).
 
@@ -940,11 +949,12 @@ From 2.2. Nothing to install. In IT Factory, under your name in the menu, click 
 
 To show IT Factory with no server (on a laptop, in a meeting), open `samples/it-factory-demo.html` in a browser: the same demo in one file.
 
-**For the developer:** the sample lab is made by `tests/make_demo.py`. After a change of the interface or the API, make it again, then build:
+**For the developer:** the sample lab is made by `tests/make_demo.py`, on an empty test database like the tests (its name must contain `test`: everything in it is erased). After a change of the interface or the API, make it again, then build:
 
 ```bash
-cd ~/it-factory
-python -m pytest -q -p no:cacheprovider tests/make_demo.py
+cd ~/Documents/NUTANIX/it-factory/sources
+read -rp "Empty test database, such as postgresql://itfactory:itfactory@localhost:5432/itfactory_test: " TDB
+TEST_DATABASE_URL="$TDB" python -m pytest -q -p no:cacheprovider tests/make_demo.py
 cd frontend && npm run build
 ```
 
@@ -1637,7 +1647,7 @@ For an update, change the version in `.env` and run the last three lines again.
 
 | Copy | Where | Who changes it |
 |---|---|---|
-| Your PC | Your `it-factory` folder, such as `~/Documents/IT-FACTORY/it-factory` | You. New versions come in here, as a bundle |
+| Your PC | `~/Documents/NUTANIX/it-factory`: the Git folder `.git`, and the code in `sources` (step 2.2) | You. A new version comes in as a zip unpacked into `sources`, then a commit |
 | GitLab | `git@gitlab.myhomelab.local:jerem/it-factory.git` | Only your pushes |
 | The server | `/opt/it-factory` | Nobody by hand: it reads GitLab with a read-only key, or takes the updates you signed, through **Administration, Updates** |
 
@@ -1760,7 +1770,7 @@ git status -sb
 | `## main...origin/main [ahead 19, behind 1]` | Both changed | Look first: `git log --oneline main..origin/main` |
 | `## main` alone | Your folder does not know GitLab | `git remote add origin git@gitlab.myhomelab.local:jerem/it-factory.git`, then `git fetch origin` |
 
-**A new version:** pull the bundle into your folder, never replace the folder with a new zip ([Install a new version](#install-a-new-version)). A new zip has no GitLab address, and `git push` then says `No configured push destination`: add the address back as in the last line of the table.
+**A new version:** with the Git folder apart from the code (step 2.2), empty `sources`, unpack the new zip there, then `git add -A`, commit and push: the GitLab address stays in `.git`. In a folder where the code and `.git` are together, pull the bundle instead, never replace the folder with a new zip: a new zip has no GitLab address, and `git push` then says `No configured push destination` (add the address back as in the last line of the table).
 
 **On the server**, never change files in `/opt/it-factory`. If `git pull` says that local files would be overwritten, or after a forced push on GitLab:
 
