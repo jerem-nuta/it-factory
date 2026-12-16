@@ -5,7 +5,8 @@ from conftest import APP
 from fastapi.routing import APIRoute
 from itfactory import core
 
-OPEN = {"GET /api/public", "POST /api/login", "POST /api/login/code", "POST /api/logout"}
+OPEN = {"GET /api/public", "POST /api/login", "POST /api/login/code", "POST /api/logout",
+        "POST /api/login/new-password"}  # 2.2: an expired AD password changed at sign-in; AD checks the current one
 USERS = {
     "GET /api/state", "PUT /api/emergency", "POST /api/accounts/{account_id}/reveal", "POST /api/accounts/{account_id}/key", "POST /api/secrets",
     "POST /api/secrets/{secret_id}/reveal", "DELETE /api/secrets/{secret_id}", "POST /api/requests", "POST /api/requests/{request_id}/csr",
@@ -28,6 +29,8 @@ USERS = {
     "GET /api/demo",  # 2.2: the sample answers of the demo; the admin view only for admins, checked inside
     # 2.2, Ask for a subnet: anyone signed in asks when admins offer it; who sees and gives the subnets is checked inside
     "POST /api/subnet-requests", "GET /api/demands/{demand_id}/subnets", "POST /api/demands/{demand_id}/subnet", "POST /api/demands/{demand_id}/subnet/prism",
+    # 2.2, AD passwords: my own, when an admin turned it on (checked inside)
+    "GET /api/me/ad-password", "POST /api/me/ad-password",
 }
 MANAGERS = {  # people in a group with the Manager right, whether they are admins or users
     "PUT /api/projects/{project_id}/critical", "PUT /api/projects/{project_id}/firm", "POST /api/due-requests/{request_id}/approve",

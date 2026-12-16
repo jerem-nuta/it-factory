@@ -16,6 +16,7 @@ from .. import config, crypto, db, directory, sso, state, totp, web
 from ..core import (EMERGENCY, Ctx, Stop, check_caller, client_ip, count, failed, find_session, general, get_setting, put_setting, record, role_for, rules,
                     signed_in, start_session, succeeded, wait_before)
 from ..tables import Directory, PendingSignIn, PersonCode, SsoState, now
+from . import adpasswords
 from .look import must_accept
 
 router = APIRouter()
@@ -23,6 +24,7 @@ hasher = PasswordHasher()
 WRONG = "Wrong user name or password."
 NO_RIGHT = "Your account is not in a group that may use this application. Ask an admin."
 WAYS = {directory.AD: "ad", directory.LDAP: "ldap", sso.SAML: "saml", sso.OIDC: "oidc"}
+REFUSED = {"775": "Locked in the directory", "533": "Disabled in the directory", "701": "Account expired in the directory"}  # 2.2, for Activity
 PENDING, PENDING_COOKIE, CODE_TRIES = dt.timedelta(minutes=5), "itfactory_pending", 5
 
 
@@ -88,41 +90,132 @@ def login(body: Login, request: Request, response: Response):
                 count(s, typed, way, "directory_down", ip)
                 s.commit()
                 raise Stop(503, f"{d.name} cannot be reached at the moment. Try again later, or ask an admin.") from None
+            except directory.MustChange as e:
+                # The password is right but AD wants a new one (expired: 532, must change at this logon: 773). Nothing is kept:
+                # the page sends the current password again with the new one (POST /api/login/new-password).
+                record(s, typed, ip, "Sign-in: new password needed", where, "expired" if e.code == "532" else "must change at next logon")
+                s.commit()
+                if not adpasswords.cfg(s).get("expired"):
+                    raise Stop(401, "Your password has expired. Change it in Windows (Ctrl+Alt+Del, Change a password), then sign in again.") from None
+                return {"change": "expired" if e.code == "532" else "must"}
+            except directory.AccountRefused as e:
+                failed(s, name, ip)
+                record(s, typed, ip, "Sign-in refused", where, REFUSED.get(e.code, "Refused by the directory"))
+                count(s, typed, way, "wrong_password", ip)
+                s.commit()
+                raise Stop(401, str(e)) from None
         if found is None:
             failed(s, name, ip)
             record(s, typed, ip, "Sign-in refused", where, "Wrong user name or password")
             count(s, typed, way, "wrong_password", ip)
             s.commit()
             raise Stop(401, WRONG)
-        groups = [f"{body.dir}|{g}" for g in found["groups"]]
-        role = role_for(s, found["id"], body.dir, groups)
-        if role is None:
-            succeeded(s, name)
-            record(s, found["id"], ip, "Sign-in refused", where, "In no group that has a right here")
-            count(s, found["id"], way, "no_right", ip)
-            s.commit()
-            raise Stop(403, NO_RIGHT)
-        need = code_needed(s, found["id"], role, way)
-        if need:
-            # The password was right; the name stays counted until the code is right too.
-            token = secrets.token_urlsafe(32)
-            s.execute(delete(PendingSignIn).where(PendingSignIn.created < now() - PENDING))
-            p = PendingSignIn(token=crypto.box().token_hash(token), person=found["id"], name=found["name"][:200], attempt=name, dir_id=body.dir, groups=groups, way=way)
-            out = {"code": need}
-            if need == "setup":
-                secret = totp.new_secret()
-                p.secret = crypto.box().seal(secret, "pending_sign_in.secret")
-                out |= {"key": secret, "uri": totp.uri(secret, found["id"], general(s)["name"])}
-            s.add(p)
-            s.commit()
-            response.set_cookie(PENDING_COOKIE, token, max_age=int(PENDING.total_seconds()), httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/api/login")
-            return out
+        return _go_on(s, request, response, found, body.dir, d, name, ip, typed, way, where, notice)
+
+
+def _go_on(s, request: Request, response: Response, found: dict, dir_id: str, d, name: str, ip: str, typed: str, way: str, where: str, notice) -> dict:
+    """The end of a sign-in once the password is right: the right, the phone code, then the session."""
+    groups = [f"{dir_id}|{g}" for g in found["groups"]]
+    role = role_for(s, found["id"], dir_id, groups)
+    if role is None:
         succeeded(s, name)
-        start_session(s, response, request, found["id"], found["name"], body.dir, groups)
-        record(s, found["id"], ip, "Emergency sign-in" if d is None else "Signed in", where, role + (", notice accepted" if notice else ""))
-        count(s, found["id"], way, "ok", ip)
+        record(s, found["id"], ip, "Sign-in refused", where, "In no group that has a right here")
+        count(s, found["id"], way, "no_right", ip)
         s.commit()
-        return {"role": role}
+        raise Stop(403, NO_RIGHT)
+    if d is not None and d.type == directory.AD:
+        adpasswords.remember_end(s, found["id"], found.get("ends"))  # 2.2: for the banner before the password ends
+    need = code_needed(s, found["id"], role, way)
+    if need:
+        # The password was right; the name stays counted until the code is right too.
+        token = secrets.token_urlsafe(32)
+        s.execute(delete(PendingSignIn).where(PendingSignIn.created < now() - PENDING))
+        p = PendingSignIn(token=crypto.box().token_hash(token), person=found["id"], name=found["name"][:200], attempt=name, dir_id=dir_id, groups=groups, way=way)
+        out = {"code": need}
+        if need == "setup":
+            secret = totp.new_secret()
+            p.secret = crypto.box().seal(secret, "pending_sign_in.secret")
+            out |= {"key": secret, "uri": totp.uri(secret, found["id"], general(s)["name"])}
+        s.add(p)
+        s.commit()
+        response.set_cookie(PENDING_COOKIE, token, max_age=int(PENDING.total_seconds()), httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/api/login")
+        return out
+    succeeded(s, name)
+    start_session(s, response, request, found["id"], found["name"], dir_id, groups)
+    record(s, found["id"], ip, "Emergency sign-in" if d is None else "Signed in", where, role + (", notice accepted" if notice else ""))
+    count(s, found["id"], way, "ok", ip)
+    s.commit()
+    return {"role": role}
+
+
+class NewPasswordIn(Login):
+    """What the browser sends to POST /api/login/new-password: the sign-in again, with the new password."""
+    new: str = Field(min_length=1, max_length=256)
+
+
+@router.post("/api/login/new-password")
+def login_new_password(body: NewPasswordIn, request: Request, response: Response):
+    """Login new password: POST /api/login/new-password. Before sign-in.
+
+    2.2: AD said the password is right but has expired, or must be changed at this logon. The page sends the current
+    password again with the new one: nothing was kept between the two calls. IT Factory checks that AD still says so
+    (532 or 773, given only when the password is right), sends a change, then signs the person in with the new password.
+    Activity: "AD password changed at sign-in", then the usual sign-in lines.
+    """
+    check_caller(request)
+    ip, user = client_ip(request), body.user.strip()
+    with db.session() as s:
+        if not adpasswords.cfg(s).get("expired"):
+            raise Stop(404, "Changing an expired password here is not turned on. Change it in Windows, then sign in again.")
+        notice = must_accept(s)
+        if notice and not body.accepted:
+            raise Stop(400, "Tick “I have read and accept this notice” first.")
+        d = s.get(Directory, body.dir)
+        if d is None or not d.on or d.type != directory.AD:
+            raise Stop(400, "Choose a directory.")
+        where = d.name
+        bare = user.lower().rpartition("\\")[2].removesuffix("@" + d.name.lower())
+        name, way, typed = f"{body.dir}|{bare}", WAYS[d.type], f"{bare}@{d.name.lower()}"
+        wait = wait_before(s, name, ip)
+        if wait:
+            count(s, typed, way, "paused", ip)
+            s.commit()
+            raise Stop(429, f"Too many wrong passwords. Try again in {wait} minute{'s' if wait > 1 else ''}.")
+        conf = open_directory(s, d)
+        s.commit()
+        dn = ""
+        try:
+            found = directory.sign_in(conf, user, body.password)
+        except directory.MustChange as e:
+            found, dn = None, getattr(e, "dn", "")
+        except directory.AccountRefused as e:
+            raise Stop(401, str(e)) from None
+        except directory.DirectoryProblem:
+            raise Stop(503, f"{d.name} cannot be reached at the moment. Try again later, or ask an admin.") from None
+        if found is None:
+            if not dn:  # the current password is not right any more
+                failed(s, name, ip)
+                record(s, typed, ip, "Sign-in refused", where, "Wrong user name or password")
+                count(s, typed, way, "wrong_password", ip)
+                s.commit()
+                raise Stop(401, WRONG)
+            try:
+                adpasswords.change_now(conf, dn, body.password, body.new)
+            except adpasswords.adpw.Refused as e:
+                record(s, typed, ip, "AD password not changed", where, "refused by AD")
+                s.commit()
+                raise Stop(400, str(e)) from None
+            except directory.DirectoryProblem:
+                raise Stop(503, f"{d.name} cannot be reached at the moment. Nothing was changed.") from None
+            record(s, typed, ip, "AD password changed at sign-in", where, "")
+            s.commit()
+            try:
+                found = directory.sign_in(conf, user, body.new)
+            except (directory.MustChange, directory.AccountRefused, directory.DirectoryProblem):
+                found = None
+            if found is None:  # AD may need a moment on another domain controller
+                raise Stop(409, "Your password is changed. Sign in again with the new one.")
+        return _go_on(s, request, response, found, body.dir, d, name, ip, typed, way, where, notice)
 
 
 def code_needed(s, person: str, role: str, way: str) -> str:

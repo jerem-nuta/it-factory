@@ -297,6 +297,10 @@ def call(body: CallIn, request: Request, c: Ctx = Depends(signed_in)):
         who = directory.sign_in(opened, login, body.password)
     except directory.DirectoryProblem:
         raise Stop(503, f"{d.name} cannot be reached, so your account cannot be checked. Nothing was sent.") from None
+    except directory.MustChange:
+        raise Stop(401, "Your directory password has expired. Change it first (My AD password, or at your next sign-in). Nothing was sent.") from None
+    except directory.AccountRefused as e:
+        raise Stop(401, f"{e} Nothing was sent.") from None
     if who is None:
         failed(s, key, ip)
         c.audit("API call refused", form_name, f"wrong password for {account}")

@@ -127,6 +127,9 @@ class Account(Base):
     teams: Mapped[list] = mapped_column(Json, default=list)  # team ids that see it; empty: everyone (unless restricted)
     approval: Mapped[dict | None] = mapped_column(Json)  # {"by": team id or "" for admins, "max": hours}; None: no approval
     seen_note: Mapped[str] = mapped_column(Sealed("account.seen_note"), default="")  # "X saw this password on ...": until it is changed
+    # 2.2, rotation in AD: {"on", "every", "day", "from", "to", "seen", "mode", "dn", "b", "used": [...], "runs": [...], "next"}; no secret
+    rotate: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
+    pending: Mapped[str | None] = mapped_column(Sealed("account.pending"))  # 2.2: a new password during a rotation, until AD and the applications have it
 
 
 class AccountPassword(Base):
@@ -685,11 +688,32 @@ class Demand(Base):
     runs: Mapped[str | None] = mapped_column(Sealed("demand.runs"))  # [{"state", "at", "by", "steps": [{"name", "req", "status", "ok", "result", "answer", "kept"}]}]
     # 2.2, Ask for a subnet: {"env", "st", "sites": [{"region", "cls"}], "n", "ip", "given"}; no text people wrote (that stays in answers)
     ask: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
+    handout: Mapped[str | None] = mapped_column(Sealed("demand.handout"))  # 2.2: a reset password shown once to the person who asked; gone after 24 hours
     at: Mapped[dt.datetime] = When()
     changed: Mapped[dt.datetime] = When()
 
 
 CONTENT += [DemandForm, Demand]
+
+
+class AppToken(Base):
+    """2.2: a token an application uses to read the current password of some vault accounts (rotation in AD).
+
+    Only a keyed hash of the token is kept. It opens the accounts listed, from the addresses listed, until its end date.
+    """
+    __tablename__ = "app_token"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(60), unique=True)
+    hash: Mapped[str] = mapped_column(String(64), unique=True)
+    accounts: Mapped[list] = mapped_column(Json, default=list)  # vault account ids
+    cidrs: Mapped[list] = mapped_column(Json, default=list)  # addresses or ranges it may read from
+    ends: Mapped[dt.date | None] = mapped_column(Date)
+    last: Mapped[dict] = mapped_column(Json, default=dict)  # {"at", "ip", "acc"}: the last read
+    by: Mapped[str] = mapped_column(Name(), default="")
+    at: Mapped[dt.datetime] = When()
+
+
+CONTENT += [AppToken]
 
 
 class _FlowTotal:

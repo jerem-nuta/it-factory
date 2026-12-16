@@ -10,6 +10,7 @@ import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hid
 import { LevelMap } from './levels.js';
 const h = React.createElement;
 const RED = [
+  'AdPasswords',
   'DemandForms',
   'FreeSubnets',
   'ClusterNet',
@@ -44,6 +45,8 @@ const TITLES = {
   FreeSubnets: 'Free subnets',
   DemandForms: 'IT demand forms',
   MyText: 'Text size and font',
+  MyAdPassword: 'My AD password',
+  AdPasswords: 'AD passwords',
   ClusterNet: 'Network of the nodes',
   Bookings: 'Cluster booking',
   Licences: 'Licences',
@@ -1019,6 +1022,7 @@ class Base extends React.Component {
       app: S.app,
       isAdmin: S.role === 'Admin',
       codeMenu: !!S.code && S.code.rule !== 'no' && S.code.here,
+      adMenu: !!(S.adpw && S.adpw.mine),
       roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role,
       userName: S.me.name,
       version: S.pub.version ? 'Version ' + S.pub.version : '',
@@ -1256,20 +1260,41 @@ class Login extends Base {
     this.setState({ busy: true, error: '' });
     try {
       const d = await call('POST', '/api/login', { dir: s.em ? 'local' : s.dir, user: s.em && !s.user.trim() ? 'emergency' : s.user.trim(), password: s.pass, accepted: !!s.ok });
-      if (d.code) {
-        S.pending = d;
-        S.codeSetup = null;
-        this.setState({ busy: false, pass: '' });
-        if (location.hash === '#Code') root.move();
-        else go('Code');
+      if (d.change) {
+        // 2.2: the password is right but AD wants a new one. The typed password stays in this page only, for the next call.
+        this.setState({ busy: false, newPw: d.change, n1: '', n2: '' });
         return;
       }
-      await load();
-      const to = takeAfter() || 'Main';
-      if (location.hash === '#' + to) root.move();
-      else go(to);
+      await this.signedIn(d);
     } catch (x) {
       this.setState({ busy: false, pass: '', error: x.message });
+    }
+  }
+  async signedIn(d) {
+    if (d.code) {
+      S.pending = d;
+      S.codeSetup = null;
+      this.setState({ busy: false, pass: '' });
+      if (location.hash === '#Code') root.move();
+      else go('Code');
+      return;
+    }
+    await load();
+    const to = takeAfter() || 'Main';
+    if (location.hash === '#' + to) root.move();
+    else go(to);
+  }
+  async submitNew(e) {
+    e.preventDefault();
+    const s = this.state;
+    if (s.busy) return;
+    this.setState({ busy: true, error: '' });
+    try {
+      const d = await call('POST', '/api/login/new-password', { dir: s.dir, user: s.user.trim(), password: s.pass, new: s.n1, accepted: !!s.ok });
+      toast('Your AD password is changed');
+      await this.signedIn(d);
+    } catch (x) {
+      this.setState({ busy: false, n1: '', n2: '', error: x.message });
     }
   }
   renderVals() {
@@ -1304,11 +1329,27 @@ class Login extends Base {
       onPass: (e) => this.setState({ pass: e.target.value }),
       error: s.error,
       submit: (e) => this.submit(e),
+      showForm: hasForm && !s.newPw,
+      newPw: !!s.newPw,
+      newTitle: s.newPw === 'must' ? 'Choose a new password' : 'Your password has expired',
+      newText:
+        s.newPw === 'must'
+          ? 'Your directory asks for a new password at this sign-in. Choose it here: it changes your AD password everywhere (Windows, Prism, VPN).'
+          : 'Choose a new one here: it changes your AD password everywhere (Windows, Prism, VPN). Your current password is not kept: this page sends it once more with the new one.',
+      n1: s.n1 || '',
+      n2: s.n2 || '',
+      onN1: (e) => this.setState({ n1: e.target.value }),
+      onN2: (e) => this.setState({ n2: e.target.value }),
+      newRules: newPwRules(s.n1 || '', s.n2 || '', s.user, s.pass, null),
+      cantNew: s.busy || !s.n1 || s.n1 !== s.n2 || s.n1 === s.pass,
+      newLabel: s.busy ? 'Changing' : 'Change it and sign in',
+      submitNew: (e) => this.submitNew(e),
+      backToSignIn: () => this.setState({ newPw: '', pass: '', n1: '', n2: '', error: '' }),
       cant: s.busy || !s.user.trim() || !s.pass || blocked,
       label: s.busy ? 'Signing in' : 'Sign in',
       nothing: !hasForm && !sso.length && !s.error,
       msgOnly: !hasForm && !!s.error,
-      canEm: S.pub.emergency && S.pub.dirs.length > 0,
+      canEm: S.pub.emergency && S.pub.dirs.length > 0 && !s.newPw,
       toEm: () => this.setState({ em: !s.em, error: '', user: '', pass: '' }),
       emLabel: s.em ? 'Sign in with your own account' : 'Use the emergency account',
     };
@@ -2209,6 +2250,7 @@ class Settings extends Base {
       adding: s.adding,
       addLabel: 'Add directory',
       toggleAdd: () => this.setState({ adding: !s.adding }),
+      hasAd: S.dirs.some((d) => d.type === 'Active Directory'),
       addAd: add('Active Directory'),
       addLdap: add('LDAP'),
       addSaml: add('SAML'),
@@ -12017,6 +12059,223 @@ class Code extends Base {
     };
   }
 }
+// ---------- AD passwords (2.2): the checks people see as they type; AD has the last word
+function newPwRules(n1, n2, user, old, rules) {
+  const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(n1)).length,
+    login = (user || '').toLowerCase().replace(/^.*\\/, '').replace(/@.*$/, ''),
+    len = (rules && rules.len) || 0,
+    out = [];
+  if (len) out.push(['At least ' + len + ' characters', n1.length >= len]);
+  if (!rules || rules.complex) out.push(['3 kinds of: small letters, capitals, digits, symbols', kinds >= 3]);
+  if (login && (!rules || rules.complex)) out.push(['Not your name (' + login + ')', !!n1 && !n1.toLowerCase().includes(login)]);
+  out.push(['Not your current password', !!n1 && n1 !== old]);
+  out.push(['The same twice', !!n1 && n1 === n2]);
+  return out.map(([t, ok]) => ({ t, mark: ok ? '✓' : '·', c: ok ? '#14532d' : '#55607f' }));
+}
+const adMs = (x) => (x && x.length > 10 ? new Date(x).getTime() : fromIso(x)); // a date and time from AD, or a day
+const adDate = (x) => dateText(adMs(x));
+const daysUntil = (iso) => Math.ceil((adMs(iso) - Date.now()) / 86400000);
+const adLater = () => {
+  try {
+    return localStorage.getItem('it-factory-adpw-later') || '';
+  } catch (e) {
+    return '';
+  }
+};
+// The banner before the AD password ends: from the number of days an admin chose, red in the last 3
+function adBanner() {
+  const a = S.adpw;
+  if (!a || !a.banner || !a.ends) return null;
+  const d = daysUntil(a.ends);
+  if (d > a.warn || adLater() === new Date().toDateString()) return null;
+  return {
+    urgent: d <= 3,
+    text: 'Your AD password ends on ' + adDate(a.ends) + (d <= 0 ? ', today.' : d === 1 ? ', tomorrow.' : ', in ' + d + ' days.'),
+    more: a.mine ? '' : ' Change it in Windows: Ctrl+Alt+Del, Change a password.',
+  };
+}
+class MyAdPassword extends Base {
+  state = { info: null, err: '', old: '', n1: '', n2: '', others: true, busy: false, res: '', ok: false };
+  componentDidMount() {
+    call('GET', '/api/me/ad-password').then(
+      (info) => this.setState({ info }),
+      (e) => this.setState({ err: e.message }),
+    );
+  }
+  async submit(e) {
+    e.preventDefault();
+    const s = this.state;
+    if (s.busy) return;
+    this.setState({ busy: true, res: '' });
+    try {
+      const d = await call('POST', '/api/me/ad-password', { old: s.old, new: s.n1, others: s.others });
+      if (d.state) set(d.state);
+      const info = { ...(s.info || {}), ends: d.ends };
+      this.setState({
+        busy: false,
+        old: '',
+        n1: '',
+        n2: '',
+        info,
+        ok: true,
+        res:
+          'Your AD password is changed.' +
+          (d.ends ? ' It ends on ' + adDate(d.ends) + '.' : '') +
+          (s.others ? ' Signed out on ' + d.closed + ' other device' + (d.closed === 1 ? '' : 's') + '.' : '') +
+          ' Use the new password everywhere now.',
+      });
+    } catch (x) {
+      this.setState({ busy: false, ok: false, res: x.message });
+    }
+  }
+  renderVals() {
+    const s = this.state,
+      i = s.info || {},
+      left = i.ends ? daysUntil(i.ends) : null,
+      warn = (S.adpw && S.adpw.warn) || 14;
+    return {
+      who: S.me.id,
+      dirName: i.dir || (S.adpw && S.adpw.dir) || 'AD',
+      loading: !s.info && !s.err,
+      loadErr: s.err,
+      facts: s.info
+        ? [
+            {
+              k: 'Ends on',
+              v: i.ends ? adDate(i.ends) : 'Never',
+              more: left === null ? '' : left <= 0 ? ' · today' : ' · in ' + left + ' day' + (left === 1 ? '' : 's'),
+              bg: left !== null && left <= 3 ? '#fde2e1' : left !== null && left <= warn ? '#ffe2a3' : '#eef1f8',
+              fg: left !== null && left <= 3 ? '#7a1712' : left !== null && left <= warn ? '#4a2f00' : '#101a3a',
+            },
+            { k: 'Last changed', v: i.last ? adDate(i.last) : '—', more: '', bg: '#eef1f8', fg: '#101a3a' },
+            { k: 'Can change it again', v: i.again ? adDate(i.again) : 'now', more: '', bg: '#eef1f8', fg: '#101a3a' },
+          ]
+        : [],
+      old: s.old,
+      n1: s.n1,
+      n2: s.n2,
+      others: s.others,
+      onOld: (e) => this.setState({ old: e.target.value, res: '' }),
+      onN1: (e) => this.setState({ n1: e.target.value, res: '' }),
+      onN2: (e) => this.setState({ n2: e.target.value, res: '' }),
+      onOthers: (e) => this.setState({ others: e.target.checked }),
+      rules: newPwRules(s.n1, s.n2, S.me.id, s.old, i.policy || null).concat((i.rules || []).filter((t) => /last|once/i.test(t)).map((t) => ({ t, mark: '·', c: '#55607f' }))),
+      result: s.res,
+      resBg: s.ok ? '#dff3e4' : '#fde2e1',
+      resFg: s.ok ? '#14532d' : '#7a1712',
+      cant: s.busy || !s.info || !s.old || !s.n1 || s.n1 !== s.n2 || s.n1 === s.old,
+      label: s.busy ? 'Changing' : 'Change my password',
+      submit: (e) => this.submit(e),
+    };
+  }
+}
+class AdPasswords extends Base {
+  constructor(p) {
+    super(p);
+    const a = S.adpw || {},
+      c = a.cfg || {};
+    this.state = {
+      f: { banner: !!c.banner, expired: !!c.expired, mine: !!c.mine, reset: !!c.reset, rot: !!c.rot },
+      warn: String(c.warn || 14),
+      approve: c.approve !== false,
+      team: c.team || '',
+      time: c.time || '1 working hour',
+      dirs: Object.fromEntries((a.dirs || []).map((d) => [d.id, { acc: d.acc || '', ous: (d.ous || []).join('\n') }])),
+      checks: {},
+      busy: '',
+    };
+    this.first = JSON.stringify(this.body());
+  }
+  async save() {
+    if (await act('PUT', '/api/adpw', this.body(), 'AD passwords saved')) {
+      this.first = JSON.stringify(this.body());
+      this.setState({});
+    }
+  }
+  body() {
+    const s = this.state;
+    return {
+      ...s.f,
+      warn: parseInt(s.warn, 10) || 14,
+      approve: s.approve,
+      team: s.team,
+      time: s.time,
+      dirs: Object.fromEntries(
+        Object.entries(s.dirs).map(([id, d]) => [
+          id,
+          {
+            acc: d.acc,
+            ous: d.ous
+              .split('\n')
+              .map((x) => x.trim())
+              .filter(Boolean),
+          },
+        ]),
+      ),
+    };
+  }
+  async check(id) {
+    this.setState({ busy: id });
+    try {
+      const r = await call('POST', '/api/adpw/' + id + '/check');
+      this.setState({ busy: '', checks: { ...this.state.checks, [id]: r } });
+    } catch (x) {
+      this.setState({ busy: '', checks: { ...this.state.checks, [id]: { lines: [{ ok: false, t: x.message }], ous: [] } } });
+    }
+  }
+  renderVals() {
+    const s = this.state,
+      a = S.adpw || {},
+      NONE = ['No new right', '#dff3e4', '#14532d'],
+      RST = ['Needs the account that resets', '#ffe2a3', '#4a2f00'];
+    const F = [
+      ['banner', 'Warn before the password ends', 'A banner on every page, from the number of days below, red in the last 3.', NONE],
+      ['expired', 'Change an expired password at sign-in', 'When AD says the password has expired or must change (532, 773), ask for a new one instead of refusing.', NONE],
+      ['mine', 'My AD password, for everyone', 'Under each person’s name. A change: AD checks the current password.', NONE],
+      ['reset', 'Reset an AD password, in IT demands', 'The built-in form: a manager approves, the team resets, the new password is shown once.', RST],
+      ['rot', 'Rotate vault accounts in AD', 'On the vault accounts where an admin turns it on, with the applications that use each one.', RST],
+    ];
+    const free = S.accounts.filter((x) => !x.approval),
+      saved = JSON.stringify(this.body()) === this.first;
+    return {
+      noAd: !(a.dirs || []).length,
+      feats: F.map(([k, t, h_, g]) => ({ t, h: h_, on: s.f[k], tag: g[0], tagBg: g[1], tagFg: g[2], toggle: () => this.setState({ f: { ...s.f, [k]: !s.f[k] } }) })),
+      warn: s.warn,
+      onWarn: (e) => this.setState({ warn: e.target.value.replace(/\D/g, '').slice(0, 2) }),
+      approve: s.approve,
+      onApprove: (e) => this.setState({ approve: e.target.checked }),
+      team: s.team,
+      onTeam: (e) => this.setState({ team: e.target.value }),
+      teams: [{ v: '', t: 'The admins' }].concat(S.teams.map((t) => ({ v: t.id, t: t.name }))),
+      time: s.time,
+      onTime: (e) => this.setState({ time: e.target.value }),
+      dirs: (a.dirs || []).map((d) => {
+        const x = s.dirs[d.id] || { acc: '', ous: '' },
+          up = (o) => this.setState({ dirs: { ...s.dirs, [d.id]: { ...x, ...o } } }),
+          r = s.checks[d.id];
+        return {
+          name: d.name,
+          accId: 'ap-acc-' + d.id,
+          ouId: 'ap-ou-' + d.id,
+          acc: x.acc,
+          onAcc: (e) => up({ acc: e.target.value }),
+          accs: [{ v: '', t: 'None: no resets, no rotation' }].concat(free.map((y) => ({ v: y.id, t: y.name }))),
+          ous: x.ous,
+          onOus: (e) => up({ ous: e.target.value }),
+          ouHint: 'OU=Service Accounts,' + d.base,
+          check: () => this.check(d.id),
+          checking: s.busy === d.id,
+          checkLabel: s.busy === d.id ? 'Checking' : 'Check now',
+          lines: ((r && r.lines) || []).map((l) => ({ t: l.t, m: l.ok === true ? '✓' : l.ok === false ? '✕' : '·', c: l.ok === true ? '#14532d' : l.ok === false ? '#7a1712' : '#6b5552' })),
+          ouLines: ((r && r.ous) || []).map((o) => ({ ou: o.ou, t: o.t, m: o.ok ? '✓' : '✕', c: o.ok ? '#14532d' : '#7a1712', cmd: o.cmd, copy: () => copyText(o.cmd, 'The command') })),
+        };
+      }),
+      cantSave: saved,
+      save: () => this.save(),
+    };
+  }
+}
+
 // ---------- Text size and font, for each person: a font (Onest, Atkinson Hyperlegible, the computer's own, fixed-width) and a size.
 // Kept with the person (prefs.text), the default of everyone set by an admin (setting text). The size enlarges the whole page, so nothing overlaps.
 const TEXT_FONTS = [
@@ -16658,6 +16917,8 @@ const PAGES = {
   FreeSubnets,
   DemandForms,
   MyText,
+  MyAdPassword,
+  AdPasswords,
   ClusterNet,
   Bookings,
   Licences,
@@ -16907,6 +17168,29 @@ class App extends React.Component {
             p !== 'Maintenance' &&
             p !== 'Database' &&
             h('button', { type: 'button', onClick: () => act('PUT', '/api/maintenance', { on: false, mode: m.mode, msg: m.msg }, 'Maintenance is off') }, 'Turn off'),
+        ),
+      S.ready &&
+        !S.closed &&
+        adBanner() &&
+        h(
+          'div',
+          { className: 'maint adpw' + (adBanner().urgent ? ' urgent' : ''), role: 'status' },
+          h('span', null, h('strong', null, adBanner().text), adBanner().more),
+          S.adpw.mine && p !== 'MyAdPassword' && h('button', { type: 'button', onClick: () => go('MyAdPassword') }, 'Change it now'),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'later',
+              onClick: () => {
+                try {
+                  localStorage.setItem('it-factory-adpw-later', new Date().toDateString());
+                } catch (e) {}
+                set({});
+              },
+            },
+            'Remind me tomorrow',
+          ),
         ),
       S.closed ? h(Closed, { page: 'Closed', key: 'closed' }) : h(PAGES[p], { page: p, key: p + this.state.n + S.role + (p === 'Login' ? S.loginMsg : '') }),
       h('div', { className: 'toast', role: 'status', style: { opacity: S.toast ? 1 : 0 } }, S.toast),

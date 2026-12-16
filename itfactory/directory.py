@@ -1,6 +1,7 @@
 """Sign-in and group lookup in Active Directory and LDAP. Every connection is encrypted and the server's certificate is checked."""
 
 import contextlib
+import datetime as dt
 import re
 import ssl
 import time
@@ -18,6 +19,32 @@ _down: dict[str, float] = {}  # servers that did not answer, tried last for one 
 
 class DirectoryProblem(Exception):
     """The directory cannot be used at the moment. The message is for admins."""
+
+
+class MustChange(Exception):
+    """2.2: AD says the password is right but has expired (532) or must be changed at this logon (773)."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class AccountRefused(Exception):
+    """2.2: AD refuses the account itself: locked (775), disabled (533), account expired (701). The message is for the person."""
+
+    TEXT = {"775": "Your account is locked after too many wrong passwords. It unlocks by itself after a while, or ask the directory team.",
+            "533": "Your account is disabled in the directory. Ask your manager or the directory team.",
+            "701": "Your account has reached its end date in the directory. Ask your manager to extend it."}
+
+    def __init__(self, code: str):
+        super().__init__(self.TEXT.get(code, "The directory refused this account."))
+        self.code = code
+
+
+def ad_code(e: Exception) -> str:
+    """The reason code AD puts in a refused sign-in: "... AcceptSecurityContext error, data 773, v1db1" gives 773."""
+    m = re.search(r"\bdata ([0-9a-f]{3,4})\b", str(getattr(e, "message", "") or e))
+    return m.group(1) if m else ""
 
 
 class Directory:
@@ -52,10 +79,10 @@ class Directory:
         return sorted(out, key=lambda s: time.monotonic() - _down.get(f"{s[0]}:{s[1]}", -1e9) < 60)
 
 
-def _open(d: Directory, host: str, port: int, user: str, password: str) -> Connection:
+def _open(d: Directory, host: str, port: int, user: str, password: str, write: bool = False) -> Connection:
     tls = Tls(validate=ssl.CERT_REQUIRED, version=ssl.PROTOCOL_TLS_CLIENT, ca_certs_data=d.ca or None, sni=host)
     server = Server(host, port=port, use_ssl=not d.starttls, tls=tls, get_info=NONE, connect_timeout=TIMEOUT)
-    c = Connection(server, user=user, password=password, receive_timeout=TIMEOUT * 2, raise_exceptions=True, read_only=True,
+    c = Connection(server, user=user, password=password, receive_timeout=TIMEOUT * 2, raise_exceptions=True, read_only=not write,
                    auto_referrals=False, client_strategy="SYNC")
     try:
         c.open()
@@ -91,14 +118,27 @@ def _why(e: Exception) -> str:
 
 
 @contextlib.contextmanager
-def service(d: Directory):
-    """A connection signed in with the service account, on the first server that answers."""
+def service(d: Directory, write: bool = False, user: str | None = None, password: str | None = None, first: tuple[str, int] | None = None):
+    """A connection signed in with the service account, on the first server that answers.
+
+    2.2: `write` opens it for changes (a password change), `user` and `password` sign in with another account
+    (the account that resets passwords), `first` tries that server first (the PDC emulator).
+    """
     problems, conn = [], None
-    for host, port in d.servers():
+    servers = d.servers()
+    if first and first in servers:
+        servers = [first] + [x for x in servers if x != first]
+    for host, port in servers:
         try:
-            conn = _open(d, host, port, d.config.get("user", ""), d.password)
+            conn = _open(d, host, port, d.config.get("user", "") if user is None else user, d.password if password is None else password, write)
             _down.pop(f"{host}:{port}", None)
             break
+        except LDAPInvalidCredentialsResult as e:
+            if user is None:  # the service account itself: the same on every server
+                _down[f"{host}:{port}"] = time.monotonic()
+                problems.append(f"{host}: {_why(e)}")
+                continue
+            raise DirectoryProblem(f"{host}: it refused {user} or its password") from None
         except (LDAPException, OSError, ssl.SSLError, ValueError) as e:
             _down[f"{host}:{port}"] = time.monotonic()
             problems.append(f"{host}: {_why(e)}")
@@ -162,7 +202,7 @@ def _person_filter(d: Directory) -> str:
 
 
 _PERSON = {True: ["sAMAccountName", "userPrincipalName", "displayName", "cn", "userAccountControl", "lockoutTime", "pwdLastSet", "memberOf",
-                  "primaryGroupID", "objectSid", "msDS-User-Account-Control-Computed"],
+                  "primaryGroupID", "objectSid", "msDS-User-Account-Control-Computed", "msDS-UserPasswordExpiryTimeComputed"],
            False: ["uid", "cn", "displayName", "memberOf", "nsAccountLock", "krbPrincipalName"]}
 
 
@@ -215,7 +255,12 @@ def check_password(d: Directory, dn: str, password: str, server: tuple[str, int]
         return False
     try:
         c = _open(d, *server, dn, password)
-    except (LDAPInvalidCredentialsResult, LDAPBindError):
+    except (LDAPInvalidCredentialsResult, LDAPBindError) as e:
+        code = ad_code(e) if d.is_ad else ""
+        if code in ("532", "773"):  # AD gives these only when the password is right
+            raise MustChange(code) from None
+        if code in AccountRefused.TEXT:
+            raise AccountRefused(code) from None
         return False
     except LDAPException as e:
         if getattr(e, "result", None) in (19, 49, 50, 53):  # refused: locked, disabled, outside allowed hours...
@@ -240,11 +285,41 @@ def sign_in(d: Directory, login: str, password: str) -> dict | None:
         entry = find_person(conn, d, login)
         if entry is None or state_of(d, entry) == "Disabled":
             return None
-        if not check_password(d, entry["dn"], password, conn.itfactory_server):
+        try:
+            ok = check_password(d, entry["dn"], password, conn.itfactory_server)
+        except MustChange as e:
+            e.dn = entry["dn"]  # for the change at sign-in (2.2)
+            raise
+        if not ok:
             return None
         name = _one(entry, d.login_attribute).lower()
-        return {"login": name, "id": f"{name}@{d.name.lower()}", "upn": _one(entry, "userPrincipalName"),
-                "name": _one(entry, "displayName") or _one(entry, "cn") or name, "groups": groups_of(conn, d, entry)}
+        return {"login": name, "id": f"{name}@{d.name.lower()}", "upn": _one(entry, "userPrincipalName"), "dn": entry["dn"],
+                "name": _one(entry, "displayName") or _one(entry, "cn") or name, "groups": groups_of(conn, d, entry),
+                "ends": password_ends(entry) if d.is_ad else None}
+
+
+def filetime(raw) -> dt.datetime | None:
+    """An AD date (100-nanosecond steps since 1601, as text, a number, or a datetime from ldap3), in UTC. None for never or not set."""
+    if isinstance(raw, (list, tuple)):
+        raw = raw[0] if raw else None
+    if isinstance(raw, dt.datetime):
+        return raw.astimezone(dt.UTC) if 1601 < raw.year < 9000 else None
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if v <= 0 or v >= 0x7FFFFFFFFFFFFFFF:
+        return None
+    return dt.datetime(1601, 1, 1, tzinfo=dt.UTC) + dt.timedelta(microseconds=v // 10)
+
+
+def password_ends(entry: dict) -> str | None:
+    """2.2: when the AD password ends, from msDS-UserPasswordExpiryTimeComputed (AD works it out, fine-grained policies included).
+
+    None when it never ends. Returned as an ISO date and time in UTC.
+    """
+    when = filetime(entry["attributes"].get("msDS-UserPasswordExpiryTimeComputed"))
+    return when.isoformat(timespec="seconds") if when else None
 
 
 # ---------- for the admin pages

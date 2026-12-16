@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from . import __version__, access, config, db, net, replication, scanner
 from .core import Ctx, general, get_setting, maintenance, rules
 from .routes import names as name_lists
-from .routes import bookings, demands, freesubnets, licences, network, vpcs
+from .routes import adpasswords, bookings, demands, freesubnets, licences, network, vpcs
 from .routes.codes import my_code
 from .routes.look import look, look_admin
 from .tables import (AccessRequest, Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
@@ -259,6 +259,7 @@ def build(c: Ctx) -> dict:
         **workflows(c),
         "book": bookings.everything(c),
         "dem": demands.everything(c) | {"subnetAsk": freesubnets.view(c)},  # 2.2: Ask for a subnet, built in
+        "adpw": adpasswords.view(c),  # 2.2: AD passwords
         "scanFamilies": get_setting(s, "scan", {"families": scanner.FAMILIES}).get("families") or scanner.FAMILIES, "portNames": scanner.PORT_NAMES,
         "calls": [{"id": x.id, "when": moment(x.at), "form": x.form, "env": x.env, "by": x.by, "account": x.account, "result": x.result, "req": x.req, "resp": x.resp}
                   for x in s.scalars((select(ApiCall) if mine else select(ApiCall).where(ApiCall.by == c.me)).order_by(ApiCall.at.desc()).limit(200))],
