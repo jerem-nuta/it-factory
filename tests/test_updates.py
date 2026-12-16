@@ -50,3 +50,13 @@ def test_upload_check_install_back(maint, box):
     back = maint.post("/api/updates/back").json()["id"]
     assert json.loads((box / "requests" / f"{back}.json").read_text())["action"] == "back"
     assert maint.get("/api/updates/../../etc").status_code == 404 and maint.get("/api/updates/zz").status_code == 404
+
+
+def test_the_page_says_how_many_other_servers_follow(maint, box):
+    """2.3b: with the servers of Deployment and recovery, each new version goes to the others after this one."""
+    updater_here(box)
+    assert maint.get("/api/updates").json()["others"] == 0
+    servers = [{"name": "itf-1", "ip": "10.0.0.11", "role": "primary"}, {"name": "itf-2", "ip": "10.0.0.12", "role": "replica"},
+               {"name": "itf-3", "ip": "10.0.0.13", "role": "joining"}]
+    (box / "updater.json").write_text(json.dumps({"updater": "3", "signers": [], "ha": {"servers": servers}}))
+    assert maint.get("/api/updates").json()["others"] == 1  # one joining does not take updates yet

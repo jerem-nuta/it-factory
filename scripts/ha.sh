@@ -387,12 +387,12 @@ EOS
   on "$ip" remote-ping || die "The key or sudo does not work on $ip: password sign-in stays on there."
 }
 
-send_code() {  # the same code as this server, at the same commit, from a bundle: the new server needs no access to GitLab
-  local ip=$1 b origin
+send_code() {  # IP [COMMIT]: the code of this server, from a bundle (at its commit, or COMMIT): no access to GitLab needed there
+  local ip=$1 commit=${2:-} b origin
   b=$(mktemp --suffix=.bundle)
   git -c safe.directory='*' bundle create "$b" --all 2> /dev/null
   origin=$(git -c safe.directory='*' config --get remote.origin.url || true)
-  on "$ip" remote-code "$(git -c safe.directory='*' rev-parse HEAD)" "$origin" < "$b"
+  on "$ip" remote-code "${commit:-$(git -c safe.directory='*' rev-parse HEAD)}" "$origin" < "$b"
   rm -f "$b"
 }
 
@@ -1173,6 +1173,54 @@ r_ha_switch() {  # IP...: IT Factory here uses PostgreSQL under Patroni on these
 
 r_ha_fresh() { cd /opt/it-factory; ha_fresh; echo "PostgreSQL and etcd start from empty volumes on $(hostname -s)."; }
 
+# ---------- 2.3b: updates one server at a time. The updater brings a new version to this server first (backup, the
+# migrations, its checks), then runs update-one for each other server; going back to the version before does the same.
+list_others() {  # the other servers, "NAME ADDRESS" a line (none when this server is alone)
+  local vip mine
+  [ -s "$HAJSON" ] || return 0
+  vip=$(get ITFACTORY_VIP)
+  [ -n "$vip" ] || return 0
+  mine=$(where "$vip" | awk '{print $2}')
+  python3 - "$HAJSON" "$mine" << 'PY'
+import json, sys
+for x in json.load(open(sys.argv[1])).get("servers", []):
+    if x.get("ip") and x["ip"] != sys.argv[2] and x.get("role") != "joining":
+        print(x["name"], x["ip"])
+PY
+}
+
+update_one() {  # IP VERSION: the code of this server (VERSION) there, built and started; back to its own code if it fails
+  local ip=$1 ver=$2 prev name
+  is_v4 "$ip" && [[ "$ver" =~ ^[0-9]+\.[0-9]+[a-z]?$ ]] || die "Not an address or a version."
+  name=$(hajson whois "$ip")
+  name=${name:-$ip}
+  prev=$(on "$ip" remote-commit 2> /dev/null) || die "$name did not answer: it keeps its version. Later, on this server: sudo bash scripts/ha.sh update-one $ip $ver"
+  send_code "$ip" > /dev/null || die "$name did not take the code of $ver: it keeps its version."
+  if on "$ip" remote-build > /dev/null && on "$ip" remote-up "$ver"; then
+    return 0
+  fi
+  { send_code "$ip" "$prev" && on "$ip" remote-build && on "$ip" remote-up ""; } > /dev/null 2>&1 || true
+  die "$name did not start $ver, so it went back to its own version (the database has the tables of $ver, which it reads)."
+}
+
+r_up() {  # VERSION: IT Factory here starts with the new images where it runs (a standby stays stopped), and says VERSION
+  local ver=${1:-} _ said
+  [ -z "$ver" ] || [[ "$ver" =~ ^[0-9]+\.[0-9]+[a-z]?$ ]] || die "Not a version."
+  cd /opt/it-factory
+  if [ "$(cat "$REPL/role" 2> /dev/null)" = standby ] || [ "$(grep -E '^ROLE=' /etc/it-factory/standby.conf 2> /dev/null | cut -d= -f2)" = receiver ]; then
+    echo "$(hostname -s) is a standby: IT Factory stays stopped there until a failover, ${ver:-its version} ready."
+    return 0
+  fi
+  docker compose up -d > /dev/null
+  [ -n "$ver" ] || return 0
+  for _ in $(seq 1 60); do
+    said=$(curl -s --noproxy '*' -m 3 "http://127.0.0.1:$(get HTTP_PORT)/health" 2> /dev/null || true)
+    if grep -Eq "\"version\": ?\"$ver\"" <<< "$said"; then echo "IT Factory $ver answers on $(hostname -s)."; return 0; fi
+    sleep 3
+  done
+  die "IT Factory $ver does not answer /health on $(hostname -s)."
+}
+
 apps() {  # stop|start: IT Factory (app, flows, ztf) on the other servers, while restore.sh replaces the database of all three
   local ip mine
   [[ "${1:-}" =~ ^(stop|start)$ ]] || die "Say stop or start."
@@ -1452,6 +1500,9 @@ case "${1:-}" in
   remote-ha-stop) r_ha_stop;;
   remote-ha-fresh) r_ha_fresh;;
   apps) apps "${2:-}";;
+  others) list_others;;
+  update-one) update_one "${2:-}" "${3:-}";;
+  remote-up) r_up "${2:-}";;
   remote-app) r_app "${2:-}";;
   remote-logs) r_logs "${2:-}";;
   *) sed -n '2,11p' "$0"; exit 1;;

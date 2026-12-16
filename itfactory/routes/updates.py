@@ -79,8 +79,10 @@ def updates(c: Ctx = Depends(maint)):
     except OSError:
         pass
     last = _read(os.path.join("status", jobs[-1]), None) if jobs else None
+    others = max(0, len([x for x in (hello.get("ha") or {}).get("servers") or [] if x.get("role") != "joining"]) - 1)  # 2.3b: they follow
     return {"version": __version__, "ready": ready(), "signers": hello.get("signers", []), "history": _read("history.json", []), "gone": _read("gone.json", []),
-            "last": last if last and last.get("action") in ("install", "back") else None, "server": tasks.me(), "servers": relay.updaters(c.s)}
+            "last": last if last and last.get("action") in ("install", "back") else None, "server": tasks.me(), "servers": relay.updaters(c.s),
+            "others": others}
 
 
 @router.post("/updates")

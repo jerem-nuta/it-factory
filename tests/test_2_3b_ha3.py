@@ -202,3 +202,25 @@ def test_backup_and_restore_give_pg_dump_the_address_in_its_own_form(tmp_path):
         r = subprocess.run([BASH, "-c", f'source <(sed -n "/^env_of()/p;/^libpq_url()/,/^}}/p" "{path}"); libpq_url'], cwd=tmp_path, capture_output=True, text=True)
         assert r.stdout == ("postgresql://itfactory@10.0.0.11:5432,10.0.0.12:5432,10.0.0.13:5432/itfactory?target_session_attrs=read-write&sslmode=verify-ca"
                             "&sslrootcert=/etc/it-factory-ha/ca.crt&connect_timeout=4"), (script, r.stderr)
+
+
+def test_the_others_are_every_server_but_this_one_and_those_joining(tmp_path):
+    (tmp_path / ".env").write_text("ITFACTORY_VIP=10.0.0.10\n")
+    r = sh('where() { echo "eth0 10.0.0.11 24"; }; hajson init itf-1 10.0.0.11 A; hajson add itf-2 10.0.0.12 B replica; hajson add itf-3 10.0.0.13 C joining;'
+           ' list_others; rm ha.json; list_others; echo end', tmp_path)
+    assert r.stdout == "itf-2 10.0.0.12\nend\n", r.stderr
+
+
+def test_a_server_that_does_not_start_the_new_version_goes_back_to_its_own(tmp_path):
+    prev = "a" * 40
+    stubs = (f'send_code() {{ echo "send $*" >> calls; }}; on() {{ echo "on ${{*:2}}" >> calls; case "$2" in remote-commit) echo {prev};;'
+             ' remote-up) [ "$3" != "$BAD" ] || return 1;; esac; }; hajson init itf-1 10.0.0.11 A; hajson add itf-2 10.0.0.12 B replica;')
+    r = sh(stubs + " update_one 10.0.0.12 2.3b", tmp_path, BAD="none")
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == ["on remote-commit", "send 10.0.0.12", "on remote-build", "on remote-up 2.3b"]
+    (tmp_path / "calls").unlink()
+    r = sh(stubs + " update_one 10.0.0.12 2.3b", tmp_path, BAD="2.3b")
+    assert r.returncode == 1 and "itf-2 did not start 2.3b, so it went back to its own version" in r.stderr
+    assert (tmp_path / "calls").read_text().splitlines()[4:] == [f"send 10.0.0.12 {prev}", "on remote-build", "on remote-up "]
+    r = sh("update_one 10.0.0.12 'two'", tmp_path)
+    assert r.returncode == 1 and "Not an address or a version." in r.stderr

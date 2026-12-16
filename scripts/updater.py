@@ -48,6 +48,7 @@ ARG = {"ip": re.compile(r"^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d
 HA = {"key-install": [], "hostkey": ["ip"], "check-key": [], "add": ["ip", "name", "site", "fp"],
       "add-two": ["ip", "name", "site", "fp", "ip", "name", "site", "fp"], "remove": ["name"], "primary": ["name"], "drill": []}
 HA_MAX = 150 * 60  # installing Docker and copying the database on a new server; the service allows 160
+ONE_MAX = 40 * 60  # 2.3b: a new version on one other server (its code, its images, its start)
 STEP = re.compile(r"^STEP (\d{1,2}) (.{1,200})$")
 # 2.3b: Maintenance, Logs (--logs). IT Factory runs as user and group 10001: the zip is root's, readable by its group only.
 LOGS_SINCE, LOGS_WHICH = ("1h", "24h", "7d"), ("this", "all")
@@ -58,7 +59,7 @@ LOGS_KEEP, LOGS_AGE, APP_GID = 5, 86400, 10001
 def conf() -> dict:
     c = {"app_dir": "/opt/it-factory", "updates_dir": "/var/lib/it-factory-updates", "signers": "/etc/it-factory/update-signers",
          "compose": ["docker", "compose"], "backup": ["bash", "scripts/backup.sh"], "restore": ["bash", "scripts/restore.sh"],
-         "check": ["bash", "scripts/check.sh"], "wait": 120}
+         "check": ["bash", "scripts/check.sh"], "wait": 120, "ha": ["bash", "scripts/ha.sh"]}
     if os.path.exists(CONF):
         with open(CONF) as f:
             for line in f:
@@ -463,6 +464,31 @@ def keep_updater() -> None:
         os.chmod("/usr/local/sbin/it-factory-updater", 0o700)
 
 
+def follow_others(j: Job, version: str) -> list[dict]:
+    """2.3b: after this server took VERSION, each other server of Deployment and recovery takes it, one at a time.
+
+    ha.sh update-one brings this server's code there, builds it and starts it (a standby stays stopped); one that fails
+    goes back to its own code (the database keeps the tables of VERSION, which the version before reads). Returns those
+    that kept their version, with why.
+    """
+    r = run([*C["ha"], "others"], check=False, timeout=60)
+    servers = [x.split() for x in r.stdout.splitlines() if len(x.split()) == 2] if r.returncode == 0 else []
+    base, kept = len(j.st["steps"]), []
+    j.st["steps"] += [{"label": f"Bring {version} to {name}", "state": ""} for name, _ in servers]
+    for i, (name, ip) in enumerate(servers):
+        j.step(base + i)
+        try:
+            r = run([*C["ha"], "update-one", ip, version], check=False, timeout=ONE_MAX)
+            why = "" if r.returncode == 0 else (((r.stderr or r.stdout).strip().splitlines() or ["It did not answer."])[-1])[:300]
+        except subprocess.TimeoutExpired:
+            why = f"It did not end within {ONE_MAX // 60} minutes."
+        if why:
+            j.st["steps"][base + i]["state"] = "failed"
+            kept.append({"name": name, "why": why})
+            j.save()
+    return kept
+
+
 def install(job: str, by: str) -> None:
     j = Job(job, STEPS_UP, {"id": job, "action": "install", "by": by})
     j.step(0)
@@ -496,6 +522,8 @@ def install(job: str, by: str) -> None:
     keep_updater()
     hist = read(f"{U}/history.json", [])
     write(f"{U}/history.json", [{"ver": st["version"], "from": prev_ver, "when": now(), "by": by, "backup": backup, "commit": st["commit"], "prev": prev_commit, "signer": st["signer"]}, *hist][:30])
+    if kept := follow_others(j, st["version"]):
+        j.st["kept"] = kept
     j.end("done")
 
 
@@ -550,6 +578,8 @@ def back(job: str, by: str) -> None:
     write(f"{U}/history.json", hist[1:])
     gone = read(f"{U}/gone.json", [])
     write(f"{U}/gone.json", [{"ver": cur["ver"], "when": now(), "by": by}, *gone][:30])
+    if kept := follow_others(j, prev_ver):
+        j.st["kept"] = kept
     j.end("done")
 
 

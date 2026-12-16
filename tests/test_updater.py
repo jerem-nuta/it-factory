@@ -181,3 +181,25 @@ def test_sign_update_from(tmp_path):
     for bad, says in ((("--from", "2.0a"), "does not come before"), (("--from", "1.7"), "no version 1.7"), (("--from",), "Give the version"), (("--since", "1.8a"), "Unknown option")):
         r = run("2.0a", *bad)
         assert r.returncode == 1 and says in r.stderr, (bad, r.stderr)
+
+
+def test_the_other_servers_take_each_new_version_one_at_a_time(lab, tmp_path):
+    """2.3b: this server first (the backup, the new tables, its checks), then each other server; one that fails keeps its version."""
+    ha = lab.fake / "ha.sh"
+    ha.write_text(f'''echo "ha $*" >> {lab.log}
+case "$1" in
+  others) printf 'itf-2 10.0.0.12\\nitf-3 10.0.0.13\\n';;
+  update-one) if [ "$2" = 10.0.0.13 ]; then echo "itf-3 did not start $3, so it went back to its own version." >&2; exit 1; fi;;
+esac
+''')
+    with open(tmp_path / "updater.conf", "a") as f:
+        f.write(f'\nha=["bash", "{ha}"]\n')
+    st = lab.ask("install", lab.sign("1.0f"))
+    assert st["state"] == "done", st
+    assert [(s["label"], s["state"]) for s in st["steps"][6:]] == [("Bring 1.0f to itf-2", "done"), ("Bring 1.0f to itf-3", "failed")]
+    assert st["kept"] == [{"name": "itf-3", "why": "itf-3 did not start 1.0f, so it went back to its own version."}]
+    log = lab.log.read_text()
+    assert log.index("compose up -d") < log.index("ha update-one 10.0.0.12 1.0f") < log.index("ha update-one 10.0.0.13 1.0f")
+    st = lab.ask("back", job="1111111111111111")  # back to 1.0e: the others follow too
+    assert st["state"] == "done", st
+    assert "ha update-one 10.0.0.12 1.0e" in lab.log.read_text() and st["steps"][-2]["label"] == "Bring 1.0e to itf-2"

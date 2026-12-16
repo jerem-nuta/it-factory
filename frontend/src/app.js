@@ -12108,16 +12108,18 @@ class Updates extends Base {
                 ? 'Going back to ' + st.version + '… Do not close this page.'
                 : 'Installing ' + st.version + '… Do not close this page.'
               : st.state === 'done'
-                ? action === 'back'
-                  ? 'Back on ' + st.version + '. ' + st.from + ' is no longer in use.'
-                  : 'IT Factory ' + st.version + ' is installed.'
+                ? (action === 'back' ? 'Back on ' + st.version + '. ' + st.from + ' is no longer in use.' : 'IT Factory ' + st.version + ' is installed.') +
+                  (st.kept || []).map((k) => ' ' + k.name + ' kept its version: ' + k.why).join('')
                 : st.state === 'rolledback'
                   ? st.error + ' ' + (st.from || '') + ' is in use again, with the data of just before.'
                   : st.error || 'It did not work.';
     const alive = (S.copies || []).filter((x) => x.alive);
     return {
-      copiesWarn:
-        alive.length > 1
+      copiesWarn: info.others
+        ? 'This server takes the new version first (a backup, the new tables, its checks), then each of the ' +
+          nOf(info.others, 'other server', 'other servers') +
+          ' of Deployment and recovery, one at a time. A server that fails keeps its version, and says why here.'
+        : alive.length > 1
           ? nOf(alive.length, 'copy', 'copies') +
             ' of IT Factory use this database (' +
             alive.map((x) => x.name + ' ' + x.v).join(', ') +
