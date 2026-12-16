@@ -14104,7 +14104,7 @@ class Deployment extends Base {
             : '',
       lostAfter:
         sc === 1
-          ? 'rebuild.sh asks for the master key, the Objects bucket and the export password, restores the last export, takes the moving address and starts the add-ons.'
+          ? 'rebuild.sh installs Docker on the second disk if it is not there, asks for the master key, the bucket in Objects and the export password, restores the last export and takes the moving address. Then turn the add-ons back on in Maintenance, Add-ons.'
           : sc === 2
             ? 'It checks first that its IT Factory can open the database (the same version), then promotes it; the moving address follows.'
             : '',

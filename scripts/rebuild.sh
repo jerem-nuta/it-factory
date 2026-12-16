@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# 2.3b, scenario 1: IT Factory again on a new VM, from the last export in Nutanix Objects, when its only server is lost.
+# The new VM: Rocky Linux 10 like the lost one (4 vCPU, 16 GB, a second disk for /data), with its address if you can,
+# and the code in /opt/it-factory (git clone). Docker is installed on the second disk if it is not there yet. Then:
+#   cd /opt/it-factory && sudo bash scripts/rebuild.sh
+# It asks for the name and the moving address of IT Factory, the master key, the bucket and its keys, then the export
+# password when it restores. Only the master key is written down, in its own file, root and IT Factory only; the secret
+# key of the bucket and the export password go to IT Factory on standard input or its terminal, never on a command line.
+# Unattended answers (the tests): REBUILD_NAME, REBUILD_VIP, REBUILD_S3_ENDPOINT, REBUILD_S3_BUCKET, REBUILD_S3_PREFIX,
+# REBUILD_S3_ACCESS, REBUILD_S3_CA (a file), REBUILD_EXPORT, REBUILD_DOCKER, REBUILD_REPLACE; the secrets are always asked.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ETC=${ITFACTORY_ETC:-/etc/it-factory}
+KEY=$ETC/master.key
+EXPORT=/tmp/it-factory-export     # in the app container, removed at the end
+die() { echo "$*" >&2; exit 1; }
+say() { printf '\n== %s\n' "$*"; }
+ask() {  # VARIABLE QUESTION [DEFAULT]: the variable already set (unattended), or the answer typed
+  local v=${!1:-}
+  if [ -z "$v" ]; then read -rp "$2${3:+ [$3]}: " v; v=${v:-${3:-}}; fi
+  printf '%s' "$v"
+}
+secret() { local v; read -rsp "$1: " v; echo >&2; printf '%s' "$v"; }   # never shown, never kept
+
+[ "$(id -u)" = 0 ] || [ -n "${REBUILD_ANY_USER:-}" ] || die "Run it with sudo."
+if [ ! -f docker-compose.yml ] || [ ! -f .env.example ]; then die "Run it in the folder of IT Factory's code (/opt/it-factory)."; fi
+if ! command -v docker > /dev/null || ! docker compose version > /dev/null 2>&1; then
+  say "0. Docker, on the second disk (/data), as DEPLOYMENT.md step 1 does"
+  ANSWER=$(ask REBUILD_DOCKER "Docker is not here. Install it now, on the empty second disk of this VM (formatted for /data)? Type yes")
+  [ "$ANSWER" = yes ] || die "Nothing was done. Install Docker first: DEPLOYMENT.md, step 1."
+  bash scripts/ha.sh remote-docker
+fi
+
+say "1. The name and the moving address of IT Factory, as they were"
+NAME=$(ask REBUILD_NAME "The name people type in their browser, such as it-factory.emeagso2026.local")
+[[ "$NAME" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "This name is not valid: $NAME"
+VIP=$(ask REBUILD_VIP "The moving address, such as 10.68.40.70 (Enter: none, this server's own address)")
+[ -z "$VIP" ] || [[ "$VIP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "This is not an IPv4 address: $VIP"
+
+say "2. The master key of the lost server"
+if [ -s "$KEY" ]; then
+  echo "Kept: $KEY is here already."
+else
+  MK=$(secret "Paste the master key (one line, from where you keep it), then Enter")
+  [[ "$MK" =~ ^[A-Za-z0-9+/=_-]{40,200}$ ]] || die "This is not a master key: one line of letters, digits and + / =. Nothing was written."
+  install -d -m 700 "$ETC"
+  (umask 077 && printf '%s\n' "$MK" > "$KEY")
+  MK=""
+  echo "Written: $KEY (only IT Factory and root read it)."
+fi
+
+say "3. IT Factory, empty, with this key"
+bash scripts/setup.sh "$NAME" ${VIP:+"$VIP"}
+docker compose up -d --build
+for _ in $(seq 1 100); do [ "$(docker compose ps --format '{{.Health}}' app 2> /dev/null)" = healthy ] && break; sleep 3; done
+[ "$(docker compose ps --format '{{.Health}}' app 2> /dev/null)" = healthy ] || die "IT Factory does not start: sudo docker compose logs --tail 50 app"
+
+say "4. The bucket in Nutanix Objects where the exports are"
+S3_ENDPOINT=$(ask REBUILD_S3_ENDPOINT "Its address, such as https://objects.emeagso2026.local")
+[[ "$S3_ENDPOINT" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$ ]] || die "Give the address as https://name (HTTPS only)."
+S3_BUCKET=$(ask REBUILD_S3_BUCKET "The bucket" "it-factory-exports")
+S3_PREFIX=$(ask REBUILD_S3_PREFIX "The folder in it (Enter: none)")
+S3_ACCESS=$(ask REBUILD_S3_ACCESS "The access key")
+CA=$(ask REBUILD_S3_CA "The CA certificate of Objects, a PEM file on this server (Enter: Objects has a public certificate)")
+[ -z "$CA" ] || [ -s "$CA" ] || die "$CA does not exist or is empty."
+S3_SECRET=$(secret "The secret key of that access key")
+s3() {  # COMMAND ARGS: python -m itfactory COMMAND in the app container; the secret key and the CA go in on standard input
+  # shellcheck disable=SC2016  # for the shell in the container
+  { printf '%s\n' "$S3_SECRET"; [ -z "$CA" ] || cat "$CA"; } |
+    docker compose exec -T -e S3_ENDPOINT="$S3_ENDPOINT" -e S3_BUCKET="$S3_BUCKET" -e S3_PREFIX="$S3_PREFIX" -e S3_ACCESS_KEY="$S3_ACCESS" app sh -c \
+      'IFS= read -r S3_SECRET_KEY; export S3_SECRET_KEY; cat > /tmp/s3-ca.pem; if [ -s /tmp/s3-ca.pem ]; then export S3_CA_FILE=/tmp/s3-ca.pem; fi
+       exec python -m itfactory "$@"' sh "$@"
+}
+LIST=$(s3 s3-list) || die "The bucket did not answer: check its address, its keys and its CA, then run rebuild.sh again (it keeps what is done)."
+[ -n "$LIST" ] || die "There is no export in $S3_BUCKET/$S3_PREFIX."
+echo "The last exports (oldest first):"
+tail -5 <<< "$LIST"
+NEWEST=$(tail -1 <<< "$LIST" | awk '{print $NF}')
+PICK=$(ask REBUILD_EXPORT "The export to restore" "$NEWEST")
+grep -qF "  $PICK" <<< "$LIST" || die "$PICK is not in the list."
+s3 s3-get "$PICK" "$EXPORT"
+
+say "5. The export, restored"
+if [ "$(docker compose exec -T app python -c 'from itfactory import db, dbmove
+with db.connect().connect() as c: print("empty" if dbmove.empty(c) else "content")' 2> /dev/null)" = content ]; then
+  ANSWER=$(ask REBUILD_REPLACE "This IT Factory has content already. Type replace to replace all of it with $PICK")
+  [ "$ANSWER" = replace ] || { docker compose exec -T app rm -f "$EXPORT" /tmp/s3-ca.pem; die "Nothing was replaced."; }
+fi
+echo "IT Factory asks for the export password (it is not shown):"
+if ! docker compose exec app python -m itfactory restore "$EXPORT" --replace; then
+  docker compose exec -T app rm -f "$EXPORT" /tmp/s3-ca.pem
+  die "The export was not restored (a wrong export password says so). Run rebuild.sh again: what is done is kept."
+fi
+docker compose exec -T app rm -f "$EXPORT" /tmp/s3-ca.pem
+S3_SECRET=""
+docker compose restart app > /dev/null
+
+say "6. Checks"
+bash scripts/check.sh || true
+WHERE=${VIP:-the address of this server}
+cat << TEXT
+
+IT Factory runs again here with $PICK.
+- The name $NAME must point to $WHERE (A and PTR records); if the moving address is the one of before, nothing changes.
+- Turn the add-ons you had back on: Maintenance, Add-ons (Flow logs, ZTF). Tune it as before: sudo bash scripts/tune-rocky.sh apply
+- Updates from the browser: sudo bash scripts/install-updater.sh
+- The exports go on as before (their settings came back with the export); look at Maintenance, Replication.
+TEXT
