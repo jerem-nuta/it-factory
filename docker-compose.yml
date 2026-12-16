@@ -94,6 +94,7 @@ services:
         required: false
     environment:
       ITFACTORY_DATABASE_URL: ${DATABASE_URL:-postgresql://itfactory:${DB_PASSWORD}@db:5432/itfactory}
+      ITFACTORY_COPY_NAME: ${ITFACTORY_COPY_NAME:-it-factory}  # 2.3: each receiver reports under the name of its server
       TZ: ${TZ:-Europe/Paris}
     ports:
       - "${FLOWS_ADDRESS:-0.0.0.0}:${FLOWS_PORT:-5514}:5514/tcp"

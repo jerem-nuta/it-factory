@@ -25,7 +25,7 @@ import threading
 
 from sqlalchemy import select, text
 
-from . import __version__, db, dbmove, s3, web
+from . import __version__, db, dbmove, s3, tasks, web
 from .core import get_setting, put_setting, record, secret_setting
 from .net import Refused
 from .tables import Setting, now
@@ -134,8 +134,21 @@ def due(s, t: dt.datetime | None = None) -> bool:
     return True
 
 
-def export_now(who: str, ip: str = "") -> dict:
+def export_now(who: str, ip: str = "", task_id: str = "") -> dict:
     """Make the backup file, send it, and delete the oldest copies beyond "keep". Gives {key, size, deleted}."""
+    work = tasks.Work(task_id) if task_id else None
+    try:
+        res = _export(who, ip, work)
+    except Exception as e:
+        if work:
+            work.end("failed", str(e)[:600] if isinstance(e, Refused) else f"Stopped: {type(e).__name__}.")
+        raise
+    if work:
+        work.end("done", f"{res['key']}, {res['size']} bytes")
+    return res
+
+
+def _export(who: str, ip: str, work) -> dict:
     with db.session() as s:
         cfg, sec = s3_settings(s)
         try:
@@ -147,9 +160,13 @@ def export_now(who: str, ip: str = "") -> dict:
             raise
         s.rollback()
     t = now()
+    if work:
+        work.step("Makes the backup file", 1, 2)
     key = f"{prefix(cfg)}it-factory-{t.astimezone():%Y-%m-%d-%H%M%S}-{secrets.token_hex(2)}.itfactory"  # sorts by date; never two with one name
     try:
         data = dbmove.backup(db.db.engine, sec["password"])
+        if work:
+            work.step(f"Sends {len(data) // 1024} KB to the bucket", 2, 2)
         b.put(key, data)
         mine = [x for x in b.list(prefix(cfg) + "it-factory-") if x["key"].endswith(".itfactory")]
         old = mine[: max(0, len(mine) - int(cfg["keep"]))]
@@ -179,9 +196,9 @@ def _note(s, cfg: dict, who: str, ip: str, ok: dict | None = None, error: str = 
     s.commit()
 
 
-def _quiet_export() -> None:
+def _quiet_export(task_id: str = "") -> None:
     try:
-        export_now(SYSTEM)
+        export_now(SYSTEM, "", task_id)
     except Exception:  # noqa: BLE001, S110  already written in Activity and on the page; the next slot tries again
         pass
 
@@ -194,7 +211,17 @@ def tick(t: dt.datetime | None = None) -> bool:
     with db.session() as s:
         heartbeat(s, t)
         go = due(s, t)
+        tid = tasks.begin(s, "s3", "s3", "Export to S3", SYSTEM, SYSTEM) if go else ""  # saved with the slot: another server sees it if this one stops
         s.commit()
     if go:
-        threading.Thread(target=_quiet_export, name="s3-export", daemon=True).start()
+        threading.Thread(target=_quiet_export, args=(tid,), name="s3-export", daemon=True).start()
     return go
+
+
+def _lost_export(row: dict) -> None:
+    """An export left by a server that stopped: said on the page; the next slot tries again."""
+    with db.session() as s:
+        _note(s, s3_settings(s)[0], SYSTEM, "", error=f"The export stopped: IT Factory stopped on {row['server']}. The next slot tries again, or press Export now.")
+
+
+tasks.HANDLERS["s3"] = _lost_export

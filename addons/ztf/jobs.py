@@ -33,6 +33,7 @@ ACTIONS = {"plan": [], "refresh": [], "apply": ["--auto-approve"], "destroy": ["
 CLUSTER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 VAR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 MAX_BODY = 1 << 20
+MAX_STATE = 512 << 10  # 2.3: the state of a cluster, sent by IT Factory with each job
 KEEP_JOBS = 50
 MAX_LINES = 20000
 MASK = "••••••"
@@ -85,6 +86,8 @@ def check(body: dict) -> str:
     names = set(re.findall(r"\{var\.([A-Za-z_][A-Za-z0-9_]*)\}", body["input"] + body.get("global", "")))
     if names - set(secrets):
         return "No value for " + ", ".join(sorted(names - set(secrets))) + "."
+    if not isinstance(body.get("state", ""), str) or len(body.get("state", "")) > MAX_STATE:
+        return f"state: the content of state.yml, {MAX_STATE // 1024} KB at most."
     leaked = [k for k, v in secrets.items() if len(v) >= 4 and (v in body["input"] or v in body.get("global", ""))]
     if leaked:
         return "A password is written in the files: name it as {var." + leaked[0] + "} instead."
@@ -105,6 +108,11 @@ def run(job: dict, body: dict) -> None:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(text)
         state = os.path.join(state_dir, "state.yml")
+        if body.get("state"):  # 2.3: IT Factory keeps the state in its database and sends it: any server goes on with a cluster
+            fd = os.open(state + ".part", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(body["state"])
+            os.replace(state + ".part", state)
         if not os.path.exists(state):
             subprocess.run([ZTF, "init", "-s", state, "-f"], cwd=here, capture_output=True, timeout=60)  # noqa: S603  fixed command, paths made here
         args = [ZTF, job["action"], "-i", os.path.join(here, "input.yml"), "-g", os.path.join(here, "global.yml"),
@@ -144,7 +152,7 @@ def public(job: dict) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    """The HTTP API: /health, /jobs, /jobs/<id>, /jobs/<id>/log, /jobs/<id>/stop, /state/<cluster>/forget."""
+    """The HTTP API: /health, /jobs, /jobs/<id>, /jobs/<id>/log, /jobs/<id>/stop, /state/<cluster> (2.3), /state/<cluster>/forget."""
     server_version = "it-factory-ztf"
     sys_version = ""
 
@@ -178,6 +186,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, {"ok": True, "ztf": VERSION, "running": busy})
         if not self.allowed():
             return None
+        st = re.fullmatch(r"/state/([^/]+)", path)
+        if st:  # 2.3: the state of a cluster, for IT Factory to keep in its database
+            name = st.group(1)
+            if not CLUSTER.match(name):
+                return self.answer(400, {"error": "cluster: letters, digits, dot, dash and underscore, 63 at most."})
+            try:
+                with open(os.path.join(STATE, name, "state.yml"), encoding="utf-8") as f:
+                    return self.answer(200, {"cluster": name, "state": f.read(MAX_STATE + 1)[:MAX_STATE]})
+            except OSError:
+                return self.answer(200, {"cluster": name, "state": ""})
         m = re.fullmatch(r"/jobs/([0-9a-f-]{36})(/log)?", path)
         with lock:
             job = jobs.get(m.group(1)) if m else None

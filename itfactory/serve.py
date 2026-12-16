@@ -118,6 +118,8 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     prepare()
-    from . import scanner
+    from . import relay, scanner, tasks
+    tasks.sweep(mine=True)  # what this server ran before it stopped: repaired, or taken over
     scanner.scheduler()  # Automatic scans, when an admin turns them on
+    relay.loop()  # requests for this server's updater, wherever they were asked
     asyncio.run(run())

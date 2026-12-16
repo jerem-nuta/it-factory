@@ -127,3 +127,23 @@ def test_without_the_container(monkeypatch, tmp_path):
     monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")  # a proxy in the environment is never used for the container next door
     with pytest.raises(ztf.ZtfError, match="does not answer"):
         ztf.health()
+
+
+def test_2_3_the_state_of_a_cluster_is_kept_in_the_database_and_sent_back(server, admin):
+    """A job on another server goes on from the state kept in the database, not from its own empty volume."""
+    j = wait(ztf.submit("bk-paris-01", "apply", INPUT, "", SECRETS)["id"])
+    assert j["state"] == "ok"
+    (server / "state" / "bk-paris-01" / "state.yml").write_text("domains: {bk-paris-01: created}\n")
+    assert ztf.keep("bk-paris-01") and ztf.load("bk-paris-01") == "domains: {bk-paris-01: created}\n"
+    from conftest import sql
+    raw = sql("SELECT value::text, secret FROM setting WHERE key = 'ztf_state:bk-paris-01'")[0]
+    assert "created" not in raw[0] and b"created" not in bytes(raw[1])  # sealed
+    import shutil
+    shutil.rmtree(server / "state" / "bk-paris-01")  # the volume of another server: empty
+    j = wait(ztf.submit("bk-paris-01", "destroy", INPUT, "", SECRETS, ztf.load("bk-paris-01"))["id"])
+    assert j["state"] == "ok"
+    assert (server / "state" / "bk-paris-01" / "state.yml").read_text() == "domains: {bk-paris-01: created}\n"
+    with pytest.raises(ztf.ZtfError, match="state:"):
+        ztf.submit("bk-paris-01", "plan", INPUT, "", SECRETS, "x" * (600 << 10))
+    ztf.forget("bk-paris-01")
+    assert ztf.load("bk-paris-01") == "" and ztf.state_of("bk-paris-01") == ""

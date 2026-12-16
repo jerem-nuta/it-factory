@@ -1,0 +1,129 @@
+"""2.3: requests for the updater of one server, through the database.
+
+With several servers behind the moving address, the page that asks for an update or an add-on may be served by any
+of them, while each updater (scripts/updater.py, root) only reads the folder of its own server. So a request names its
+server and is kept as a task (kind "update" or "addon", state queued, server = the one named). Every few seconds the
+app of each server (tick) takes the requests addressed to it, writes them in its own folder for its updater, and
+copies what the updater writes back (status/<job>.json) into the task, which every server's page can read. An update
+file waits in the table relay_file until its server has taken it. Each server also says what its updater is
+(setting updater:<server>), so the pages show every server, not only the one that answers.
+
+The app never runs anything itself: the updater accepts only its fixed list of actions, as before.
+"""
+
+import json
+import logging
+import os
+import threading
+import time
+
+from sqlalchemy import delete, select
+
+from . import config, db, tasks
+from .core import put_setting
+from .tables import RelayFile, Task, now
+
+log = logging.getLogger("itfactory")
+KINDS = ("update", "addon")
+END = {"checked": "done", "done": "done", "refused": "failed", "failed": "failed", "rolledback": "failed"}
+EVERY = 3  # seconds between two looks
+LOCK = threading.Lock()
+
+
+def ready() -> bool:
+    """Whether the updater of this server is installed (its folder answers)."""
+    u = config.UPDATES_DIR
+    return os.path.exists(os.path.join(u, "updater.json")) and all(os.access(os.path.join(u, d), os.W_OK) for d in ("inbox", "requests"))
+
+
+def _read(name: str):
+    try:
+        with open(os.path.join(config.UPDATES_DIR, name)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _write(job: str, request: dict, data: bytes | None) -> None:
+    if data is not None:
+        with open(os.path.join(config.UPDATES_DIR, "inbox", job + ".bundle"), "wb") as f:
+            f.write(data)
+    path = os.path.join(config.UPDATES_DIR, "requests", job + ".json")
+    with open(path + ".part", "w") as f:
+        json.dump(request, f)
+    os.replace(path + ".part", path)
+
+
+def ask(s, server: str, kind: str, job: str, request: dict, title: str, by: str, by_name: str, data: bytes | None = None) -> None:
+    """A request for the updater of server, in the session of the caller. For this server it is written at once."""
+    here = server == tasks.me()
+    x = s.get(Task, job)  # the same job asked again (install after check): one task, its new request
+    if x is None:
+        x = Task(id=job, kind=kind, ref=server, server=server, see="maint", started=now())
+        s.add(x)
+    x.title, x.state, x.by, x.by_name, x.args, x.beat, x.ended, x.detail = title[:200], "running" if here else "queued", by, by_name, {"request": request}, now(), None, ""
+    if here:
+        _write(job, request, data)
+    elif data is not None:
+        s.add(RelayFile(id=job, data=data, at=now()))
+
+
+def status(s, job: str) -> dict | None:
+    """What the updater said of a job, wherever it runs: the file of this server, else the copy kept in its task."""
+    st = _read(os.path.join("status", job + ".json")) if len(job) == 16 and job.isalnum() else None
+    if st:
+        return st
+    x = s.get(Task, job)
+    if x is None or x.kind not in KINDS:
+        return None
+    return (x.args or {}).get("status") or {"id": job, "state": "waiting", "server": x.server}
+
+
+def tick() -> None:
+    """Take the requests addressed to this server; copy back what its updater says; say what the updater is."""
+    me = tasks.me()
+    with LOCK, db.session() as s:
+        for x in s.scalars(select(Task).where(Task.kind.in_(KINDS), Task.server == me, Task.state == "queued").with_for_update(skip_locked=True)):
+            if not ready():
+                x.state, x.ended, x.detail = "failed", now(), f"The updater is not installed on {me}: run sudo bash scripts/install-updater.sh there."
+                continue
+            f = s.get(RelayFile, x.id)
+            _write(x.id, (x.args or {}).get("request", {}), f.data if f else None)
+            x.state, x.beat = "running", now()
+        s.execute(delete(RelayFile).where(RelayFile.id.in_(select(Task.id).where(Task.state != "queued"))))
+        for x in s.scalars(select(Task).where(Task.kind.in_(KINDS), Task.server == me, Task.state == "running")):
+            st = _read(os.path.join("status", x.id + ".json"))
+            x.beat = now()
+            if st is None:
+                continue
+            kept = {**st, "lines": (st.get("lines") or [])[-80:]}
+            x.args = {**(x.args or {}), "status": kept}
+            steps = st.get("steps") or []
+            if steps:
+                x.steps = len(steps)
+                x.step = 1 + max([i for i, y in enumerate(steps) if y.get("state")] or [0])
+                x.step_name = str(next((y["label"] for y in steps if y.get("state") == "run"), x.step_name))[:200]
+            if st.get("state") in END:
+                x.state, x.ended = END[st["state"]], now()
+                x.detail = (st.get("error") or st.get("version") or st.get("state", ""))[:600]
+        hello = _read("updater.json")
+        put_setting(s, f"updater:{me}"[:64], {"ready": ready(), "at": now().isoformat(timespec="seconds"), **({k: hello.get(k) for k in ("updater", "signers", "app", "profiles")} if hello else {})})
+        s.commit()
+
+
+def updaters(s) -> dict:
+    """What each server said of its updater: {server: {ready, at, signers, profiles...}}."""
+    from .tables import Setting
+    return {r.key.partition(":")[2]: r.value for r in s.scalars(select(Setting).where(Setting.key.like("updater:%")))}
+
+
+def loop() -> None:
+    """The thread of each server: a look every few seconds. Not started by the tests."""
+    def run() -> None:
+        while True:
+            try:
+                tick()
+            except Exception:  # noqa: BLE001  a database that is moving or down: try again
+                log.debug("relay", exc_info=True)
+            time.sleep(EVERY)
+    threading.Thread(target=run, name="relay", daemon=True).start()

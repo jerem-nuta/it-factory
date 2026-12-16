@@ -27,6 +27,7 @@ USERS = {
     "POST /api/code/start", "POST /api/code/confirm", "POST /api/code/recovery", "DELETE /api/code",
     "GET /api/clusters/{cluster_id}/vms",  # 2.1: the VMs of a cluster, for anyone who sees it
     "GET /api/clusters/{cluster_id}/vms/{vm_id}", "GET /api/vms/find", "GET /api/traffic",  # 2.2: the page of a VM, Open a VM, VM traffic
+    "GET /api/tasks", "GET /api/tasks/{task_id}", "POST /api/tasks/{task_id}/stop",  # 2.3: Running tasks, each person's own (admins: the admin ones)
     "GET /api/demo",  # 2.2: the sample answers of the demo; the admin view only for admins, checked inside
     # 2.2, Ask for a subnet: anyone signed in asks when admins offer it; who sees and gives the subnets is checked inside
     "POST /api/subnet-requests", "GET /api/demands/{demand_id}/subnets", "POST /api/demands/{demand_id}/subnet", "POST /api/demands/{demand_id}/subnet/prism",
@@ -58,7 +59,7 @@ def needs(route, what, seen=None):
 
 
 def fill(path):
-    for name in ("account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id", "team_id", "ask_id", "project_id", "link_id", "file_id"):
+    for name in ("task_id", "account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id", "team_id", "ask_id", "project_id", "link_id", "file_id"):
         path = path.replace("{%s}" % name, "0" * 16)
     return path.replace("{ip}", "10.0.0.1").replace("{part}", "cert")
 

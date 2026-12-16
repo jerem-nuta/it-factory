@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, or_, select
 
-from .. import config, net, prism, web
+from .. import config, net, prism, tasks, web
 from ..core import Ctx, Stop, admin, client_ip
 from ..tables import Dependency, Element, Server, Setting, Subnet, new_id
 
@@ -496,10 +496,22 @@ def set_prism(component_id: str, body: PrismIn, c: Ctx = Depends(admin)):
         raise Stop(400, str(e)) from None
     x.meta = {**(x.meta or {}), "prism": {**((x.meta or {}).get("prism") or {}), **cfg}}
     c.audit("Prism reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}" + (", adding new clusters, nodes and CVMs" if cfg["add"] else ""))
+    return _read_now(c, x)
+
+
+def _read_now(c: Ctx, x) -> dict:
+    """Read a Prism now, in the request, as a task: the Running tasks panel shows which part it reads."""
+    tid = prism.reading(c.s, x, c.me, c.name, work=False)
+    c.s.commit()
+    work = tasks.Work(tid)
     try:
-        lines = prism.run_one(c.s, x, c.me, client_ip(c.request))
+        lines = prism.read_with(work, prism.run_one, c.s, x, c.me, client_ip(c.request))
     except prism.Refused as e:
+        c.s.commit()
+        work.end("stopped" if work.stop else "failed", str(e))
         return c.done(ok=False, error=str(e))
+    c.s.commit()
+    work.end("done", "; ".join(lines)[:600] or "no change")
     return c.done(ok=True, lines=lines)
 
 
@@ -509,11 +521,9 @@ def read_prism(component_id: str, c: Ctx = Depends(admin)):
     x = _component(c, component_id)
     if not ((x.meta or {}).get("prism") or {}).get("url"):
         raise Stop(400, "Choose first how to read this Prism.")
-    try:
-        lines = prism.run_one(c.s, x, c.me, client_ip(c.request))
-    except prism.Refused as e:
-        return c.done(ok=False, error=str(e))
-    return c.done(ok=True, lines=lines)
+    if tasks.live(c.s, "prism", x.id):
+        raise Stop(409, f"{x.name} is being read now. Wait for the end: the Running tasks panel shows it.")
+    return _read_now(c, x)
 
 
 class PickIn(BaseModel):

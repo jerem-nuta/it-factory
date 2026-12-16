@@ -787,3 +787,49 @@ class FlowDay(_FlowTotal, Base):
     """By day, kept 90 days by default."""
     __tablename__ = "flow_day"
     __table_args__ = (Index("flow_day_src", "src", "at"), Index("flow_day_dst", "dst", "at"))
+
+
+class Task(Base):
+    """2.3: a long job (a scan, a Prism reading, an automation run, a deployment...), kept in the database.
+
+    The server that runs it writes "beat" at least every half minute: a lease. A row still running whose beat is older
+    than three minutes belongs to a server that stopped; another server marks it lost and repairs or takes over the job
+    (itfactory/tasks.py). The pages draw the progress bars and the Running tasks panel from these rows.
+    No secret is ever written here: titles and details are names, counts and words.
+    """
+    __tablename__ = "task"
+    __table_args__ = (Index("task_state_beat", "state", "beat"), Index("task_kind_ref", "kind", "ref"))
+    id: Mapped[str] = Id()
+    kind: Mapped[str] = mapped_column(String(20))
+    ref: Mapped[str] = mapped_column(String(64), default="")  # the subnet, demand, booking, component... it works on
+    title: Mapped[str] = mapped_column(String(200), default="")
+    server: Mapped[str] = mapped_column(String(80), default="")  # the copy of IT Factory that runs it
+    state: Mapped[str] = mapped_column(String(10), default="running")  # queued, running, done, failed, stopped, lost
+    step: Mapped[int] = mapped_column(Integer, default=0)
+    steps: Mapped[int] = mapped_column(Integer, default=0)
+    step_name: Mapped[str] = mapped_column(String(200), default="")
+    done: Mapped[int] = mapped_column(Integer, default=0)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    by: Mapped[str] = mapped_column(Name(), default="")
+    by_name: Mapped[str] = mapped_column(Sealed("task.by_name"), default="")
+    see: Mapped[str] = mapped_column(String(10), default="admin")  # admin: admins and who started it; maint: maintenance admins
+    args: Mapped[dict] = mapped_column(Json, default=dict)  # what another server needs to take it over; never a secret
+    stop: Mapped[bool] = mapped_column(Boolean, default=False)  # Stop after this step
+    detail: Mapped[str] = mapped_column(String(600), default="")
+    started: Mapped[dt.datetime] = When()
+    beat: Mapped[dt.datetime] = When()
+    ended: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+TEMPORARY += [Task]
+
+
+class RelayFile(Base):
+    """2.3: an update file waiting for the server it is addressed to (itfactory/relay.py); deleted once taken."""
+    __tablename__ = "relay_file"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)  # the job, as the task
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    at: Mapped[dt.datetime] = When()
+
+
+TEMPORARY += [RelayFile]

@@ -1,0 +1,220 @@
+"""Long jobs kept in the database (2.3), so that several servers share them safely and the pages show how far they got.
+
+Each job is a row of the table task. The server that runs it writes "beat" at least every BEAT seconds: a lease.
+A row still queued or running whose beat is older than LEASE belongs to a server that stopped (or to this server
+before a restart). Every minute, each server marks such rows lost in one UPDATE, so only one server gets each row,
+then repairs what the job left behind or takes it over (HANDLERS):
+- a scan or a Prism reading only reads: it starts again on the server that found it;
+- an automation run or a deployment may have sent something: it is marked stopped at its step, with what to do;
+- a subnet being created in Prism is marked failed: Create in Prism again checks first, so it is safe to press.
+
+No secret is written in a task: titles, steps and details are names, counts and words.
+"""
+
+import datetime as dt
+import logging
+import threading
+import time
+
+from sqlalchemy import and_, delete, literal_column, or_, select, update
+
+from . import db
+from .tables import Task, new_id, now
+
+log = logging.getLogger("itfactory")
+LEASE = dt.timedelta(minutes=3)  # a job not heard of for longer was left by a server that stopped
+BEAT = 20  # seconds: a job says it is alive at least this often
+WRITE = 2.0  # seconds: progress is written at most this often
+KEEP = dt.timedelta(days=7)
+RELAY = ("update", "addon")  # run by the updater of a server, outside the app: followed by itfactory/relay.py
+RELAY_LEASE = dt.timedelta(minutes=95)  # the updater stops a job after 80 minutes; an install restarts the app itself  # finished jobs kept for the panel and for the time left of the next ones
+LIVE = ("queued", "running")
+WORDS = {"scan": "Scan", "prism": "Prism reading", "automation": "Automation", "autotest": "Automation test", "deploy": "Cluster deployment",
+         "subnetprism": "Create in Prism", "s3": "Export to S3", "update": "Update", "addon": "Add-on"}
+HANDLERS: dict = {}  # kind: fn(row) called once by the server that finds the job lost; registered by each module
+STOPPABLE = {"scan", "prism", "automation", "deploy"}  # the kinds that look at "Stop after this step"
+
+
+def me() -> str:
+    """This server: ITFACTORY_COPY_NAME, or the name of its host."""
+    from .replication import me as name
+    return name()
+
+
+def begin(s, kind: str, ref: str, title: str, by: str = "", by_name: str = "", steps: int = 0, total: int = 0, args: dict | None = None,
+          see: str = "admin", state: str = "running") -> str:
+    """A new job on this server, in the session of the caller (it is saved with the caller's commit). Gives its id."""
+    t = now()
+    x = Task(id=new_id(), kind=kind, ref=ref[:64], title=title[:200], server=me(), state=state, steps=steps, total=total, by=by, by_name=by_name,
+             see=see, args=args or {}, started=t, beat=t)
+    s.add(x)
+    return x.id
+
+
+def live(s, kind: str, ref: str) -> Task | None:
+    """The job of this kind on this ref that is queued or running and still heard of, if any."""
+    return s.scalars(select(Task).where(Task.kind == kind, Task.ref == ref, Task.state.in_(LIVE), Task.beat > now() - LEASE)
+                     .order_by(Task.started.desc())).first()
+
+
+def last(s, kind: str, ref: str) -> Task | None:
+    """The newest job of this kind on this ref, whatever its state."""
+    return s.scalars(select(Task).where(Task.kind == kind, Task.ref == ref).order_by(Task.started.desc())).first()
+
+
+class Work:
+    """The handle of the thread that runs a job: progress, steps, beats, the end. Each write is its own short transaction.
+
+    A write that finds the job no longer running on this server (another server marked it lost) sets self.lost: the
+    thread should stop at its next step, as with Stop after this step.
+    """
+
+    def __init__(self, task_id: str):
+        self.id, self.lost, self.stop = task_id, False, False
+        self._at, self._lock = 0.0, threading.Lock()
+
+    def _write(self, **values) -> None:
+        values["beat"] = now()
+        with self._lock, db.session() as s:
+            row = s.execute(update(Task).where(Task.id == self.id, Task.server == me(), Task.state.in_(LIVE)).values(**values)
+                            .returning(Task.stop)).first()
+            s.commit()
+        self._at = time.monotonic()
+        if row is None:
+            self.lost = True
+        elif row[0]:
+            self.stop = True
+
+    def start(self) -> None:
+        """A queued job begins."""
+        self._write(state="running")
+
+    def step(self, name: str, i: int | None = None, steps: int | None = None) -> bool:
+        """A new step: its name, and its number when known. Gives True when the job should stop here (asked, or lost)."""
+        values = {"step_name": name[:200]}
+        if i is not None:
+            values["step"] = i
+        if steps is not None:
+            values["steps"] = steps
+        self._write(**values)
+        return self.stop or self.lost
+
+    def next(self, name: str) -> bool:
+        """The next step, counted. Gives True when the job should stop here."""
+        with db.session() as s:
+            n = (s.scalar(select(Task.step).where(Task.id == self.id)) or 0) + 1
+        return self.step(name, n)
+
+    def count(self, done: int, total: int | None = None, force: bool = False) -> None:
+        """How many of the total are done; written at most every WRITE seconds."""
+        if force or time.monotonic() - self._at >= WRITE:
+            self._write(done=done, **({"total": total} if total is not None else {}))
+
+    def beat(self) -> None:
+        """Alive, while waiting; written at most every BEAT/2 seconds."""
+        if time.monotonic() - self._at >= BEAT / 2:
+            self._write()
+
+    def end(self, state: str, detail: str = "", **values) -> None:
+        """done, failed or stopped, with a few words (no secret)."""
+        with self._lock, db.session() as s:
+            s.execute(update(Task).where(Task.id == self.id, Task.state.in_(LIVE))
+                      .values(state=state, detail=detail[:600], ended=now(), beat=now(), **values))
+            s.commit()
+
+
+def beat_all(ids: list[str]) -> None:
+    """Several queued jobs of one thread are alive (a list of scans waiting their turn)."""
+    if not ids:
+        return
+    with db.session() as s:
+        s.execute(update(Task).where(Task.id.in_(ids), Task.server == me(), Task.state.in_(LIVE)).values(beat=now()))
+        s.commit()
+
+
+def sweep(t: dt.datetime | None = None, mine: bool = False) -> list[dict]:
+    """Mark lost the jobs nobody heard of within LEASE (or, at start-up, every job of this server), then repair them.
+
+    One UPDATE ... RETURNING: when two servers sweep at once, each row goes to one of them only. Old finished jobs are
+    deleted. Gives the jobs marked lost.
+    """
+    t = t or now()
+    with db.session() as s:
+        if mine:  # at start-up: what this server's app was running died with it, but not what its updater runs
+            cond = and_(Task.server == me(), Task.kind.notin_(RELAY))
+        else:
+            cond = or_(and_(Task.kind.notin_(RELAY), Task.beat < t - LEASE), and_(Task.kind.in_(RELAY), Task.beat < t - RELAY_LEASE))
+        rows = s.execute(update(Task).where(Task.state.in_(LIVE), cond)
+                         .values(state="lost", ended=t, detail=literal_column("'Its server ' || server || ' stopped during: ' || COALESCE(NULLIF(step_name, ''), title)"))
+                         .returning(Task.id, Task.kind, Task.ref, Task.title, Task.server, Task.step, Task.step_name, Task.args, Task.by, Task.by_name)).all()
+        s.execute(delete(Task).where(Task.state.notin_(LIVE), Task.beat < t - KEEP))
+        s.commit()
+    lost = [dict(r._mapping) for r in rows]
+    for x in lost:
+        fn = HANDLERS.get(x["kind"])
+        if fn is None:
+            continue
+        try:
+            fn(x)
+        except Exception:  # noqa: BLE001  one repair that fails must not stop the others; it is written in the log
+            log.exception("A lost %s job could not be repaired", x["kind"])
+    return lost
+
+
+# ---------- what the pages show
+
+def _secs(a: dt.datetime | None, b: dt.datetime | None) -> float:
+    return (b - a).total_seconds() if a and b else 0.0
+
+
+def durations(s, kinds: set[str]) -> dict:
+    """The usual length of each kind (and of each kind on one ref), from the last finished runs: for the time left."""
+    out: dict = {}
+    rows = s.execute(select(Task.kind, Task.ref, Task.started, Task.ended).where(Task.kind.in_(kinds), Task.state == "done", Task.ended.is_not(None))
+                     .order_by(Task.ended.desc()).limit(200)).all()
+    for k, ref, a, b in rows:
+        out.setdefault((k, ref), []).append(_secs(a, b))
+        out.setdefault((k, ""), []).append(_secs(a, b))
+    return {key: sorted(v[:5])[len(v[:5]) // 2] for key, v in out.items()}
+
+
+def percent(x: Task) -> int | None:
+    """How far it got: from the counts, else from the steps; None when unknown."""
+    if x.total:
+        return max(0, min(100, int(100 * x.done / x.total)))
+    if x.steps:
+        return max(0, min(99, int(100 * max(0, x.step - 1) / x.steps)))
+    return None
+
+
+def left(x: Task, usual: dict, t: dt.datetime) -> int | None:
+    """Seconds left, estimated: from the progress once it is past 5 %, else from how long the last runs took."""
+    spent = _secs(x.started, t)
+    p = percent(x)
+    if p is not None and p >= 5:
+        return max(0, int(spent * (100 - p) / p))
+    u = usual.get((x.kind, x.ref)) or usual.get((x.kind, ""))
+    return max(0, int(u - spent)) if u else None
+
+
+def view(x: Task, usual: dict, t: dt.datetime) -> dict:
+    """One job as the panel shows it."""
+    alive = x.state in LIVE
+    return {"id": x.id, "kind": x.kind, "what": WORDS.get(x.kind, x.kind), "ref": x.ref, "title": x.title, "server": x.server, "state": x.state,
+            "step": x.step, "steps": x.steps, "stepName": x.step_name, "done": x.done, "total": x.total, "pct": percent(x),
+            "left": left(x, usual, t) if alive else None, "by": x.by_name or "", "detail": x.detail, "started": x.started.isoformat(timespec="seconds"),
+            "ended": x.ended.isoformat(timespec="seconds") if x.ended else "", "stop": x.stop, "canStop": alive and x.kind in STOPPABLE and not x.stop}
+
+
+def visible(s, me_: str, is_admin: bool, maint: bool = False, limit: int = 30) -> dict:
+    """The jobs a person may see: admins see the jobs of admins, maintenance admins also theirs, everyone sees their own."""
+    t = now()
+    q = select(Task).order_by(Task.started.desc()).limit(300)
+    out = []
+    for x in s.scalars(q):
+        if x.by == me_ or (is_admin and x.see == "admin") or (maint and x.see == "maint"):
+            out.append(x)
+    usual = durations(s, {x.kind for x in out})
+    running = [view(x, usual, t) for x in out if x.state in LIVE]
+    recent = [view(x, usual, t) for x in out if x.state not in LIVE][:limit]
+    return {"running": running, "recent": recent, "at": t.isoformat(timespec="seconds")}

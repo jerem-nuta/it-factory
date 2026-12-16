@@ -591,6 +591,14 @@ def test_a_run_stopped_by_a_restart_says_so(admin, user, dl, monkeypatch):
     assert admin.post(f"/api/bookings/{bid}/deploy", json={"on": [True] * 3}).status_code == 200
     assert run(admin, bid)["running"]
     assert admin.post(f"/api/bookings/{bid}/deploy", json={"on": [True] * 3}).status_code == 409
+    from itfactory import db
+    from itfactory.tables import Booking
+    with db.session() as s:  # 2.3: a run of 2.2 has no task; it still counts as stopped after STALE (test_2_3_tasks has the 2.3 case)
+        b = s.get(Booking, bid)
+        dep = deploycl.dep_of(b)
+        dep["runs"][-1].pop("task")
+        b.dep = json.dumps(dep)
+        s.commit()
     monkeypatch.setattr(deploycl, "STALE", 0)
     x = run(admin, bid)
     assert not x["running"] and x["run"]["state"] == "stopped" and "restarted" in x["run"]["text"]

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError, TimeoutError as PoolTimeout
 
-from . import __version__, config, crypto, db, routes
+from . import __version__, config, crypto, db, routes, tasks
 from .core import Stop
 from .net import Refused
 
@@ -104,12 +104,19 @@ def create() -> FastAPI:
 
     @app.get("/health")
     def health():
+        """For Docker, HAProxy and Keepalived.
+
+        2.3: a database that is read-only (a standby, or a Patroni replica) is not healthy: the moving address must go
+        to a server whose database takes changes.
+        """
         try:
             with db.session() as s:
-                s.execute(text("SELECT 1"))
+                ro = s.execute(text("SELECT pg_is_in_recovery() OR current_setting('transaction_read_only') = 'on'")).scalar()
         except Exception:
             return JSONResponse({"status": "database not available"}, status_code=503)
-        return {"status": "ok", "version": __version__}
+        if ro:
+            return JSONResponse({"status": "database is read-only", "version": __version__, "server": tasks.me()}, status_code=503)
+        return {"status": "ok", "version": __version__, "server": tasks.me()}
 
     @app.get("/")
     def home():

@@ -28,6 +28,7 @@ nodes are back in it).
 Passwords are read from the vault when a run starts, kept in memory for that run only, and masked in every result.
 """
 
+import base64
 import hashlib
 import ipaddress
 import json
@@ -41,8 +42,9 @@ from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import select
+from sqlalchemy.orm import object_session
 
-from . import automation, crypto, db, net, web, ztf
+from . import automation, crypto, db, net, tasks, web, ztf
 from .core import get_setting, record
 from .net import Refused
 from .tables import Account, AccountPassword, Booking, ClusterDef, Element, IpAddress, PersonalSecret, Server, Subnet, new_id, now
@@ -374,9 +376,15 @@ def last_run(dep: dict) -> dict:
 
 
 def running(dep: dict) -> bool:
-    """A run goes on: started and heard of in the last STALE seconds."""
+    """A run goes on.
+
+    2.3: a run whose server stopped is marked stopped by tasks.sweep within 3 minutes; a run of 2.2, without its
+    task, counts as stopped when it wrote nothing for STALE seconds.
+    """
     r = last_run(dep)
-    return r.get("state") == "running" and time.time() - r.get("beat", 0) < STALE
+    if r.get("state") != "running":
+        return False
+    return bool(r.get("task")) or time.time() - r.get("beat", 0) < STALE
 
 
 def deployed(dep: dict) -> bool:
@@ -384,11 +392,16 @@ def deployed(dep: dict) -> bool:
     return bool(dep.get("made")) and not dep.get("ended")
 
 
-def begin(b: Booking, what: str, by_name: str) -> None:
-    """Mark a run as started, in the request that starts it, so two runs never overlap."""
+WHAT = {"deploy": "deployment", "continue": "deployment, continued", "keep": "end: kept", "destroy": "end: destroyed", "reimage": "end: re-imaged"}
+
+
+def begin(b: Booking, what: str, by_name: str, name: str = "", by: str = "") -> None:
+    """Mark a run as started, in the request that starts it, so two runs never overlap. Its task is saved with it."""
     dep = dep_of(b)
+    s = object_session(b)
+    tid = tasks.begin(s, "deploy", b.id, f"{name or 'Cluster'}: {WHAT.get(what, what)}", by, by_name) if s is not None else ""
     dep.setdefault("runs", []).append({"what": what, "state": "running", "at": now().isoformat(timespec="seconds"), "t": time.time(), "beat": time.time(),
-                                       "by": by_name, "steps": []})
+                                       "by": by_name, "steps": [], "task": tid})
     dep["runs"] = dep["runs"][-12:]
     b.dep = json.dumps(dep)
 
@@ -398,6 +411,8 @@ class Run:
 
     def __init__(self, booking_id: str, words: list[str]):
         self.id, self.words = booking_id, words
+        tid = last_run(dep_of_id(booking_id)).get("task") or ""
+        self.work = tasks.Work(tid) if tid else None
 
     def _change(self, fn) -> dict:
         with _lock, db.session() as s:
@@ -411,7 +426,12 @@ class Run:
             return dep
 
     def step(self, k: str, t: str, st: str = "run") -> int:
-        """Add a step (run, ok, bad or warn); gives its place."""
+        """Add a step (run, ok, bad or warn); gives its place. 2.3: Stop after this step ends the run here, before the step."""
+        if self.work is not None and st == "run":
+            with db.session() as s:
+                n = len(last_run(dep_of(s.get(Booking, self.id))).get("steps", [])) + 1
+            if self.work.step(f"{k}: {_hide(t, self.words)}"[:200], n):
+                raise Failed("Stopped after a step, as asked." if self.work.stop else "Another IT Factory server took this run over.")
         out = []
         self._change(lambda dep, r: (r["steps"].append({"k": k, "t": _hide(t, self.words)[:600], "st": st}), out.append(len(r["steps"]) - 1)))
         return out[0]
@@ -421,16 +441,25 @@ class Run:
         self._change(lambda dep, r: r["steps"][i].update(t=_hide(t, self.words)[:600], st=st))
 
     def keep(self, **kv) -> None:
-        """Remember what the run made (component, vault account, uuid in Foundation Central...), at once."""
-        self._change(lambda dep, r: dep.update(kv))
+        """Remember what the run made (component, vault account, uuid in Foundation Central...), at once. None forgets a key."""
+        def change(dep, r):
+            dep.update({k: v for k, v in kv.items() if v is not None})
+            for k in [k for k, v in kv.items() if v is None]:
+                dep.pop(k, None)
+        self._change(change)
 
     def beat(self) -> None:
         """Say the run is alive, while it waits."""
         self._change(lambda dep, r: None)
+        if self.work is not None:
+            self.work.beat()
 
     def end(self, ok: bool, text: str) -> None:
         """The run ended: ok or failed, and its last words."""
         self._change(lambda dep, r: r.update(state="ok" if ok else "failed", end=now().isoformat(timespec="seconds"), text=_hide(text, self.words)[:600]))
+        if self.work is not None:
+            stopped = not ok and text.startswith("Stopped after a step")
+            self.work.end("done" if ok else "stopped" if stopped else "failed", _hide(text, self.words)[:600])
 
 
 class Failed(Exception):
@@ -681,6 +710,19 @@ def finish(booking_id: str, how: str, by: str, by_name: str, ip: str) -> None:
     start(_guard, _finish, booking_id, how, by, by_name, ip)
 
 
+def resume(booking_id: str, by: str, by_name: str, ip: str) -> None:
+    """Continue a deployment that stopped once the cluster was created: the steps after it, from the first one not done."""
+    start(_guard, _continue, booking_id, by, by_name, ip)
+
+
+def _seal(booking_id: str, pw: str) -> str:
+    return base64.b64encode(crypto.box().seal(pw, f"booking pending:{booking_id}")).decode()
+
+
+def _unseal(booking_id: str, sealed: str) -> str:
+    return crypto.box().unseal(base64.b64decode(sealed), f"booking pending:{booking_id}")
+
+
 def _guard(fn, booking_id: str, *args) -> None:
     run = Run(booking_id, [])
     try:
@@ -701,8 +743,9 @@ def _log(booking_id: str, by: str, ip: str, ok: bool, text: str) -> None:
         if b is None:
             return
         r = last_run(dep_of(b))
-        what = {"deploy": "Cluster deployed", "keep": "Cluster kept", "destroy": "Cluster destroyed", "reimage": "Cluster re-imaged"}.get(r.get("what"), "Cluster run")
-        action = what if ok else {"deploy": "Cluster deployment failed"}.get(r.get("what"), what.replace("Cluster", "Cluster end") + " failed")
+        what = {"deploy": "Cluster deployed", "continue": "Cluster deployed", "keep": "Cluster kept", "destroy": "Cluster destroyed",
+                "reimage": "Cluster re-imaged"}.get(r.get("what"), "Cluster run")
+        action = what if ok else {"deploy": "Cluster deployment failed", "continue": "Cluster deployment failed"}.get(r.get("what"), what.replace("Cluster", "Cluster end") + " failed")
         name = d.name if d else "?"
         hist = json.loads(b.log or "[]") + [[now().isoformat(timespec="seconds"), (what.lower() if ok else action.lower()) + f" ({r.get('by', '')})"]]
         b.log, b.changed = json.dumps(hist), now()
@@ -728,7 +771,8 @@ def _deploy(run: Run, booking_id: str, on: list[bool], by: str, by_name: str, ip
     sel = got["sel"]
     pe_pw = new_password() if d.adm == "gen" else lab.adm_pw
     run.words.append(pe_pw)
-    run.keep(nodes=[x["pos"] for x in sel], meth=d.meth)
+    # 2.3: the new password of admin is kept, encrypted, until it is in the vault: Continue uses it if this server stops in between
+    run.keep(nodes=[x["pos"] for x in sel], meth=d.meth, pend=_seal(booking_id, pe_pw))
     if d.meth == "fnd":
         _by_foundation(run, d, sel, lab, cluster=True)
     elif d.meth == "fc":
@@ -739,6 +783,33 @@ def _deploy(run: Run, booking_id: str, on: list[bool], by: str, by_name: str, ip
     after = _after(run, booking_id, d, sel, lab, pe_pw, who, who_name, by)
     run.end(True, f"{d.name} is ready at https://{d.vip}:9440 for {who_name}" + (f". {after}" if after else ""))
     _log(booking_id, by, ip, True, f"{d.name} at {d.vip}, {len(sel)} nodes, with {METHODS[d.meth]}, for {who_name}" + (f". {after}" if after else ""))
+
+
+def _continue(run: Run, booking_id: str, by: str, by_name: str, ip: str) -> None:
+    """The steps after the cluster was created, again: admin's password, the vault, the data services IP, IPMI, Components."""
+    dep = dep_of_id(booking_id)
+    with db.session() as s:
+        b = s.get(Booking, booking_id)
+        d = s.get(ClusterDef, b.clusters[0])
+        who, who_name = b.who, b.who_name or b.who
+        lab = Lab(s, d)
+        run.words = lab.words()
+        pe_pw = ""
+        if dep.get("pend"):
+            pe_pw = _unseal(booking_id, dep["pend"])
+        elif dep.get("acc") and (row := s.get(AccountPassword, (dep["acc"], ""))):
+            pe_pw = crypto.box().unseal(row.secret, f"account password:{dep['acc']}:")
+        s.commit()  # nothing changed; a commit keeps the objects readable (a rollback would expire them)
+    if not pe_pw:
+        pe_pw = new_password() if d.adm == "gen" else lab.adm_pw
+        run.keep(pend=_seal(booking_id, pe_pw))
+    run.words.append(pe_pw)
+    sel = [x for x in nodes(d) if x["pos"] in (dep.get("nodes") or [])]
+    i = run.step("Continue", f"Goes on from where the deployment stopped, on {len(sel)} nodes")
+    run.set(i, "The cluster was created: the steps after it run again; each one checks first", "ok")
+    after = _after(run, booking_id, d, sel, lab, pe_pw, who, who_name, by)
+    run.end(True, f"{d.name} is ready at https://{d.vip}:9440 for {who_name}" + (f". {after}" if after else ""))
+    _log(booking_id, by, ip, True, f"{d.name} at {d.vip}, continued by {by_name}, for {who_name}" + (f". {after}" if after else ""))
 
 
 def _by_foundation(run: Run, d: ClusterDef, sel: list[dict], lab: Lab, cluster: bool) -> None:
@@ -807,7 +878,7 @@ def _by_fc(run: Run, d: ClusterDef, sel: list[dict], lab: Lab, found: dict, sums
 def _ztf_job(run: Run, key: str, action: str, text: str, secrets_: dict, most: float) -> None:
     i = run.step(f"ztf {action}", "Given to the container it-factory-ztf")
     try:
-        job = ztf.submit(key, action, text, "", secrets_)
+        job = ztf.submit(key, action, text, "", secrets_, ztf.load(key))
     except ztf.ZtfError as e:
         run.set(i, str(e), "bad")
         raise Failed(f"ztf {action} could not start: {e}") from None
@@ -822,7 +893,13 @@ def _ztf_job(run: Run, key: str, action: str, text: str, secrets_: dict, most: f
         tail = " · ".join(x.strip() for x in lines if x.strip())[-400:]
         state = {"ok": "done", "failed": "failed", "stopped": "failed"}.get(j.get("state"), "running")
         return state, f"job {jid[:8]}, {j.get('state')}" + (f": {tail}" if tail else ""), j
-    _wait(run, i, f"ztf {action}", read, most)
+    try:
+        _wait(run, i, f"ztf {action}", read, most)
+    finally:
+        try:
+            ztf.keep(key)  # 2.3: the state in the database, whatever the end: another server goes on from it
+        except ztf.ZtfError:
+            pass
 
 
 def _by_ztf(run: Run, d: ClusterDef, sel: list[dict], lab: Lab, found: dict, sums: dict) -> None:
@@ -878,7 +955,7 @@ def _after(run: Run, booking_id: str, d: ClusterDef, sel: list[dict], lab: Lab, 
         auth = httpx.BasicAuth("admin", pe_pw)
         i = run.step("Vault", "Keeps the password of admin")
         acc, sec = _keep_admin(booking_id, d, pe_pw, who, by)
-        run.keep(acc=acc, secret=sec)
+        run.keep(acc=acc, secret=sec, pend=None)
         run.set(i, f"In the vault as {d.name}-admin (admins only), and in My secrets of {who_name} as {d.name} admin" if d.adm == "gen"
                 else f"The vault account of admin is used; also in My secrets of {who_name} as {d.name} admin", "ok")
         i = run.step("DSIP", f"Sets the data services IP {d.dsip}")
@@ -1206,3 +1283,28 @@ def _clean(run: Run, booking_id: str, d: ClusterDef, dep: dict, by: str, how: st
         s.commit()
     run.keep(ended=how, cluster="", acc="", secret="", fc="", made=False)
     run.set(i, (", ".join(gone) + " removed; " if gone else "") + "its addresses are held again in Network for the next booking", "ok")
+
+
+# ---------- 2.3: a run left by a server that stopped
+
+def _lost(row: dict) -> None:
+    """The run of a booking whose server stopped: said stopped at its step, with what to do. Never run again by itself."""
+    where = row["step_name"] or "its first step"
+    with db.session() as s:
+        b = s.get(Booking, row["ref"], with_for_update=True)
+        if b is None:
+            return
+        dep = dep_of(b)
+        r = last_run(dep)
+        if r.get("task") != row["id"] or r.get("state") != "running":
+            return
+        then = ("Press Continue: the steps after the creation of the cluster run again, each one checking first." if deployed(dep) and r.get("what") in ("deploy", "continue")
+                else "Look at the nodes, then run it again.")
+        r.update(state="failed", end=now().isoformat(timespec="seconds"), text=f"IT Factory stopped on {row['server']} during: {where}. {then}"[:600], lost=True)
+        b.dep = json.dumps(dep)
+        d = s.get(ClusterDef, (b.clusters or [""])[0])
+        record(s, row["by"] or "", "", "Cluster run stopped", d.name if d else "?", r["text"])
+        s.commit()
+
+
+tasks.HANDLERS["deploy"] = _lost

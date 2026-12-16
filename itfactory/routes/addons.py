@@ -18,9 +18,9 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import select, text
 
-from .. import config, flows, ztf
+from .. import config, flows, tasks, ztf
 from ..core import Ctx, Stop, admin, get_setting, put_setting, record
-from ..tables import ClusterDef, Element
+from ..tables import ClusterDef, Element, Task
 from . import updates
 
 router = APIRouter(prefix="/api")
@@ -44,11 +44,18 @@ def can_ask() -> tuple[bool, str]:
     return True, ""
 
 
-def _job(j: dict | None) -> dict | None:
+def _job(j: dict | None, s=None) -> dict | None:
     """What the updater says of one add-on job: waiting (late after 2 minutes), running, done or failed. None once gone."""
     if not j or not updates.JOB.match(str(j.get("id", ""))):
         return None
     st = updates._read(os.path.join("status", j["id"] + ".json"), None)
+    if st is None and s is not None and j.get("server") and j["server"] != tasks.me():  # 2.3: a job of another server, from its task
+        x = s.get(Task, j["id"])
+        st = (x.args or {}).get("status") if x else None
+        if st is None and x is not None:
+            age = (dt.datetime.now(dt.timezone.utc) - x.started).total_seconds()
+            return {"id": j["id"], "addon": j.get("addon", ""), "turn": j.get("turn", ""), "state": "waiting", "late": x.state == "queued" and age > LATE,
+                    "by": j.get("by", ""), "lines": [], "server": x.server}
     if st and st.get("action") == "addon":
         return {**st, "by": j.get("by", "")}
     try:
@@ -64,7 +71,7 @@ def _jobs(s) -> dict:
     out, changed = {}, False
     for k in ADDONS:
         j = saved.get(k)
-        st = _job(j)
+        st = _job(j, s)
         out[k] = st
         if st and st["state"] in ("done", "failed") and not j.get("logged"):
             ok = st["state"] == "done"
@@ -111,7 +118,7 @@ def _age(at: str) -> float | None:
 
 def flows_view(s, profiles: list[str], env: dict) -> dict:
     """Flow logs on the page: the setting, the last report of the receiver, the Prism Centrals, the size kept, where it listens."""
-    st = get_setting(s, "flows_status")
+    st = flows.merged(flows.statuses(s))
     age = _age(st.get("at", "")) if st else None
     return {"cfg": flows_cfg(s), "status": st or None, "reporting": age is not None and age < QUIET, "age": age, "pcs": _pcs(s), "size": _size(s),
             "on": "flows" in profiles, "address": env.get("FLOWS_ADDRESS", ""), "port": env.get("FLOWS_PORT", "") or "5514"}
@@ -190,8 +197,9 @@ def addons(c: Ctx = Depends(admin)):
 
 
 class TurnIn(BaseModel):
-    """What the browser sends to POST /api/addons/{name}."""
+    """What the browser sends to POST /api/addons/{name}. 2.3: server, the one whose updater does it (this one by default)."""
     turn: str
+    server: str | None = None
 
 
 @router.post("/addons/{name}")
@@ -216,8 +224,8 @@ def turn(name: str, body: TurnIn, c: Ctx = Depends(admin)):
         except ztf.ZtfError:
             pass
     job = secrets.token_hex(8)
-    updates._ask(c, job, "addon", addon=name, turn=body.turn)
-    put_setting(c.s, SETTING, {**get_setting(c.s, SETTING), name: {"id": job, "addon": name, "turn": body.turn, "by": c.me, "logged": False}})
+    where = updates._ask(c, job, "addon", body.server, title=f"{ADDONS[name]} {body.turn}", addon=name, turn=body.turn)
+    put_setting(c.s, SETTING, {**get_setting(c.s, SETTING), name: {"id": job, "addon": name, "turn": body.turn, "by": c.me, "logged": False, "server": where}})
     c.audit("Add-on asked", ADDONS[name], f"turn {body.turn}")
     c.s.commit()
     return {"id": job, **view(c)}
@@ -228,7 +236,7 @@ def job(job_id: str, c: Ctx = Depends(admin)):
     """One add-on job: GET /api/addons/jobs/{job_id}. Admins only."""
     saved = get_setting(c.s, SETTING)
     j = next((x for x in saved.values() if isinstance(x, dict) and x.get("id") == job_id), None)
-    st = _job(j)
+    st = _job(j, c.s)
     if st is None:
         raise Stop(404, "There is no such job.")
     if st["state"] in ("done", "failed") and not j.get("logged"):

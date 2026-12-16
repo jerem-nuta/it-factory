@@ -87,7 +87,7 @@ def test_the_totals_add_up_by_hour_and_by_day_and_old_ones_go(admin):
     with db.db.engine.connect() as c:
         hour = c.execute(text("SELECT at, src, dst, port, proto, action, policy, n FROM flow_hour")).all()
         day = c.execute(text("SELECT at, n FROM flow_day")).all()
-        status = c.execute(text("SELECT value FROM setting WHERE key = 'flows_status'")).scalar()
+        status = c.execute(text("SELECT value FROM setting WHERE key LIKE 'flows_status:%'")).scalar()
     assert [tuple(x)[1:] for x in hour] == [("10.0.0.1", "10.0.0.2", 443, "TCP", "ALLOW", "p1", 4)] and hour[0][0] == when.replace(minute=0)
     assert [(x[0], x[1]) for x in day] == [(when.replace(hour=0, minute=0), 4)]
     assert status["lines"] == 5 and status["bad"] == 1 and status["samples"] == ["garbage"]

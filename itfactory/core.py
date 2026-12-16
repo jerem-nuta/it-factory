@@ -214,7 +214,9 @@ def signed_in(request: Request):
                 raise Stop(503, m["msg"], closed={"msg": m["msg"], "until": m["until"]})
             if changing:
                 raise Stop(423, "Read only during maintenance")
-        if now() - row.used > dt.timedelta(minutes=1) and not moving.on:
+        # 2.3: the Running tasks panel reads by itself; that is not someone working, so it does not keep the session open
+        background = request.headers.get("X-It-Factory-Background") == "1" and request.method == "GET"
+        if now() - row.used > dt.timedelta(minutes=1) and not moving.on and not background:
             row.used = now()
             s.commit()
         yield Ctx(s, request, row, role)

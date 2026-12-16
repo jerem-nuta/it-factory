@@ -11,7 +11,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, File, UploadFile
 
-from .. import __version__, config
+from .. import __version__, config, relay, tasks
 from ..core import Ctx, Stop, admin
 
 router = APIRouter(prefix="/api")
@@ -33,19 +33,39 @@ def ready() -> bool:
     return os.path.exists(os.path.join(u, "updater.json")) and all(os.access(os.path.join(u, d), os.W_OK) for d in ("inbox", "requests"))
 
 
-def _ask(c: Ctx, job: str, action: str, **more) -> None:
-    if not ready():
-        raise Stop(503, "The updater is not installed on this server. See Administration, Updates.")
-    path = os.path.join(config.UPDATES_DIR, "requests", job + ".json")
-    with open(path + ".part", "w") as f:
-        json.dump({"id": job, "action": action, "by": c.me, **more}, f)
-    os.replace(path + ".part", path)
+def target(c: Ctx, server: str | None) -> str:
+    """2.3: the server whose updater gets a request: this one by default, or another one that said its updater is ready."""
+    me = tasks.me()
+    if not server or server == me:
+        if not ready():
+            raise Stop(503, "The updater is not installed on this server. See Administration, Updates.")
+        return me
+    u = relay.updaters(c.s).get(server)
+    if u is None:
+        raise Stop(404, f"No IT Factory server named {server[:80]} has reported its updater.")
+    if not u.get("ready"):
+        raise Stop(503, f"The updater is not installed on {server}: run sudo bash scripts/install-updater.sh there.")
+    return server
 
 
-def _job(job_id: str) -> dict:
+TITLES = {"check": "Check of an update file", "install": "Install an update", "back": "Go back to the version before", "addon": "Add-on"}
+
+
+def _ask(c: Ctx, job: str, action: str, server: str | None = None, data: bytes | None = None, title: str = "", **more) -> str:
+    """Hand a request to the updater of a server (this one by default), through the database when it is another. Gives the server."""
+    where = target(c, server)
+    relay.ask(c.s, where, "addon" if action == "addon" else "update", job, {"id": job, "action": action, "by": c.me, **more},
+              f"{title or TITLES.get(action, action)} on {where}", c.me, c.name, data)
+    return where
+
+
+def _job(job_id: str, s=None) -> dict:
     if not JOB.match(job_id):
         raise Stop(404, "There is no such update.")
-    return _read(os.path.join("status", job_id + ".json"), None) or {"id": job_id, "state": "waiting"}
+    st = _read(os.path.join("status", job_id + ".json"), None)
+    if st is None and s is not None:
+        st = relay.status(s, job_id)
+    return st or {"id": job_id, "state": "waiting"}
 
 
 @router.get("/updates")
@@ -60,24 +80,21 @@ def updates(c: Ctx = Depends(admin)):
         pass
     last = _read(os.path.join("status", jobs[-1]), None) if jobs else None
     return {"version": __version__, "ready": ready(), "signers": hello.get("signers", []), "history": _read("history.json", []), "gone": _read("gone.json", []),
-            "last": last if last and last.get("action") in ("install", "back") else None}
+            "last": last if last and last.get("action") in ("install", "back") else None, "server": tasks.me(), "servers": relay.updaters(c.s)}
 
 
 @router.post("/updates")
-def upload(file: UploadFile = File(), c: Ctx = Depends(admin)):
+def upload(file: UploadFile = File(), server: str | None = None, c: Ctx = Depends(admin)):
     """Upload: POST /api/updates. Admins only.
 
     Activity: "Update file sent to check".
     """
-    if not ready():
-        raise Stop(503, "The updater is not installed on this server. See Administration, Updates.")
+    where = target(c, server)
     data = file.file.read(MAX + 1)
     if len(data) > MAX:
         raise Stop(400, "This file is larger than 100 MB.")
     job = secrets.token_hex(8)
-    with open(os.path.join(config.UPDATES_DIR, "inbox", job + ".bundle"), "wb") as f:
-        f.write(data)
-    _ask(c, job, "check")
+    _ask(c, job, "check", where, data, f"Check of {(file.filename or 'an update file')[:100]}")
     c.audit("Update file sent to check", (file.filename or "")[:200], f"{len(data)} bytes")
     c.s.commit()
     return {"id": job}
@@ -85,27 +102,28 @@ def upload(file: UploadFile = File(), c: Ctx = Depends(admin)):
 
 @router.get("/updates/{job_id}")
 def job(job_id: str, c: Ctx = Depends(admin)):
-    """Job: GET /api/updates/{job_id}. Admins only."""
-    return _job(job_id)
+    """Job: GET /api/updates/{job_id}. Admins only. 2.3: also a job of another server, from its task."""
+    return _job(job_id, c.s)
 
 
 @router.post("/updates/{job_id}/install")
 def install(job_id: str, c: Ctx = Depends(admin)):
-    """Install: POST /api/updates/{job_id}/install. Admins only.
+    """Install: POST /api/updates/{job_id}/install. Admins only. On the server that checked the file.
 
     Activity: "Update asked".
     """
-    st = _job(job_id)
+    st = _job(job_id, c.s)
     if st.get("state") != "checked":
         raise Stop(409, "This file has not passed the checks.")
-    _ask(c, job_id, "install")
+    x = c.s.get(relay.Task, job_id)
+    _ask(c, job_id, "install", x.server if x else None, title=f"Install {st.get('version', 'the update')}")
     c.audit("Update asked", st.get("version", ""), f"from {__version__}")
     c.s.commit()
     return {"id": job_id}
 
 
 @router.post("/updates/back")
-def go_back(c: Ctx = Depends(admin)):
+def go_back(server: str | None = None, c: Ctx = Depends(admin)):
     """Go back: POST /api/updates/back. Admins only.
 
     Activity: "Going back asked".
@@ -114,7 +132,7 @@ def go_back(c: Ctx = Depends(admin)):
     if not hist:
         raise Stop(409, "There is no earlier version to go back to.")
     job = secrets.token_hex(8)
-    _ask(c, job, "back")
+    _ask(c, job, "back", server)
     c.audit("Going back asked", hist[0].get("ver", ""), "to the version before")
     c.s.commit()
     return {"id": job}

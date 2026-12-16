@@ -177,6 +177,10 @@ failover() {
   echo "Failover: IT Factory starts on this server, server B, with the last data it has."
   read -rp "Is server A stopped, or cut off from the network for good? IT Factory must never run on both. Type yes: " OK
   [ "$OK" = yes ] || { echo "Nothing was changed."; exit 1; }
+  # 2.3: this server's IT Factory must be able to open the database it takes over (not one upgraded by a newer version)
+  if ! docker compose run --rm --no-deps -T app python -m itfactory version-check; then
+    die "Install on this server the same version of IT Factory as server A had, then run the failover again. Nothing was changed."
+  fi
   if [ "$(streaming_role)" = standby ]; then
     R=$(docker compose exec -T db psql -U itfactory -d itfactory -Atc "SELECT pg_promote(true, 60)")
     [ "$R" = t ] || die "The database could not be promoted: sudo docker compose logs --tail 30 db"

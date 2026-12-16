@@ -93,6 +93,14 @@ if [[ ",$PROF," == *",ztf,"* ]]; then
   R=$(stat -c %a /etc/it-factory/addons/ztf.token 2>/dev/null)
   [[ "$R" == 440 || "$R" == 444 ]] && say "the ZTF token is read only" ok || say "the ZTF token is read only" no "${R:-missing}: run sudo bash scripts/setup-ztf.sh"
 fi
+# 2.3: several IT Factory servers on one database (DEPLOYMENT.md, Part 5).
+if [ -n "$(docker compose ps -q app 2>/dev/null)" ]; then
+  while IFS=$'\t' read -r ST WHAT WHY; do
+    case "$ST" in ok) say "$WHAT" ok;; no) say "$WHAT" no "$WHY";; info) echo "INFO    $WHAT${WHY:+: $WHY}";; esac
+  done < <(docker compose exec -T app python -m itfactory ha-status 2>/dev/null)
+  R=$(docker compose exec -T app python -c "import urllib.request,json;print(json.load(urllib.request.urlopen('http://127.0.0.1:8080/health'))['status'])" 2>/dev/null)
+  [ "$R" = ok ] && say "/health says ok (what Keepalived and HAProxy ask)" ok || say "/health says ok (what Keepalived and HAProxy ask)" no "${R:-no answer}"
+fi
 # The updater is optional: without it, updates are installed with git pull (DEPLOYMENT.md, Part 3).
 if systemctl is-enabled it-factory-updater.path >/dev/null 2>&1; then
   [ -f /var/lib/it-factory-updates/updater.json ] && [ -s /etc/it-factory/update-signers ] && say "the updater is ready" ok || say "the updater is ready" no "run: sudo bash scripts/install-updater.sh"

@@ -35,9 +35,25 @@ def sqlalchemy_url(dsn: str):
     return url.set(drivername="postgresql+psycopg")
 
 
+def pool_sizes() -> tuple[int, int]:
+    """2.3: connections each server keeps (ITFACTORY_DB_POOL, 20 by default) and may open on top (ITFACTORY_DB_OVERFLOW, 30).
+
+    With several servers on one PostgreSQL, each takes its own: three servers at 20 + 30 may open 150 connections, and
+    PostgreSQL allows 100 by default. scripts/ha.sh sets 10 + 15 on each server of three (75 at most), and check.sh compares
+    the sum with max_connections.
+    """
+    def num(name: str, default: int, lo: int, hi: int) -> int:
+        try:
+            return max(lo, min(hi, int(os.environ.get(name, default))))
+        except ValueError:
+            return default
+    return num("ITFACTORY_DB_POOL", 20, 2, 100), num("ITFACTORY_DB_OVERFLOW", 30, 0, 200)
+
+
 def make_engine(dsn: str, timeout: int = 8) -> Engine:
+    size, more = pool_sizes()
     engine = create_engine(
-        sqlalchemy_url(dsn), pool_pre_ping=True, pool_size=20, max_overflow=30, pool_timeout=10,
+        sqlalchemy_url(dsn), pool_pre_ping=True, pool_size=size, max_overflow=more, pool_timeout=10,
         connect_args={"connect_timeout": timeout, "application_name": "itfactory", "client_encoding": "utf8"},
     )
 
@@ -133,6 +149,19 @@ def newest_revision() -> str:
 def revision(engine: Engine) -> str | None:
     with engine.connect() as c:
         return MigrationContext.configure(c).get_current_revision()
+
+
+def compare(engine: Engine) -> tuple[str, str | None, str]:
+    """2.3: this code against a database: (word, the database's revision, this code's revision).
+
+    The word is "same", "older" (the database needs an upgrade, done at start), "newer" (the database was upgraded by
+    a newer IT Factory: this one must not start on it), or "empty". Works on a read-only standby too.
+    """
+    have, mine = revision(engine), newest_revision()
+    if have is None:
+        return "empty", None, mine
+    known = {r.revision for r in ScriptDirectory(str(MIGRATIONS)).walk_revisions()}
+    return ("same" if have == mine else "older" if have in known else "newer"), have, mine
 
 
 def migrate(engine: Engine) -> None:

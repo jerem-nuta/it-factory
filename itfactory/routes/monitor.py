@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from .. import __version__, config, crypto, db, syslog, web
+from .. import __version__, config, crypto, db, flows, syslog, web
 from ..core import EMERGENCY, MFA_RULES, Ctx, Stop, admin, get_setting, paused_names, put_setting, rules, secret_setting
 from ..tables import Audit, Directory, Person, PersonCode, Session, SignInCount, now
 
@@ -289,10 +289,11 @@ def numbers(s) -> str:
     if reps:
         metric("itfactory_replica_lag_bytes", "gauge", "How far behind each streaming replica is.", [({"replica": r["name"] or r["addr"]}, r["lagBytes"] or 0) for r in reps])
     # 2.2: the receiver of Flow logs (it-factory-flows) reports each minute
-    fl = get_setting(s, "flows_status")
+    each = flows.statuses(s)
+    fl = flows.merged(each)
     if fl.get("at"):
-        metric("itfactory_flows_last_report_timestamp_seconds", "gauge", "Last minute the flow log receiver reported.",
-               [({}, round(dt.datetime.fromisoformat(fl["at"]).timestamp(), 3))])
+        metric("itfactory_flows_last_report_timestamp_seconds", "gauge", "Last minute each flow log receiver reported.",
+               [({"receiver": k}, round(dt.datetime.fromisoformat(x["at"]).timestamp(), 3)) for k, x in sorted(each.items()) if x.get("at")])
         metric("itfactory_flows_lines_total", "counter", "Hit log lines read since the receiver started.", [({}, fl.get("lines", 0))])
         metric("itfactory_flows_unreadable_total", "counter", "Hit log lines the receiver could not read.", [({}, fl.get("bad", 0))])
         metric("itfactory_flows_dropped_total", "counter", "Lines dropped: from other addresses, while off, or folded past the limit of totals.",

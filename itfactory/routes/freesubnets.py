@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import automation, config, db, net, prism, prismnet, web
+from .. import automation, config, db, net, prism, prismnet, tasks, web
 from ..core import Ctx, Stop, admin, client_ip, get_setting, put_setting, record, signed_in
 from ..tables import Account, Demand, Element, IpAddress, Setting, Subnet, Team, now
 from . import demands
@@ -566,11 +566,19 @@ def _check_prism(c: Ctx, x: Subnet, ask: dict, body: GiveIn) -> dict:
 
 
 def start(demand_id: str, ids: list[str], by: str, by_name: str, ip: str) -> None:
-    """Create the subnet on each cluster, AT_ONCE at a time, in a thread: Prism Central takes seconds for each."""
+    """Create the subnet on each cluster, AT_ONCE at a time, in a thread: Prism Central takes seconds for each.
+
+    2.3: a task follows it (one count per cluster); if its server stops, another server marks the clusters not done as failed.
+    """
+    with db.session() as s:
+        d = s.get(Demand, demand_id)
+        tid = tasks.begin(s, "subnetprism", demand_id, f"{demands.label(d)}: create {(d.ask.get('given') or {}).get('name', 'the subnet')} in Prism"[:200] if d else "Create in Prism",
+                          by, by_name, total=len(ids))
+        s.commit()
     if prismnet.INLINE:
-        _work(demand_id, ids, by, by_name, ip)
+        _work(demand_id, ids, by, by_name, ip, tid)
         return
-    threading.Thread(target=_work, args=(demand_id, ids, by, by_name, ip), name="subnet-in-prism", daemon=True).start()
+    threading.Thread(target=_work, args=(demand_id, ids, by, by_name, ip, tid), name="subnet-in-prism", daemon=True).start()
 
 
 def _set(demand_id: str, cl: str, **row) -> None:
@@ -619,18 +627,49 @@ def _one(demand_id: str, cl: str, by: str, by_name: str, ip: str) -> None:
             s.commit()
 
 
-def _work(demand_id: str, ids: list[str], by: str, by_name: str, ip: str) -> None:
+def _work(demand_id: str, ids: list[str], by: str, by_name: str, ip: str, tid: str = "") -> None:
+    work = tasks.Work(tid) if tid else None
+    done = [0]
+    lock = threading.Lock()
+
     def safe(cl):
         try:
             _one(demand_id, cl, by, by_name, ip)
         except Exception as e:  # noqa: BLE001  never leave a cluster "running": say it failed, and why
             _set(demand_id, cl, state="failed", detail=f"Stopped: {type(e).__name__}.", at=now().isoformat(timespec="seconds"))
+        if work is not None:
+            with lock:
+                done[0] += 1
+                work.count(done[0], force=True)
     if prismnet.INLINE:
         for cl in ids:
             safe(cl)
-        return
-    with ThreadPoolExecutor(max_workers=AT_ONCE, thread_name_prefix="subnet-in-prism") as pool:
-        list(pool.map(safe, ids))
+    else:
+        with ThreadPoolExecutor(max_workers=AT_ONCE, thread_name_prefix="subnet-in-prism") as pool:
+            list(pool.map(safe, ids))
+    if work is not None:
+        with db.session() as s:
+            d = s.get(Demand, demand_id)
+            rows = [r for r in (d.ask.get("prism", []) if d else []) if r["cl"] in ids]
+        bad = [r["name"] for r in rows if r["state"] == "failed"]
+        work.end("failed" if bad else "done", f"Not created on {', '.join(bad)}" if bad else f"Done on {len(rows)} cluster(s)")
+
+
+def _lost(row: dict) -> None:
+    """Create in Prism left by a server that stopped: the clusters not done are marked failed. Create in Prism again checks first."""
+    why = f"Not finished: IT Factory stopped on {row['server']}. Press Create in Prism again: it looks for the subnet first."
+    with db.session() as s:
+        d = s.get(Demand, row["ref"], with_for_update=True)
+        if d is None:
+            return
+        ask = dict(d.ask)
+        ask["prism"] = [r | {"state": "failed", "detail": why, "at": now().isoformat(timespec="seconds")} if r["state"] in ("waiting", "running") else r
+                        for r in ask.get("prism", [])]
+        d.ask = ask
+        s.commit()
+
+
+tasks.HANDLERS["subnetprism"] = _lost
 
 
 class AgainIn(BaseModel):

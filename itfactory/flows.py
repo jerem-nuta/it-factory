@@ -8,7 +8,11 @@ so this list is the check: lines from any other address are dropped and counted.
 destination, port, protocol, action and policy, counted, and forgotten. Each minute the totals go to the database:
 flow_hour (by hour and pair of addresses, the detail of each VM, kept "vm" days) and flow_day (by day, kept "day"
 days). A line that cannot be read is counted; the last five, cut to 300 characters, are kept in the setting
-flows_status, replaced each minute, so that the reader can be fixed. Nothing else of a line is kept.
+flows_status:<server>, replaced each minute, so that the reader can be fixed. Nothing else of a line is kept.
+
+2.3: each server has its own receiver and its own status (flows_status:<server>); the pages add them up
+(statuses, merged). Only the server that holds the moving address receives, but a receiver that just lost it may
+still report its last minute: nothing is lost by writing each one apart.
 
 The receiver reads and writes the database and nothing else: it has no master key and opens no secret.
 """
@@ -224,8 +228,44 @@ UPSERT = """INSERT INTO {t} (at, src, dst, port, proto, action, policy, n) VALUE
 ON CONFLICT (at, src, dst, port, proto, action, policy) DO UPDATE SET n = {t}.n + excluded.n"""
 
 
-def save(totals: Counter, status: dict, when: dt.datetime) -> None:
-    """Add a minute of totals to its hour and its day, and keep the status. One transaction."""
+def me() -> str:
+    """The name of this receiver: the name of its server, as the app has it."""
+    from .replication import me as name
+    return name()
+
+
+STATUS = "flows_status"  # the 2.2 key, one receiver; 2.3: flows_status:<server>
+
+
+def statuses(s) -> dict[str, dict]:
+    """The last report of each receiver: {server: status}. A 2.2 report (one key, no server) is shown as "it-factory"."""
+    rows = s.execute(text("SELECT key, value FROM setting WHERE key = :k OR key LIKE :p"), {"k": STATUS, "p": STATUS + ":%"}).all()
+    return {(k.partition(":")[2] or "it-factory"): dict(v) for k, v in rows if v}
+
+
+def merged(st: dict[str, dict]) -> dict:
+    """The reports of every receiver added up, in the shape of one report; plus "receivers" (server, at, rate, lines)."""
+    if not st:
+        return {}
+    xs = sorted(st.items(), key=lambda kv: kv[1].get("at", ""))
+    out = {"at": xs[-1][1].get("at", ""), "since": min(x.get("since", "") for _, x in xs), "lastOther": xs[-1][1].get("lastOther", ""),
+           "peak": max(x.get("peak", 0) for _, x in xs), "peakAt": max(xs, key=lambda kv: kv[1].get("peak", 0))[1].get("peakAt", ""), "senders": {}, "samples": [],
+           "receivers": [{"server": k, "at": x.get("at", ""), "rate": x.get("rate", 0), "lines": x.get("lines", 0)} for k, x in xs]}
+    for k in ("lines", "bad", "others", "off", "folded"):
+        out[k] = sum(int(x.get(k, 0)) for _, x in xs)
+    out["rate"] = round(sum(float(x.get("rate", 0)) for _, x in xs), 1)
+    for _, x in xs:
+        for ip, v in (x.get("senders") or {}).items():
+            cur = out["senders"].setdefault(ip, {"n": 0, "bad": 0, "last": ""})
+            cur["n"] += v.get("n", 0)
+            cur["bad"] += v.get("bad", 0)
+            cur["last"] = max(cur["last"], v.get("last", ""))
+        out["samples"] = (out["samples"] + list(x.get("samples") or []))[-5:]
+    return out
+
+
+def save(totals: Counter, status: dict, when: dt.datetime, server: str | None = None) -> None:
+    """Add a minute of totals to its hour and its day, and keep the status of this receiver. One transaction."""
     hour = when.replace(minute=0, second=0, microsecond=0)
     day = hour.replace(hour=0)
     rows = [{"src": k[0], "dst": k[1], "port": k[2], "proto": k[3], "action": k[4], "policy": k[5], "n": n} for k, n in totals.items()]
@@ -233,8 +273,8 @@ def save(totals: Counter, status: dict, when: dt.datetime) -> None:
         for table, at in (("flow_hour", hour), ("flow_day", day)):
             for i in range(0, len(rows), 1000):
                 c.execute(text(UPSERT.format(t=table)), [{**r, "at": at} for r in rows[i:i + 1000]])
-        c.execute(text("INSERT INTO setting (key, value) VALUES ('flows_status', CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value"),
-                  {"v": json.dumps(status)})
+        c.execute(text("INSERT INTO setting (key, value) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value"),
+                  {"k": f"{STATUS}:{(server or me())[:60]}", "v": json.dumps(status)})
 
 
 def clean(cfg: dict, when: dt.datetime) -> None:

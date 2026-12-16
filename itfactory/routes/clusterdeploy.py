@@ -47,8 +47,8 @@ def state_of(s, d: ClusterDef) -> tuple[str, Booking | None]:
     if deploycl.running(dep):
         return ("deploying" if r.get("what") == "deploy" else "ending"), b
     if deploycl.deployed(dep):
-        return ("over" if b.end < today() else "ready" if r.get("state") == "ok" or r.get("what") != "deploy" else "failed"), b
-    if r.get("what") == "deploy" and r.get("state") == "failed":
+        return ("over" if b.end < today() else "ready" if r.get("state") == "ok" or r.get("what") not in ("deploy", "continue") else "failed"), b
+    if r.get("what") in ("deploy", "continue") and r.get("state") == "failed":
         return "failed", b
     return "booked", b
 
@@ -62,7 +62,14 @@ def run_view(dep: dict) -> dict:
     if state == "running" and not deploycl.running(dep):
         state = "stopped"
     return {"what": r.get("what", ""), "state": state, "at": r.get("at", ""), "end": r.get("end", ""), "by": r.get("by", ""), "steps": r.get("steps", []),
-            "text": r.get("text", "") if state != "stopped" else "IT Factory restarted during this run: look at the cluster, then run it again or end the booking."}
+            "text": r.get("text", "") if state != "stopped" else "IT Factory restarted during this run: look at the cluster, then run it again or end the booking.",
+            "task": r.get("task", ""), "canContinue": can_continue(dep)}
+
+
+def can_continue(dep: dict) -> bool:
+    """2.3: a deployment that stopped after the cluster was created can go on from there."""
+    r = deploycl.last_run(dep)
+    return r.get("what") in ("deploy", "continue") and r.get("state") != "ok" and not deploycl.running(dep) and deploycl.deployed(dep)
 
 
 def def_view(s, d: ClusterDef, is_admin: bool, subs: dict) -> dict:
@@ -480,12 +487,34 @@ def deploy(booking_id: str, body: OnIn, c: Ctx = Depends(admin)):
     on = (body.on + [True] * d.n)[:d.n]
     if sum(on) < 3:
         raise Stop(400, "Tick at least 3 nodes: RF2 needs 3.")
-    deploycl.begin(b, "deploy", c.name)
+    deploycl.begin(b, "deploy", c.name, d.name, c.me)
     note(b, f"deployment started by {c.name}")
     picked = [x["pos"] for x in deploycl.nodes(d) if on[x["i"]]]
     c.audit("Cluster deployment started", d.name, f"for {b.who_name or b.who}, nodes {', '.join(picked)}, with {deploycl.METHODS[d.meth]}")
     c.s.commit()
     deploycl.deploy(b.id, on, c.me, c.name, client_ip(c.request))
+    return c.done()
+
+
+@router.post("/bookings/{booking_id}/deploy/continue")
+def deploy_continue(booking_id: str, c: Ctx = Depends(admin)):
+    """Continue a deployment that stopped after the cluster was created: POST /api/bookings/{booking_id}/deploy/continue. Admins only.
+
+    The steps after the creation run again, each one checking first: admin's password (kept encrypted until it is in
+    the vault), the vault, the data services IP, IPMI, Components.
+    Activity: "Cluster deployment continued", then "Cluster deployed" or "Cluster deployment failed".
+    """
+    b, d = _booking(c, booking_id)
+    dep = deploycl.dep_of(b)
+    if deploycl.running(dep):
+        raise Stop(409, "A run is going on for this cluster.")
+    if dep.get("ended") or not can_continue(dep):
+        raise Stop(409, f"There is nothing to continue: {d.name} was not created by the last deployment, or it ended well.")
+    deploycl.begin(b, "continue", c.name, d.name, c.me)
+    note(b, f"deployment continued by {c.name}")
+    c.audit("Cluster deployment continued", d.name, f"for {b.who_name or b.who}")
+    c.s.commit()
+    deploycl.resume(b.id, c.me, c.name, client_ip(c.request))
     return c.done()
 
 
@@ -510,7 +539,7 @@ def finish(booking_id: str, body: FinishIn, c: Ctx = Depends(admin)):
         raise Stop(400, f"{d.name} is not deployed for this booking: cancel the booking instead, or let it end.")
     if body.how != "keep" and body.typed.strip() != d.name:
         raise Stop(400, f"Type {d.name} to confirm: its VMs and data are lost.")
-    deploycl.begin(b, body.how, c.name)
+    deploycl.begin(b, body.how, c.name, d.name, c.me)
     words = {"keep": "kept as a cluster of the lab", "destroy": "the cluster destroyed", "reimage": "the nodes re-imaged"}[body.how]
     note(b, f"end started by {c.name}: {words}")
     c.audit("Cluster booking end started", d.name, f"{b.who_name or b.who}: {words}")

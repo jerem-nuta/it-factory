@@ -36,18 +36,18 @@ the Prism Central, its AHV clusters, their nodes and CVMs. Each version keeps wh
 Each part is tolerant: a Prism that refuses one keeps the others. A part not answered leaves what was kept before as it is.
 """
 
+import contextvars
 import datetime as dt
 import ipaddress
-
 import re
 import threading
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from . import crypto, db, web
+from . import crypto, db, tasks, web
 from .core import put_setting, record
-from .tables import Account, AccountPassword, Element, IpAddress, Subnet, now
+from .tables import Account, AccountPassword, Element, IpAddress, Subnet, Task, now
 
 # 2.0d: a Nutanix cluster runs AHV, ESXi or Hyper-V. Each has its own type, its own role for the hosts' addresses and its own
 # platform in New cluster; Prism says which from each host's hypervisor (fullName) or the cluster's hypervisorTypes.
@@ -140,7 +140,12 @@ def read(url: str, login: str, password: str, cas: str, deep: bool = False) -> d
     auth = httpx.BasicAuth(login, password)
     try:
         with web.client(cas, timeout=30) as c:
-            get = lambda path, body=None: fetch(c, base, path, auth, body) if body is not None else fetch(c, base, path, auth)  # noqa: E731
+            hook = _ON_CALL.get()
+
+            def get(path, body=None):
+                if hook:
+                    hook(path)
+                return fetch(c, base, path, auth, body) if body is not None else fetch(c, base, path, auth)
             st, body = get("/api/clustermgmt/v4.0/config/clusters?$limit=1")
             if st == 401:
                 raise Refused("Prism refused the user name or the password.")
@@ -808,26 +813,110 @@ def wanted(s) -> list[str]:
     return [e.id for e in s.scalars(select(Element).where(Element.kind.in_(KINDS))) if ((e.meta or {}).get("prism") or {}).get("on")]
 
 
-def run_all() -> int:
-    """At each automatic scan: read every Prism that asks for it. Gives how many were read."""
-    n = 0
+PARTS = [("/config/clusters", "the clusters"), ("/config/hosts", "the nodes"), ("host-nics", "the cards of the nodes"), ("virtual-switches", "the virtual switches"),
+         ("/lifecycle/", "the versions (LCM)"), ("/vmm/", "the VMs"), ("/iam/", "the owners"), ("/nutanix/v3/vms", "the projects"),
+         ("storage-containers", "the storage containers"), ("volume-groups", "the volume groups"), ("/stats/clusters", "the usage of the clusters"),
+         ("/categories", "the categories"), ("protection-policies", "the protection policies"), ("protection_domains", "the protection domains"),
+         ("/subnets", "the subnets"), ("/vpcs", "the VPCs"), ("PrismGateway", "the cluster (Prism Element)")]
+_ON_CALL: contextvars.ContextVar = contextvars.ContextVar("prism call", default=None)
+
+
+def _part(path: str) -> str:
+    return next((w for k, w in PARTS if k in path), "")
+
+
+def reading(s, e: Element, who: str, who_name: str, work: bool = True) -> str:
+    """A task for one reading of a Prism, in the session of the caller. Gives its id."""
+    return tasks.begin(s, "prism", e.id, f"Reading of {e.name}", who, who_name, state="queued" if work else "running")
+
+
+def follow(work: tasks.Work):
+    """Name each part of the reading as the task's step, and count the calls: Prism's own pace, seen on the panel."""
+    n = [0]
+
+    def on(path: str) -> None:
+        n[0] += 1
+        word = _part(path)
+        if work.stop or work.lost:
+            raise Refused("Stopped after this step, as asked.")
+        work.step(f"Reads {word}" if word else "Reads", n[0])
+    return on
+
+
+def read_with(work: tasks.Work, fn, *a, **kw):
+    """Run fn with each call of Prism reported to the task."""
+    token = _ON_CALL.set(follow(work))
+    try:
+        return fn(*a, **kw)
+    finally:
+        _ON_CALL.reset(token)
+
+
+def run_task(task_id: str, element_id: str, who: str, ip: str = "", auto: bool = False) -> bool:
+    """One reading, as a task. Gives True when it was read."""
+    work = tasks.Work(task_id)
+    work.start()
     with db.session() as s:
-        ids = wanted(s)
-    for i in ids:
-        with db.session() as s:
-            e = s.get(Element, i)
-            try:
-                run_one(s, e, SYSTEM, auto=True)
-                n += 1
-            except Refused:
-                pass
+        e = s.get(Element, element_id)
+        if e is None:
+            work.end("failed", "This Prism is not in Components any more.")
+            return False
+        try:
+            lines = read_with(work, run_one, s, e, who, ip, auto=auto)
+        except Refused as x:
             s.commit()
-    return n
+            work.end("stopped" if work.stop else "failed", str(x))
+            return False
+        s.commit()
+    work.end("done", "; ".join(lines)[:600] or "no change")
+    return True
+
+
+def queue(s) -> list[tuple[str, str]]:
+    """At each automatic scan: a task for every Prism that asks for it, in the session of the caller: [(task id, element id)]."""
+    out = []
+    for i in wanted(s):
+        if tasks.live(s, "prism", i):
+            continue
+        out.append((reading(s, s.get(Element, i), SYSTEM, SYSTEM), i))
+    return out
+
+
+def launch(todo: list[tuple[str, str]]) -> None:
+    """Read them one after another, in a thread, so that the scan scheduler is never held up."""
+    if todo:
+        threading.Thread(target=lambda: _quiet(lambda: [run_task(t, i, SYSTEM, auto=True) for t, i in todo]), name="prism-versions", daemon=True).start()
+
+
+def run_all() -> int:
+    """Read every Prism that asks for it, now, one after another. Gives how many were read."""
+    with db.session() as s:
+        todo = queue(s)
+        s.commit()
+    return sum(run_task(t, i, SYSTEM, auto=True) for t, i in todo)
 
 
 def in_background() -> None:
-    """Read every Prism that asks for it, in a thread, so that the scan scheduler is never held up."""
-    threading.Thread(target=lambda: _quiet(run_all), name="prism-versions", daemon=True).start()
+    """Read every Prism that asks for it, in a thread."""
+    with db.session() as s:
+        todo = queue(s)
+        s.commit()
+    launch(todo)
+
+
+def _taken_over(row: dict) -> None:
+    """A reading left by a server that stopped: read it again here. A reading only reads."""
+    with db.session() as s:
+        e = s.get(Element, row["ref"])
+        if e is None:
+            return
+        tid = reading(s, e, row["by"] or SYSTEM, row["by_name"] or SYSTEM)
+        s.execute(update(Task).where(Task.id == tid).values(title=f"Reading of {e.name} (taken over from {row['server']})"[:200]))
+        s.commit()
+    launch([(tid, row["ref"])])
+
+
+tasks.HANDLERS["prism"] = _taken_over
 
 
 def _quiet(f) -> None:

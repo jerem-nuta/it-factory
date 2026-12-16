@@ -384,8 +384,7 @@ def scan_subnet(subnet_id: str, body: ScanIn, c: Ctx = Depends(signed_in)):
 def scan_progress(subnet_id: str, c: Ctx = Depends(signed_in)):
     """Scan progress: GET /api/subnets/{subnet_id}/scan. Anyone signed in."""
     _subnet(c, subnet_id)
-    j = scanner.JOBS.get(subnet_id, {"running": False, "done": 0, "total": 0, "found": 0})
-    return {k: j[k] for k in ("running", "done", "total", "found")}
+    return scanner.progress(c.s, subnet_id)
 
 
 class Family(BaseModel):
@@ -435,7 +434,8 @@ def scan_all(c: Ctx = Depends(admin)):
 @router.get("/scans")
 def scans_progress(c: Ctx = Depends(admin)):
     """Scans progress: GET /api/scans. Admins only."""
-    return {"jobs": {k: {x: j[x] for x in ("running", "done", "total", "found")} for k, j in scanner.JOBS.items()}}
+    ids = [x.id for x in c.s.scalars(select(Subnet))]
+    return {"jobs": {i: p for i in ids if (p := scanner.progress(c.s, i))["total"]}}
 
 
 class AutoIn(BaseModel):

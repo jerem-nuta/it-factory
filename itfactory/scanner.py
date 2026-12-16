@@ -13,11 +13,11 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from . import db
+from . import db, tasks
 from .core import get_setting, put_setting, record
-from .tables import Subnet, now
+from .tables import Subnet, Task, now
 
 PORT_NAMES = {1521: "Oracle", 5432: "PostgreSQL", 1433: "SQL Server", 3306: "MySQL", 27017: "MongoDB", 6379: "Redis", 80: "HTTP", 443: "HTTPS", 8080: "HTTP",
               8443: "HTTPS", 53: "DNS", 88: "Kerberos", 389: "LDAP", 636: "LDAPS", 22: "SSH", 3389: "RDP", 5985: "WinRM", 5986: "WinRM", 9440: "Prism",
@@ -32,7 +32,6 @@ FAMILIES = [
 ]
 MAX_ADDRESSES = 1024  # a /22 at most
 AT_ONCE = 200  # connection tries at the same time: gentle enough for firewalls and intrusion detection
-JOBS: dict[str, dict] = {}  # subnet id: progress of the scan running in this process
 LOCK = threading.Lock()
 
 
@@ -131,27 +130,87 @@ def hosts_of(cidr: str) -> list[str]:
     return [str(h) for h in n.hosts()]
 
 
-def _run(subnet_id: str, hosts: list[str], do_ping: bool, ports: list[int], job: dict, who: str, name: str, ip: str, report: bool = False) -> None:
+def _run(subnet_id: str, hosts: list[str], do_ping: bool, ports: list[int], work: tasks.Work, who: str, name: str, ip: str, report: bool = False,
+         rest: list[str] | None = None) -> int:
+    """One scan, its progress written in its task. Gives how many addresses answered."""
     t0 = time.monotonic()
-    try:
-        results, no_ping = asyncio.run(scan(hosts, do_ping, sorted(set(ports)), job))
-        with db.session() as s:
-            x = s.get(Subnet, subnet_id)
-            if x is not None:
-                before = {r["ip"] for r in ((x.scan or {}).get("results") or [])} if report and x.scan else None
-                x.scan = {"at": now().isoformat(), "by": name, "secs": round(time.monotonic() - t0), "total": len(hosts), "ping": do_ping and not no_ping,
-                          "noPing": do_ping and no_ping, "ports": sorted(set(ports)), "results": results}
-                record(s, who, ip, "Subnet scanned", x.name, f"{len(results)} answered, {len(hosts) - len(results)} silent")
-                if before is not None:  # What answers for the first time, or stops answering, since the last scan
-                    now_ = {r["ip"] for r in results}
-                    for a in sorted(now_ - before, key=ipaddress.ip_address):
-                        record(s, who, ip, "Address answers", f"{a} in {x.name}", "for the first time since the last scan")
-                    for a in sorted(before - now_, key=ipaddress.ip_address):
-                        record(s, who, ip, "Address silent", f"{a} in {x.name}", "it answered at the last scan")
-                s.commit()
-        job["found"] = len(results)
-    finally:
-        job["running"] = False
+    job = {"done": 0}
+
+    async def follow() -> tuple[list[dict], bool]:
+        async def ticker() -> None:
+            while True:
+                await asyncio.sleep(tasks.WRITE)
+                await asyncio.to_thread(_progress, work, job, len(hosts), rest or [])
+        tk = asyncio.create_task(ticker())
+        try:
+            return await scan(hosts, do_ping, sorted(set(ports)), job)
+        finally:
+            tk.cancel()
+
+    results, no_ping = asyncio.run(follow())
+    with db.session() as s:
+        x = s.get(Subnet, subnet_id)
+        if x is not None:
+            before = {r["ip"] for r in ((x.scan or {}).get("results") or [])} if report and x.scan else None
+            x.scan = {"at": now().isoformat(), "by": name, "secs": round(time.monotonic() - t0), "total": len(hosts), "ping": do_ping and not no_ping,
+                      "noPing": do_ping and no_ping, "ports": sorted(set(ports)), "results": results}
+            record(s, who, ip, "Subnet scanned", x.name, f"{len(results)} answered, {len(hosts) - len(results)} silent")
+            if before is not None:  # What answers for the first time, or stops answering, since the last scan
+                now_ = {r["ip"] for r in results}
+                for a in sorted(now_ - before, key=ipaddress.ip_address):
+                    record(s, who, ip, "Address answers", f"{a} in {x.name}", "for the first time since the last scan")
+                for a in sorted(before - now_, key=ipaddress.ip_address):
+                    record(s, who, ip, "Address silent", f"{a} in {x.name}", "it answered at the last scan")
+            s.commit()
+    return len(results)
+
+
+def _progress(work: tasks.Work, job: dict, total: int, rest: list[str]) -> None:
+    work.count(job["done"], total)
+    tasks.beat_all(rest)
+
+
+def queue(s, subnets: list[tuple[str, str]], do_ping: bool, ports: list[int], who: str, name: str, report: bool = False) -> list[tuple[str, list[str], str]]:
+    """A task for each subnet to scan, in the session of the caller: (subnet id, addresses, task id). Subnets already being scanned are left out."""
+    todo = []
+    names = {x.id: x.name for x in s.scalars(select(Subnet).where(Subnet.id.in_([i for i, _ in subnets])))}
+    for subnet_id, cidr in subnets:
+        if tasks.live(s, "scan", subnet_id) or any(t[0] == subnet_id for t in todo):
+            continue
+        hosts = hosts_of(cidr)
+        tid = tasks.begin(s, "scan", subnet_id, f"Scan of {names.get(subnet_id, cidr)} ({cidr})", who, name, total=len(hosts),
+                          args={"ping": do_ping, "ports": sorted(set(ports)), "report": report}, state="queued")
+        todo.append((subnet_id, hosts, tid))
+    return todo
+
+
+def launch(todo: list[tuple[str, list[str], str]], do_ping: bool, ports: list[int], who: str, name: str, ip: str, report: bool = False) -> int:
+    """Run the queued scans one after another, in one background thread, so that a CSV import does not flood the network."""
+    def run() -> None:
+        ids = [t for _, _, t in todo]
+        for k, (subnet_id, hosts, tid) in enumerate(todo):
+            work = tasks.Work(tid)
+            work.start()
+            if work.stop or work.lost:  # Stop asked while it waited its turn
+                work.end("stopped", "Stopped before it started")
+                continue
+            try:
+                found = _run(subnet_id, hosts, do_ping, ports, work, who, name, ip, report, ids[k + 1:])
+            except Exception as e:  # noqa: BLE001  never leave a scan "running": say it failed, and why
+                work.end("failed", f"Stopped: {type(e).__name__}.")
+                continue
+            work.end("done", f"{found} answered, {len(hosts) - found} silent", done=len(hosts), args={"ping": do_ping, "ports": ports, "report": report,
+                                                                                                    "found": found})
+            if work.stop and k + 1 < len(todo):  # Stop after this step: the scans still waiting are not run
+                with db.session() as s:
+                    s.execute(update(Task).where(Task.id.in_(ids[k + 1:]), Task.state == "queued").values(state="stopped", ended=now(),
+                                                                                                         detail="Stopped before it started"))
+                    s.commit()
+                return
+
+    if todo:
+        threading.Thread(target=run, name=f"scan-{todo[0][0]}", daemon=True).start()
+    return len(todo)
 
 
 def start(subnet_id: str, cidr: str, do_ping: bool, ports: list[int], who: str, name: str, ip: str) -> bool:
@@ -160,26 +219,36 @@ def start(subnet_id: str, cidr: str, do_ping: bool, ports: list[int], who: str, 
 
 
 def start_many(subnets: list[tuple[str, str]], do_ping: bool, ports: list[int], who: str, name: str, ip: str, report: bool = False) -> int:
-    """Scan several subnets one after another, in one background thread, so that a CSV import does not flood the network.
+    """Scan several subnets one after another. Subnets already being scanned are left out. Gives the number of scans queued."""
+    with LOCK, db.session() as s:
+        todo = queue(s, subnets, do_ping, ports, who, name, report)
+        s.commit()
+    return launch(todo, do_ping, ports, who, name, ip, report)
 
-    Subnets already being scanned are left out. Gives the number of scans queued.
-    """
-    todo = []
-    with LOCK:
-        for subnet_id, cidr in subnets:
-            if JOBS.get(subnet_id, {}).get("running"):
-                continue
-            hosts = hosts_of(cidr)
-            job = JOBS[subnet_id] = {"running": True, "done": 0, "total": len(hosts), "found": 0}
-            todo.append((subnet_id, hosts, job))
 
-    def run() -> None:
-        for subnet_id, hosts, job in todo:
-            _run(subnet_id, hosts, do_ping, ports, job, who, name, ip, report)
+def progress(s, subnet_id: str) -> dict:
+    """The last scan of a subnet: running, addresses done, total, found."""
+    x = tasks.last(s, "scan", subnet_id)
+    if x is None:
+        return {"running": False, "done": 0, "total": 0, "found": 0}
+    return {"running": x.state in tasks.LIVE, "done": x.done, "total": x.total, "found": int((x.args or {}).get("found", 0)), "task": x.id, "state": x.state}
 
-    if todo:
-        threading.Thread(target=run, name=f"scan-{todo[0][0]}", daemon=True).start()
-    return len(todo)
+
+def _taken_over(row: dict) -> None:
+    """A scan left by a server that stopped: scan it again here. A scan only reads."""
+    with db.session() as s:
+        x = s.get(Subnet, row["ref"])
+        if x is None or x.hi - x.lo + 1 > MAX_ADDRESSES:
+            return
+        a = row["args"] or {}
+        todo = queue(s, [(x.id, x.cidr)], bool(a.get("ping", True)), list(a.get("ports", [])), row["by"] or SYSTEM, row["by_name"] or SYSTEM, bool(a.get("report")))
+        for _, _, tid in todo:
+            s.execute(update(Task).where(Task.id == tid).values(title=(row["title"] + f" (taken over from {row['server']})")[:200]))
+        s.commit()
+    launch(todo, bool(a.get("ping", True)), list(a.get("ports", [])), row["by"] or SYSTEM, row["by_name"] or SYSTEM, "", bool(a.get("report")))
+
+
+tasks.HANDLERS["scan"] = _taken_over
 
 
 # ---------- scans by themselves, every few hours
@@ -220,21 +289,23 @@ def due(s, t: dt.datetime | None = None) -> list[tuple[str, str]]:
 
 
 def tick(t: dt.datetime | None = None) -> int:
-    """Called every minute: starts the automatic scan when it is due. Gives the number of subnets queued."""
+    """Called every minute: starts the automatic scan when it is due. Gives the number of subnets queued.
+
+    The slot, its scans and its Prism readings are saved in one transaction: if this server stops in the middle,
+    another one finds the tasks lost and takes them over.
+    """
     from . import prism
     from .routes.network import families
     t = t or now()
-    with db.session() as s:
-        todo = due(s, t)
-        fams = families(s)
+    with LOCK, db.session() as s:
+        subs = due(s, t)
+        ports = [p for f in families(s) for p in f["ports"]]
         cfg = {**AUTO, **get_setting(s, "autoscan")}
-        reads = cfg["last"] == t.isoformat() and prism.wanted(s)
+        todo = queue(s, subs, True, ports, SYSTEM, SYSTEM, cfg["report"]) if subs else []
+        reads = prism.queue(s) if cfg["last"] == t.isoformat() else []  # this slot started now: read every Prism that asks for it, too
         s.commit()
-    if reads:  # this slot started now: read the versions of every Prism that asks for it, too
-        prism.in_background()
-    if not todo:
-        return 0
-    return start_many(todo, True, [p for f in fams for p in f["ports"]], SYSTEM, SYSTEM, "", cfg["report"])
+    prism.launch(reads)
+    return launch(todo, True, ports, SYSTEM, SYSTEM, "", cfg["report"])
 
 
 def scheduler() -> None:
@@ -243,7 +314,8 @@ def scheduler() -> None:
 
     def loop() -> None:
         while True:
-            for job in (tick, replication.tick):  # scans and Prism readings; this copy is alive, S3 export
+            # jobs left by a server that stopped; scans and Prism readings; this copy is alive, S3 export; requests for this server's updater
+            for job in (tasks.sweep, tick, replication.tick):
                 try:
                     job()
                 except Exception:  # noqa: BLE001, S110  a database that is moving or down: try again in a minute

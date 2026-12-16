@@ -53,11 +53,62 @@ def health() -> dict:
     return _call("GET", "/health", auth=False, timeout=5)
 
 
-def submit(cluster: str, action: str, input_yml: str, global_yml: str = "", secrets: dict[str, str] | None = None) -> dict:
-    """Start one ZTF command for one cluster. One job at a time per cluster."""
+def submit(cluster: str, action: str, input_yml: str, global_yml: str = "", secrets: dict[str, str] | None = None, state: str = "") -> dict:
+    """Start one ZTF command for one cluster. One job at a time per cluster. 2.3: state is the cluster's state.yml kept by IT Factory."""
     if action not in ACTIONS:
         raise ZtfError("The action is plan, refresh, apply or destroy.")
-    return _call("POST", "/jobs", {"cluster": cluster, "action": action, "input": input_yml, "global": global_yml, "secrets": secrets or {}})
+    body = {"cluster": cluster, "action": action, "input": input_yml, "global": global_yml, "secrets": secrets or {}}
+    if state:
+        body["state"] = state
+    return _call("POST", "/jobs", body)
+
+
+def state_of(cluster: str) -> str:
+    """2.3: the state.yml of a cluster in the container, or an empty text."""
+    return _call("GET", f"/state/{cluster}").get("state", "")
+
+
+# ---------- 2.3: the state of each cluster, kept sealed in the database, so that any server goes on with a cluster
+
+def _key(cluster: str) -> str:
+    return f"ztf_state:{cluster}"[:64]
+
+
+def load(cluster: str) -> str:
+    """The state kept for a cluster, or an empty text."""
+    from . import db
+    from .core import secret_setting
+    with db.session() as s:
+        return secret_setting(s, _key(cluster)) or ""
+
+
+def keep(cluster: str) -> bool:
+    """Read the state from the container after a job and keep it sealed. False when the container gave none."""
+    from . import db
+    from .core import put_setting
+    st = state_of(cluster)
+    if not st:
+        return False
+    with db.session() as s:
+        put_setting(s, _key(cluster), {"at": _now(), "size": len(st)}, secret=st)
+        s.commit()
+    return True
+
+
+def drop(cluster: str) -> None:
+    """Forget the kept state of a cluster, with forget()."""
+    from sqlalchemy import delete
+
+    from . import db
+    from .tables import Setting
+    with db.session() as s:
+        s.execute(delete(Setting).where(Setting.key == _key(cluster)))
+        s.commit()
+
+
+def _now() -> str:
+    import datetime as dt
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
 def job(job_id: str) -> dict:
@@ -76,5 +127,7 @@ def stop(job_id: str) -> dict:
 
 
 def forget(cluster: str) -> dict:
-    """Remove the ZTF state of a cluster, at the end of its booking: the next deployment starts from nothing."""
-    return _call("POST", f"/state/{cluster}/forget", {})
+    """Remove the ZTF state of a cluster, at the end of its booking: the next deployment starts from nothing. 2.3: here and in the database."""
+    out = _call("POST", f"/state/{cluster}/forget", {})
+    drop(cluster)
+    return out

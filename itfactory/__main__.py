@@ -193,6 +193,47 @@ def copies(_):
             print(f"{x['name']:<30} {x['v']:<8} {'alive' if x['alive'] else 'stopped'}, last seen {x['seen']}{'  (this one)' if x['me'] else ''}")
 
 
+def ha_checks(s) -> list[tuple[str, str, str]]:
+    """2.3: what check.sh says of several servers on one database: [(ok | no | info, what, why)]."""
+    import datetime as dt
+
+    from sqlalchemy import func, select, text
+
+    from . import replication, tasks
+    from .tables import Task, now
+    out = []
+    cs = replication.copies(s)
+    alive = [x for x in cs if x["alive"]]
+    if len(cs) <= 1:
+        out.append(("info", "one IT Factory server uses this database", ""))
+    else:
+        gone = [x["name"] for x in cs if not x["alive"]]
+        out.append(("no" if gone else "ok", "every IT Factory server is heard of", f"not heard of for 3 minutes: {', '.join(gone)}" if gone else ""))
+        vs = sorted({x["v"] for x in alive})
+        out.append(("ok" if len(vs) == 1 else "no", "every server runs the same version", "" if len(vs) == 1 else
+                    ", ".join(f"{x['name']} {x['v']}" for x in alive) + " (during an update, one at a time, this is expected)"))
+    size, more = db.pool_sizes()
+    most = int(s.execute(text("SHOW max_connections")).scalar() or 100)
+    need = max(1, len(alive)) * (size + more) + 10  # and a few for psql, backups, the flows receiver
+    out.append(("ok" if need <= most else "no", "the connections of every server fit in PostgreSQL",
+                f"{max(1, len(alive))} server(s) at {size} + {more} need {need}, PostgreSQL allows {most}: set ITFACTORY_DB_POOL and ITFACTORY_DB_OVERFLOW lower in .env"
+                if need > most else ""))
+    ro = s.execute(text("SELECT pg_is_in_recovery()")).scalar()
+    out.append(("no" if ro else "ok", "the database takes changes", "it is a standby: IT Factory must not run here before a failover" if ro else ""))
+    lost = s.execute(select(Task.kind, func.count()).where(Task.state == "lost", Task.ended > now() - dt.timedelta(days=1)).group_by(Task.kind)).all()
+    out.append(("info" if lost else "ok", "no task lost in the last day",
+                ("lost because their server stopped: " + ", ".join(f"{n} {tasks.WORDS.get(k, k)}" for k, n in lost)) if lost else ""))
+    return out
+
+
+def ha_status(_):
+    """2.3: one line per check, for scripts/check.sh: ok|no|info, a tab, what, a tab, why."""
+    db.connect()
+    with db.session() as s:
+        for st, what, why in ha_checks(s):
+            print(f"{st}\t{what}\t{why}")
+
+
 def flows_run(_):
     """The receiver of the hit logs of Flow Network Security: the container it-factory-flows (Compose profile flows)."""
     from . import flows
@@ -228,7 +269,7 @@ def flows_settings(a):
         if changed:
             core.put_setting(s, "flows", cfg)
             s.commit()
-        st = core.get_setting(s, "flows_status")
+        st = flows.merged(flows.statuses(s))
     print(f"Flow logs {'on' if cfg['on'] else 'off'}; read from: {', '.join(cfg['allow']) or 'nobody yet'}; "
           f"detail per VM {cfg['vm']} days, totals per day {cfg['day']} days.")
     if st:
@@ -238,6 +279,26 @@ def flows_settings(a):
             print(f"  {ip}: last line {x['last']}, {x['n']} lines, {x['bad']} not understood")
     else:
         print("The receiver has not reported yet: is the profile flows on? sudo bash scripts/setup-flows.sh")
+
+
+def version_check(a) -> None:
+    """2.3: before a standby takes over (standby.sh failover, ha.sh), check that this IT Factory can open the database.
+
+    Exit 0: same version, or the database is older (it is upgraded at start; on a standby, only once it is promoted).
+    Exit 3: the database was upgraded by a newer IT Factory: install that version on this server first.
+    """
+    from . import db as dbm
+    engine = dbm.make_engine(dbm.current_dsn())
+    try:
+        word, have, mine = dbm.compare(engine)
+    finally:
+        engine.dispose()
+    print({"same": f"Same version: the database is at {have}, as this IT Factory ({__version__}).",
+           "older": f"The database is at {have}; IT Factory {__version__} upgrades it to {mine} when it starts.",
+           "empty": "The database is empty: IT Factory creates its tables when it starts.",
+           "newer": f"The database is at {have}, newer than IT Factory {__version__} ({mine}): install the same version on this server first."}[word])
+    if word == "newer":
+        sys.exit(3)
 
 
 def main():
@@ -276,6 +337,8 @@ def main():
     x.add_argument("name", help="its name, as s3-list shows it")
     x.add_argument("file", help="file to write")
     add("copies", copies, "list the copies of IT Factory that use this database")
+    add("ha-status", ha_status, "used by scripts/check.sh: the checks of several servers on one database")
+    add("version-check", version_check, "check that this version can open the database (exit 3 when the database is newer)")
     add("flows", flows_run, "receive the hit logs of Flow Network Security (the container it-factory-flows)")
     add("flows-health", flows_health, "used by Docker in the container it-factory-flows")
     x = add("flows-settings", flows_settings, "show or change who Flow logs reads, and how long totals are kept")

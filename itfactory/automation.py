@@ -39,12 +39,13 @@ import uuid
 from urllib.parse import quote, urlsplit
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.orm import object_session
 
-from . import apiforms, crypto, db, web
+from . import apiforms, crypto, db, tasks, web
 from .core import Stop, put_setting, record, secret_setting
 from .net import Refused
-from .tables import Account, AccountPassword, ApiModel, Demand, Element, Project, Server, Setting, Subnet, Team, now
+from .tables import Account, AccountPassword, ApiModel, Demand, Element, Project, Server, Setting, Subnet, Task, Team, now
 
 SYSTEM = "IT demand automation"
 HOWS = ("model", "http")
@@ -498,16 +499,33 @@ def runs_of(d: Demand) -> list[dict]:
 
 
 def running(d: Demand) -> bool:
-    """A run started less than 15 minutes ago and not finished. After that it was stopped by a restart."""
+    """A run not finished.
+
+    2.3: a run left by a server that stopped is marked stopped within 3 minutes (tasks.sweep); a run of 2.2, without
+    its task, counts as stopped after 15 minutes.
+    """
     r = (runs_of(d) or [{}])[-1]
-    return r.get("state") == "running" and (time.time() - r.get("t", 0)) < 900
+    return r.get("state") == "running" and (bool(r.get("task")) or (time.time() - r.get("t", 0)) < 900)
 
 
 def begin(d: Demand, by: str, by_name: str, dry: bool = False) -> None:
-    """Mark a run as started, in the request that starts it, so two runs never overlap."""
+    """Mark a run as started, in the request that starts it, so two runs never overlap. Its task is saved with it."""
+    s = object_session(d)
+    tid = _new_task(s, d, by, by_name, dry) if s is not None and d.id and d.num else ""  # a demand being sent gets its task when the run starts
     rs = runs_of(d)
-    rs.append({"state": "running", "at": now().isoformat(timespec="seconds"), "t": time.time(), "by": by_name, "steps": [], "dry": dry})
+    rs.append({"state": "running", "at": now().isoformat(timespec="seconds"), "t": time.time(), "by": by_name, "steps": [], "dry": dry, "task": tid})
     d.runs = json.dumps(rs[-MAX_RUNS:])
+
+
+def _new_task(s, d: Demand, by: str, by_name: str, dry: bool) -> str:
+    return tasks.begin(s, "automation", d.id, f"DEM-{d.num:04d} {d.form_name}: " + ("dry run" if dry else "automation"), by, by_name,
+                       steps=len((d.auto or {}).get("steps") or []))
+
+
+def _task_of(demand_id: str) -> str:
+    with db.session() as s:
+        d = s.get(Demand, demand_id)
+        return ((runs_of(d) or [{}])[-1].get("task") or "") if d else ""
 
 
 def start(demand_id: str, by: str, by_name: str, ip: str = "", dry: bool = False, typed: tuple[str, str] | None = None) -> None:
@@ -526,6 +544,9 @@ def _quiet(demand_id: str, by: str, by_name: str, ip: str, dry: bool, typed) -> 
         work(demand_id, by, by_name, ip, dry, typed)
     except Exception as e:  # noqa: BLE001  never lose a run silently: say it on the demand
         _save(demand_id, by, ip, {"ok": False, "steps": [], "error": f"The automation stopped: {type(e).__name__}.", "dry": dry, "typed": _typed_name(typed)})
+        tid = _task_of(demand_id)
+        if tid:
+            tasks.Work(tid).end("failed", f"The automation stopped: {type(e).__name__}.")
 
 
 def _prepare(s, steps: list[dict], typed: tuple[str, str] | None) -> tuple[list[tuple], str]:
@@ -563,12 +584,18 @@ def _check_words(method: str, status: int, good: bool) -> str:
     return f"Checked with a GET: {_words(status, False)}."
 
 
-def _steps(prepared: list[tuple], values: dict, cas: str, dry: bool) -> tuple[bool, list[dict]]:
-    """Make the calls, one step after the other; the first that fails stops the others. dry: only what reads is sent."""
+def _steps(prepared: list[tuple], values: dict, cas: str, dry: bool, work: tasks.Work | None = None) -> tuple[bool, list[dict]]:
+    """Make the calls, one step after the other; the first that fails stops the others. dry: only what reads is sent.
+
+    2.3: each step is written in the task first; Stop after this step (or the task lost) ends the run before the next one.
+    """
     out: list[dict] = []
     kept: dict[str, dict] = {}
     ok = True
-    for st, login, password in prepared:
+    for i, (st, login, password) in enumerate(prepared):
+        if work is not None and work.step(st["name"], i + 1):
+            ok = False
+            break
         one = {"name": st["name"], "how": st["how"], "req": "", "status": 0, "ok": False, "result": "", "answer": "", "kept": {}, "dry": ""}
         out.append(one)
         try:
@@ -612,8 +639,10 @@ def _steps(prepared: list[tuple], values: dict, cas: str, dry: bool) -> tuple[bo
         if not one["ok"]:
             ok = False
             break
+    stopped = work is not None and (work.stop or work.lost) and (not out or out[-1]["ok"])
     for st, *_ in prepared[len(out):] if not ok else []:
-        out.append({"name": st["name"], "how": st["how"], "ok": False, "result": "Not run: an earlier step failed.", "req": "", "answer": "", "status": 0, "kept": {}, "dry": ""})
+        out.append({"name": st["name"], "how": st["how"], "ok": False, "result": "Not run: stopped after the previous step, as asked." if stopped else "Not run: an earlier step failed.",
+                    "req": "", "answer": "", "status": 0, "kept": {}, "dry": ""})
     return ok, out
 
 
@@ -628,9 +657,23 @@ def work(demand_id: str, by: str, by_name: str, ip: str = "", dry: bool = False,
         cas = web.published_cas(s)
         prepared, error = _prepare(s, auto.get("steps") or [], typed)
         s.rollback()
-    ok, out = _steps(prepared, values, cas, dry) if not error else (False, [])
+        rs = runs_of(d)
+        tid = (rs or [{}])[-1].get("task") or ""
+        if not tid and rs and rs[-1].get("state") == "running":
+            d = s.get(Demand, demand_id, with_for_update=True)
+            rs = runs_of(d)
+            tid = rs[-1]["task"] = _new_task(s, d, by, by_name, dry)
+            d.runs = json.dumps(rs)
+            s.commit()
+    w = tasks.Work(tid) if tid else None
+    ok, out = _steps(prepared, values, cas, dry, w) if not error else (False, [])
+    stopped = bool(w and w.stop and not ok and not error and all(x["ok"] or x["result"].startswith("Not run: stopped") for x in out))
+    if stopped:
+        error = "Stopped after a step, as asked."
     res = {"ok": ok and not error, "steps": out, "error": error, "dry": dry, "typed": _typed_name(typed)}
     _save(demand_id, by, ip, res)
+    if w:
+        w.end("done" if res["ok"] else "stopped" if stopped else "failed", ("Done" if res["ok"] else error or next((f"{x['name']}: {x['result']}" for x in out if not x["ok"]), ""))[:600])
     return res
 
 
@@ -690,8 +733,9 @@ def test_begin(s, form: str, by_name: str, dry: bool) -> str:
         if i >= TEST_KEEP - 1 or time.time() - (r.value or {}).get("t", 0) > 86400:
             s.delete(r)
     test_id = secrets.token_hex(8)
-    put_setting(s, _test_key(test_id), {"form": form[:120], "by": by_name, "at": now().isoformat(timespec="seconds"), "t": time.time(), "dry": dry, "state": "running"},
-                secret=json.dumps({"steps": [], "error": ""}))
+    tid = tasks.begin(s, "autotest", test_id, f"Test of {form[:120]}" + (" (dry run)" if dry else ""), by_name=by_name)
+    put_setting(s, _test_key(test_id), {"form": form[:120], "by": by_name, "at": now().isoformat(timespec="seconds"), "t": time.time(), "dry": dry, "state": "running",
+                                        "task": tid}, secret=json.dumps({"steps": [], "error": ""}))
     return test_id
 
 
@@ -729,6 +773,8 @@ def _test_save(test_id: str, by: str, ip: str, res: dict, auto: dict, dry: bool,
         info = dict(row.value or {})
         info |= {"state": "ok" if res["ok"] else "failed", "end": now().isoformat(timespec="seconds")}
         put_setting(s, row.key, info, secret=json.dumps({"steps": res["steps"], "error": res.get("error", "")}))
+        if info.get("task"):
+            s.execute(update(Task).where(Task.id == info["task"], Task.state.in_(tasks.LIVE)).values(state="done" if res["ok"] else "failed", ended=now(), beat=now()))
         lines = [f"{x['name']}: {x['result']}" for x in res["steps"]] + ([res["error"]] if res.get("error") else [])
         who = _as(s, auto.get("steps", []), _typed_name(typed))
         record(s, by, ip, "IT demand form tested", info.get("form", ""), ("dry run" if dry else "for real") + ("; " + "; ".join(lines) if lines else "")[:3400] + (f"; {who}" if who else ""))
@@ -741,7 +787,7 @@ def test_result(s, test_id: str) -> dict | None:
     if row is None:
         return None
     info = dict(row.value or {})
-    if info.get("state") == "running" and time.time() - info.get("t", 0) > 900:
+    if info.get("state") == "running" and not info.get("task") and time.time() - info.get("t", 0) > 900:
         info["state"] = "stopped"
     try:
         body = json.loads(secret_setting(s, row.key) or "{}")
@@ -761,3 +807,40 @@ def preview(s, fields: list[dict], auto: dict, answers: list[dict], demand: dict
         except (Refused, web.Refused) as e:
             out.append({"name": st["name"], "text": "", "error": str(e)})
     return out
+
+
+# ---------- 2.3: runs left by a server that stopped
+
+def _lost_run(row: dict) -> None:
+    """The run of a demand whose server stopped: said stopped at its step. It may have sent something: never run again by itself."""
+    where = f"step {row['step']} ({row['step_name']})" if row["step"] else "its first step"
+    why = f"IT Factory stopped on {row['server']} during {where}. Nothing more was sent. Look at what that step did before running it again."
+    with db.session() as s:
+        d = s.get(Demand, row["ref"], with_for_update=True)
+        if d is None:
+            return
+        rs = runs_of(d)
+        r = rs[-1] if rs else {}
+        if r.get("task") != row["id"] or r.get("state") != "running":
+            return
+        r |= {"state": "failed", "end": now().isoformat(timespec="seconds"), "error": why}
+        d.runs = json.dumps(rs)
+        log = json.loads(d.log or "[]") + [[now().isoformat(timespec="seconds"), SYSTEM, ("Dry run stopped: " if r.get("dry") else "Automation stopped: ") + why, "event"]]
+        d.log, d.changed = json.dumps(log[-200:]), now()
+        record(s, row["by"] or SYSTEM, "", "IT demand automation stopped", f"DEM-{d.num:04d} {d.form_name}", why)
+        s.commit()
+
+
+def _lost_test(row: dict) -> None:
+    """A test of the designer whose server stopped: said so."""
+    with db.session() as s:
+        x = s.get(Setting, _test_key(row["ref"]), with_for_update=True)
+        if x is None or (x.value or {}).get("state") != "running":
+            return
+        info = {**x.value, "state": "failed", "end": now().isoformat(timespec="seconds")}
+        put_setting(s, x.key, info, secret=json.dumps({"steps": [], "error": f"IT Factory stopped on {row['server']} during the test. Run it again."}))
+        s.commit()
+
+
+tasks.HANDLERS["automation"] = _lost_run
+tasks.HANDLERS["autotest"] = _lost_test

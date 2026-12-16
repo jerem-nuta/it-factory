@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
-from .. import prism
+from .. import flows as flowlogs, prism
 from ..core import Ctx, Stop, admin, get_setting, signed_in
 from ..state import hidden
 from ..tables import Dependency, Element, Setting, Subnet
@@ -144,7 +144,7 @@ def vm(cluster_id: str, vm_id: str, c: Ctx = Depends(signed_in)):
                           "vm": nm[3] if nm else "", "p": _port(r.proto, r.port), "act": r.action, "pol": r.policy, "n": int(r.n)})
     return {"vm": v, "cluster": {"id": e.id, "name": e.name, "kind": e.kind}, "pc": {"id": pc.id, "name": pc.name} if pc is not None and pc.id in {x.id for x in _visible(c, [pc])} else None,
             "at": kept.get("at", ""), "subnets": subs, "prot": prot, "protRead": bool(pr.get("pdsAt") or pr.get("ppsAt")), "flows": flows[:500], "hours": HOURS,
-            "flowsOn": bool(get_setting(c.s, "flows_status"))}
+            "flowsOn": bool(flowlogs.statuses(c.s))}
 
 
 def _visible(c: Ctx, els: list[Element]) -> list[Element]:
@@ -207,7 +207,7 @@ def traffic(c: Ctx = Depends(signed_in)):
         g["n"] = sum(1 for k in of.values() if k == g["id"]) or 1
     flows = [{"f": x["f"], "t": x["t"], "p": [k for k, _ in sorted(x["p"].items(), key=lambda kv: -kv[1])][:12], "n": x["n"], "act": sorted(x["act"]), "pol": sorted(x["pol"])[:6]}
              for x in sorted(pairs.values(), key=lambda x: -x["n"])][:2000]
-    return {"hours": HOURS, "on": bool(get_setting(c.s, "flows_status")), "groups": sorted((g for g in groups.values() if g["id"] in used), key=lambda g: g["name"].lower()),
+    return {"hours": HOURS, "on": bool(flowlogs.statuses(c.s)), "groups": sorted((g for g in groups.values() if g["id"] in used), key=lambda g: g["name"].lower()),
             "flows": flows}
 
 

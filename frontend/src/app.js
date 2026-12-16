@@ -316,10 +316,11 @@ const readOnly = () => S.maint.on && S.maint.mode === 'ro' && S.role === 'User';
 const roToast = () => toast('Read only during maintenance');
 
 // ---------- talking to the server
-async function call(method, path, body) {
+async function call(method, path, body, background) {
   const o = { method, headers: {}, credentials: 'same-origin' };
   let r;
   if (method !== 'GET') o.headers['X-It-Factory'] = '1';
+  if (background) o.headers['X-It-Factory-Background'] = '1'; // 2.3: a read by itself does not keep the session open
   if (body instanceof FormData) o.body = body;
   else if (body !== undefined) {
     o.headers['Content-Type'] = 'application/json';
@@ -14755,7 +14756,7 @@ class Bookings extends Base {
       how = x.how || 'reimage',
       typed = x.typed || '';
     const STEP = { ok: ['✓', '#14532d', 'Done: '], bad: ['✕', '#7a1712', 'Failed: '], warn: ['!', '#6b4300', 'To do by hand: '], run: ['…', '#2346e8', 'Going on: '] };
-    const WHAT = { deploy: 'Deployment', destroy: 'Destroy', reimage: 'Re-image', keep: 'Keep it' };
+    const WHAT = { deploy: 'Deployment', continue: 'Deployment, continued', destroy: 'Destroy', reimage: 'Re-image', keep: 'Keep it' };
     const okRun = r && r.state === 'ok',
       badRun = r && (r.state === 'failed' || r.state === 'stopped');
     const canDeploy = admin && b.st === 'booked' && !made && !running && !ended && b.end >= t;
@@ -14833,6 +14834,14 @@ class Bookings extends Base {
       runBg: okRun ? '#e6f6ee' : badRun ? '#fde8e6' : '#eef1f8',
       runFg: okRun ? '#07452f' : badRun ? '#7a0f15' : '#101a3a',
       canEnd: admin && made && !running,
+      // 2.3: a deployment stopped after the cluster was created goes on from there
+      canContinue: admin && !running && !!(r && r.canContinue),
+      cont: guard(async () => {
+        up({ busy: 'continue' });
+        const res = await act('POST', '/api/bookings/' + b.id + '/deploy/continue', {}, 'Continued: follow it here');
+        this.setState({ dp: { ...this.state.dp, busy: '' } });
+        if (res) this.readRun(b.id, true);
+      }),
       hows: HOWS.map(([k, name, hint]) => ({ id: 'dp-h-' + k, name, hint, on: how === k, pick: () => up({ how: k }) })),
       needTyped: how !== 'keep',
       typedLabel: 'Type ' + d.name + ' to confirm: its VMs and data are lost',
@@ -18251,8 +18260,194 @@ class App extends React.Component {
         ),
       S.closed ? h(Closed, { page: 'Closed', key: 'closed' }) : h(PAGES[p], { page: p, key: p + this.state.n + S.role + (p === 'Login' ? S.loginMsg : '') }),
       S.ready && !S.closed && S.over && overlay(),
+      S.ready && !S.closed && p !== 'Login' && p !== 'Code' && h(TasksPanel, { key: 'tasks' }),
       h('div', { className: 'toast', role: 'status', style: { opacity: S.toast ? 1 : 0 } }, S.toast),
     );
   }
+}
+// 2.3: Running tasks, on every page: what runs now (its step, how far, the time left, Stop after this step) and what ended lately.
+// The tasks are kept in the database: if a server stops, another one takes its tasks over, or says where they stopped.
+const TASK_ST = {
+  running: ['#e3e9ff', '#10237a', 'Running'],
+  queued: ['#eceef3', '#3d4459', 'Waiting its turn'],
+  done: ['#e6f6ee', '#07452f', 'Done'],
+  failed: ['#fde8e6', '#7a0f15', 'Failed'],
+  stopped: ['#fff4d6', '#4a2f00', 'Stopped'],
+  lost: ['#fde8e6', '#7a0f15', 'Its server stopped'],
+};
+function leftText(s) {
+  if (s == null) return '';
+  return s >= 90 ? 'about ' + Math.round(s / 60) + ' min left' : s + ' s left';
+}
+function taskText(t) {
+  if (t.state === 'queued') return 'Waits for the one before it' + (t.stop ? ' · will not start' : '');
+  if (t.state !== 'running') return t.detail || '';
+  const parts = [];
+  if (t.total) parts.push(t.done + ' of ' + t.total);
+  if (t.stepName) parts.push(t.steps ? 'Step ' + t.step + ' of ' + t.steps + ': ' + t.stepName : t.stepName);
+  if (t.pct != null) parts.push(t.pct + ' %');
+  if (t.left != null) parts.push(leftText(t.left));
+  if (t.stop) parts.push('stops after this step');
+  return parts.join(' · ');
+}
+function TaskBar(t) {
+  const pct = t.state === 'done' ? 100 : t.pct;
+  const c = t.state === 'done' ? '#1f8a4c' : t.state === 'failed' || t.state === 'lost' ? '#b3261e' : '#2346e8';
+  return h(
+    'div',
+    {
+      role: 'progressbar',
+      'aria-label': t.title,
+      'aria-valuemin': 0,
+      'aria-valuemax': 100,
+      'aria-valuenow': pct == null ? undefined : pct,
+      style: { height: 10, borderRadius: 999, background: '#eef1f8', overflow: 'hidden' },
+    },
+    h('div', {
+      className: pct == null && t.state === 'running' ? 'tbar-ind' : '',
+      style: { height: '100%', width: (pct == null ? 35 : pct) + '%', borderRadius: 'inherit', background: c, transition: 'width .5s' },
+    }),
+  );
+}
+function TasksPanel() {
+  const [d, setD] = React.useState({ running: [], recent: [] });
+  const [open, setOpen] = React.useState(false);
+  const [n, setN] = React.useState(0);
+  React.useEffect(() => {
+    if (DEMO || !S.ready || S.closed) return undefined;
+    let t,
+      alive = true;
+    const read = async () => {
+      let x = null;
+      try {
+        x = await call('GET', '/api/tasks', undefined, true);
+      } catch (e) {
+        x = null;
+      }
+      if (!alive) return;
+      if (x) setD(x);
+      // fast while something runs or the panel is open; otherwise a look each minute, and at each page change
+      t = setTimeout(read, open || (x && x.running.length) ? 3000 : 60000);
+    };
+    read();
+    const again = () => setN((k) => k + 1);
+    window.addEventListener('hashchange', again);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+      window.removeEventListener('hashchange', again);
+    };
+  }, [open, n]);
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const esc = (e) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  }, [open]);
+  if (DEMO || !S.ready || S.closed) return null;
+  const run = (d.running || []).slice().sort((a, b) => (a.state === 'queued') - (b.state === 'queued')),
+    old = (d.recent || []).slice(0, 8);
+  const stop = async (t) => {
+    const r = await act('POST', '/api/tasks/' + t.id + '/stop', {}, 'It stops after the step under way');
+    if (r) setN((k) => k + 1);
+  };
+  const card = (t) => {
+    const [bg, fg, word] = TASK_ST[t.state] || TASK_ST.running;
+    return h(
+      'li',
+      {
+        key: t.id,
+        style: {
+          listStyle: 'none',
+          border: '1px solid #dce1ee',
+          borderRadius: 14,
+          padding: 14,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          background: t.state === 'running' ? '#fff' : '#f6f8fd',
+        },
+      },
+      h(
+        'div',
+        { style: { display: 'flex', gap: 8, justifyContent: 'space-between', alignItems: 'flex-start' } },
+        h(
+          'div',
+          { style: { minWidth: 0 } },
+          h('div', { style: { fontWeight: 650, overflowWrap: 'anywhere' } }, t.title),
+          h('div', { style: { fontSize: 13.5, color: '#55607f' } }, t.what + ' · on ' + t.server + (t.by ? ' · by ' + t.by : '')),
+        ),
+        h(
+          'span',
+          { style: { flex: 'none', display: 'inline-flex', alignItems: 'center', minHeight: 26, padding: '0 10px', borderRadius: 999, fontSize: 13, fontWeight: 600, background: bg, color: fg } },
+          word,
+        ),
+      ),
+      TaskBar(t),
+      h('div', { style: { fontSize: 13.5, color: '#55607f', overflowWrap: 'anywhere' } }, taskText(t)),
+      t.canStop &&
+        h(
+          'div',
+          null,
+          h(
+            'button',
+            { type: 'button', onClick: () => stop(t), style: { minHeight: 36, padding: '0 12px', borderRadius: 10, border: '1px solid #dce1ee', background: '#fff', fontWeight: 600 } },
+            'Stop after this step',
+          ),
+        ),
+    );
+  };
+  return h(
+    React.Fragment,
+    null,
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'tasks-btn noprint',
+        'aria-haspopup': 'dialog',
+        'aria-expanded': open,
+        onClick: () => setOpen(!open),
+      },
+      run.length ? h('span', { className: 'tspin', 'aria-hidden': true }) : null,
+      'Running tasks',
+      run.length ? h('span', { className: 'tcount', 'aria-label': run.length + ' running' }, run.length) : null,
+    ),
+    open && h('div', { className: 'tscrim', onClick: () => setOpen(false) }),
+    open &&
+      h(
+        'aside',
+        { className: 'tdrawer', role: 'dialog', 'aria-label': 'Running tasks' },
+        h(
+          'header',
+          { style: { display: 'flex', alignItems: 'center', gap: 12, padding: '18px 20px', borderBottom: '1px solid #dce1ee' } },
+          h('h2', { style: { flex: 1, margin: 0, fontSize: 20 } }, 'Running tasks'),
+          h(
+            'button',
+            {
+              type: 'button',
+              autoFocus: true,
+              onClick: () => setOpen(false),
+              'aria-label': 'Close',
+              style: { minWidth: 40, minHeight: 40, borderRadius: 10, border: '1px solid #dce1ee', background: '#fff', fontSize: 20 },
+            },
+            '×',
+          ),
+        ),
+        h(
+          'div',
+          { style: { overflowY: 'auto', padding: '16px 20px 30px', display: 'flex', flexDirection: 'column', gap: 12 } },
+          h('p', { style: { margin: 0, fontSize: 14, color: '#55607f' } }, 'Kept in the database: if a server stops, another one takes its task over within 3 minutes, or says where it stopped.'),
+          h('h3', { style: { margin: 0, fontSize: 17 } }, 'Now'),
+          run.length
+            ? h('ul', { style: { margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 } }, run.map(card))
+            : h('p', { style: { margin: 0, color: '#55607f' } }, 'Nothing runs now.'),
+          h('h3', { style: { margin: 0, fontSize: 17 } }, 'Ended lately'),
+          old.length
+            ? h('ul', { style: { margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 } }, old.map(card))
+            : h('p', { style: { margin: 0, color: '#55607f' } }, 'Nothing yet.'),
+        ),
+      ),
+  );
 }
 createRoot(document.getElementById('app')).render(h(App));
