@@ -315,7 +315,8 @@ def scheduler() -> None:
     def loop() -> None:
         while True:
             # jobs left by a server that stopped; scans and Prism readings; this copy is alive, S3 export; requests for this server's updater
-            for job in (tasks.sweep, tick, replication.tick):
+            from .routes.addons import sync_keep
+            for job in (tasks.sweep, tick, replication.tick, sync_keep):
                 try:
                     job()
                 except Exception:  # noqa: BLE001, S110  a database that is moving or down: try again in a minute

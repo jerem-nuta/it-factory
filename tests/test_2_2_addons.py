@@ -88,7 +88,7 @@ def test_the_page_says_what_runs(maint, box):
     assert v["can"] and v["app"] == "/opt/it-factory" and v["busy"] == "" and v["jobs"] == {"flows": None, "ztf": None}
     fl, zt = v["flows"], v["ztf"]
     assert fl["on"] and (fl["address"], fl["port"]) == ("10.68.40.40", "5514") and fl["status"] is None and not fl["reporting"]
-    assert fl["cfg"] == {"on": True, "tcp": True, "udp": True, "allow": [], "vm": 14, "day": 90}
+    assert fl["cfg"] == {"on": True, "tcp": True, "udp": True, "allow": [], "vm": 14, "day": 90, "keep": False, "fw": False}
     assert not zt["on"] and zt["health"] is None and "does not answer" in zt["why"] and zt["base"] == "" and not zt["token"]
 
 
@@ -149,7 +149,8 @@ def test_flow_logs_settings(maint, box):
     assert pc.status_code == 200
     body = {"on": True, "tcp": True, "udp": False, "allow": ["10.68.40.53", "10.68.40.54", " 10.68.253.59", "10.68.40.53"], "vm": 7, "day": 120}
     v = maint.put("/api/flows-settings", json=body).json()
-    assert v["flows"]["cfg"] == {"on": True, "tcp": True, "udp": False, "allow": ["10.68.40.53", "10.68.40.54", "10.68.253.59"], "vm": 7, "day": 120}
+    assert v["flows"]["cfg"] == {"on": True, "tcp": True, "udp": False, "allow": ["10.68.40.53", "10.68.40.54", "10.68.253.59"], "vm": 7, "day": 120,
+                                 "keep": False, "fw": False}
     assert v["flows"]["pcs"] == [{"id": pc.json()["id"], "name": "pc-workload1", "ips": ["10.68.40.53", "10.68.40.54"]}]
     assert "emergency@local Flow logs changed  on; TCP; from pc-workload1 (10.68.40.53), pc-workload1 (10.68.40.54), 10.68.253.59; detail per VM 7 days, totals per day 120 days" in audit()
     assert sql("SELECT value->'allow' FROM setting WHERE key = 'flows'")[0][0] == ["10.68.40.53", "10.68.40.54", "10.68.253.59"]

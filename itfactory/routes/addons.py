@@ -20,7 +20,7 @@ from sqlalchemy import select, text
 
 from .. import config, flows, tasks, ztf
 from ..core import Ctx, Stop, get_setting, maint, put_setting, record
-from ..tables import ClusterDef, Element, Task
+from ..tables import ClusterDef, Element, Setting, Task
 from . import updates
 
 router = APIRouter(prefix="/api")
@@ -132,6 +132,45 @@ class FlowsIn(BaseModel):
     allow: list[str] = []
     vm: int = 14
     day: int = 90
+    keep: bool = False
+    fw: bool = False
+
+
+def components_allow(s) -> list[str]:
+    """2.3: the addresses of every Prism Central of Components (Keep in step with Components)."""
+    return sorted({ip for p in _pcs(s) for ip in p["ips"] if flows._ip(ip)})
+
+
+def firewall_everywhere(s, by: str, by_name: str) -> list[str]:
+    """2.3: ask each server whose Flow logs are on to write the list in its firewall (DOCKER-USER). Gives the servers asked."""
+    from .. import relay
+    asked = []
+    seen = relay.updaters(s)
+    for server, u in sorted(seen.items()):
+        if u.get("ready") and "flows" in (u.get("profiles") or []):
+            job = secrets.token_hex(8)
+            relay.ask(s, server, "addon", job, {"id": job, "action": "addon", "addon": "flows", "turn": "firewall", "by": by}, f"Flow logs firewall on {server}", by, by_name)
+            asked.append(server)
+    return asked
+
+
+def sync_keep() -> bool:
+    """2.3: each minute, with Keep in step with Components: the senders become the Prism Centrals of Components. True when changed."""
+    from .. import db
+    with db.session() as s:
+        row = s.get(Setting, "flows", with_for_update=True)
+        cfg = {**flows.DEFAULTS, **(row.value if row else {})}
+        if not cfg.get("keep"):
+            return False
+        want = components_allow(s)
+        if want == sorted(cfg.get("allow", [])):
+            return False
+        put_setting(s, "flows", {**cfg, "allow": want})
+        record(s, "Flow logs", "", "Flow logs changed", "", f"kept in step with Components: from {', '.join(want) or 'nobody'}")
+        if cfg.get("fw"):
+            firewall_everywhere(s, "Flow logs", "Flow logs")
+        s.commit()
+        return True
 
 
 @router.put("/flows-settings")
@@ -148,6 +187,8 @@ def flows_settings(body: FlowsIn, c: Ctx = Depends(maint)):
             raise Stop(400, f"{x[:60]} is not an address. Give the addresses of the Prism Centrals, such as 10.68.40.53.") from None
         if ip not in allow:
             allow.append(ip)
+    if body.keep:  # 2.3: the list is the Prism Centrals of Components, kept so each minute
+        allow = components_allow(c.s)
     if len(allow) > MAX_ALLOW:
         raise Stop(400, f"At most {MAX_ALLOW} addresses.")
     if not body.tcp and not body.udp:
@@ -156,11 +197,18 @@ def flows_settings(body: FlowsIn, c: Ctx = Depends(maint)):
         raise Stop(400, "Detail per VM: 1 to 31 days.")
     if not 7 <= body.day <= 400:
         raise Stop(400, "Totals per day: 7 to 400 days.")
-    cfg = {**flows_cfg(c.s), "on": body.on, "tcp": body.tcp, "udp": body.udp, "allow": allow, "vm": body.vm, "day": body.day}
+    old = flows_cfg(c.s)
+    cfg = {**old, "on": body.on, "tcp": body.tcp, "udp": body.udp, "allow": allow, "vm": body.vm, "day": body.day, "keep": body.keep, "fw": body.fw}
     put_setting(c.s, "flows", cfg)
+    fw = ""
+    if body.fw or old.get("fw"):
+        if body.fw != bool(old.get("fw")) or sorted(allow) != sorted(old.get("allow", [])):
+            asked = firewall_everywhere(c.s, c.me, c.name)
+            fw = f"; firewall {'on' if body.fw else 'off'}, asked to {', '.join(asked) or 'no server (no updater with Flow logs on)'}"
     names = {ip: p["name"] for p in _pcs(c.s) for ip in p["ips"]}
     c.audit("Flow logs changed", "", f"{'on' if body.on else 'off'}; {' and '.join(x for x, y in (('TCP', body.tcp), ('UDP', body.udp)) if y)}; "
-            f"from {', '.join(f'{names[a]} ({a})' if a in names else a for a in allow) or 'nobody'}; detail per VM {body.vm} days, totals per day {body.day} days")
+            f"from {', '.join(f'{names[a]} ({a})' if a in names else a for a in allow) or 'nobody'}{' (kept in step with Components)' if body.keep else ''}; "
+            f"detail per VM {body.vm} days, totals per day {body.day} days{fw}")
     c.s.commit()
     return view(c)
 

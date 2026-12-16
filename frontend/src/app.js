@@ -12631,6 +12631,8 @@ class Addons extends Base {
       udp: !!c.udp,
       pcs: Object.fromEntries(v.flows.pcs.map((p) => [p.id, p.ips.length > 0 && p.ips.every((ip) => allow.includes(ip))])),
       others: allow.filter((ip) => !mine.has(ip) || !v.flows.pcs.some((p) => p.ips.includes(ip) && p.ips.every((x) => allow.includes(x)))).join(' '),
+      keep: !!c.keep,
+      fw: !!c.fw,
       vm: String(c.vm),
       day: String(c.day),
     };
@@ -12647,7 +12649,7 @@ class Addons extends Base {
     const allow = [...new Set([...v.flows.pcs.filter((p) => f.pcs[p.id]).flatMap((p) => p.ips), ...others])];
     this.setState({ busy: true, fErr: '' });
     try {
-      const r = await call('PUT', '/api/flows-settings', { on: f.on, tcp: f.tcp, udp: f.udp, allow, vm: n(f.vm), day: n(f.day) });
+      const r = await call('PUT', '/api/flows-settings', { on: f.on, tcp: f.tcp, udp: f.udp, allow, vm: n(f.vm), day: n(f.day), keep: !!f.keep, fw: !!f.fw });
       if (r && r.flows) toast('Flow logs saved: the receiver takes them within a minute');
       this.setState({ ...(r && r.flows ? { v: r } : {}), f: null, busy: false });
     } catch (e) {
@@ -12717,6 +12719,7 @@ class Addons extends Base {
       flState = v.busy === 'flows' ? 'busy' : !fv.on ? 'off' : fv.reporting ? 'on' : 'quiet',
       ztState = v.busy === 'ztf' ? 'busy' : !zv.on ? 'off' : zv.health ? 'on' : 'down',
       transport = [fv.cfg.tcp && 'TCP', fv.cfg.udp && 'UDP'].filter(Boolean).join(' and ') || 'none',
+      refusedNow = Object.entries((st && st.refused) || {}).filter(([ip]) => !allow.includes(ip)), // allowed since: gone at once
       rows = [...new Set([...allow, ...Object.keys((st && st.senders) || {})])].map((ip) => {
         const x = ((st && st.senders) || {})[ip];
         return {
@@ -12745,11 +12748,32 @@ class Addons extends Base {
         onTcp: (e) => up({ tcp: e.target.checked }),
         udp: f.udp,
         onUdp: (e) => up({ udp: e.target.checked }),
+        // 2.3: Keep in step with Components, the firewall, the refused senders
+        keep: !!f.keep,
+        onKeep: (e) => up({ keep: e.target.checked }),
+        fw: !!f.fw,
+        onFw: (e) => up({ fw: e.target.checked }),
+        hasRefused: refusedNow.length > 0,
+        refused: refusedNow
+          .sort((a, b) => b[1].n - a[1].n)
+          .slice(0, 30)
+          .map(([ip, x]) => ({
+            ip,
+            name: names[ip] ? names[ip] + ' (Prism Central in Components)' : 'Not in Components',
+            n: aoNum(x.n),
+            last: agoText(x.last),
+            cant: s.busy || !!f.keep,
+            aria: 'Allow ' + ip,
+            allow: () => {
+              const pc = fv.pcs.find((p) => p.ips.includes(ip));
+              this.saveFlows(pc ? { ...f, pcs: { ...f.pcs, [pc.id]: true } } : { ...f, others: (f.others + ' ' + ip).trim() });
+            },
+          })),
         pcs: fv.pcs.map((p) => ({
           name: p.name,
           ips: p.ips.length ? p.ips.join(', ') : 'No address in Components: give it under Other addresses.',
-          on: !!f.pcs[p.id],
-          cant: !p.ips.length,
+          on: f.keep ? p.ips.length > 0 : !!f.pcs[p.id],
+          cant: !p.ips.length || !!f.keep,
           pick: (e) => up({ pcs: { ...f.pcs, [p.id]: e.target.checked } }),
         })),
         noPcs: !fv.pcs.length,

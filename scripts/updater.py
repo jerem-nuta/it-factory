@@ -29,6 +29,7 @@ TAG = re.compile(r"^refs/tags/(release-([0-9]+\.[0-9]+[a-z]?))$")
 ADDONS = {
     ("flows", "on"): ["bash", "scripts/setup-flows.sh"],
     ("flows", "off"): ["bash", "scripts/setup-flows.sh", "off"],
+    ("flows", "firewall"): ["bash", "scripts/setup-flows.sh", "firewall"],  # 2.3: the allowed senders in this server's firewall
     ("ztf", "on"): ["bash", "scripts/setup-ztf.sh"],
     ("ztf", "off"): ["bash", "scripts/setup-ztf.sh", "off"],
 }

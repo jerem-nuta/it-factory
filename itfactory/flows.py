@@ -34,7 +34,10 @@ from . import db
 log = logging.getLogger("itfactory.flows")
 PORT = int(os.environ.get("ITFACTORY_FLOWS_PORT", "5514"))
 HEARTBEAT = os.environ.get("ITFACTORY_FLOWS_HEARTBEAT", "/tmp/flows-alive")  # noqa: S108  /tmp is the container's own tmpfs
-DEFAULTS = {"on": True, "tcp": True, "udp": True, "allow": [], "vm": 14, "day": 90}
+DEFAULTS = {"on": True, "tcp": True, "udp": True, "allow": [], "vm": 14, "day": 90,
+            "keep": False,  # 2.3: the senders follow the Prism Centrals of Components
+            "fw": False}  # 2.3: also dropped in each server's firewall (then refused senders are no longer seen)
+MAX_REFUSED = 64  # refused senders listed one by one; past that, counted in "others" only
 MAX_KEYS = 100_000  # different totals in one minute; past that, lines are folded into one "other" total
 MAX_LINE = 16_384
 MAX_BUFFER = 1 << 20
@@ -105,6 +108,7 @@ class Receiver:
         self.senders: dict[str, dict] = {}
         self.n = Counter()  # lines, bad, others, off, folded
         self.last_other = ""
+        self.refused: dict[str, dict] = {}  # 2.3: each address not allowed: {"n", "last"}
         self.since = dt.datetime.now(dt.timezone.utc)
         self.minute_lines = 0
         self.rate = self.peak = 0.0
@@ -121,6 +125,10 @@ class Receiver:
             return True
         self.n["others"] += 1
         self.last_other = peer
+        if peer in self.refused or len(self.refused) < MAX_REFUSED:
+            r = self.refused.setdefault(peer, {"n": 0, "last": ""})
+            r["n"] += 1
+            r["last"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         return False
 
     def line(self, peer: str, raw: bytes, way: str) -> None:
@@ -163,7 +171,7 @@ class Receiver:
         return {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "since": self.since.isoformat(timespec="seconds"),
                 "lines": self.n["lines"], "bad": self.n["bad"], "others": self.n["others"], "lastOther": self.last_other, "off": self.n["off"],
                 "folded": self.n["folded"], "rate": self.rate, "peak": self.peak, "peakAt": self.peak_at, "senders": self.senders,
-                "samples": list(self.samples)}
+                "samples": list(self.samples), "refused": {k: v for k, v in self.refused.items() if k not in self.allow}}
 
 
 def _ip(a) -> bool:
@@ -261,6 +269,12 @@ def merged(st: dict[str, dict]) -> dict:
             cur["bad"] += v.get("bad", 0)
             cur["last"] = max(cur["last"], v.get("last", ""))
         out["samples"] = (out["samples"] + list(x.get("samples") or []))[-5:]
+    out["refused"] = {}
+    for _, x in xs:
+        for ip, v in (x.get("refused") or {}).items():
+            cur = out["refused"].setdefault(ip, {"n": 0, "last": ""})
+            cur["n"] += v.get("n", 0)
+            cur["last"] = max(cur["last"], v.get("last", ""))
     return out
 
 

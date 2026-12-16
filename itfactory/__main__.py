@@ -270,6 +270,11 @@ def flows_settings(a):
             core.put_setting(s, "flows", cfg)
             s.commit()
         st = flows.merged(flows.statuses(s))
+    if a.addresses:  # 2.3: for scripts/setup-flows.sh firewall: "fw on" or "fw off", then one allowed address a line
+        print("fw " + ("on" if cfg.get("fw") else "off"))
+        for ip in cfg["allow"]:
+            print(ip)
+        return
     print(f"Flow logs {'on' if cfg['on'] else 'off'}; read from: {', '.join(cfg['allow']) or 'nobody yet'}; "
           f"detail per VM {cfg['vm']} days, totals per day {cfg['day']} days.")
     if st:
@@ -347,6 +352,7 @@ def main():
     x.add_argument("--off", action="store_true")
     x.add_argument("--vm", type=int, help="days of detail per VM (by hour), 1 to 31")
     x.add_argument("--day", type=int, help="days of totals per day, 7 to 400")
+    x.add_argument("--addresses", action="store_true", help="print the firewall switch and the allowed addresses, for scripts")
     a = p.parse_args()
     try:
         a.run(a)
