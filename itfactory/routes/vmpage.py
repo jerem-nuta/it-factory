@@ -1,0 +1,210 @@
+"""2.2, Dependency map: find a VM, the page of a VM, and VM traffic.
+
+The VMs come from the last reading of each Prism Central (prism.keep_inventory), kept by cluster. The traffic comes from the
+totals of Flow logs (flows.py): by hour, the last 24 hours, by pair of addresses, port, protocol, action and policy. Each
+address is named after the VM that has it, else the component that has it; a VM is grouped by its AppType category.
+Nobody sees the VMs of a cluster hidden from them, nor the traffic of an address of a hidden component.
+"""
+
+import ipaddress
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import select, text
+
+from .. import prism
+from ..core import Ctx, Stop, get_setting, signed_in
+from ..state import hidden
+from ..tables import Element, Setting, Subnet
+
+router = APIRouter(prefix="/api")
+HOURS = 24
+MAX_ROWS = 20000  # pairs read from the totals; the largest first
+FIND = 20
+
+
+def _clusters(c: Ctx) -> dict[str, Element]:
+    unseen = hidden(c)
+    return {e.id: e for e in c.s.scalars(select(Element).where(Element.kind.in_(prism.NX_KINDS))) if e.id not in unseen}
+
+
+def _vms(c: Ctx, cls: dict[str, Element]) -> list[tuple[Element, dict]]:
+    """Every VM of the clusters this person sees, with its cluster."""
+    out = []
+    for row in c.s.scalars(select(Setting).where(Setting.key.like("vms:%"))):
+        e = cls.get(row.key[4:])
+        if e is not None:
+            out += [(e, v) for v in (row.value or {}).get("vms") or []]
+    return out
+
+
+def _app(v: dict) -> str:
+    return next((x.split(": ", 1)[1] for x in v.get("cats") or [] if x.startswith("AppType: ")), "")
+
+
+@router.get("/vms/find")
+def find(q: str = "", c: Ctx = Depends(signed_in)):
+    """Open a VM: GET /api/vms/find?q=. By name, or the start of an address. Anyone, on the clusters they see."""
+    q = q.strip().lower()[:80]
+    if not q:
+        return {"vms": []}
+    hits = [(e, v) for e, v in _vms(c, _clusters(c)) if q in v["n"].lower() or any(a.startswith(q) for a in v.get("ips") or [])]
+    hits.sort(key=lambda x: (not x[1]["n"].lower().startswith(q), x[1]["n"].lower()))
+    return {"vms": [{"cl": e.id, "clName": e.name, "id": v.get("id") or v["n"], "n": v["n"], "ips": (v.get("ips") or [])[:2], "p": v.get("p", "")} for e, v in hits[:FIND]],
+            "more": max(0, len(hits) - FIND)}
+
+
+def _names(c: Ctx, cls: dict[str, Element]) -> dict[str, tuple[str, str, str, str]]:
+    """Address -> (name, kind, cluster id, VM id) for every VM and component this person sees: the VMs first."""
+    out: dict[str, tuple[str, str, str, str]] = {}
+    unseen = hidden(c)
+    for e in c.s.scalars(select(Element)):
+        if e.id not in unseen:
+            for a in e.ips or []:
+                out.setdefault(str(a), (e.name, "component", e.id, ""))
+    for e, v in _vms(c, cls):
+        for a in v.get("ips") or []:
+            out[str(a)] = (v["n"], "vm", e.id, v.get("id") or v["n"])
+    return out
+
+
+def _hidden_ips(c: Ctx) -> set[str]:
+    unseen = hidden(c)
+    if not unseen:
+        return set()
+    return {str(a) for e in c.s.scalars(select(Element).where(Element.id.in_(unseen))) for a in e.ips or []}
+
+
+def _rows(c: Ctx, where: str = "", **args) -> list:
+    try:
+        return list(c.s.execute(text(f"SELECT src, dst, port, proto, action, policy, SUM(n) AS n FROM flow_hour WHERE at >= now() - make_interval(hours => :h) {where} "  # noqa: S608  fixed parts
+                                     f"GROUP BY src, dst, port, proto, action, policy ORDER BY n DESC LIMIT {MAX_ROWS}"), {"h": HOURS, **args}))
+    except Exception:  # noqa: BLE001  no table yet (an older database being moved): no traffic
+        c.s.rollback()
+        return []
+
+
+def _port(proto: str, port: int) -> str:
+    return f"{proto} {port}" if port else proto
+
+
+@router.get("/clusters/{cluster_id}/vms/{vm_id}")
+def vm(cluster_id: str, vm_id: str, c: Ctx = Depends(signed_in)):
+    """The page of a VM: GET /api/clusters/{cluster_id}/vms/{vm_id}. Anyone who sees its cluster.
+
+    Where it runs, its subnets (in Network when they are), what protects it, its traffic of the last 24 hours.
+    """
+    cls = _clusters(c)
+    e = cls.get(cluster_id)
+    if e is None:
+        raise Stop(404, "This VM does not exist.")
+    kept = get_setting(c.s, prism.vms_key(e), {"vms": []})
+    v = next((x for x in kept.get("vms") or [] if (x.get("id") or x["n"]) == vm_id), None)
+    if v is None:
+        raise Stop(404, "This VM is not in the last reading of its Prism Central.")
+    pc = c.s.get(Element, (e.meta or {}).get("pc") or "")
+    # its subnets: each card, the subnet of Network that holds its address, given by the IPAM pool of the cluster or not
+    subs = []
+    nets = list(c.s.scalars(select(Subnet)))
+    for k, n in enumerate(v.get("nics") or [{"name": s["name"], "vlan": s["vlan"], "cidr": s["cidr"], "type": s["type"], "ips": []} for s in v.get("subs") or []]):
+        for a in n.get("ips") or [""]:
+            sn = None
+            try:
+                ip = ipaddress.ip_address(a) if a else None
+                sn = next((x for x in nets if ip and ip in ipaddress.ip_network(x.cidr, strict=False)), None) or \
+                    next((x for x in nets if n.get("cidr") and x.cidr == n["cidr"]), None)
+            except ValueError:
+                pass
+            pool = sn is not None and a and any(r.get("type") == "ipam" and r.get("el") == e.id and _in(a, r.get("from", ""), r.get("to", "")) for r in sn.ranges or [])
+            subs.append({"nic": f"card {k + 1}", "ip": a, "as": n["name"], "vlan": n["vlan"] or (sn.vlan if sn else ""), "cidr": n["cidr"] or (sn.cidr if sn else ""),
+                         "type": n.get("type", ""), "subnet": {"id": sn.id, "name": sn.name} if sn is not None else None,
+                         "how": "" if not a else f"IPAM pool of {e.name}" if pool else "Static, or from a DHCP server"})
+    # what protects it
+    prot, pr = [], (e.meta or {}).get("prot") or {}
+    for d in pr.get("pds") or []:
+        if v["n"] in d.get("vms", []):
+            prot.append({"kind": "Protection domain", "name": d["name"], "how": ", ".join(x for x in (d.get("every"), "to " + ", ".join(d["to"]) if d.get("to") else "") if x)})
+    for p in pr.get("pps") or []:
+        if set(p.get("cats") or []) & set(v.get("cats") or []):
+            rpo = p.get("rpo")
+            prot.append({"kind": "Protection policy", "name": p["name"], "how": ", ".join(x for x in (
+                f"RPO {_dur(rpo)}" if rpo else "", "to " + ", ".join(p["to"]) if p.get("to") else "", ", ".join(sorted(set(p["cats"]) & set(v["cats"])))) if x)})
+    # its traffic, both ways
+    mine = [a for a in v.get("ips") or [] if a]
+    flows: list[dict] = []
+    if mine:
+        names, unseen = _names(c, cls), _hidden_ips(c)
+        for r in _rows(c, "AND (src = ANY(:ips) OR dst = ANY(:ips))", ips=mine):
+            out = r.src in mine
+            other = r.dst if out else r.src
+            if other in unseen:
+                continue
+            nm = names.get(other)
+            flows.append({"dir": "out" if out else "in", "ip": other, "name": nm[0] if nm else "", "kind": nm[1] if nm else "", "cl": nm[2] if nm else "",
+                          "vm": nm[3] if nm else "", "p": _port(r.proto, r.port), "act": r.action, "pol": r.policy, "n": int(r.n)})
+    return {"vm": v, "cluster": {"id": e.id, "name": e.name, "kind": e.kind}, "pc": {"id": pc.id, "name": pc.name} if pc is not None and pc.id in {x.id for x in _visible(c, [pc])} else None,
+            "at": kept.get("at", ""), "subnets": subs, "prot": prot, "protRead": bool(pr.get("pdsAt") or pr.get("ppsAt")), "flows": flows[:500], "hours": HOURS,
+            "flowsOn": bool(get_setting(c.s, "flows_status"))}
+
+
+def _visible(c: Ctx, els: list[Element]) -> list[Element]:
+    unseen = hidden(c)
+    return [x for x in els if x.id not in unseen]
+
+
+def _in(a: str, lo: str, hi: str) -> bool:
+    try:
+        return ipaddress.ip_address(lo) <= ipaddress.ip_address(a) <= ipaddress.ip_address(hi)
+    except ValueError:
+        return False
+
+
+def _dur(sec: float) -> str:
+    sec = int(sec)
+    return "0 (synchronous)" if sec == 0 else f"{sec // 3600} h" if sec % 3600 == 0 else f"{sec // 60} min" if sec % 60 == 0 else f"{sec} s"
+
+
+@router.get("/traffic")
+def traffic(c: Ctx = Depends(signed_in)):
+    """VM traffic: GET /api/traffic. Anyone. The last 24 hours of Flow logs, by group: the AppType of a VM, a component, or the address.
+
+    Groups: {"id", "name", "kind" (app, component, vm, other), "n" addresses}. Flows: {"f", "t" groups, "p" ports, "n" connections,
+    "act" actions, "pol" policies}.
+    """
+    cls = _clusters(c)
+    unseen = _hidden_ips(c)
+    groups: dict[str, dict] = {}
+    of: dict[str, str] = {}
+    unseen_els = hidden(c)
+    for e in c.s.scalars(select(Element)):
+        if e.id not in unseen_els:
+            for a in e.ips or []:
+                of.setdefault(str(a), "c:" + e.id)
+                groups.setdefault("c:" + e.id, {"id": "c:" + e.id, "name": e.name, "kind": "component", "el": e.id, "n": 0})
+    for e, v in _vms(c, cls):
+        app = _app(v)
+        g = ("a:" + app) if app else ("v:" + (v.get("id") or v["n"]))
+        groups.setdefault(g, {"id": g, "name": app or v["n"], "kind": "app" if app else "vm", "el": "" if app else e.id, "vm": "" if app else (v.get("id") or v["n"]), "n": 0})
+        for a in v.get("ips") or []:
+            of[str(a)] = g
+    pairs: dict[tuple[str, str], dict] = {}
+    used: set[str] = set()
+    for r in _rows(c):
+        if r.src in unseen or r.dst in unseen:
+            continue
+        f, t = of.get(r.src) or "ip:" + r.src, of.get(r.dst) or "ip:" + r.dst
+        for g, a in ((f, r.src), (t, r.dst)):
+            if g.startswith("ip:") and g not in groups:
+                groups[g] = {"id": g, "name": a, "kind": "other", "n": 0}
+        used |= {f, t}
+        x = pairs.setdefault((f, t), {"f": f, "t": t, "p": {}, "n": 0, "act": set(), "pol": set()})
+        x["p"][_port(r.proto, r.port)] = x["p"].get(_port(r.proto, r.port), 0) + int(r.n)
+        x["n"] += int(r.n)
+        x["act"].add(r.action)
+        if r.policy:
+            x["pol"].add(r.policy)
+    for g in groups.values():
+        g["n"] = sum(1 for k in of.values() if k == g["id"]) or 1
+    flows = [{"f": x["f"], "t": x["t"], "p": [k for k, _ in sorted(x["p"].items(), key=lambda kv: -kv[1])][:12], "n": x["n"], "act": sorted(x["act"]), "pol": sorted(x["pol"])[:6]}
+             for x in sorted(pairs.values(), key=lambda x: -x["n"])][:2000]
+    return {"hours": HOURS, "on": bool(get_setting(c.s, "flows_status")), "groups": sorted((g for g in groups.values() if g["id"] in used), key=lambda g: g["name"].lower()),
+            "flows": flows}

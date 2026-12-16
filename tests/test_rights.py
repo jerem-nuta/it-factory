@@ -26,6 +26,7 @@ USERS = {
     "POST /api/demands/{demand_id}/done", "POST /api/demands/{demand_id}/cancel", "POST /api/demands/{demand_id}/messages", "POST /api/demands/{demand_id}/run",
     "POST /api/code/start", "POST /api/code/confirm", "POST /api/code/recovery", "DELETE /api/code",
     "GET /api/clusters/{cluster_id}/vms",  # 2.1: the VMs of a cluster, for anyone who sees it
+    "GET /api/clusters/{cluster_id}/vms/{vm_id}", "GET /api/vms/find", "GET /api/traffic",  # 2.2: the page of a VM, Open a VM, VM traffic
     "GET /api/demo",  # 2.2: the sample answers of the demo; the admin view only for admins, checked inside
     # 2.2, Ask for a subnet: anyone signed in asks when admins offer it; who sees and gives the subnets is checked inside
     "POST /api/subnet-requests", "GET /api/demands/{demand_id}/subnets", "POST /api/demands/{demand_id}/subnet", "POST /api/demands/{demand_id}/subnet/prism",

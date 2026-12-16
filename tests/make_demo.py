@@ -170,6 +170,53 @@ GETS_ADMIN = ["/api/public", "/api/state", "/api/monitor?period=day", "/api/moni
               "/api/db/job", "/api/scans", "/api/prism-subnets", "/api/audit?q=", "/api/free-subnets/suggest", "/api/addons"]
 
 
+TiB, GiB = 1024 ** 4, 1024 ** 3
+
+
+def inventory(admin) -> list[str]:
+    """2.2, the Dependency map: what the Prism Centrals said of anna and vortigern (capacity, storage, protection, VMs), three
+    services with their needs, and a day of Flow logs totals. Gives the addresses to record: each VM's page."""
+    els = {e["name"]: e for e in admin.state()["elements"]}
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes")
+    vm = lambda n, ip, app, cpu=4, mem=16, disks=(80,), on=True, owner="": {  # noqa: E731
+        "id": f"vm-{n}", "n": n, "p": "ON" if on else "OFF", "h": "AHV", "cpu": cpu, "mem": mem * GiB, "ips": [ip], "o": owner, "pj": "Default",
+        "subs": [{"name": "lab-vms", "vlan": "50", "cidr": "10.68.50.0/24", "type": "VLAN"}], "cats": [f"AppType: {app}", "Environment: Production"],
+        "host": "", "nics": [{"name": "lab-vms", "vlan": "50", "cidr": "10.68.50.0/24", "type": "VLAN", "ips": [ip]}],
+        "d": [[f"scsi.{i}", d * GiB, "default-container", ""] for i, d in enumerate(disks)]}
+    vms = {"anna": [vm(f"web-0{i}", f"10.68.50.{10 + i}", "Web", owner="claire.martin@emeagso2026.local") for i in range(1, 5)]
+           + [vm("orders-db-01", "10.68.50.21", "Database", 8, 64, (80, 500)), vm("orders-db-02", "10.68.50.22", "Database", 8, 64, (80, 500))],
+           "vortigern": [vm(f"kafka-0{i}", f"10.68.50.{30 + i}", "Kafka", 8, 32, (80, 1000)) for i in range(1, 4)] + [vm("reports-01", "10.68.50.41", "Reports", on=False)]}
+    for i, name in enumerate(("anna", "vortigern")):
+        e, mine = els[name], vms[name]
+        for v, node in zip(mine, [f"{name}-n{1 + k % 3}" for k in range(len(mine))], strict=True):
+            v["host"] = node
+        meta = {"cap": {"nodes": 3, "cores": 96, "hz": 230e9, "mem": 1536 * GiB, "sto": 61 * TiB, "cpuPct": [31.5, 12.0][i], "memUsed": [912, 380][i] * GiB,
+                        "stoUsed": [18.2, 9.6][i] * TiB, "vms": len(mine), "vmsOn": len([v for v in mine if v["p"] == "ON"]), "at": now, "statsAt": now, "vmsAt": now},
+                "sto": {"containers": [{"name": "default-container", "max": 30 * TiB, "used": [11.4, 6.1][i] * TiB, "rf": 2, "comp": True, "dedup": "NONE", "ec": "OFF", "internal": False},
+                                       {"name": "NutanixManagementShare", "max": None, "used": None, "rf": 2, "comp": False, "dedup": "NONE", "ec": "OFF", "internal": True}],
+                        "vgs": [{"name": "orders-db-logs", "size": 200 * GiB, "disks": 2, "share": "NOT_SHARED"}] if not i else [], "vgn": 0 if i else 1, "at": now},
+                "prot": ({"pds": [{"name": "pd-orders-db", "on": True, "vms": ["orders-db-01", "orders-db-02"], "every": "every 1 hour", "to": ["vortigern"]}],
+                          "pps": [{"name": "pp-web", "cats": ["AppType: Web"], "rpo": 3600, "vms": 4, "to": ["vortigern"]}], "pdsAt": now, "ppsAt": now} if not i
+                         else {"pds": [], "pps": [{"name": "pp-web", "cats": ["AppType: Web"], "rpo": 3600, "vms": 0, "to": ["vortigern"]}], "pdsAt": now, "ppsAt": now})}
+        sql("UPDATE element SET meta = coalesce(meta, '{}'::jsonb) || CAST(:m AS jsonb) WHERE id = :i", m=json.dumps(meta), i=e["id"])
+        sql("INSERT INTO setting (key, value) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            k=f"vms:{e['id']}", v=json.dumps({"at": now, "pc": "pc-workload1" if not i else "pc-workload2", "cluster": name, "vms": mine}))
+    comp = lambda body: ok(admin.post("/api/components", json=body))  # noqa: E731
+    need = lambda *xs: [{"id": els[n]["id"] if n in els else admin.state()["elements"][[e["name"] for e in admin.state()["elements"]].index(n)]["id"], "k": k} for n, k in xs]  # noqa: E731
+    comp({"name": "orders-db", "kind": "Database", "desc": "PostgreSQL of the orders, two VMs", "env": "Production", "needs": need(("anna", "stop"), ("DNS", "stop"))})
+    comp({"name": "orders-web", "kind": "Application", "desc": "The orders site, four VMs", "env": "Production", "needs": need(("orders-db", "stop"), ("anna", "stop"), ("harbor", "limit"))})
+    comp({"name": "reports", "kind": "Application", "desc": "Monthly reports", "env": "Production", "needs": need(("orders-db", "limit"), ("vortigern", "stop"))})
+    hour = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
+    rows = [("10.68.50.11", "10.68.50.21", 5432, 1800), ("10.68.50.12", "10.68.50.21", 5432, 1500), ("10.68.50.13", "10.68.50.22", 5432, 900),
+            ("10.68.50.11", "10.68.40.11", 53, 600), ("10.68.50.21", "10.68.40.11", 53, 120), ("10.68.50.12", "10.68.40.21", 443, 40),
+            ("10.68.50.31", "10.68.50.32", 9092, 24000), ("10.68.50.11", "10.68.50.31", 9092, 3100), ("10.68.50.41", "10.68.50.22", 5432, 60),
+            ("10.68.50.14", "10.68.50.11", 443, 700), ("10.68.40.99", "10.68.50.21", 22, 9)]
+    for k, (src, dst, port, n) in enumerate(rows):
+        sql("INSERT INTO flow_hour (at, src, dst, port, proto, action, policy, n) VALUES (:at, :s, :d, :p, 'TCP', :a, :pol, :n)",
+            at=hour - dt.timedelta(hours=1 + k % 5), s=src, d=dst, p=port, n=n, a="DROP" if port == 22 else "ALLOW", pol="quarantine" if port == 22 else "app-tier")
+    return [f"/api/clusters/{els[c]['id']}/vms/{v['id']}" for c, xs in vms.items() for v in xs]
+
+
 def addons(admin, box: pathlib.Path, monkeypatch) -> None:
     """2.2, Administration, Add-ons: the updater of the server, Flow logs on and reporting, ZTF on from a copy in Harbor."""
     for d in ("inbox", "requests", "status"):
@@ -193,8 +240,9 @@ def addons(admin, box: pathlib.Path, monkeypatch) -> None:
     ok(admin.put("/api/flows-settings", json={"on": True, "tcp": True, "udp": False, "allow": pcs, "vm": 14, "day": 90}))
     r = flows.Receiver()
     r.settings({"allow": pcs})
+    vms = ["10.68.50.11", "10.68.50.12", "10.68.50.13", "10.68.50.14", "10.68.50.31"]  # the sample VMs (inventory below): web to gitlab and harbor
     for i in range(2400):
-        r.line(pcs[i % 3 == 0], f"src=10.68.50.{i % 30 + 10} dst=10.68.40.{20 + i % 2} dport={(443, 5432)[i % 2]} proto=6 action=ALLOW policy=app-tier".encode(), "tcp")
+        r.line(pcs[i % 3 == 0], f"src={vms[i % len(vms)]} dst=10.68.40.{20 + i % 2} dport=443 proto=6 action=ALLOW policy=app-tier".encode(), "tcp")
     r.line(pcs[0], b"<14>1 2026-12-16T09:41:02Z pc-workload1 flowd - - - Flow service heartbeat seq=1182", "tcp")
     r.line("10.68.40.99", b"src=10.68.50.9 dst=10.68.40.20 dport=22 proto=6 action=DROP", "udp")
     r.minute_lines = 2400
@@ -240,7 +288,8 @@ def test_make_demo(admin, user, carol, monkeypatch, tmp_path):
         monkeypatch.setattr(deploycl, k, v)
     ids = seed(admin, user, carol)
     addons(admin, tmp_path, monkeypatch)
-    more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]] + [f"/api/bookings/{ids['booked']}/run"]
+    vm_pages = inventory(admin) + ["/api/traffic", "/api/vms/find?q=web"]
+    more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]] + [f"/api/bookings/{ids['booked']}/run"] + vm_pages
     data = {"admin": record(admin, GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"]) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more)}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")

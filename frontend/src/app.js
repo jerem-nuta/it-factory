@@ -8,6 +8,7 @@ import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from
 import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS, shapeOf } from './map.js';
 import { LevelMap } from './levels.js';
+import { RunView, NeedView, TalkView, ClusterPage, VmPage } from './views22.js';
 const h = React.createElement;
 const RED = [
   'Addons',
@@ -150,7 +151,12 @@ const NOBODY = () => ({
   netEdit: null,
   formId: null,
   apiTab: 'forms',
-  mapView: 'levels', // 2.1: the map by levels first
+  mapView: 'run', // 2.2: Where it runs first
+  over: null, // 2.2: the page of a cluster or a VM, on top of any page
+  needCen: null,
+  needHist: [],
+  talkCen: null,
+  talkHist: [],
   mapLv: null,
   mapSel: null,
   mapAlso: [],
@@ -1519,8 +1525,13 @@ const srvParent = (x) => {
   return (cl && S.servers.find((y) => y.id !== x.id && cl.fqdns.some((f) => f.toLowerCase() === y.f.toLowerCase()))) || null;
 };
 const lowKind = (k) => (/^[A-Z][a-z]+(\s|$)/.test(k) ? k[0].toLowerCase() + k.slice(1) : k);
+// 2.2: what a row of Environments is, for its tabs: a Nutanix cluster (with its nodes and CVMs under it) or a server
+const isClusterRow = (x) => {
+  const c = compOfF(x.f);
+  return !!c && NX_KINDS.includes(c.kind);
+};
 class Environments extends Base {
-  state = { q: '', fc: [], draft: null, add: null, aq: '', del: '' };
+  state = { q: '', fc: [], draft: null, add: null, aq: '', del: '', kind: 'all', env: '' };
   renderVals() {
     const s = this.state,
       q = s.q.trim().toLowerCase(),
@@ -1537,7 +1548,10 @@ class Environments extends Base {
         .sort((a, b) => onPart(a.c) - onPart(b.c) || (a.c.kind || '').localeCompare(b.c.kind || '') || a.y.f.localeCompare(b.y.f, undefined, { numeric: true }))
         .map((z) => z.y);
     const match = (x) => s.fc.every((c) => x.cats.includes(c)) && (!q || [x.f, x.ip, x.env, ...x.cats, ...acc(x)].join(' ').toLowerCase().includes(q));
-    const found = top.filter((x) => match(x) || partsOf(x).some(match));
+    // 2.2: by kind and by environment
+    const ofKind = (x, k) => k === 'all' || (k === 'cl') === (isClusterRow(x) || partsOf(x).length > 0),
+      inEnv = (x) => !s.env || x.env === s.env,
+      found = top.filter((x) => ofKind(x, s.kind) && inEnv(x) && (match(x) || partsOf(x).some(match)));
     const pickd = S.servers.find((x) => x.id === S.srvSel),
       pickUp = pickd && up_.get(pickd.id);
     const editing = !!s.draft,
@@ -1573,7 +1587,33 @@ class Environments extends Base {
             ? upd({ cats: cur.cats.filter((x) => x !== c) })
             : act('PUT', '/api/servers/' + cur.id, { ...body(cur), cats: cur.cats.filter((x) => x !== c) }, 'Category ' + c + ' removed from ' + cur.f),
       linked = A.filter((a) => curAcc.includes(a.name));
+    const clComp = !editing && sel && isClusterRow(sel) ? compOfF(sel.f) : null;
     return {
+      kinds: [
+        ['all', 'All'],
+        ['srv', 'Servers'],
+        ['cl', 'Clusters'],
+      ].map(([k, name]) => ({
+        name,
+        n: top.filter((x) => ofKind(x, k) && inEnv(x)).length,
+        on: s.kind === k,
+        bg: s.kind === k ? '#ffffff' : 'transparent',
+        fw: s.kind === k ? 600 : 500,
+        pick: () => this.setState({ kind: k }),
+      })),
+      envF: s.env,
+      onEnvF: (e) => this.setState({ env: e.target.value }),
+      isCl: !!clComp,
+      clTabs: clComp
+        ? [
+            ['ov', 'Overview'],
+            ['sto', 'Storage'],
+            ['vg', 'Volume groups'],
+            ['net', 'Networks'],
+            ['pro', 'Protection'],
+            ['vm', 'VMs'],
+          ].map(([tab, name]) => ({ name, open: () => set({ over: { k: 'cl', id: clComp.id, tab } }) }))
+        : [],
       q: s.q,
       onQ: (e) => this.setState({ q: e.target.value, add: null, del: '' }),
       fcats: s.fc.map((name) => ({ name, label: 'Stop searching in ' + name, remove: () => this.setState({ fc: s.fc.filter((c) => c !== name) }) })),
@@ -5509,7 +5549,35 @@ class DepMap extends Base {
                   : 'no card on a known switch'),
             )
           : [];
+    // 2.2: the three views
+    const NEW = ['run', 'need', 'talk'],
+      isNew = NEW.includes(view),
+      center = (k) => ({
+        center: S[k + 'Cen'],
+        setCenter: (id, cur) => set({ [k + 'Cen']: id, [k + 'Hist']: S[k + 'Hist'].concat(cur || []).slice(-30) }),
+        canBack: S[k + 'Hist'].length > 0,
+        back: () => {
+          const hs = S[k + 'Hist'].slice();
+          set({ [k + 'Cen']: hs.pop(), [k + 'Hist']: hs });
+        },
+      });
+    const openCl = (id) => set({ over: { k: 'cl', id, tab: 'ov' } }),
+      openVm = (cl, id) => set({ over: { k: 'vm', cl, id } });
     return {
+      views22: [
+        ['run', 'Where it runs'],
+        ['need', 'What it needs'],
+        ['talk', 'VM traffic'],
+      ].map(([id, n]) => ({ name: n, on: view === id, bg: view === id ? '#ffffff' : 'transparent', fw: view === id ? 600 : 500, pick: () => set({ mapView: id }) })),
+      oldView: !isNew,
+      v22: isNew,
+      view22: !isNew
+        ? null
+        : view === 'run'
+          ? h(RunView, { list, subnets: S.subnets, openCl, openVm, findVm: (q) => call('GET', '/api/vms/find?q=' + encodeURIComponent(q)).catch(() => ({ vms: [], more: 0 })) })
+          : view === 'need'
+            ? h(NeedView, { list, openCl, ...center('need') })
+            : h(TalkView, { load: () => call('GET', '/api/traffic'), openVm, openComp: (id) => go(compHref(id)), ...center('talk') }),
       add: () => {
         S.compEdit = null;
         S.compBack = 'DepMap';
@@ -5536,14 +5604,14 @@ class DepMap extends Base {
               match: q ? (c) => compText(c).includes(q) : null,
             })
           : null,
-      empty: !list.length,
-      none: !!q && !found.length && shown.length > 0,
+      empty: !list.length && !isNew,
+      none: !isNew && !!q && !found.length && shown.length > 0,
       vMap: view === 'map' && shown.length > 0,
       vList: view === 'list' && found.length > 0,
       vTree: view === 'tree' && found.length > 0,
       treeView: h(CompTree, { list: shown, q: S.mapQ, t: BLUE, keepKey: 'map.open' }),
       vOrder: view === 'order' && list.length > 0,
-      notOrder: !['order', 'levels'].includes(view) && list.length > 0,
+      notOrder: !['order', 'levels', ...NEW].includes(view) && list.length > 0,
       // focus
       isFocus: !!f,
       fName: fc ? fc.name : '',
@@ -17884,6 +17952,55 @@ function sizeTables() {
     });
   });
 }
+// 2.2: the page of a cluster or of a VM, on top of any page: from the map, Environments, Components or another VM
+function overlay() {
+  const o = S.over,
+    close = () => set({ over: null });
+  const to = {
+    subnet: (id) => {
+      S.netOpen = id;
+      S.netIp = '';
+      set({ over: null });
+      go(S.role === 'Admin' ? 'NetAdmin' : 'Network');
+    },
+    page: (id) => {
+      set({ over: null });
+      location.hash = compHref(id);
+    },
+    cluster: (id) => set({ over: { k: 'cl', id, tab: 'ov' } }),
+    vm: (cl, id) => set({ over: { k: 'vm', cl, id, from: o } }),
+    prism: (id) => {
+      const pc = S.elements.find((e) => e.id === id);
+      return (pc && ((pc.meta || {}).prism || {}).url) || '';
+    },
+  };
+  if (o.k === 'cl') {
+    const c = S.elements.find((e) => e.id === o.id);
+    if (!c) return null;
+    return h(ClusterPage, {
+      key: 'cl' + o.id,
+      c,
+      list: S.elements,
+      subnets: S.subnets,
+      tab: o.tab || 'ov',
+      setTab: (t) => set({ over: { ...o, tab: t } }),
+      close,
+      openVm: (cl, id) => set({ over: { k: 'vm', cl, id, from: o } }),
+      loadVms: (id) => call('GET', '/api/clusters/' + id + '/vms'),
+      go: to,
+    });
+  }
+  return h(VmPage, {
+    key: 'vm' + o.cl + '/' + o.id,
+    cl: o.cl,
+    id: o.id,
+    close,
+    back: o.from ? () => set({ over: o.from }) : null,
+    backLabel: o.from ? (o.from.k === 'cl' ? 'Back to the cluster' : 'Back to the VM before') : '',
+    load: (cl, id) => call('GET', '/api/clusters/' + cl + '/vms/' + encodeURIComponent(id)),
+    go: to,
+  });
+}
 class App extends React.Component {
   componentDidUpdate() {
     setTimeout(sizeTables);
@@ -18011,6 +18128,7 @@ class App extends React.Component {
           ),
         ),
       S.closed ? h(Closed, { page: 'Closed', key: 'closed' }) : h(PAGES[p], { page: p, key: p + this.state.n + S.role + (p === 'Login' ? S.loginMsg : '') }),
+      S.ready && !S.closed && S.over && overlay(),
       h('div', { className: 'toast', role: 'status', style: { opacity: S.toast ? 1 : 0 } }, S.toast),
     );
   }
