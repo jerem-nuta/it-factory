@@ -20,7 +20,7 @@
 #   - Password        : plain text here  -> for anything beyond a lab, switch to
 #                       the hashed `passwd:` line (see below) and delete
 #                       `plain_text_passwd:`
-#   - SSH key         : server-generic-key (ssh_authorized_keys)
+#   - SSH keys        : server-generic-key and sysadmin (ssh_authorized_keys)
 #   - SSH password    : ENABLED (ssh_pwauth: true). IT Factory turns it off on a
 #                       server once its own key works there; the console of
 #                       the VM in Prism keeps the password
@@ -281,6 +281,7 @@ users:
     # passwd: "$6$REPLACE_WITH_HASH"
     ssh_authorized_keys:
       - ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC6J9X9Q3jQx9iY5NAa1jxh6xCL6Pzv5I75uyqaqTFMPk2mFr5E5FNRyciikr3O7tAjDG1YmljnUHnVQkhuABpdyqYIPoeHDH/7mDTM+n6D0fK5qwlN99sKGBhCpJFZw7CS7JBFYvl4u4TnPUkh0Kh692KS0SMmrC5+Xyn811UevLUGvKPh135239G4gvKQobP0bNBrDm2EMUBwQFTX5vOgADP3xTVND4ZN6LqVz4TqRDs8bt7J0jmFSCgcxQRJp5b04qIStg7nvUWLqm9aXCaodePrO9mAI12WZovoiKu+hu2nKY5syqFFEcF4FHoX0AfuaUpZzRj9w8nG6VzEc845mJSzGkp18kid9Prt6emY3CcEiqA9BfMtdnyx3YvJKyrIJ9li+nnGzb6SKFda0ytpft+HyBnk5Liqxd5tD9OQWW4Aho9Znq/+w1MVohnnKe9oIJPV8Or8dgG09qfuXxrUJLsEQKaNzdNLBPiD2SgRoWbykaTlA9P6KEu68zjXKqli3SGZbQDj/eoKqn3hAT2MvHV+NwOBVd3vFdpnY4IQkMTsSM3uCQKzgFZjksyu6bDCdoC0RORQ/lC08PgG/M4+mB7ERjAkLVoLal7qzYWYHPJmlgwN3CrEWuIB1KUiKdEfEHiGzGcZZGRW3sB5r21CgXkhZO+XGxy71F1kslEhvw== server-generic-key
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILDOhqNdENIXDhYj4o61wuVa0E/OWLdVSPEiCU5TbAsL sysadmin
 
 # Allow password login over SSH (cloud-init writes
 # /etc/ssh/sshd_config.d/50-cloud-init.conf and restarts sshd). IT Factory adds
