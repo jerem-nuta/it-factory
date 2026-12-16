@@ -21,6 +21,7 @@ const RED = [
   'Licences',
   'Vpcs',
   'Monitoring',
+  'Dns',
   'ClusterNew',
   'Categories',
   'Types',
@@ -56,6 +57,7 @@ const TITLES = {
   Licences: 'Licences',
   Vpcs: 'VPCs and overlay',
   Monitoring: 'Logs and monitoring',
+  Dns: 'DNS',
   MyCode: 'Phone code',
   Code: 'Sign in',
   ClusterNew: 'New cluster',
@@ -13320,6 +13322,104 @@ const syForm = (y) => ({
   keyName: y.cc && y.hasKey ? 'kept' : '',
   certName: y.cert ? 'kept' : '',
 });
+// 2.3: Administration, DNS. Namespaces: a domain, its DNS servers, the subnets whose scans ask them.
+class Dns extends Base {
+  state = { d: null, list: [], note: '', busy: false, tests: {}, sure: '' };
+  componentDidMount() {
+    this.read();
+  }
+  async read() {
+    try {
+      const d = await call('GET', '/api/dns');
+      this.setState({ d, list: d.namespaces.map((n, k) => ({ ...n, key: 'k' + k, servers: n.servers.join(' ') })), note: '' });
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  renderVals() {
+    const st = this.state,
+      d = st.d || { subnets: [], server: '' },
+      list = st.list;
+    const set = (key, o) => this.setState({ list: list.map((n) => (n.key === key ? { ...n, ...o } : n)), note: 'Changes not saved yet' });
+    const used = new Set(list.flatMap((n) => n.subnets)),
+      byId = Object.fromEntries(d.subnets.map((x) => [x.id, x])),
+      free = d.subnets.filter((x) => !used.has(x.id));
+    const ips = (t) => t.split(/[\s,;]+/).filter(Boolean);
+    return {
+      title: 'DNS',
+      subtitle: 'Namespaces: the domain and DNS servers each subnet uses for its scans and for Create in Prism.',
+      none: !!st.d && !list.length,
+      spaces: list.map((n) => {
+        const tr = st.tests[n.key];
+        return {
+          aria: 'Namespace ' + (n.name || 'without a name'),
+          idName: 'dn-n-' + n.key,
+          idDomain: 'dn-d-' + n.key,
+          idServers: 'dn-s-' + n.key,
+          idAdd: 'dn-a-' + n.key,
+          name: n.name,
+          onName: (e) => set(n.key, { name: e.target.value.slice(0, 40) }),
+          domain: n.domain,
+          onDomain: (e) => set(n.key, { domain: e.target.value.replace(/\s/g, '').toLowerCase().slice(0, 200) }),
+          servers: n.servers,
+          onServers: (e) => set(n.key, { servers: e.target.value.slice(0, 200) }),
+          cantTest: st.busy || !n.domain || !ips(n.servers).length,
+          testNote: tr ? 'Asked from ' + tr.server + ', ' + tr.at : 'Asks each server for the domain, from this IT Factory server.',
+          hasResults: !!(tr && tr.results.length),
+          results: tr ? tr.results.map((r) => ({ server: r.server, says: r.says, bg: r.ok ? '#e6f6ee' : '#fde8e6', fg: r.ok ? '#07452f' : '#7a0f15' })) : [],
+          test: async () => {
+            this.setState({ busy: true });
+            try {
+              const r = await call('POST', '/api/dns/test', { domain: n.domain, servers: ips(n.servers) });
+              this.setState((z) => ({ tests: { ...z.tests, [n.key]: { ...r, at: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) } } }));
+            } catch (e) {
+              toast(e.message);
+            }
+            this.setState({ busy: false });
+          },
+          noSubnets: !n.subnets.length,
+          subnets: n.subnets
+            .filter((id) => byId[id])
+            .map((id) => ({
+              name: byId[id].name,
+              cidr: byId[id].cidr,
+              dropLabel: 'Take ' + byId[id].name + ' out of ' + (n.name || 'this namespace'),
+              drop: () => set(n.key, { subnets: n.subnets.filter((x) => x !== id) }),
+            })),
+          free: free.map((x) => ({ id: x.id, label: x.name + ' · ' + x.cidr })),
+          noFree: !free.length,
+          onAdd: (e) => e.target.value && set(n.key, { subnets: [...n.subnets, e.target.value] }),
+          addAll: () => set(n.key, { subnets: [...n.subnets, ...free.map((x) => x.id)] }),
+          removeText: st.sure === n.key ? 'Click again to remove it' : 'Remove this namespace',
+          remove: () => {
+            if (st.sure !== n.key) return this.setState({ sure: n.key });
+            this.setState({ sure: '', list: list.filter((x) => x.key !== n.key), note: 'Changes not saved yet' });
+          },
+        };
+      }),
+      full: list.length >= 40,
+      add: () => this.setState({ list: [...list, { key: 'n' + Date.now(), id: '', name: '', domain: '', servers: '', subnets: [] }], note: 'Changes not saved yet' }),
+      cantSave: st.busy || !st.d,
+      note: st.note,
+      save: async () => {
+        this.setState({ busy: true });
+        try {
+          const d2 = await call('PUT', '/api/dns', { namespaces: list.map((n) => ({ id: n.id || '', name: n.name, domain: n.domain, servers: ips(n.servers), subnets: n.subnets })) });
+          this.setState({
+            d: d2,
+            list: d2.namespaces.map((n, k) => ({ ...n, key: 'k' + k, servers: n.servers.join(' ') })),
+            note: 'Saved. The next scans of these subnets ask these servers.',
+            tests: {},
+          });
+        } catch (e) {
+          this.setState({ note: e.message });
+        }
+        this.setState({ busy: false });
+      },
+    };
+  }
+}
+
 // 2.3: the numbers of Logs and monitoring, Servers and Jobs
 const gb = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round((n || 0) / 1e6) + ' MB');
 const num1 = (n) => (n == null ? '–' : n >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10));
@@ -18176,6 +18276,7 @@ const PAGES = {
   Licences,
   Vpcs,
   Monitoring,
+  Dns,
   MyCode,
   Code,
   ClusterNew,

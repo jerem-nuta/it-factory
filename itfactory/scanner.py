@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import select, update
 
-from . import db, tasks
+from . import db, dnsq, tasks
 from .core import get_setting, put_setting, record
 from .tables import Subnet, Task, now
 
@@ -87,9 +87,18 @@ NAME_TIMEOUT = 3.0  # seconds for one reverse lookup, counted from when it start
 _free = contextvars.ContextVar("free lookup threads")
 
 
-async def _name(ip: str) -> str:
-    """The reverse DNS name of an address, or "". It waits for a free thread first: the time limit counts the lookup only."""
+async def _name(ip: str, servers: list[str] | None = None) -> str:
+    """The reverse DNS name of an address, or "". It waits for a free thread first: the time limit counts the lookup only.
+
+    2.3: a subnet in a DNS namespace asks that namespace's servers (Administration, DNS), not the server's own resolver.
+    """
     free: asyncio.Semaphore = _free.get()
+    if servers:
+        async with free:
+            try:
+                return await asyncio.wait_for(dnsq.ptr(ip, servers, NAME_TIMEOUT / 2), NAME_TIMEOUT)
+            except asyncio.TimeoutError:
+                return ""
     await free.acquire()
     lookup = asyncio.get_running_loop().run_in_executor(LOOKUPS, socket.gethostbyaddr, ip)
     lookup.add_done_callback(lambda _: free.release())  # the thread is free again only when the lookup really ends
@@ -120,7 +129,7 @@ async def scan(hosts: list[str], do_ping: bool, ports: list[int], job: dict) -> 
     out = [r for r in await asyncio.gather(*(one(h) for h in hosts)) if r]
     # Then the names of what answered, once the pings are done.
     _free.set(asyncio.Semaphore(LOOKUPS._max_workers))
-    for r, name in zip(out, await asyncio.gather(*(_name(r["ip"]) for r in out)), strict=True):
+    for r, name in zip(out, await asyncio.gather(*(_name(r["ip"], job.get("dns")) for r in out)), strict=True):
         r["name"] = name
     return out, no_ping
 
@@ -134,7 +143,10 @@ def _run(subnet_id: str, hosts: list[str], do_ping: bool, ports: list[int], work
          rest: list[str] | None = None) -> int:
     """One scan, its progress written in its task. Gives how many addresses answered."""
     t0 = time.monotonic()
-    job = {"done": 0}
+    with db.session() as s:
+        from .routes.dns import for_subnet
+        ns = for_subnet(s, subnet_id)
+    job = {"done": 0, "dns": ns["servers"] if ns else []}
 
     async def follow() -> tuple[list[dict], bool]:
         async def ticker() -> None:

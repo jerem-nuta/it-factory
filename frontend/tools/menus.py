@@ -53,9 +53,17 @@ def current(t: str) -> str:
     return m.group(1) if m else ""
 
 
+# 2.3: new pages of Administration, each after an existing entry
+ADMIN_NEW = [("Dns", "DNS", '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>', "NetAdmin")]
+
+
 def admin_nav(items, cur: str) -> str:
-    """The menu of Administration, without the pages that moved to Maintenance."""
-    keep = [x for x in items if x[0] not in {h for h, _ in MAINT}]
+    """The menu of Administration, without the pages that moved to Maintenance, with the new pages of 2.3."""
+    keep = [x for x in items if x[0] not in {h for h, _ in MAINT} | {h for h, *_ in ADMIN_NEW}]
+    for h, lab, icon, after in ADMIN_NEW:
+        if (PAGES / f"{h}.html").exists():
+            i = next((k + 1 for k, x in enumerate(keep) if x[0] == after), len(keep))
+            keep.insert(i, (h, lab, SVG.format(icon)))
     body = "\n".join(item(h, lab, svg, h == cur) for h, lab, svg in keep)
     return f'<nav aria-label="Administration" style="display: flex; flex-direction: column; gap: 4px">\n{body}\n</nav>'
 

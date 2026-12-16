@@ -562,7 +562,9 @@ def _check_prism(c: Ctx, x: Subnet, ask: dict, body: GiveIn) -> dict:
             raise Stop(400, f"The pool must not hold the gateway {x.gw}.")
         pool = [lo, hi]
     rows = [{"cl": t["id"], "name": t["name"], "pc": t["pc"], "region": t["region"], "state": "waiting", "detail": "", "at": ""} for t in targets]
-    return {"rows": rows, "given": {"pool": pool, "dns": cfg.get("dns", []), "domain": cfg.get("domain", "")}}
+    from .dns import for_subnet
+    ns = for_subnet(c.s, x.id)  # 2.3: the DNS namespace of the subnet gives its servers and domain to the AHV IPAM
+    return {"rows": rows, "given": {"pool": pool, "dns": ns["servers"] if ns else cfg.get("dns", []), "domain": ns["domain"] if ns else cfg.get("domain", "")}}
 
 
 def start(demand_id: str, ids: list[str], by: str, by_name: str, ip: str) -> None:
