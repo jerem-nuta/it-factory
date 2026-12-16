@@ -82,6 +82,7 @@ Replace them with yours.
 |---|---|
 | Address of IT Factory | `it-factory.myhomelab.local` |
 | Rocky server | `192.168.1.60` |
+| Moving address of IT Factory (2.3a): a free address of the same subnet | `192.168.1.70` |
 | GitLab project | `gitlab.myhomelab.local`, `jerem/it-factory` |
 | Domain controllers | `dc01.myhomelab.local`, `dc02.myhomelab.local` |
 | Service account in Active Directory | `svc-it-factory` |
@@ -182,12 +183,12 @@ You see `Enforcing`, then `/data/docker` and a list with `name=selinux`.
 
 There is nothing else to set: the files of IT Factory already carry their SELinux label, and Docker may use any port.
 
-**1.3 Give it a name**, with its reverse record (PTR): subnet scans use it to name what they find.
+**1.3 Give it a name**, on its **moving address** (2.3a): a free address of the server's subnet, which this server holds from [step 4](#step-4-create-the-key-and-the-settings). Add the reverse record (PTR) too: subnet scans use it to name what they find.
 
 | Your DNS | Command |
 |---|---|
-| FreeIPA, on an IPA server after `kinit admin` | `ipa dnsrecord-add myhomelab.local it-factory --a-rec=192.168.1.60 --a-create-reverse` |
-| Windows, in PowerShell | `Add-DnsServerResourceRecordA -ZoneName myhomelab.local -Name it-factory -IPv4Address 192.168.1.60 -CreatePtr` |
+| FreeIPA, on an IPA server after `kinit admin` | `ipa dnsrecord-add myhomelab.local it-factory --a-rec=192.168.1.70 --a-create-reverse` |
+| Windows, in PowerShell | `Add-DnsServerResourceRecordA -ZoneName myhomelab.local -Name it-factory -IPv4Address 192.168.1.70 -CreatePtr` |
 
 The reverse zone of the subnet must exist. On FreeIPA, if it does not: `ipa dnszone-add --name-from-ip=192.168.1.0/24`.
 
@@ -297,16 +298,16 @@ sudo git config core.sshCommand 'ssh -i /root/.ssh/it-factory'
 
 ```bash
 cd /opt/it-factory
-sudo bash scripts/setup.sh it-factory.myhomelab.local 10.68.40.70
+sudo bash scripts/setup.sh it-factory.myhomelab.local 192.168.1.70
 ```
 
-The second word is **the moving address** of IT Factory (2.3): a free address of this server's subnet, held by Keepalived on this server, even when it is the only one. Point the DNS name `it-factory.myhomelab.local` to it, and the syslog of each Prism Central (Flow logs), never to the server's own address: when a server is added, removed or lost (2.3b), the address moves and nothing else changes. Without it, the script asks; press Enter to install without one, and add it later with `sudo bash scripts/ha.sh vip 10.68.40.70`.
+The second word is **the moving address** of IT Factory (2.3): a free address of this server's subnet, held by Keepalived on this server, even when it is the only one. Point the DNS name `it-factory.myhomelab.local` to it, and the syslog of each Prism Central (Flow logs), never to the server's own address: when a server is added, removed or lost (2.3b), the address moves and nothing else changes. Without it, the script asks; press Enter to install without one, and add it later with `sudo bash scripts/ha.sh vip 192.168.1.70`.
 
 ```bash
 sudo bash scripts/ha.sh status
 ```
 
-**Check:** `This server holds 10.68.40.70`, and `ping 10.68.40.70` answers from your PC.
+**Check:** `This server holds 192.168.1.70`, and `ping 192.168.1.70` answers from your PC.
 
 > **Save the master key now.** Show it with the command below, and keep a copy in a safe place that is not this server and not next to the backups.
 >
