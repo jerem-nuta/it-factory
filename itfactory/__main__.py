@@ -119,17 +119,6 @@ def change_master_key(a):
     print(f"{n} secrets encrypted again. Now put the new key in place of the old one on the server, and start IT Factory.")
 
 
-def from_strongbox(a):
-    """After scripts/from-strongbox.sh restored the database of Strongbox 1.0c or older: make it readable by IT Factory."""
-    engine = db.connect()
-    db.migrate(engine)  # the key check comes after: the content is still under the old key
-    with open(a.old_key_file, encoding="ascii") as f:
-        old = crypto.parse_key(f.read())
-    n = dbmove.from_strongbox(engine, old, crypto.box())
-    db.check_key(engine)
-    print(f"{n} rows encrypted again with the key of IT Factory. Everything from Strongbox is in IT Factory. Everyone signs in again.")
-
-
 def healthcheck(_):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{config.LISTEN_HTTP}/health", timeout=4) as r:
@@ -274,8 +263,6 @@ def main():
     add("check-database", check_database, "count the rows and print a checksum of every table")
     x = add("change-master-key", change_master_key, "encrypt every secret again with another key")
     x.add_argument("new_key_file")
-    x = add("from-strongbox", from_strongbox, "make a restored Strongbox 1.0c database readable by IT Factory")
-    x.add_argument("old_key_file", help="the master key of Strongbox, such as /etc/strongbox/master.key")
     add("host", host, "print the address of IT Factory, as General settings has it")
     add("healthcheck", healthcheck, "used by Docker")
     x = add("standby-note", standby_note, "used by scripts/standby.sh: keep what happened to the last copy sent to the standby server")

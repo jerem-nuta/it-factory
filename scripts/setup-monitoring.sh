@@ -15,7 +15,7 @@ install -d -m 755 "$DIR"
 
 echo "In IT Factory, Administration, Logs and monitoring: tick \"Publish the numbers for Prometheus\", then click \"Make a token\"."
 read -rsp "Paste the token here, then press Enter: " TOKEN; echo
-[[ "$TOKEN" =~ ^abx_[A-Za-z0-9_-]{30,}$ ]] || { echo "This is not a token of IT Factory: it starts with abx_."; exit 1; }
+[[ "$TOKEN" =~ ^itf_[A-Za-z0-9_-]{30,}$ ]] || { echo "This is not a token of IT Factory: it starts with itf_."; exit 1; }
 printf '%s' "$TOKEN" > "$DIR/it-factory.token"
 chown 65534:65534 "$DIR/it-factory.token"; chmod 400 "$DIR/it-factory.token"
 

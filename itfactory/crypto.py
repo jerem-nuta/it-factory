@@ -45,9 +45,8 @@ def parse_key(text: str) -> bytes:
 class Box:
     """Encrypts and decrypts with one master key."""
 
-    def __init__(self, key: bytes, label: bytes = b"adminbox"):
-        # label: kept from Adminbox, the name before 2.2: it derives every key, so another word would leave all
-        # that is sealed unreadable. b"strongbox" opens what versions 1.0c and older wrote, under their first name.
+    def __init__(self, key: bytes, label: bytes = b"it-factory"):
+        # label: it derives every key; another word would leave all that is sealed unreadable.
         self._aes = AESGCM(key)
         self.key_id = hashlib.sha256(label + b" key id" + key).digest()[:4]
         self._mac = hashlib.sha256(label + b" tokens" + key).digest()
@@ -157,7 +156,6 @@ def use_key(key: bytes) -> None:
 # ---------- files protected by a password (backups)
 
 BACKUP_MAGIC = b"ITFACTORY-BACKUP-1\n"
-OLD_MAGICS = (b"ADMINBOX-BACKUP-1\n",)  # files made by Adminbox, 2.1 and older, open too
 
 
 class WrongPassword(Exception):
@@ -174,8 +172,8 @@ def lock(data: bytes, password: str) -> bytes:
 
 
 def unlock(data: bytes, password: str) -> bytes:
-    magic = next((m for m in (BACKUP_MAGIC, *OLD_MAGICS) if data.startswith(m)), None)
-    if magic is None:
+    magic = BACKUP_MAGIC
+    if not data.startswith(magic):
         raise ValueError("This is not an IT Factory backup file.")
     rest = data[len(magic):]
     salt, nonce, body = rest[:16], rest[16:28], rest[28:]

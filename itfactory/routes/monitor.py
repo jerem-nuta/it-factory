@@ -179,7 +179,7 @@ def switch(body: MonitorIn, c: Ctx = Depends(admin)):
 @router.post("/api/monitor/token")
 def new_token(c: Ctx = Depends(admin)):
     """Shown once. Only its keyed hash is kept; a new one replaces the old at once."""
-    token = "itf_" + secrets.token_urlsafe(30)  # Adminbox tokens began abx_: they keep working, only their keyed hash is compared
+    token = "itf_" + secrets.token_urlsafe(30)  # only its keyed hash is kept
     m = _monitor(c.s)
     put_setting(c.s, "monitor", {**m, "hash": crypto.box().token_hash(token), "made": now().date().isoformat()})
     c.audit("Monitoring token replaced" if m["hash"] else "Monitoring token made", "/metrics")

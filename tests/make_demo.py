@@ -218,7 +218,7 @@ def test_make_demo(admin, user, carol, monkeypatch):
             body["db"] = {"host": "db", "kind": "Built in, on Docker", "name": "itfactory", "port": "5432"}
         # the test client signs in from "testclient": a lab address reads better
         text = json.dumps({"_recorded": at, **rec}, ensure_ascii=False, sort_keys=True, indent=0).replace('"testclient"', '"10.68.40.50"')
-        assert "strongbox" not in text.lower(), f"an old name is in the {role} recording"
+        assert "strongbox" not in text.lower() and "adminbox" not in text.lower(), f"an old name is in the {role} recording"
         for secret in ("Demo-Runner-Passw0rd-1", "Demo-Harbor-Passw0rd-2", "Demo-Backup-Passw0rd-3", "Demo-Viewer-Passw0rd-4", cd.IPMI_PW, cd.FC_PW, lab.pe_pw):
             assert secret not in text, f"a password of the sample vault is in the {role} recording"
         (OUT / f"{role}.json").write_text(text + "\n", encoding="utf-8")

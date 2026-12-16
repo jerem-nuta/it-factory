@@ -29,12 +29,12 @@ ACCESS, SECRET, PASSWORD = "AKLAB0001", "Lab-Secret-Key-0123456789", "Export-Pas
 def test_signature_is_the_one_aws_computes():
     """Vectors computed with botocore (AWS's own library) for the same requests."""
     when = dt.datetime(2026, 12, 14, 15, 30, tzinfo=dt.timezone.utc)
-    put = s3.sign("PUT", "https://objects.lab:9440/adminbox-exports/lab/adminbox-2026-12-14-1530.adminbox", {"content-type": "application/octet-stream"},
+    put = s3.sign("PUT", "https://objects.lab:9440/it-factory-exports/lab/it-factory-2026-12-14-153000-a1b2.itfactory", {"content-type": "application/octet-stream"},
                   hashlib.sha256(b"hello").hexdigest(), "AKIAEXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "us-east-1", when)
-    assert put["authorization"].endswith("Signature=4da864c3025f270231fee818e0513b44bb6fe5f8401029835e3c0b59b8f38a69")
-    lst = s3.sign("GET", "https://objects.lab/adminbox-exports?list-type=2&max-keys=1000&prefix=lab%2F", {}, s3.EMPTY, "AKIAEXAMPLE",
+    assert put["authorization"].endswith("Signature=79fd7bee6a83ef2332c9f46f523dc8ce0c3ca5693431f172500067402fded0fa")
+    lst = s3.sign("GET", "https://objects.lab/it-factory-exports?list-type=2&max-keys=1000&prefix=lab%2F", {}, s3.EMPTY, "AKIAEXAMPLE",
                   "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "us-east-1", when)
-    assert lst["authorization"].endswith("Signature=bdd5d22cdb6230e1604f7d91007930021f26ddf2411045b69e353de26b3d99a9")
+    assert lst["authorization"].endswith("Signature=15cd7da4f3939fda0e4d9f58faa51f71100a60400defda67ac45a78d0cccfdd5")
 
 
 def _cert(name, key, issuer, ikey, ca):
