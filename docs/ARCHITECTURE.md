@@ -1,6 +1,6 @@
 # IT Factory architecture, in TOGAF views
 
-Version 2.3a, 16 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.3b, 16 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "IT Factory design register" in Claude, kept up to date with each version.
 
@@ -369,3 +369,19 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | Failures of jobs are given for the last 24 hours (gauges), not as counters since start | Finished task rows are kept 7 days and copies restart: a counter would go down; a gauge per day is true on every server |
 | DNS namespaces: a small DNS client of IT Factory's own (PTR, A, SOA over UDP), lab addresses only | No new library in the image; a public resolver would send the names of the lab outside |
 | Flow logs senders can also be written in the firewall of each server (`DOCKER-USER`), off by default, through the updater | Docker publishes past firewalld; the receiver's own list stays the check, the firewall only adds a drop before it |
+
+## 15. Decisions of 2.3b
+
+| Decision | Why |
+|---|---|
+| The page never runs SSH or Docker: each action of Deployment and recovery is a request to the updater of the server that holds the moving address, one op of a fixed list, its values checked by pattern in the updater and again in `scripts/ha.sh` | The app container stays without root, the Docker socket or a shell; a request from the page can only be what the list allows |
+| One SSH key for the servers (`it-factory-servers`, ed25519), made by the app, sealed in the vault and root only on each server; a new server's `sysadmin` password typed once, through a one-shot file in a tmpfs that `ha.sh` reads and removes; a sudo rule for `/usr/local/sbin/it-factory-ha` only; password sign-in over SSH off once the key works | A typed password is never kept nor logged; a stolen key reaches IT Factory's own script, not a shell as root |
+| Host keys read first and compared by a person with the console of the VM before they are trusted (pinned in `known_hosts`) | The first connection to a new VM is the moment someone could stand in the middle |
+| Three servers: PostgreSQL 18 under Patroni with etcd on the same three VMs (Compose profile `ha3`, the network of the host), synchronous mode (not strict), failover priority itf-1, itf-2, itf-3, pg_rewind; TLS everywhere with a CA of IT Factory's own (key usage and key identifiers set: Python 3.13 checks them strictly) | No extra VM and no outside service; no confirmed change lost when one server is lost; Jerem: itf-2 takes over before itf-3 |
+| IT Factory reaches its database through SQLAlchemy's list of hosts with `target_session_attrs=read-write` and short timeouts, not through a proxy | The app finds the primary by itself after a failover, with nothing more to run or to lose |
+| A server added again starts from empty etcd and PostgreSQL files (`ha_fresh`); Patroni's settings are reloaded server by server | Found on the real cluster: an old member's data and one reload for all stopping at a removed member |
+| Updates go to this server first, then to each other server one at a time, each one going back to its own version when it does not start | One upload for all, and never every server down at once |
+| Every server to your own PostgreSQL in one move: each server checks first that it reaches the new database, then the copy, then each server; a server lost on the way is left out | The page checks from one server only, and pg_hba.conf often lets in one address; a server without its etcd majority cannot write, so leaving it out is safe |
+| The logs zip is made by a service of its own (`updater.py --logs`), masks secrets before anything leaves a server, and never reads the master key, private keys or the database | It must answer while an update runs, and a zip of logs is sent around |
+| Restore to any minute (pgBackRest) is not in 2.3b: delivered when finished, in a later letter | Jerem, 16 December 18:51: deliver what is finished, then the map sample |
+

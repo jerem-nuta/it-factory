@@ -1,0 +1,316 @@
+#cloud-config
+# =============================================================================
+# IT Factory server: Rocky Linux 10 GenericCloud image on Nutanix AHV.
+# User + password + SSH key + optional static IP, then DEPLOYMENT.md step 1 done
+# at the first boot: the second disk on /data, Docker in /data/docker with
+# SELinux, the packages, the upgrade, then one reboot.
+#
+# The same file for each IT Factory server: itf-1 first, then itf-2 and itf-3
+# (Maintenance, Deployment and recovery): change only the hostname, the fqdn and
+# IP_ADDRESS. The name of IT Factory itself (it-factory.emeagso2026.local) goes
+# on the moving address, another free address of the same subnet (setup.sh).
+#
+# Decisions (edit these first):
+#   - Name            : itf-1            -> `hostname:` and `fqdn:` below
+#   - IP address      : static           -> "NETWORK SETTINGS" just below
+#                                           (empty IP_ADDRESS: DHCP)
+#   - User            : sysadmin         -> the user IT Factory signs in with
+#                       when it adds a server (its password is typed once in
+#                       the page, never kept)
+#   - Password        : plain text here  -> for anything beyond a lab, switch to
+#                       the hashed `passwd:` line (see below) and delete
+#                       `plain_text_passwd:`
+#   - SSH key         : server-generic-key (ssh_authorized_keys)
+#   - SSH password    : ENABLED (ssh_pwauth: true). IT Factory turns it off on a
+#                       server once its own key works there; the console of
+#                       the VM in Prism keeps the password
+#   - sudo            : passwordless (NOPASSWD) -> remove "NOPASSWD:" to require it
+#   - Default `rocky` user from the image: disabled (no `- default` entry)
+#   - Second disk     : the first disk with nothing on it becomes /data (XFS,
+#                       label data), for Docker -> "PREPARATION SETTINGS"
+#   - Packages        : Docker from download.docker.com -> without Internet,
+#                       point DOCKER_REPO to your mirror (PREPARATION SETTINGS),
+#                       and the Rocky repositories of the image to your mirror
+#
+# The VM in Prism: 4 vCPU, 16 GB, the image disk grown to 30 GB, and a second
+# disk of 100 GB (200 GB for 5 Prism Centrals and 10,000 VMs). Before the first
+# start, from a CVM: acli vm.update <name> cpu_passthrough=true (DEPLOYMENT.md,
+# step 1). Rocky Linux 10 needs x86-64-v3 (AVX2).
+#
+# YAML rules that matter here:
+#   - indent with SPACES only, never tabs
+#   - each key goes on its own line, starting with "- " and indented UNDER
+#     `ssh_authorized_keys:` -- a key pasted at column 0 breaks the whole file
+#     and cloud-init then ignores ALL of it (no user, no password)
+#
+# Generate a hash:   openssl passwd -6 'YourPassword'
+#
+# AHV: VM > Guest Customization > Cloud-init (Linux) > "Custom Script",
+#      paste this file as-is (the first line must stay "#cloud-config").
+#
+# After the reboot, sign in as sysadmin and check (DEPLOYMENT.md, step 1):
+#   cat /etc/it-factory-prepared
+#   sudo docker info --format '{{.DockerRootDir}} {{.SecurityOptions}}'
+# Its log: /var/log/it-factory-prepare.log. Then go on with step 1.3 (the DNS
+# names) and step 2. On itf-2 and itf-3 there is nothing more to do by hand:
+# Maintenance, Deployment and recovery takes them from here.
+# =============================================================================
+
+hostname: itf-1
+fqdn: itf-1.emeagso2026.local
+preserve_hostname: false
+
+write_files:
+  # ===========================================================================
+  # NETWORK SETTINGS
+  #   DHCP      : leave IP_ADDRESS empty
+  #   Static IP : fill in IP_ADDRESS, GATEWAY and DNS_SERVERS, for example
+  #                 IP_ADDRESS="10.68.40.55/27"        (the prefix is required)
+  #                 GATEWAY="10.68.40.33"
+  #                 DNS_SERVERS="10.68.40.50"
+  #   Every IT Factory server and the moving address in this one subnet (VLAN).
+  # ===========================================================================
+  - path: /etc/static-ip.conf
+    permissions: "0644"
+    content: |
+      IP_ADDRESS="10.68.40.55/27"
+      GATEWAY="10.68.40.33"
+      DNS_SERVERS="10.68.40.50"
+      DNS_SEARCH="emeagso2026.local"
+      # Only needed if the VM has several network cards, for example "ens4"
+      INTERFACE=""
+
+  # ===========================================================================
+  # PREPARATION SETTINGS (DEPLOYMENT.md step 1)
+  #   DATA_DISK    : empty = the first disk with nothing on it; or a name such
+  #                  as "sdb". A disk with anything on it is never formatted.
+  #   DOCKER_REPO  : the .repo file of Docker CE; your mirror without Internet
+  #   TIME_SERVERS : empty = the time servers of the image; or your own, such
+  #                  as "10.68.40.50 10.68.40.51" (needed without Internet)
+  #   UPGRADE      : yes = dnf upgrade at the first boot (then one reboot)
+  # ===========================================================================
+  - path: /etc/it-factory-prepare.conf
+    permissions: "0644"
+    content: |
+      DATA_DISK=""
+      DOCKER_REPO="https://download.docker.com/linux/rocky/docker-ce.repo"
+      TIME_SERVERS=""
+      UPGRADE="yes"
+
+  # Nothing to edit in this script
+  - path: /usr/local/sbin/set-static-ip.sh
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Applies /etc/static-ip.conf with NetworkManager. Safe to run again.
+      # If something is wrong, the VM keeps the address it had.
+      export LC_ALL=C
+      trap '' HUP    # finish even if changing the address cuts the SSH session
+
+      fail() { echo "static-ip: ERROR: $* Address not changed." >&2; exit 1; }
+
+      . /etc/static-ip.conf || fail "/etc/static-ip.conf cannot be read."
+
+      if [ -z "$IP_ADDRESS" ]; then
+        echo "static-ip: IP_ADDRESS is empty, using DHCP."
+        nmcli connection delete static-ip >/dev/null 2>&1
+        exit 0
+      fi
+
+      # Catch typing mistakes before touching the network
+      DNS_SERVERS=${DNS_SERVERS//,/ }
+      # shellcheck disable=SC2086
+      problem=$(python3 - "$IP_ADDRESS" "$GATEWAY" $DNS_SERVERS <<'EOF'
+      import ipaddress, sys
+      address, gateway, *dns = sys.argv[1:]
+      try:
+          if "/" not in address:
+              raise ValueError("IP_ADDRESS needs its prefix, such as /24.")
+          card = ipaddress.IPv4Interface(address)
+          net = card.network
+          if net.prefixlen < 31 and card.ip in (net.network_address, net.broadcast_address):
+              raise ValueError(f"{card.ip} is the network or broadcast address of {net}.")
+          if not gateway:
+              raise ValueError("GATEWAY is empty.")
+          if ipaddress.IPv4Address(gateway) not in net:
+              raise ValueError(f"GATEWAY {gateway} is not in {net}.")
+          if gateway == str(card.ip):
+              raise ValueError("GATEWAY and IP_ADDRESS are the same.")
+          if not dns:
+              raise ValueError("DNS_SERVERS is empty.")
+          for server in dns:
+              ipaddress.IPv4Address(server)
+      except ValueError as error:
+          sys.exit(print(str(error).rstrip(".") + ".") or 1)
+      EOF
+      ) || fail "$problem"
+
+      # Find the network card
+      nic=$INTERFACE
+      if [ -z "$nic" ]; then
+        nic=$(nmcli -t -f DEVICE,TYPE device | awk -F: '$2 == "ethernet" {print $1}')
+        case $(wc -w <<<"$nic") in
+          0) fail "no network card found." ;;
+          1) ;;
+          *) fail "several network cards (${nic//$'\n'/ }): choose one in INTERFACE." ;;
+        esac
+      fi
+      previous=$(nmcli -g GENERAL.CON-UUID device show "$nic") ||
+        fail "network card $nic does not exist."
+
+      # Priority 999: wins over the DHCP profile at every boot (cloud-init uses 120)
+      # dad-timeout:  refuses an address that another machine already uses
+      new=$(nmcli connection add type ethernet con-name static-ip ifname "$nic" \
+        connection.autoconnect-priority 999 \
+        ipv4.method manual ipv4.addresses "$IP_ADDRESS" ipv4.gateway "$GATEWAY" \
+        ipv4.dns "$DNS_SERVERS" ipv4.dns-search "$DNS_SEARCH" \
+        ipv4.dad-timeout 3000 ipv4.may-fail no |
+        grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}') ||
+        fail "NetworkManager refused these settings."
+
+      if ! nmcli --wait 30 connection up uuid "$new"; then
+        nmcli connection delete uuid "$new"
+        [ -n "$previous" ] && nmcli --wait 60 connection up uuid "$previous"
+        fail "could not use $IP_ADDRESS on $nic. Another machine may already have it."
+      fi
+
+      # Remove the profile of an earlier run
+      nmcli -t -f UUID,NAME connection |
+        awk -F: -v new="$new" '$2 == "static-ip" && $1 != new {print $1}' |
+        xargs -r -n1 nmcli connection delete uuid
+
+      echo "static-ip: $nic now uses $IP_ADDRESS, gateway $GATEWAY, DNS $DNS_SERVERS."
+      ping -q -c 2 -W 2 "$GATEWAY" >/dev/null ||
+        echo "static-ip: WARNING: gateway $GATEWAY does not answer to ping." >&2
+      exit 0
+
+  # Nothing to edit in this script: DEPLOYMENT.md steps 1.0, 1.1 and 1.2, without
+  # questions (as IT Factory does on a server it adds). Safe to run again.
+  - path: /usr/local/sbin/it-factory-prepare.sh
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # The second disk on /data, Docker in /data/docker with SELinux, the packages.
+      # Its log: /var/log/it-factory-prepare.log; at the end, /etc/it-factory-prepared
+      # says what it did. Run it again by hand: sudo bash /usr/local/sbin/it-factory-prepare.sh
+      export LC_ALL=C
+      exec > >(tee -a /var/log/it-factory-prepare.log) 2>&1
+      echo "prepare: start $(date -Is)"
+
+      fail() {
+        echo "prepare: ERROR: $*"
+        echo "failed: $* (log: /var/log/it-factory-prepare.log)" > /etc/it-factory-prepared
+        exit 1
+      }
+
+      . /etc/it-factory-prepare.conf || fail "/etc/it-factory-prepare.conf cannot be read."
+
+      # 1.0 The disk /data, for Docker: the first disk with nothing on it and
+      # nothing mounted, other than the disk of /. Never a disk with data.
+      free_disk() {
+        local root d
+        root=$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" 2>/dev/null | head -1)
+        for d in $(lsblk -dno NAME,TYPE | awk '$2 == "disk" {print $1}'); do
+          [ "$d" = "$root" ] && continue
+          [ -z "$(lsblk -no FSTYPE,MOUNTPOINT "/dev/$d" | tr -d ' \n')" ] && { echo "$d"; return 0; }
+        done
+        return 0
+      }
+      if ! mountpoint -q /data; then
+        if ! blkid -L data >/dev/null 2>&1; then   # not formatted by an earlier run
+          disk=${DATA_DISK:-$(free_disk)}
+          [ -n "$disk" ] || fail "no empty second disk for /data: add one in Prism (100 GB), then run this script again."
+          [ -b "/dev/$disk" ] && [ -z "$(lsblk -no FSTYPE,MOUNTPOINT "/dev/$disk" | tr -d ' \n')" ] ||
+            fail "/dev/$disk is not an empty disk: nothing was formatted."
+          mkfs.xfs -q -L data "/dev/$disk" || fail "mkfs.xfs refused /dev/$disk."
+          echo "prepare: /dev/$disk formatted (XFS, label data)."
+        fi
+        grep -q 'LABEL=data' /etc/fstab || echo 'LABEL=data /data xfs defaults,noatime,nofail 0 0' >> /etc/fstab
+        mkdir -p /data
+        systemctl daemon-reload
+        mount /data || fail "/data cannot be mounted."
+      fi
+      mkdir -p /data/docker /etc/docker /etc/systemd/system/docker.service.d
+      # Docker keeps everything in /data/docker, with SELinux; it never starts without /data
+      [ -s /etc/docker/daemon.json ] ||
+        printf '{\n  "data-root": "/data/docker",\n  "selinux-enabled": true\n}\n' > /etc/docker/daemon.json
+      printf '[Unit]\nRequiresMountsFor=/data\n' > /etc/systemd/system/docker.service.d/it-factory-data.conf
+
+      # 1.1 The packages. kernel-modules-extra and iptables-nft: without them Docker
+      # cannot set up its network on Rocky Linux 10. Keepalived: the moving address.
+      dnf install -y kernel-modules-extra iptables-nft git openssh-clients dnf-plugins-core openssl \
+        policycoreutils-python-utils keepalived chrony tar ||
+        fail "dnf could not install the packages: check the network and the repositories."
+      dnf remove -y podman runc >/dev/null 2>&1 || true     # they conflict with Docker
+      if [ "$UPGRADE" = yes ]; then
+        dnf upgrade -y || fail "dnf upgrade did not end."
+      fi
+      if ! command -v docker >/dev/null; then
+        dnf config-manager --add-repo "$DOCKER_REPO" || fail "the Docker repository cannot be added: $DOCKER_REPO"
+        dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin ||
+          fail "Docker could not be installed."
+      fi
+
+      # 1.2 SELinux stays on: /data/docker gets the labels of /var/lib/docker
+      grep -q '^/data/docker = /var/lib/docker' <<<"$(semanage fcontext -l -C)" ||
+        semanage fcontext -a -e /var/lib/docker /data/docker
+      restorecon -R /data/docker
+      systemctl daemon-reload
+      systemctl enable docker      # it starts after the reboot, with the modules of the new kernel
+
+      # The time: the servers of the lab when given (needed without Internet)
+      if [ -n "$TIME_SERVERS" ]; then
+        sed -i -e '/# it-factory$/d' -e 's/^\(pool\|server\) /# &/' /etc/chrony.conf
+        for s in $TIME_SERVERS; do echo "server $s iburst # it-factory" >> /etc/chrony.conf; done
+      fi
+      systemctl enable --now chronyd
+
+      echo "prepared: /data on $(findmnt -no SOURCE /data), Docker in /data/docker, SELinux $(getenforce), $(date -Is)" > /etc/it-factory-prepared
+      touch /run/it-factory-reboot    # once: the new kernel and its modules, then Docker starts
+      echo "prepare: done, the VM restarts once."
+      exit 0
+
+users:
+  - name: sysadmin
+    gecos: Lab Administrator
+    groups: [wheel]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: false
+    plain_text_passwd: "ChangeMe123!"
+    # passwd: "$6$REPLACE_WITH_HASH"
+    ssh_authorized_keys:
+      - ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC6J9X9Q3jQx9iY5NAa1jxh6xCL6Pzv5I75uyqaqTFMPk2mFr5E5FNRyciikr3O7tAjDG1YmljnUHnVQkhuABpdyqYIPoeHDH/7mDTM+n6D0fK5qwlN99sKGBhCpJFZw7CS7JBFYvl4u4TnPUkh0Kh692KS0SMmrC5+Xyn811UevLUGvKPh135239G4gvKQobP0bNBrDm2EMUBwQFTX5vOgADP3xTVND4ZN6LqVz4TqRDs8bt7J0jmFSCgcxQRJp5b04qIStg7nvUWLqm9aXCaodePrO9mAI12WZovoiKu+hu2nKY5syqFFEcF4FHoX0AfuaUpZzRj9w8nG6VzEc845mJSzGkp18kid9Prt6emY3CcEiqA9BfMtdnyx3YvJKyrIJ9li+nnGzb6SKFda0ytpft+HyBnk5Liqxd5tD9OQWW4Aho9Znq/+w1MVohnnKe9oIJPV8Or8dgG09qfuXxrUJLsEQKaNzdNLBPiD2SgRoWbykaTlA9P6KEu68zjXKqli3SGZbQDj/eoKqn3hAT2MvHV+NwOBVd3vFdpnY4IQkMTsSM3uCQKzgFZjksyu6bDCdoC0RORQ/lC08PgG/M4+mB7ERjAkLVoLal7qzYWYHPJmlgwN3CrEWuIB1KUiKdEfEHiGzGcZZGRW3sB5r21CgXkhZO+XGxy71F1kslEhvw== server-generic-key
+
+# Allow password login over SSH (cloud-init writes
+# /etc/ssh/sshd_config.d/50-cloud-init.conf and restarts sshd). IT Factory adds
+# 00-it-factory.conf with "PasswordAuthentication no" once its key works: the
+# first file wins.
+ssh_pwauth: true
+
+# Do not force a password change at first login
+chpasswd:
+  expire: false
+
+timezone: Europe/Paris
+
+# The upgrade runs in it-factory-prepare.sh (UPGRADE), in the right order
+package_update: false
+
+runcmd:
+  # Set the static IP, or stay on DHCP if NETWORK SETTINGS is empty
+  - [bash, /usr/local/sbin/set-static-ip.sh]
+  # Belt-and-braces: make sure the drop-in wins over the image default
+  - sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config.d/50-cloud-init.conf || true
+  - systemctl restart sshd
+  # DEPLOYMENT.md step 1: /data, Docker, SELinux, the packages (log: /var/log/it-factory-prepare.log)
+  - [bash, /usr/local/sbin/it-factory-prepare.sh]
+
+# One reboot at the end of the first boot, when the preparation ended well
+power_state:
+  mode: reboot
+  message: "IT Factory: prepared, restarting once (the new kernel and its modules, then Docker)"
+  timeout: 60
+  condition: test -e /run/it-factory-reboot
+
+final_message: "cloud-init finished after $UPTIME seconds"
