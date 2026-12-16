@@ -99,6 +99,33 @@ def move(a):
     print(f"Copied and compared: {sum(counts.values())} rows in {len(counts)} tables. IT Factory still uses the old database.")
 
 
+def use_database(a):
+    """2.3b: from its next start, this IT Factory uses the database given on standard input (ha.sh to-external).
+
+    The CAs that check the new server are written here first, as the page wrote them on the server that moved (they
+    come from the database in use now); then the new one must answer. With --check, only that: nothing else changes.
+    """
+    from sqlalchemy import text
+
+    from .routes.settings import ca_bundle
+    dsn = sys.stdin.readline().strip()
+    if not dsn.startswith(("postgresql://", "postgresql+psycopg://")):
+        sys.exit("Not the address of a PostgreSQL database.")
+    db.connect()
+    with db.session() as s:
+        ca_bundle(s)
+    try:
+        with db.make_engine(dsn, timeout=6).connect() as c:
+            c.execute(text("SELECT 1"))
+    except Exception as e:  # noqa: BLE001  the reason, without the address and its password
+        sys.exit(f"The new database does not answer from here: {type(e).__name__}. Its pg_hba.conf and its firewall must let this server in.")
+    if a.check:
+        print("The new database answers from here.")
+        return
+    db._write({"current": dsn, "has_previous": False})
+    print("IT Factory here uses the new database from its next start.")
+
+
 def check_database(a):
     """Compares the number of rows and the checksums of two databases."""
     engine = _ready()
@@ -326,6 +353,8 @@ def main():
     x.add_argument("file", help="file to read, or - for standard input")
     x.add_argument("--replace", action="store_true", help="agree to lose the present content")
     add("copy-database", move, "copy everything into the empty database given by TARGET_DATABASE_URL")
+    x = add("use-database", use_database, "use the database given on standard input from the next start (2.3b, every server)")
+    x.add_argument("--check", action="store_true", help="only check that it answers from here")
     add("check-database", check_database, "count the rows and print a checksum of every table")
     x = add("change-master-key", change_master_key, "encrypt every secret again with another key")
     x.add_argument("new_key_file")

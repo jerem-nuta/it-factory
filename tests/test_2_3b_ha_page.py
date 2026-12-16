@@ -10,6 +10,7 @@ import pytest
 from conftest import audit, sql
 
 from itfactory import config, relay
+from itfactory.routes import ha
 
 FP = "SHA256:" + "q8Jm1Z0tYbZx7cL0dPj3h3Vt5n0QeYkqf9oR2uWlS1c"
 TWO = {"servers": [{"name": "itf-1", "ip": "10.68.40.71", "site": "Paris DC1", "role": "primary", "added": "2026-12-16T18:00:00+00:00"},
@@ -192,3 +193,37 @@ def test_three_servers_show_the_roles_patroni_gives_now(maint, box):
     box.hello(ha={**three, "servers": three["servers"][1:]})
     r = maint.post("/api/ha/servers", json={"ip": "10.68.40.74", "name": "itf-4", "site": "D", "fp": FP, "password": "pw"})
     assert r.status_code == 200 and request(box, r.json()["id"])["op"] == "add"
+
+
+def test_every_server_to_your_postgresql_from_the_database_page(maint, box, monkeypatch):
+    """With several servers, Maintenance, Database moves them all through the updater; the address goes as a one-shot file."""
+    from itfactory import dbmove
+    make_key(maint, box)
+    maint.get("/api/ha")
+    body = {"host": "pg-lab.emeagso2026.local", "port": 5432, "name": "itfactory", "user": "itfactory", "password": "Pg-Secret-9", "enc": "any"}
+    assert maint.post("/api/ha/external", json=body).status_code == 409  # one server: Move everything, as before
+    box.hello(ha=TWO)
+    monkeypatch.setattr(dbmove, "check", lambda dsn, enc: [{"t": "Reach the server", "s": "No", "ok": False}])
+    assert maint.post("/api/ha/external", json=body).status_code == 400
+    monkeypatch.setattr(dbmove, "check", lambda dsn, enc: [{"t": "Reach the server", "s": "Done", "ok": True}])
+    r = maint.post("/api/ha/external", json=body)
+    assert r.status_code == 200, r.text
+    job = r.json()["id"]
+    assert request(box, job) == {"id": job, "action": "ha", "op": "to-external", "args": [], "by": "emergency@local"}
+    assert (box.sec / f"{job}.dsn").read_text() == "postgresql://itfactory:Pg-Secret-9@pg-lab.emeagso2026.local:5432/itfactory?sslmode=require"
+    assert "emergency@local Database move asked, every server pg-lab.emeagso2026.local:5432/itfactory " in audit()
+    finish(box, job)
+    box.hello(ha={**TWO, "mode": "external", "servers": [{**x, "role": "app"} for x in TWO["servers"]]})
+    v = maint.get("/api/ha").json()
+    assert v["scenario"] == 4 and {x["role"] for x in v["servers"]} == {"app"}
+    assert sum(" Every server moved to your PostgreSQL" in x for x in audit()) == 1
+    assert maint.post("/api/ha/external", json=body).status_code == 409  # done already
+    # On your PostgreSQL, another server is installed by hand (DEPLOYMENT.md, 5.5), and the one that runs the page stays
+    r = maint.post("/api/ha/servers", json={"ip": "10.68.40.73", "name": "itf-3", "site": "", "fp": FP, "password": "x"})
+    assert r.status_code == 409 and "5.5" in r.json()["error"]
+    two = {"servers": [{"ip": "10.68.40.73", "name": "itf-3", "fp": FP}, {"ip": "10.68.40.74", "name": "itf-4", "fp": FP}], "password": "x"}
+    assert maint.post("/api/ha/servers/two", json=two).status_code == 409
+    monkeypatch.setattr(ha.tasks, "me", lambda: "itf-2")
+    r = maint.post("/api/ha/servers/itf-2/remove", json={"confirm": "itf-2"})
+    assert r.status_code == 409 and "runs this page" in r.json()["error"]
+    assert maint.post("/api/ha/servers/itf-1/remove", json={"confirm": "itf-1"}).status_code == 200

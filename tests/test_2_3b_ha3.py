@@ -5,9 +5,11 @@ with stand-ins for Docker and SSH. The same functions run against real etcd 3.6 
 checks/2.3b/ha3_cluster.sh (Add two servers, a switchover, a lost leader, Remove and Add again), which needs no Docker.
 """
 
+import json
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 from sqlalchemy import event
@@ -25,11 +27,12 @@ def sh(script: str, tmp_path, **env) -> subprocess.CompletedProcess:
     """Source ha.sh for its functions, in tmp_path (its .env, the servers' files); a stand-in docker logs its calls."""
     bin_ = tmp_path / "bin"
     bin_.mkdir(exist_ok=True)
-    (bin_ / "docker").write_text(f'#!/bin/sh\necho "$*" >> "{tmp_path}/docker.log"\n')
-    (bin_ / "docker").chmod(0o755)
+    if not (bin_ / "docker").exists():  # a test may give its own
+        (bin_ / "docker").write_text(f'#!/bin/sh\necho "$*" >> "{tmp_path}/docker.log"\n')
+        (bin_ / "docker").chmod(0o755)
     e = {**os.environ, "HA_LIB": "1", "HA_SSHDIR": str(tmp_path / "ssh"), "HA_JSON": str(tmp_path / "ha.json"), "HA_SECRETS": str(tmp_path),
          "HA_DIR": str(tmp_path / "ha"), "HA_PUBLIC": str(tmp_path / "pub"), "PATH": f"{bin_}:{os.environ['PATH']}", **env}
-    return subprocess.run([BASH, "-c", f'source "{HA}"; cd "{tmp_path}"; PGGID=$(id -g); {script}'], env=e, capture_output=True, text=True)
+    return subprocess.run([BASH, "-c", f'source "{HA}"; cd "{tmp_path}"; PGGID=$(id -g); {script}'], env=e, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
 
 def test_the_settings_of_etcd_name_every_member_with_tls_both_ways(tmp_path):
@@ -224,3 +227,102 @@ def test_a_server_that_does_not_start_the_new_version_goes_back_to_its_own(tmp_p
     assert (tmp_path / "calls").read_text().splitlines()[4:] == [f"send 10.0.0.12 {prev}", "on remote-build", "on remote-up "]
     r = sh("update_one 10.0.0.12 'two'", tmp_path)
     assert r.returncode == 1 and "Not an address or a version." in r.stderr
+
+
+DSN = "postgresql://itfactory:Pg-Secret-9@pg-lab.emeagso2026.local:5432/itfactory?sslmode=verify-full&sslrootcert=%2Fdata%2Fca-bundle.pem"
+
+
+def external(tmp_path, fail="", away=""):
+    """Three servers on Patroni, and stand-ins: docker and the other servers log their calls and what comes on standard
+    input. A docker call that matches FAIL fails; the server AWAY does not answer from the step that matches it."""
+    (tmp_path / ".env").write_text("ITFACTORY_VIP=10.0.0.10\nCOMPOSE_PROFILES=ha3,flows\nDATABASE_URL=postgresql://itfactory:x@/itfactory?host=10.0.0.11:5432\n")
+    (tmp_path / "j.dsn").write_text(DSN)
+    (tmp_path / "bin").mkdir(exist_ok=True)
+    (tmp_path / "bin" / "docker").write_text(f'#!/bin/sh\necho "$*" >> "{tmp_path}/docker.log"\n'
+                                             f'case "$*" in *copy-database*|*use-database*) echo "stdin: $(cat)" >> "{tmp_path}/docker.log";; esac\n'
+                                             f'case "$*" in *"{fail or "no such call"}"*) exit 1;; esac\n')
+    (tmp_path / "bin" / "docker").chmod(0o755)
+    return ('me_init() { :; }; where() { echo "eth0 10.0.0.11 24"; }; ha_unfirewall() { echo "unfirewall $1" >> calls; }; up_ok() { :; }; vip_all() { :; };'
+            f' sync_list() {{ :; }}; on() {{ echo "on $*" >> calls; x=$(cat); [ -z "$x" ] || echo "stdin: $x" >> calls; [ "$*" != "{away}" ]; }};'
+            ' hajson init itf-1 10.0.0.11 A; hajson add itf-2 10.0.0.12 B replica; hajson add itf-3 10.0.0.13 C replica; hajson mode patroni;')
+
+
+def test_every_server_moves_to_your_postgresql_and_their_databases_stop(tmp_path):
+    r = sh(external(tmp_path) + " to_external", tmp_path, HA_JOB="j")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines()[-1] == 'RESULT {"mode": "external"}' and not (tmp_path / "j.dsn").exists()
+    assert "its timer is off: back up your PostgreSQL server" in r.stdout
+    d = (tmp_path / "docker.log").read_text()
+    assert "Pg-Secret-9" not in "".join(x for x in d.splitlines() if not x.startswith("stdin:"))  # never on a command line
+    assert (d.index("app python -m itfactory use-database --check") < d.index("compose stop app flows ztf")
+            < d.index("compose run --rm -T --no-deps app sh -c") < d.index("app python -m itfactory use-database\n"))
+    assert f"stdin: {DSN}" in d and "compose --profile ha3 stop pg etcd" in d and "compose --profile builtin-db stop db" in d
+    calls = [x for x in (tmp_path / "calls").read_text().splitlines() if not x.startswith("stdin:")]
+    assert calls[:4] == ["on 10.0.0.12 remote-external-check", "on 10.0.0.13 remote-external-check", "on 10.0.0.12 remote-app stop", "on 10.0.0.13 remote-app stop"]
+    assert "on 10.0.0.12 remote-external-use" in calls and (tmp_path / "calls").read_text().count(f"stdin: {DSN}") == 4
+    assert "on 10.0.0.13 remote-external-start 10.0.0.11 10.0.0.12 10.0.0.13" in calls and "unfirewall 10.0.0.12" in calls
+    env = (tmp_path / ".env").read_text()
+    assert f"DATABASE_URL={DSN}\n" in env and "COMPOSE_PROFILES=flows\n" in env
+    hj = json.loads((tmp_path / "ha.json").read_text())
+    assert hj["mode"] == "external" and {x["role"] for x in hj["servers"]} == {"app"}
+    r = sh(external(tmp_path) + " hajson mode external; to_external", tmp_path, HA_JOB="j")
+    assert r.returncode == 1 and "use your PostgreSQL already" in r.stderr
+
+
+def test_a_server_that_does_not_reach_the_new_database_stops_it_before_anything_stops(tmp_path):
+    """The page checks from this server only, and pg_hba.conf often lets in one address."""
+    r = sh(external(tmp_path, away="10.0.0.13 remote-external-check") + " to_external", tmp_path, HA_JOB="j")
+    assert r.returncode == 1 and "itf-3 (10.0.0.13) does not reach the new database: its pg_hba.conf" in r.stderr and "Nothing was changed." in r.stderr
+    assert "remote-app" not in (tmp_path / "calls").read_text() and "compose stop app" not in (tmp_path / "docker.log").read_text()
+    r = sh(external(tmp_path, fail="use-database --check") + " to_external", tmp_path, HA_JOB="j")
+    assert r.returncode == 1 and "does not reach the new database. Nothing was changed." in r.stderr
+
+
+def test_a_copy_that_fails_changes_nothing(tmp_path):
+    r = sh(external(tmp_path, fail="copy-database") + " to_external", tmp_path, HA_JOB="j")
+    assert r.returncode == 1 and "every server goes on with its database, as before" in r.stderr
+    calls = [x for x in (tmp_path / "calls").read_text().splitlines() if not x.startswith("stdin:")]
+    assert calls[-2:] == ["on 10.0.0.12 remote-app start", "on 10.0.0.13 remote-app start"] and "remote-external-use" not in " ".join(calls)
+    assert "COMPOSE_PROFILES=ha3,flows\n" in (tmp_path / ".env").read_text() and json.loads((tmp_path / "ha.json").read_text())["mode"] == "patroni"
+
+
+def test_a_server_lost_during_the_move_is_left_out(tmp_path):
+    """It cannot change anything: its etcd has no majority once the others stop theirs. Remove it when it is back."""
+    r = sh(external(tmp_path, away="10.0.0.13 remote-external-use") + " to_external", tmp_path, HA_JOB="j")
+    assert r.returncode == 0, r.stderr
+    assert "itf-3 (10.0.0.13) did not answer: it is left out" in r.stdout
+    calls = (tmp_path / "calls").read_text()
+    assert "on 10.0.0.12 remote-external-start" in calls and "on 10.0.0.13 remote-external-start" not in calls
+
+
+def test_use_database_keeps_the_new_address_sealed_for_the_next_start(tmp_path, monkeypatch):
+    """ha.sh to-external runs it on each server, the address on standard input: sealed with the master key, as a move does."""
+    from itfactory import config
+    env = {**os.environ, "ITFACTORY_DATA": str(tmp_path)}
+    r = subprocess.run([sys.executable, "-m", "itfactory", "use-database"], input=config.DATABASE_URL + "\n", env=env, cwd=HERE, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    assert db._read() == {"current": config.DATABASE_URL, "has_previous": False}
+    assert config.DATABASE_URL.split("@")[0] not in (tmp_path / "database.json").read_text()  # sealed
+    assert "BEGIN CERTIFICATE" in (tmp_path / "ca-bundle.pem").read_text()  # the CAs that check the new server
+    r = subprocess.run([sys.executable, "-m", "itfactory", "use-database"], input="mysql://x\n", env=env, cwd=HERE, capture_output=True, text=True)
+    assert r.returncode == 1 and "Not the address of a PostgreSQL database." in r.stderr
+
+
+def test_use_database_check_changes_nothing(tmp_path):
+    from itfactory import config
+    env = {**os.environ, "ITFACTORY_DATA": str(tmp_path)}
+    r = subprocess.run([sys.executable, "-m", "itfactory", "use-database", "--check"], input=config.DATABASE_URL + "\n", env=env, cwd=HERE, capture_output=True, text=True)
+    assert r.returncode == 0 and "answers from here" in r.stdout and not (tmp_path / "database.json").exists()
+    bad = config.DATABASE_URL.rsplit("/", 1)[0] + "/no_such_database"  # refused by the server
+    r = subprocess.run([sys.executable, "-m", "itfactory", "use-database", "--check"], input=bad + "\n", env=env, cwd=HERE, capture_output=True, text=True)
+    assert r.returncode == 1 and "does not answer from here: OperationalError" in r.stderr and "pg_hba.conf" in r.stderr
+    assert "no_such_database" not in r.stderr and bad.split("@")[0].rsplit(":", 1)[1] not in r.stderr  # neither the address nor its password
+
+
+def test_on_your_postgresql_the_server_that_runs_the_page_is_not_removed(tmp_path):
+    r = sh(external(tmp_path) + " hajson mode external; set_env COMPOSE_PROFILES flows; for n in itf-1 itf-2 itf-3; do hajson role $n app; done; remove itf-1", tmp_path)
+    assert r.returncode == 1 and "itf-1 holds the moving address and runs this page" in r.stderr and not (tmp_path / "calls").exists()
+    r = sh(external(tmp_path) + " hajson mode external; set_env COMPOSE_PROFILES flows; for n in itf-1 itf-2 itf-3; do hajson role $n app; done; REPL=$PWD; KNOWN=$PWD/known; remove itf-3", tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert "on 10.0.0.13 remote-leave" in (tmp_path / "calls").read_text() and [x["name"] for x in json.loads((tmp_path / "ha.json").read_text())["servers"]] == ["itf-1", "itf-2"]

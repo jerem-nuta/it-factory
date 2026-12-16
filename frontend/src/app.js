@@ -3203,6 +3203,10 @@ class Database extends Base {
     busy: false,
   };
   componentDidMount() {
+    call('GET', '/api/ha', undefined, true).then(
+      (v) => this.setState({ others: v.servers.filter((x) => !x.alone).length > 1 && v.scenario !== 4 }),
+      () => {},
+    );
     call('GET', '/api/db/job').then(
       (j) => {
         if (j.state === 'running') {
@@ -3234,6 +3238,16 @@ class Database extends Base {
     }
   }
   async move() {
+    if (this.state.others) {
+      try {
+        await call('POST', '/api/ha/external', this.target());
+        this.setState({ stage: 'handed' });
+      } catch (e) {
+        toast(e.message);
+        this.setState({ stage: 'form' });
+      }
+      return;
+    }
     try {
       await call('POST', '/api/db/move', this.target());
       this.setState({ stage: 'moving' });
@@ -3355,6 +3369,11 @@ class Database extends Base {
       check: () => this.check(),
       cancel: () => up({}),
       move: () => this.move(),
+      othersNote:
+        s.others && s.stage !== 'handed'
+          ? 'There are several servers: Move everything goes through the updater of this server. Every server must reach the new database (its pg_hba.conf and firewall let each one in): that is checked first. Then IT Factory stops on every server (a minute or two, everyone signs in again), everything is copied and compared, every server uses the new database, and the databases that came with them stop.'
+          : '',
+      handed: s.stage === 'handed' ? 'Asked. This page stops for a minute or two while every server moves; then sign in again and follow the end in' : '',
       keyCmd: S.web.platform === 'kubernetes' ? 'kubectl -n itfactory get secret it-factory-master-key' : 'sudo cat /etc/it-factory/master.key',
       bpass: s.bpass,
       onBpass: (e) => this.setState({ bpass: e.target.value }),
@@ -13657,6 +13676,7 @@ const HA_ROLE = {
   joining: ['Joining', '#f1ecea', '#4a3633'],
   sync: ['Patroni replica, synchronous', '#e8f0fb', '#123a6b'],
   down: ['Not seen now', '#fde8e6', '#7a0f15'],
+  app: ['IT Factory, on your PostgreSQL', '#e6f6ee', '#07452f'],
 };
 const HA_TWO = () => [
   { ip: '', name: 'itf-2', site: '', hk: null, fp: '', trusted: false, readNote: '' },
@@ -13890,7 +13910,9 @@ class Deployment extends Base {
         ? ['One server: recovery from the last export', '#fff1d6', '#5c3b00']
         : sc === 2
           ? ['Two servers: a quick restart on the other', '#e6f6ee', '#07452f']
-          : ['Three servers: a site can be lost', '#e6f6ee', '#07452f'];
+          : sc === 3
+            ? ['Three servers: a site can be lost', '#e6f6ee', '#07452f']
+            : [v.servers.length + ' servers on your own PostgreSQL', '#e6f6ee', '#07452f'];
     const lagText = (x) => (x.lag ? (x.lag.bytes ? Math.round(x.lag.bytes / 1024) + ' KB behind' : 'Not behind') : x.role === 'replica' ? 'Not seen now' : '');
     return {
       title: 'Deployment and recovery',
@@ -13920,6 +13942,7 @@ class Deployment extends Base {
               primary: 'Make it the primary',
               'key-install': "Install the servers' key",
               'check-key': "Check the servers' key",
+              'to-external': 'Every server on your PostgreSQL',
             }[st.op] || 'The last change'
           : '',
       runState: !st ? '' : live ? 'Running' : st.state === 'done' ? 'Done' : 'Failed',
@@ -14060,7 +14083,7 @@ class Deployment extends Base {
           canPrimary: sc === 3 ? x.role === 'sync' : x.role === 'replica',
           primaryLabel: 'Make ' + x.name + ' the primary',
           primary: () => this.setState({ dlg: 'primary', name: x.name }),
-          canRemove: !x.alone && x.role !== 'primary' && x.role !== 'joining',
+          canRemove: !x.alone && x.role !== 'primary' && x.role !== 'joining' && !(sc === 4 && x.name === v.here),
           removeLabel: 'Remove ' + x.name,
           remove: () => this.setState({ dlg: 'remove', name: x.name, rm: '' }),
         };
@@ -14097,7 +14120,9 @@ class Deployment extends Base {
           ? 'Make a VM like it (Rocky Linux 10, 4 vCPU, 16 GB, a second disk for /data) with the same address' + (pri.ip ? ' ' + pri.ip : '') + ', then on it:'
           : sc === 2
             ? 'Make the other server the primary: here (Make it the primary), or on it:'
-            : 'Nothing to do: Patroni promotes the next one within 30 seconds, Keepalived moves the address, and the tasks of the lost server are taken over. Then remove it here, and add one on another site.',
+            : sc === 3
+              ? 'Nothing to do: Patroni promotes the next one within 30 seconds, Keepalived moves the address, and the tasks of the lost server are taken over. Then remove it here, and add one on another site.'
+              : 'Nothing to do here: IT Factory goes on on the other servers, Keepalived moves the address, and the tasks of the lost server are taken over. Your PostgreSQL has its own protection (its replicas, its backups). Then remove the lost server here.',
       lostCmd:
         sc === 1
           ? 'sudo dnf -y install git\nsudo git clone ' + (v.origin || 'git@gitlab.myhomelab.local:jerem/it-factory.git') + ' /opt/it-factory\ncd /opt/it-factory\nsudo bash scripts/rebuild.sh'

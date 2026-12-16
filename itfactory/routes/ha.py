@@ -19,10 +19,10 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
-from .. import config, pki, relay, tasks
+from .. import config, dbmove, pki, relay, tasks
 from ..core import Ctx, Stop, get_setting, maint, put_setting, secret_setting
 from ..tables import Setting, Task, now
-from . import updates
+from . import settings, updates
 
 router = APIRouter()
 KEY, NEW_KEY, JOBS = "ha_key", "ha_key_new", "ha_jobs"
@@ -33,6 +33,7 @@ JOB = re.compile(r"^[a-f0-9]{16}$")
 QUICK = {"hostkey", "check-key"}  # they may run while another op runs
 WORDS = {"key-install": ("Servers' key installed", "Servers' key not installed"), "add": ("Server added", "Server not added"),
          "add-two": ("Two servers added", "Two servers not added"),
+         "to-external": ("Every server moved to your PostgreSQL", "Every server not moved to your PostgreSQL"),
          "remove": ("Server removed", "Server not removed"), "primary": ("Primary changed", "Primary not changed"),
          "check-key": ("Servers' key checked", "Servers' key checked")}
 
@@ -61,6 +62,9 @@ def fingerprint(pub: str) -> str:
     """SHA256:… of an OpenSSH public key, as ssh-keygen -l says it."""
     blob = base64.b64decode(pub.split()[1])
     return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+
+
+EXTERNAL_ADD = "The servers use your PostgreSQL: another one is installed as in DEPLOYMENT.md, 5.5 (the same DATABASE_URL and master key)."
 
 
 def _mode() -> str:
@@ -169,7 +173,7 @@ def view(c: Ctx) -> dict:
     jobs = get_setting(c.s, JOBS)
     last = [{"id": j, "op": v["op"], "args": v.get("args", []), "state": (relay.status(c.s, j) or {}).get("state", "waiting")} for j, v in list(jobs.items())[-8:]]
     return {"ready": not can_ask(), "why": can_ask(), "here": tasks.me(), "vip": h.get("vip") or {}, "servers": servers,
-            "scenario": 3 if _mode() == "patroni" else 1 if n < 2 else 2, "user": "sysadmin", "origin": str(h.get("origin") or "")[:300],
+            "scenario": 4 if _mode() == "external" else 3 if _mode() == "patroni" else 1 if n < 2 else 2, "user": "sysadmin", "origin": str(h.get("origin") or "")[:300],
             "key": {x: k.get(x) for x in ("pub", "fp", "at", "by")} if k.get("pub") else None, "newKey": bool(new.get("pub")),
             "running": {"id": running.id, "title": running.title} if running else None, "jobs": last}
 
@@ -260,6 +264,8 @@ def add_server(body: ServerIn, c: Ctx = Depends(maint)):
     if not get_setting(c.s, KEY).get("pub"):
         raise Stop(409, "Make the servers' key first.")
     servers = [x for x in _servers() if not x.get("alone")]
+    if _mode() == "external":
+        raise Stop(409, EXTERNAL_ADD)
     if _mode() == "patroni":
         if len(servers) >= 3:
             raise Stop(409, "There are three servers already.")
@@ -308,6 +314,8 @@ def add_two(body: TwoIn, c: Ctx = Depends(maint)):
         raise Stop(409, "Make the servers' key first.")
     if _mode() == "patroni":
         raise Stop(409, "Three servers run already.")
+    if _mode() == "external":
+        raise Stop(409, EXTERNAL_ADD)
     for x in _servers():
         if x.get("alone") or x["role"] == "primary" or (x["name"] in (a[1], b[1]) and x["role"] == "joining"):
             continue
@@ -319,6 +327,28 @@ def add_two(body: TwoIn, c: Ctx = Depends(maint)):
     c.audit("Servers being added", f"{a[1]}, {b[1]}", f"{a[0]}, {a[2]}; {b[0]}, {b[2]}")
     c.s.commit()
     return {"id": job, **view(c)}
+
+
+@router.post("/api/ha/external")
+def to_external(body: settings.Target, c: Ctx = Depends(maint)):
+    """Every server on your own PostgreSQL: POST /api/ha/external. Maintenance admins only.
+
+    Maintenance, Database sends it instead of Move everything when there are several servers: the new database is
+    checked here, then the updater of this server stops IT Factory on every server, copies, and switches them all
+    (ha.sh to-external). Its address, with its password, goes as a one-shot file. Activity: "Database move asked, every
+    server", then "Every server moved to your PostgreSQL" or "Every server not moved to your PostgreSQL".
+    """
+    if len([x for x in _servers() if not x.get("alone")]) < 2:
+        raise Stop(409, "With one server, use Move everything.")
+    if _mode() == "external":
+        raise Stop(409, "The servers use your PostgreSQL already.")
+    dsn = settings._dsn(c, body)
+    if not all(x["ok"] for x in dbmove.check(dsn, body.enc != "none")):
+        raise Stop(400, "This server is not ready. Check it again.")
+    job = _ask(c, "to-external", [], "Every server on your PostgreSQL", secret=dsn, ext="dsn")
+    c.audit("Database move asked, every server", f"{body.host}:{body.port}/{body.name}")
+    c.s.commit()
+    return {"id": job}
 
 
 def _known(name: str, c: Ctx | None = None) -> dict:
@@ -356,6 +386,8 @@ def remove_server(name: str, body: RemoveIn, c: Ctx = Depends(maint)):
         raise Stop(400, f"Type {name} to confirm.")
     if x["role"] == "primary":
         raise Stop(409, f"{name} is the primary. Make another server the primary first.")
+    if _mode() == "external" and name == tasks.me():
+        raise Stop(409, f"{name} runs this page: on {name}, sudo systemctl stop keepalived sends the moving address to another server, then remove {name} from there.")
     job = _ask(c, "remove", [name], f"Remove {name}")
     c.audit("Server removal asked", name)
     c.s.commit()

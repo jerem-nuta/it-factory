@@ -425,6 +425,7 @@ add() {  # IP NAME SITE FINGERPRINT: a second server, a streaming replica with i
   if ! { is_v4 "$ip" && is_name "$name" && is_site "$site" && is_fp "$fp"; }; then die "Give an address, a name, a site and the fingerprint read in the page."; fi
   [ -s "$KEY" ] || die "Make the servers' key first: Deployment and recovery, The servers' SSH key."
   if ha3; then add_ha3 "$@"; return; fi   # 2.3b: with Patroni, a server joins the others
+  [ "$(ha_mode)" != external ] || die "With your own PostgreSQL, another server is installed as in DEPLOYMENT.md, 5.5: the same DATABASE_URL, the master key."
   me_init
   [ "$(hajson count)" -lt 2 ] || die "There are two servers already. A third one comes with Add two servers (Patroni and etcd)."
   [ "$(hajson get "$name")" = "" ] || die "A server is called $name already."
@@ -473,10 +474,17 @@ remove() {  # NAME: a replica leaves; it keeps its files, its VM is not deleted
   [ "$role" != primary ] || die "$name is the primary. Make another server the primary first."
   vip=$(get ITFACTORY_VIP)
   mine=$(where "$vip" | awk '{print $2}')
+  [ "$ip" != "$mine" ] || die "$name holds the moving address and runs this page: on $name, sudo systemctl stop keepalived sends the address to another server, then remove $name from there."
   steps "Leaves the moving address" "Stops the replication, drops its slot" "Takes the servers' key off it" "Checks this server"
   step 1 "Leaves the moving address"
-  HA_PEERS="" vip "$vip" > /dev/null
-  on "$ip" remote-leave || echo "$ip did not answer: it is taken out here only. Stop IT Factory on it when it comes back (sudo docker compose down)."
+  if [ "$(ha_mode)" = external ]; then   # 2.3b: on your PostgreSQL, the servers left keep sharing the moving address
+    on "$ip" remote-leave || echo "$ip did not answer: it is taken out here only. Stop IT Factory on it when it comes back (sudo docker compose down)."
+    hajson drop "$name"
+    vip_all
+  else
+    HA_PEERS="" vip "$vip" > /dev/null
+    on "$ip" remote-leave || echo "$ip did not answer: it is taken out here only. Stop IT Factory on it when it comes back (sudo docker compose down)."
+  fi
   step 2 "Stops the replication, drops its slot"
   if [ "$(cat "$REPL/role" 2>/dev/null)" = primary ]; then REPLICA_YES=yes bash scripts/replica.sh off; fi
   step 3 "Takes the servers' key off it"
@@ -559,6 +567,7 @@ HAPORTS="2379 2380 5432 8008"                    # etcd for clients and between 
 HA_OLD_PROFILES=""                               # Add two servers: what to go back to, if the move into Patroni fails
 HA_OTHERS=()
 ha3() { [[ ",$(get COMPOSE_PROFILES)," == *,ha3,* ]]; }
+ha_mode() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("mode", ""))' "$HAJSON" 2> /dev/null || true; }  # patroni, external or empty
 dc() { docker compose --profile ha3 "$@"; }      # whatever COMPOSE_PROFILES says yet
 pg_exec() { dc exec -T pg "$@"; }                # a command in the container of PostgreSQL and Patroni here
 etcd_exec() { dc exec -T etcd "$@"; }            # a command in the container of etcd here (ETCDCTL_* are set there)
@@ -1173,6 +1182,98 @@ r_ha_switch() {  # IP...: IT Factory here uses PostgreSQL under Patroni on these
 
 r_ha_fresh() { cd /opt/it-factory; ha_fresh; echo "PostgreSQL and etcd start from empty volumes on $(hostname -s)."; }
 
+# ---------- 2.3b: every server on your own PostgreSQL (Maintenance, Database, Move everything, with several servers).
+# The page checks the new database first and gives its address as a one-shot file. IT Factory stops on every server for
+# the copy (a minute or two, everyone signs in again); the databases that came with the servers stop, their volumes kept.
+to_external() {
+  need_root
+  local dsn ips ip mine x
+  dsn=$(secret dsn "address of the new database")
+  [[ "$dsn" =~ ^postgresql(\+psycopg)?://[^[:space:]]+$ ]] || die "Not the address of a PostgreSQL database."
+  me_init
+  [ "$(hajson count)" -ge 2 ] || die "With one server, use Move everything in Maintenance, Database."
+  [ "$(ha_mode)" != external ] || die "The servers use your PostgreSQL already."
+  mine=$(where "$(get ITFACTORY_VIP)" | awk '{print $2}')
+  read -ra ips <<< "$(hajson ips)"
+  steps "Checks that every server reaches the new database" "Stops IT Factory on every server (everyone signs in again)" \
+        "Copies everything into the new database, and compares" "Every server uses the new database" \
+        "Stops the databases of the servers, starts IT Factory" "Checks it"
+  step 1 "Checks that every server reaches the new database"
+  # Before anything stops: the page checked it from this server only, and pg_hba.conf often lets in one address.
+  printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps app python -m itfactory use-database --check > /dev/null ||
+    die "$(hostname -s) does not reach the new database. Nothing was changed."
+  for ip in "${ips[@]}"; do
+    [ "$ip" = "$mine" ] && continue
+    printf '%s\n' "$dsn" | on "$ip" remote-external-check || die "$(hajson whois "$ip") ($ip) does not reach the new database: its pg_hba.conf and its firewall must let every server in. Nothing was changed."
+  done
+  step 2 "Stops IT Factory on every server (everyone signs in again)"
+  docker compose stop app flows ztf > /dev/null 2>&1 || true
+  apps stop
+  step 3 "Copies everything into the new database, and compares"
+  # shellcheck disable=SC2016  # for the shell in the container: the address goes on standard input, never on a command line
+  if ! printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps app sh -c 'IFS= read -r TARGET_DATABASE_URL; export TARGET_DATABASE_URL; exec python -m itfactory copy-database'; then
+    docker compose up -d > /dev/null 2>&1 || true
+    apps start
+    die "The copy did not end well: every server goes on with its database, as before. Nothing was changed."
+  fi
+  step 4 "Every server uses the new database"
+  local left=()
+  for ip in "${ips[@]}"; do
+    [ "$ip" = "$mine" ] && continue
+    if ! printf '%s\n' "$dsn" | on "$ip" remote-external-use; then
+      left+=("$ip")
+      echo "$(hajson whois "$ip") ($ip) did not answer: it is left out, and cannot change anything (its database has no majority any more). When it is back, remove it in Deployment and recovery."
+    fi
+  done
+  use_external "$dsn" || die "IT Factory here could not take the new database, and the other servers have it. Maintenance, Logs."
+  step 5 "Stops the databases of the servers, starts IT Factory"
+  for ip in "${ips[@]}"; do
+    [ "$ip" = "$mine" ] || [[ " ${left[*]} " == *" $ip "* ]] && continue
+    on "$ip" remote-external-start "${ips[@]}" > /dev/null || echo "$(hajson whois "$ip") ($ip) did not start IT Factory on the new database: Maintenance, Logs."
+  done
+  external_start "${ips[@]}"
+  hajson mode external
+  for x in $(hajson members); do hajson role "${x%%=*}" app; done
+  sync_list
+  step 6 "Checks it"
+  up_ok 180 || die "IT Factory does not answer here on the new database: Maintenance, Logs."
+  echo "Every server uses your PostgreSQL now. The databases that came with them are stopped; their volumes stay until you remove them."
+  echo "scripts/backup.sh copies only those databases, so its timer is off: back up your PostgreSQL server. The S3 exports go on."
+  echo 'RESULT {"mode": "external"}'
+}
+
+use_external() {  # DSN: IT Factory here uses that database from its next start (sealed in its data folder, and in .env)
+  local dsn=$1 p out=""
+  printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps app python -m itfactory use-database > /dev/null || return 1
+  set_env DATABASE_URL "$dsn"
+  for p in $(get COMPOSE_PROFILES | tr ',' ' '); do case "$p" in builtin-db | ha3 | promoted) ;; *) out="${out:+$out,}$p" ;; esac; done
+  set_env COMPOSE_PROFILES "$out"
+}
+
+external_start() {  # IP...: the databases that came with this server stop (volumes kept), the replication and Patroni's ports too
+  local x ovr=/etc/it-factory/compose-replication.yml cur
+  dc stop pg etcd > /dev/null 2>&1 || true
+  docker compose --profile builtin-db stop db > /dev/null 2>&1 || true
+  cur=$(get COMPOSE_FILE)
+  if [ -n "$cur" ]; then set_env COMPOSE_FILE "$(tr ':' '\n' <<< "$cur" | grep -vxF "$ovr" | paste -sd: -)"; fi
+  rm -f "$ovr" "$REPL/role" /etc/it-factory/standby.conf
+  systemctl disable --now it-factory-standby.timer it-factory-backup.timer > /dev/null 2>&1 || true
+  for x in "$@"; do ha_unfirewall "$x"; done
+  docker compose up -d > /dev/null
+}
+
+r_external_check() { local dsn; IFS= read -r dsn; cd /opt/it-factory; printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps app python -m itfactory use-database --check > /dev/null; }
+
+r_external_use() { local dsn; IFS= read -r dsn; cd /opt/it-factory; use_external "$dsn" || die "IT Factory on $(hostname -s) could not take the new database."; echo "IT Factory on $(hostname -s) takes the new database at its next start."; }
+
+r_external_start() {
+  local x
+  for x in "$@"; do is_v4 "$x" || die "Not an address."; done
+  cd /opt/it-factory
+  external_start "$@"
+  echo "IT Factory on $(hostname -s) runs on the new database; the one that came with it is stopped."
+}
+
 # ---------- 2.3b: updates one server at a time. The updater brings a new version to this server first (backup, the
 # migrations, its checks), then runs update-one for each other server; going back to the version before does the same.
 list_others() {  # the other servers, "NAME ADDRESS" a line (none when this server is alone)
@@ -1501,6 +1602,10 @@ case "${1:-}" in
   remote-ha-fresh) r_ha_fresh;;
   apps) apps "${2:-}";;
   others) list_others;;
+  to-external) to_external;;
+  remote-external-check) r_external_check;;
+  remote-external-use) r_external_use;;
+  remote-external-start) shift; r_external_start "$@";;
   update-one) update_one "${2:-}" "${3:-}";;
   remote-up) r_up "${2:-}";;
   remote-app) r_app "${2:-}";;

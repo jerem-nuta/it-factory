@@ -46,7 +46,7 @@ ARG = {"ip": re.compile(r"^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d
        "site": re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .,()'-]{0,59}$"),
        "fp": re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")}
 HA = {"key-install": [], "hostkey": ["ip"], "check-key": [], "add": ["ip", "name", "site", "fp"],
-      "add-two": ["ip", "name", "site", "fp", "ip", "name", "site", "fp"], "remove": ["name"], "primary": ["name"], "drill": []}
+      "add-two": ["ip", "name", "site", "fp", "ip", "name", "site", "fp"], "remove": ["name"], "primary": ["name"], "drill": [], "to-external": []}
 HA_MAX = 150 * 60  # installing Docker and copying the database on a new server; the service allows 160
 ONE_MAX = 40 * 60  # 2.3b: a new version on one other server (its code, its images, its start)
 STEP = re.compile(r"^STEP (\d{1,2}) (.{1,200})$")
