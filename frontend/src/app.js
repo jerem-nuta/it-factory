@@ -11,7 +11,7 @@ import { LevelMap } from './levels.js';
 import { RunView, NeedView, TalkView, ClusterPage, VmPage, capLines } from './views22.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
-const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Maintenance'];
+const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Maintenance', 'Logs'];
 const RED = [
   'FirstStart',
   'AdPasswords',
@@ -43,6 +43,7 @@ const RED = [
 ];
 const TITLES = {
   Deployment: 'Deployment and recovery',
+  Logs: 'Logs',
   FirstStart: 'First start',
   MaintAdmins: 'Maintenance admins',
   MaintLocked: 'Maintenance',
@@ -13654,6 +13655,126 @@ const HA_ROLE = {
   joining: ['Joining', '#f1ecea', '#4a3633'],
   sync: ['Patroni replica, synchronous', '#e8f0fb', '#123a6b'],
 };
+// 2.3b: Maintenance, Logs: one zip of the logs of IT Factory and of its servers, made by the logs service of this server
+// (scripts/logs.py: secrets masked), downloaded here. The same from the shell when the page does not answer.
+const LOG_SINCE = { '1h': 'Last hour', '24h': 'Last 24 hours', '7d': 'Last 7 days' };
+class Logs extends Base {
+  state = { v: null, since: '24h', which: 'this', note: '', asking: false };
+  componentDidMount() {
+    this.load();
+    this.timer = setInterval(() => this.tick(), 2000);
+  }
+  componentWillUnmount() {
+    this.gone = true;
+    clearInterval(this.timer);
+  }
+  async load() {
+    try {
+      const v = await call('GET', '/api/logs', undefined, true);
+      if (this.gone) return;
+      const was = this.state.v && this.state.v.jobs.find((j) => j.state === 'running' || j.state === 'queued');
+      const now = was && v.jobs.find((j) => j.id === was.id);
+      const note = now && now.state === 'done' ? 'The zip is ready: download it below.' : now && now.state === 'failed' ? '' : this.state.note;
+      this.setState({ v, note });
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  tick() {
+    const v = this.state.v;
+    if (v && v.jobs.some((j) => j.state === 'running' || j.state === 'queued')) this.load();
+  }
+  async make() {
+    const s = this.state;
+    this.setState({ asking: true, note: '' });
+    try {
+      const v = await call('POST', '/api/logs', { since: s.since, which: s.which });
+      if (!this.gone) this.setState({ v, asking: false, note: 'Asked: about a minute for this server, a few for every server.' });
+    } catch (e) {
+      if (!this.gone) this.setState({ asking: false, note: e.message });
+    }
+  }
+  renderVals() {
+    const s = this.state,
+      v = s.v || { ready: true, why: '', here: '', servers: [], jobs: [], app: '/opt/it-factory', keepHours: 24 };
+    const many = v.servers.length > 1;
+    const live = v.jobs.find((j) => j.state === 'running' || j.state === 'queued');
+    const last = live || (v.jobs[0] && v.jobs[0].state === 'failed' ? v.jobs[0] : null);
+    const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+    const which = (j) => (j.which === 'all' ? 'Every server' : j.server === v.here ? 'This server' : j.server);
+    const app = v.app || '/opt/it-factory';
+    return {
+      title: 'Logs',
+      subtitle: 'One zip with the logs of IT Factory and of its servers, for troubleshooting. Maintenance admins only.',
+      notReady: !!v.why,
+      why: v.why,
+      periods: Object.keys(LOG_SINCE).map((k) => ({ id: 'lg-' + k, label: LOG_SINCE[k], on: s.since === k, pick: () => this.setState({ since: k, note: '' }) })),
+      many,
+      whiches: [
+        { id: 'lg-this', label: 'This server' + (v.here ? ' (' + v.here + ')' : ''), on: s.which === 'this', pick: () => this.setState({ which: 'this', note: '' }) },
+        { id: 'lg-all', label: 'Every server (' + v.servers.length + ')', on: s.which === 'all', pick: () => this.setState({ which: 'all', note: '' }) },
+      ],
+      make: () => this.make(),
+      cantMake: !v.ready || !!live || s.asking,
+      note: s.note,
+      keepHours: v.keepHours,
+      hasRun: !!last,
+      runTitle: last ? 'Logs of ' + (last.which === 'all' ? 'every server' : 'this server') + ', ' + (LOG_SINCE[last.since] || '').toLowerCase() : '',
+      runState: !last ? '' : live ? 'Being made' : 'Failed',
+      runBg: live ? '#e8f0fb' : '#fde8e6',
+      runFg: live ? '#123a6b' : '#7a0f15',
+      runSteps: ((last && last.steps) || []).map((r, i) => ({
+        label: r.label,
+        mark: r.state === 'done' ? '✓' : r.state === 'failed' ? '✗' : String(i + 1),
+        bg: r.state === 'done' ? '#1f7a4d' : r.state === 'failed' ? '#9b1219' : r.state === 'run' ? '#0f5c56' : '#e3eeec',
+        fg: r.state ? '#ffffff' : '#10201f',
+        said: r.state === 'done' ? ', done' : r.state === 'run' ? ', running' : r.state === 'failed' ? ', failed' : '',
+      })),
+      hasLines: !!(last && (last.lines.length || last.error)),
+      runLines: last
+        ? last.lines
+            .concat(last.error && !last.lines.includes(last.error) ? [last.error] : [])
+            .slice(-8)
+            .join('\n')
+        : '',
+      noJobs: !v.jobs.length,
+      hasJobs: !!v.jobs.length,
+      rows: v.jobs.map((j) => {
+        const st = j.ready
+          ? [size(j.size), '#e6f6ee', '#07452f']
+          : j.state === 'running' || j.state === 'queued'
+            ? ['Being made', '#e8f0fb', '#123a6b']
+            : j.state === 'failed'
+              ? ['Failed', '#fde8e6', '#7a0f15']
+              : j.elsewhere
+                ? ['On ' + j.server, '#f1f7f6', '#10201f']
+                : ['Removed', '#f1f7f6', '#4f6563'];
+        return {
+          when: j.started ? moment_(j.started) : '',
+          period: LOG_SINCE[j.since] || j.since,
+          servers: which(j),
+          by: j.by,
+          state: st[0],
+          bg: st[1],
+          fg: st[2],
+          detail:
+            j.state === 'failed'
+              ? j.error
+              : j.ready && j.missed.length
+                ? 'Missing: ' + j.missed.join('; ')
+                : j.state === 'done' && !j.ready && !j.elsewhere
+                  ? 'Zips are kept ' + v.keepHours + ' hours.'
+                  : '',
+          ready: j.ready,
+          take: () => saveFrom('GET', '/api/logs/' + j.id + '/zip'),
+          takeLabel: 'Download the logs of ' + (j.started ? moment_(j.started) : ''),
+        };
+      }),
+      cmds: 'cd ' + app + '\nsudo bash scripts/logs.sh',
+    };
+  }
+}
+
 class Deployment extends Base {
   state = {
     v: null,
@@ -18677,6 +18798,7 @@ class Replication extends Base {
 
 const PAGES = {
   Deployment,
+  Logs,
   FirstStart,
   MaintAdmins,
   MaintLocked,

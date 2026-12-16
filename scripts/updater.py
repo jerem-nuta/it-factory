@@ -4,6 +4,9 @@
 From 2.2 it also turns the add-ons on and off, as asked in Administration, Add-ons: only the actions of ADDONS, a fixed list of
 the setup scripts of the add-ons, never a command typed in the page.
 
+2.3b: with --logs it is the logs service (it-factory-logs.service, apart, so that it answers while an update runs): it makes
+the zip asked in Maintenance, Logs with scripts/logs.py (secrets masked), readable by IT Factory only, kept one day.
+
 It runs on the server as root, started by systemd when IT Factory leaves a request in /var/lib/it-factory-updates/requests.
 IT Factory itself cannot change its own files: its container is read-only. This program only ever installs code from a Git tag
 signed by a key listed in /etc/it-factory/update-signers, and that continues from the version in use.
@@ -46,6 +49,10 @@ HA = {"key-install": [], "hostkey": ["ip"], "check-key": [], "add": ["ip", "name
       "add-two": ["ip", "name", "site", "fp", "ip", "name", "site", "fp"], "remove": ["name"], "primary": ["name"], "drill": []}
 HA_MAX = 150 * 60  # installing Docker and copying the database on a new server; the service allows 160
 STEP = re.compile(r"^STEP (\d{1,2}) (.{1,200})$")
+# 2.3b: Maintenance, Logs (--logs). IT Factory runs as user and group 10001: the zip is root's, readable by its group only.
+LOGS_SINCE, LOGS_WHICH = ("1h", "24h", "7d"), ("this", "all")
+LOGS_MAX = 30 * 60  # the zip of every server, over SSH; the service allows 35
+LOGS_KEEP, LOGS_AGE, APP_GID = 5, 86400, 10001
 
 
 def conf() -> dict:
@@ -206,6 +213,34 @@ def addon(job: str, by: str, name: str, turn: str) -> None:
     hello()
 
 
+def follow(p: subprocess.Popen, st: dict, path: str) -> None:
+    """Read what a script says: its steps (STEPS a|b|c, then STEP n label), and FINGERPRINT and RESULT for the page.
+
+    Every other line is shown as it comes, the last 80.
+    """
+    said = time.time()
+    for raw in p.stdout:
+        line = raw.rstrip()[:300]
+        if line.startswith("STEPS "):
+            st["steps"] = [{"label": x[:200], "state": ""} for x in line[6:].split("|")][:20]
+        elif (m := STEP.match(line)) and st["steps"]:
+            n = min(int(m.group(1)), len(st["steps"])) - 1
+            for i, s in enumerate(st["steps"]):
+                s["state"] = "done" if i < n else "run" if i == n else s["state"] if s["state"] == "failed" else ""
+        elif line.startswith("FINGERPRINT "):
+            st["fingerprint"] = line[12:80]
+        elif line.startswith("RESULT "):
+            try:
+                st["result"] = json.loads(line[7:])
+            except ValueError:
+                pass
+        else:
+            st["lines"] = (st["lines"] + [line])[-80:]
+        if time.time() - said > 1:
+            write(path, st)
+            said = time.time()
+
+
 def ha(job: str, by: str, op: str, args: list[str]) -> None:
     """2.3b: run one op of Deployment and recovery.
 
@@ -220,28 +255,8 @@ def ha(job: str, by: str, op: str, args: list[str]) -> None:
                          env={**os.environ, "HA_JOB": job, "HA_SECRETS": SECRETS, "HA_BY": by})
     timer = threading.Timer(HA_MAX, p.kill)
     timer.start()
-    said = time.time()
     try:
-        for raw in p.stdout:
-            line = raw.rstrip()[:300]
-            if line.startswith("STEPS "):
-                st["steps"] = [{"label": x[:200], "state": ""} for x in line[6:].split("|")][:20]
-            elif (m := STEP.match(line)) and st["steps"]:
-                n = min(int(m.group(1)), len(st["steps"])) - 1
-                for i, s in enumerate(st["steps"]):
-                    s["state"] = "done" if i < n else "run" if i == n else s["state"] if s["state"] == "failed" else ""
-            elif line.startswith("FINGERPRINT "):
-                st["fingerprint"] = line[12:80]
-            elif line.startswith("RESULT "):
-                try:
-                    st["result"] = json.loads(line[7:])
-                except ValueError:
-                    pass
-            else:
-                st["lines"] = (st["lines"] + [line])[-80:]
-            if time.time() - said > 1:
-                write(path, st)
-                said = time.time()
+        follow(p, st, path)
         rc = p.wait()
     finally:
         timer.cancel()
@@ -256,6 +271,78 @@ def ha(job: str, by: str, op: str, args: list[str]) -> None:
         st["error"] = next((x for x in reversed(st["lines"]) if x.strip()), "It stopped.")[:300] if rc > 0 else f"Stopped after {HA_MAX // 60} minutes."
     write(path, st)
     hello()
+
+
+def logs(job: str, by: str, since: str, which: str) -> None:
+    """2.3b: Maintenance, Logs. scripts/logs.py makes the zip (secrets masked); it becomes readable by IT Factory only."""
+    path, part, out = f"{U}/status/{job}.json", f"{U}/logs/{job}.zip.part", f"{U}/logs/{job}.zip"
+    st = {"id": job, "action": "logs", "since": since, "which": which, "by": by, "state": "running", "started": now(), "startedAt": utc(),
+          "lines": [], "steps": []}
+    write(path, st)
+    cmd = ["python3", "scripts/logs.py", "--since", since, "--out", part, "--progress", "--by", by, *(["--all"] if which == "all" else [])]
+    p = subprocess.Popen(cmd, cwd=APP, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,  # noqa: S603, S607  fixed, checked
+                         text=True, errors="replace")
+    timer = threading.Timer(LOGS_MAX, p.kill)
+    timer.start()
+    try:
+        follow(p, st, path)
+        rc = p.wait()
+    finally:
+        timer.cancel()
+    if rc == 0 and os.path.isfile(part):
+        try:
+            os.chown(part, 0, APP_GID)
+        except PermissionError:
+            pass  # the tests run it as a plain user
+        os.chmod(part, 0o640)
+        os.replace(part, out)
+        name = str((st.get("result") or {}).get("file") or "")
+        st |= {"file": name if re.fullmatch(r"it-factory-logs-[a-z0-9-]{1,40}-\d{8}-\d{4}\.zip", name) else f"it-factory-logs-{job}.zip",
+               "size": os.path.getsize(out)}
+    elif os.path.exists(part):
+        os.remove(part)
+    for s in st["steps"]:
+        if s["state"] == "run":
+            s["state"] = "done" if rc == 0 else "failed"
+    st |= {"state": "done" if rc == 0 and os.path.isfile(out) else "failed", "rc": rc, "ended": now(), "endedAt": utc()}
+    if st["state"] == "failed":
+        st["error"] = next((x for x in reversed(st["lines"]) if x.strip()), "It stopped.")[:300] if rc >= 0 else f"Stopped after {LOGS_MAX // 60} minutes."
+    write(path, st)
+
+
+def clean_logs() -> None:
+    """The zips of logs go after a day, and only the newest few are kept."""
+    try:
+        files = sorted((f for f in os.listdir(f"{U}/logs") if f.endswith((".zip", ".zip.part"))), key=lambda f: -os.path.getmtime(f"{U}/logs/{f}"))
+    except OSError:
+        return
+    for n, f in enumerate(files):
+        age = time.time() - os.path.getmtime(f"{U}/logs/{f}")
+        if (f.endswith(".part") and age > LOGS_MAX + 300) or (f.endswith(".zip") and (n >= LOGS_KEEP or age > LOGS_AGE)):
+            os.remove(f"{U}/logs/{f}")
+
+
+def main_logs() -> int:
+    """2.3b: the logs service (--logs): the requests of Maintenance, Logs, in logs/requests, apart from the updater's."""
+    os.makedirs(f"{U}/logs/requests", exist_ok=True)
+    os.makedirs(f"{U}/status", exist_ok=True)
+    for name in sorted(os.listdir(f"{U}/logs/requests")):
+        path = f"{U}/logs/requests/{name}"
+        req = read(path, {})
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        job, by = str(req.get("id", "")), re.sub(r"[\x00-\x1f\x7f]", "", str(req.get("by", "")))[:120]
+        if not ID.match(job) or req.get("action") != "logs" or req.get("since") not in LOGS_SINCE or req.get("which") not in LOGS_WHICH:
+            continue
+        try:
+            logs(job, by, req["since"], req["which"])
+        except Exception as e:  # noqa: BLE001 - always leave an answer for the page
+            st = read(f"{U}/status/{job}.json", {"id": job})
+            write(f"{U}/status/{job}.json", {**st, "state": "failed", "error": f"The logs service stopped: {e}"})
+    clean_logs()
+    return 0
 
 
 # ---------- checks
@@ -467,6 +554,8 @@ def back(job: str, by: str) -> None:
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--logs"]:
+        return main_logs()
     for d in ("inbox", "requests", "status"):
         os.makedirs(f"{U}/{d}", exist_ok=True)
     hello()
@@ -503,6 +592,7 @@ def main() -> int:
         for f in os.listdir(f"{U}/{d}"):
             if time.time() - os.path.getmtime(f"{U}/{d}/{f}") > 7 * 86400:
                 os.remove(f"{U}/{d}/{f}")
+    clean_logs()
     return 0
 
 

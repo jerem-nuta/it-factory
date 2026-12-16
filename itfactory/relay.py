@@ -24,7 +24,7 @@ from .core import put_setting
 from .tables import RelayFile, Task, now
 
 log = logging.getLogger("itfactory")
-KINDS = ("update", "addon", "ha")  # 2.3b: ha, the ops of Deployment and recovery
+KINDS = ("update", "addon", "ha", "logs")  # 2.3b: ha, the ops of Deployment and recovery; logs, Maintenance, Logs
 END = {"checked": "done", "done": "done", "refused": "failed", "failed": "failed", "rolledback": "failed"}
 EVERY = 3  # seconds between two looks
 LOCK = threading.Lock()
@@ -48,7 +48,8 @@ def _write(job: str, request: dict, data: bytes | None) -> None:
     if data is not None:
         with open(os.path.join(config.UPDATES_DIR, "inbox", job + ".bundle"), "wb") as f:
             f.write(data)
-    path = os.path.join(config.UPDATES_DIR, "requests", job + ".json")
+    # 2.3b: a zip of logs goes to the logs service (logs/requests), which answers even while the updater works
+    path = os.path.join(config.UPDATES_DIR, *(("logs", "requests") if request.get("action") == "logs" else ("requests",)), job + ".json")
     with open(path + ".part", "w") as f:
         json.dump(request, f)
     os.replace(path + ".part", path)

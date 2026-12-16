@@ -6,6 +6,7 @@
 #   sudo bash scripts/ha.sh servers             2.3b: the servers of IT Factory, as Deployment and recovery shows them
 # 2.3b: Maintenance, Deployment and recovery runs these through the updater (scripts/updater.py, a fixed list):
 #   hostkey IP, key-install, check-key, add IP NAME SITE FINGERPRINT, remove NAME, primary NAME
+# 2.3b: scripts/logs.py --all runs logs-of IP SINCE (the zip of another server, made there by remote-logs)
 # On the other servers this script is /usr/local/sbin/it-factory-ha, run through sudo with the servers' key: ops remote-* only.
 # Point the DNS name of IT Factory, and the syslog of each Prism Central, to the moving address, never to a server:
 # when a server is added, removed or lost, the address moves and nothing else changes.
@@ -710,6 +711,20 @@ r_key() {  # the private servers' key on standard input, root only, so that this
   mv -f "$KEY.new" "$KEY"
 }
 
+# 2.3b: Maintenance, Logs, every server (scripts/logs.py --all): the zip of another server, made there, on standard output.
+logs_of() {  # IP SINCE
+  is_v4 "$1" || die "Not an address."
+  [[ "$2" =~ ^(1h|24h|7d)$ ]] || die "The period is 1h, 24h or 7d."
+  [ -s "$KEY" ] || die "This server has no servers' key: make it in Maintenance, Deployment and recovery."
+  on "$1" remote-logs "$2" < /dev/null
+}
+
+r_logs() {  # SINCE: the zip of the logs of this server, on standard output; secrets masked here, before they leave
+  [[ "$1" =~ ^(1h|24h|7d)$ ]] || die "The period is 1h, 24h or 7d."
+  [ -f scripts/logs.py ] || die "$(hostname -s) has no scripts/logs.py: it runs a version of IT Factory before 2.3b."
+  exec python3 scripts/logs.py --since "$1" --stdout
+}
+
 r_list() {  # the list of servers, on standard input, kept here
   install -d -m 700 /etc/it-factory
   python3 -c 'import json, sys; json.dump(json.load(sys.stdin), sys.stdout)' > "$HAJSON.new" && chmod 644 "$HAJSON.new" && mv -f "$HAJSON.new" "$HAJSON"
@@ -747,5 +762,7 @@ case "${1:-}" in
   remote-dropkey) r_dropkey "${2:-}";;
   remote-key) r_key;;
   remote-list) r_list;;
+  logs-of) logs_of "${2:-}" "${3:-}";;
+  remote-logs) r_logs "${2:-}";;
   *) sed -n '2,11p' "$0"; exit 1;;
 esac

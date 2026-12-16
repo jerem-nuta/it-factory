@@ -168,9 +168,9 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
 
 
 GETS_ADMIN = ["/api/public", "/api/state", "/api/monitor?period=day", "/api/monitor?period=week", "/api/monitor/dashboard.json", "/api/scans", "/api/prism-subnets",
-              "/api/audit?q=", "/api/free-subnets/suggest", "/api/vpcs/prism", "/api/tasks", "/api/dns", "/api/monitor/servers"]
+              "/api/audit?q=", "/api/free-subnets/suggest", "/api/vpcs/prism", "/api/tasks", "/api/dns", "/api/monitor/servers", "/api/first-start"]  # 2.3b
 # 2.3: the pages of the Maintenance view, read by a maintenance admin only
-GETS_MAINT = ["/api/updates", "/api/replication", "/api/db/job", "/api/addons", "/api/maint-admins"]
+GETS_MAINT = ["/api/updates", "/api/replication", "/api/db/job", "/api/addons", "/api/maint-admins", "/api/ha", "/api/logs"]  # 2.3b: ha, logs
 
 
 TiB, GiB = 1024 ** 4, 1024 ** 3
