@@ -1,6 +1,6 @@
 # IT Factory: deployment, testing and migrations
 
-Version 2.2, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. IT Factory 2.2 is installed new, on an empty server, as below. New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server sized for 5 Prism Centrals and 10,000 VMs, [Flow logs](#step-28-flow-logs-optional) (the hit logs of Flow Network Security, received over syslog, for VM traffic), and [ZTF for cluster deployment](#step-29-ztf-for-cluster-deployment-optional), both as add-ons off by default. [Ask for a subnet](#step-31-ask-for-a-subnet-optional), [AD passwords](#step-32-ad-passwords-optional) and [Clusters to deploy](#step-33-clusters-to-deploy-optional). What came with each version is in README.md.
+Version 2.2, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. IT Factory 2.2 is installed new, on an empty server, as below. New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server sized for 5 Prism Centrals and 10,000 VMs, [Flow logs](#step-28-flow-logs-optional) (the hit logs of Flow Network Security, received over syslog, for VM traffic), and [ZTF for cluster deployment](#step-29-ztf-for-cluster-deployment-optional), both as add-ons off by default, turned on or off in **Administration, Add-ons**. [Ask for a subnet](#step-31-ask-for-a-subnet-optional), [AD passwords](#step-32-ad-passwords-optional), [Clusters to deploy](#step-33-clusters-to-deploy-optional) and [the Dependency map in three views](#step-34-the-dependency-map-in-three-views), with the pages of a cluster and of a VM. What came with each version is in README.md.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -216,7 +216,7 @@ You see `/data/docker` with `name=selinux`, then `RequiresMountsFor=/data`, then
 
 Is your address different? Use yours instead, here and in 2.2.
 
-**2.2 Send the code.** On your PC, the Git folder and the code are apart (2.2): `Documents/NUTANIX/it-factory/.git` holds the history, `Documents/NUTANIX/it-factory/sources` the code. Unzip the sources zip you received (`it-factory-2.2-wip-…-sources.zip`) into `Documents/NUTANIX/it-factory`: it makes `sources`. Then, in Git Bash, once:
+**2.2 Send the code.** On your PC, the Git folder and the code are apart (2.2): `Documents/NUTANIX/it-factory/.git` holds the history, `Documents/NUTANIX/it-factory/sources` the code. Unzip the sources zip you received (`it-factory-2.2-sources.zip`) into `Documents/NUTANIX/it-factory`: it makes `sources`. Then, in Git Bash, once:
 
 ```bash
 cd ~/Documents/NUTANIX/it-factory
@@ -839,6 +839,8 @@ People choose a form in **IT demands, Forms**, fill it, and **Send the demand**.
 
 **What runs on the clusters** (from 2.1). At each reading, a Prism Central is also asked, still with the Viewer role and only reading: the subnets (`GET /api/networking/v4.0/config/subnets`), the VMs (`/api/vmm/v4.0/ahv/config/vms` and `esxi/config/vms`), the user name of each owner (`/api/iam/v4.0/authn/users`), the project of each VM (`POST /api/nutanix/v3/vms/list`: a v3 list is asked by POST, it changes nothing), the storage containers and their usage, the volume groups and their disks, and the statistics of each cluster for the last hour (`/api/clustermgmt/v4.0/stats/clusters/{id}`). Each part is read on its own: a Prism that refuses one (an older version, a missing licence) keeps the others, and what was read before stays. They show in **Network** (Step 13: From Prism, VMs) and on each cluster's page, **Capacity and storage**: CPU, memory and storage with what is used, the VMs and what they were given, the containers (size, used, copies, compression, deduplication, erasure coding) and the volume groups (the largest 20; at most 100 are measured at each reading). The reading also records which Prism Central manages each cluster, for the map by levels (Step 11). Up to 5,000 VMs for each hypervisor are read.
 
+**For the Dependency map** (from 2.2). Still with the Viewer role, and only reading: the categories (`GET /api/prism/v4.0/config/categories`), the protection policies (`/api/datapolicies/v4.0/config/protection-policies`), the VPCs (`/api/networking/v4.0/config/vpcs`), and the protection domains of each Prism Element, asked to Prism Central, which passes the call on (`/PrismGateway/services/rest/v2.0/protection_domains?proxyClusterUuid=...`). From the VMs already read: each VM's categories, disks, host and the subnet of each card. Each VM's address goes in its subnet of Network under the VM's name, with the function `VM, from` and the name of the Prism Central: an address someone took by hand stays theirs, and an address whose VM is gone or moved is released at the next reading. The VPCs and their overlay subnets are offered in **VPCs and overlay**, **From Prism** ([Step 34](#step-34-the-dependency-map-in-three-views)). A Prism Central that refuses one of these keeps what was read before; the protection domains through Prism Central were checked against a stand-in, not a real Prism Central: if your Prism Central refuses to pass the call on, the Protection tab says **Not read yet** for its clusters.
+
 **Nutanix on ESXi or Hyper-V** (from 2.0e). IT Factory reads the hypervisor of each host: a cluster whose hosts run ESXi becomes a **Nutanix ESXi cluster** (Hyper-V: **Nutanix Hyper-V cluster**), its hosts' addresses are **ESXi host**, and its nodes get the ESXi **Host client** (`https://<host>/ui`, as root), SSH as root and IPMI. Prism gives the virtual switches of AHV only, so the network of ESXi nodes (vSwitches, port groups, in vCenter) stays what you entered. A cluster made from Prism before 2.0e as an AHV cluster is corrected the next time you **Look for clusters, nodes and CVMs**: it shows **AHV cluster → Nutanix ESXi cluster (its hosts run ESXi)** and **Host addresses now ESXi host on …**; tick it and **Add or change**.
 
 IT Factory must trust the certificate of Prism: if Prism has your own CA's certificate, publish that CA in **Certificates** (as for API forms). When the reading says the certificate is not signed by a trusted CA, press **Look at its certificates**: see [Step 26](#step-26-trust-the-ca-of-a-server-optional). Each reading, and each version that changed, is written in **Activity**; a reading that fails says why, on the component's page.
@@ -948,7 +950,7 @@ From 2.2. Nothing to install. In IT Factory, under your name in the menu, click 
 - **A change** (save, delete, turn on, approve) is shown but never sent: a yellow note says **Demo: this change is not saved**. **Show** on a password gives `demo-only-not-a-real-password`.
 - If the window does not open, allow pop-ups for your IT Factory address in the browser.
 
-To show IT Factory with no server (on a laptop, in a meeting), open `samples/it-factory-demo.html` in a browser, with a double-click from its folder: the same demo in one file. It opens on the admin view; **See it as a user** switches. In the zips up to `it-factory-2.2-wip-8005338`, this file stopped on the sign-in page on Windows: use the one of a newer zip.
+To show IT Factory with no server (on a laptop, in a meeting), open `samples/it-factory-demo.html` in a browser, with a double-click from its folder: the same demo in one file. It opens on the admin view; **See it as a user** switches.
 
 **For the developer:** the sample lab is made by `tests/make_demo.py`, on an empty test database like the tests (its name must contain `test`: everything in it is erased). After a change of the interface or the API, make it again, then build:
 
@@ -1075,6 +1077,30 @@ Deployment is finished. Go to Part 2.
 ---
 
 # Part 2. Testing
+
+## Step 34. The Dependency map in three views
+
+From 2.2. Nothing to install: the map is built from Components and from what each Prism Central says ([Step 24](#step-24-versions-from-prism-optional)); VM traffic comes from Flow logs ([Step 28](#step-28-flow-logs-optional)).
+
+**Where:** your browser, **Dependency map**. Three views, then the older ones under **Other views** (By levels, Map, Tree, List, Start order: unchanged).
+
+- **Where it runs:** each Prism Central is a frame with its clusters as cards: capacity (CPU, memory, storage used), VMs, storage containers, volume groups, subnets, protection, or **Not protected** in red. Clusters without a Prism Central are apart; the switch fabrics are below (click one: the clusters cabled to it light up). **Open a VM** finds a VM by its name or address.
+- **What it needs:** one service in the middle (a component that is not a Prism Central, a cluster, a node, a CVM or a switch), what it needs on the left, what uses it on the right. **+N more** goes one step further, **Fold** puts it back, a box goes to the middle with a click, **Back** returns. A dashed arrow: it works with limits without it. Where a service runs is a tag (`on anna · pc-workload1`), never a line. **If it stops** lists what stops with it and what works with limits.
+- **VM traffic:** the last 24 hours of Flow logs, by group: the AppType category of a VM, a component that has the address, or the address alone. The group in the middle, who talks to it on the left, what it talks to on the right, the ports on the arrows (dashed: dropped), and the table of every flow with its connections, actions and policies.
+
+**The page of a cluster** opens on top of the page you are on: click a cluster card, a cluster in Environments (**Clusters**, then a button per tab), or **Its page** in **Administration, Components**, list. Tabs: **Overview** (its nodes with host, CVM and IPMI addresses, what stops if it stops), **Storage** (containers, RF, used, compression, deduplication, erasure coding), **Volume groups**, **Networks** (its subnets of Network, their name on the cluster, VLAN, AHV IPAM pool), **Protection** (protection domains of Prism Element, protection policies of Prism Central with their RPO and where they replicate) and **VMs** (by AppType, with a search, 200 at a time).
+
+**The page of a VM:** from the VMs of a cluster, from Open a VM, from **VM page** next to its address in a subnet of Network, or from the traffic of another VM. Its categories, where it runs (Prism Central, cluster, host, storage container), its disks, its subnets (the subnet of Network that holds each address, given by the cluster's IPAM pool or static), what protects it or **Not protected**, and its traffic: a small map and a table. **Escape** closes it; **Back to the cluster** goes back.
+
+**An admin makes VMs components:** in the page of a cluster, **VMs**, tick them, then **Make the VMs ticked components**. Each becomes a component of type **VM** that needs its cluster, so it is in What it needs and in what stops with the cluster; its addresses follow the VM at each reading. A VM whose name a component already has is left out and said.
+
+**Overlay subnets from Prism:** **Administration, VPCs and overlay**, **From Prism** lists the overlay subnets each Prism Central has and IT Factory has not, with what adding each one does: added to its VPC here, or a new VPC with the routing read from Prism (No-NAT when the VPC announces routable prefixes or its external subnet has no NAT) and the external network of the same name. A No-NAT subnet that overlaps the physical network or a routed subnet of another VPC is **Refused**, as in **Add a VPC**; one behind NAT that overlaps Network is allowed and said. Tick, then **Add**: nothing changes before, and nothing is changed in Prism.
+
+**Components, list:** a **Capacity** column for each cluster, and **Sort by** CPU, memory or storage used.
+
+**Environments:** **All**, **Servers** and **Clusters**, each with its count, and an **Environment** filter.
+
+**Activity** says `VMs made components` and `Overlay subnets added from Prism`. **Check:** open **Dependency map**: your Prism Centrals and their clusters are there with their capacity, after a reading. Open a cluster, then **VMs**, then a VM.
 
 ## Test 1. Automated tests
 

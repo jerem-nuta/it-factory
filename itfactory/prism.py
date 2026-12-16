@@ -28,6 +28,8 @@ the Prism Central, its AHV clusters, their nodes and CVMs. Each version keeps wh
 2.2, for the pages of a cluster and of a VM on the Dependency map:
     GET /api/prism/v4.0/config/categories                    the name of each category (AppType: Web), on the VMs and the policies
     GET /api/datapolicies/v4.0/config/protection-policies    the protection policies: their categories, RPO, where they replicate
+    GET /api/networking/v4.0/config/vpcs                     the VPCs: their external subnet and routable prefixes, for the
+                                                             overlay subnets offered in VPCs and overlay
     GET /PrismGateway/services/rest/v2.0/protection_domains?proxyClusterUuid={cluster}   the protection domains of each Prism
                                                              Element, passed on by Prism Central: their VMs, schedule, remote sites
     and, in the answer of the VMs already read: each VM's categories, disks, host and the subnet of each of its cards.
@@ -45,7 +47,7 @@ from sqlalchemy import select
 
 from . import crypto, db, web
 from .core import put_setting, record
-from .tables import Account, AccountPassword, Element, now
+from .tables import Account, AccountPassword, Element, IpAddress, Subnet, now
 
 # 2.0d: a Nutanix cluster runs AHV, ESXi or Hyper-V. Each has its own type, its own role for the hosts' addresses and its own
 # platform in New cluster; Prism says which from each host's hypervisor (fullName) or the cluster's hypervisorTypes.
@@ -295,6 +297,15 @@ def _vms(get, path: str, hyp: str) -> list[dict]:
     return out
 
 
+def _vpcs(get) -> list[dict]:
+    """2.2: the VPCs of Flow Virtual Networking: their external subnets, and whether they announce routable prefixes (No-NAT)."""
+    out = []
+    for x in _pages(get, "/api/networking/v4.0/config/vpcs"):
+        exts = [str(e.get("subnetReference") or "") for e in x.get("externalSubnets") or [] if isinstance(e, dict)]
+        out.append({"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:63], "exts": [e for e in exts if e], "routed": bool(x.get("externallyRoutablePrefixes"))})
+    return out
+
+
 def _categories(get) -> dict[str, str]:
     """2.2: category extId -> "Key: Value", such as AppType: Web."""
     return {str(x.get("extId")): f"{x.get('key', '')}: {x.get('value', '')}"[:120] for x in _pages(get, "/api/prism/v4.0/config/categories", VM_PAGES) if x.get("extId")}
@@ -452,7 +463,7 @@ def inventory(get, cluster_ids: list[str]) -> dict:
             x["used"] = st.get("storageUsageBytes", st.get("controllerUserBytes"))
     cats = _try(_categories, get)
     return {"subnets": _try(_subnets, get), "vms": vms, "containers": containers, "vgs": _try(_vgs, get), "stats": _try(_stats, get, cluster_ids),
-            "cats": cats, "pps": _try(_policies, get), "pds": _all_pds(get, cluster_ids)}
+            "cats": cats, "pps": _try(_policies, get), "pds": _all_pds(get, cluster_ids), "vpcs": _try(_vpcs, get)}
 
 
 def _v2(c: dict, hosts: list) -> dict:
@@ -575,6 +586,61 @@ def nets_key(pc: Element | str) -> str:
     return f"pcnets:{pc if isinstance(pc, str) else pc.id}"
 
 
+def vpcs_key(pc: Element | str) -> str:
+    """2.2: where the VPCs and overlay subnets one Prism Central has are kept, to be offered in VPCs and overlay (From Prism)."""
+    return f"pcvpcs:{pc if isinstance(pc, str) else pc.id}"
+
+
+def vm_mark(pc: Element) -> str:
+    """2.2: how an address recorded from a reading is marked in Network, in its Function."""
+    return f"VM, from {pc.name}"[:60]
+
+
+def keep_vm_addresses(s, pc: Element, vms: list[dict]) -> str:
+    """2.2: each VM's address goes in its subnet of Network under the VM's name, marked from this Prism Central.
+
+    An address someone took by hand stays theirs; a marked one whose VM is gone or moved is released. The components made
+    from VMs follow their VM's addresses.
+    """
+    nets = []
+    for x in s.scalars(select(Subnet)):
+        try:
+            nets.append((x.id, ipaddress.ip_network(x.cidr, strict=False)))
+        except ValueError:
+            continue
+    want: dict[tuple[str, str], str] = {}
+    for v in vms:
+        for a in v.get("ips") or []:
+            try:
+                ip = ipaddress.ip_address(a)
+            except ValueError:
+                continue
+            sid = next((i for i, n in nets if ip.version == n.version == 4 and ip in n), None)
+            if sid:
+                want[(sid, str(ip))] = v["name"][:63]
+    mark = vm_mark(pc)
+    rows = {(r.subnet_id, r.ip): r for r in s.scalars(select(IpAddress).where(IpAddress.subnet_id.in_({k[0] for k in want}) | (IpAddress.fn == mark)))}
+    added = changed = gone = 0
+    for k, host in want.items():
+        r = rows.get(k)
+        if r is None:
+            s.add(IpAddress(subnet_id=k[0], ip=k[1], host=host, fqdn="", fn=mark, owner=""))
+            added += 1
+        elif r.fn == mark and r.host != host:
+            r.host = host
+            changed += 1
+    for k, r in rows.items():
+        if r.fn == mark and k not in want:
+            s.delete(r)
+            gone += 1
+    by_id = {v["id"]: v for v in vms if v.get("id")}
+    for e in s.scalars(select(Element).where(Element.kind == "VM")):
+        v = by_id.get(((e.meta or {}).get("vm") or {}).get("id", ""))
+        if v is not None and list(e.ips or []) != v["ips"][:8]:
+            e.ips = v["ips"][:8]
+    return f"VM addresses in Network: {added} added, {changed} renamed, {gone} released" if added or changed or gone else ""
+
+
 def _sum(rows: list[dict], k: str):
     return sum(r.get(k) or 0 for r in rows) or None
 
@@ -593,9 +659,20 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
     if subs is not None:
         put_setting(s, nets_key(pc), {"at": when, "pc": pc.name, "nets": [x | {"clname": names.get(x["cluster"], "")} for x in subs][:3000]})
         words.append(f"{len(subs)} subnet(s)")
+    if subs is not None and got.get("vpcs") is not None:  # 2.2: each VPC with its overlay subnets, routed (No-NAT) or behind NAT
+        rows = []
+        for v in got["vpcs"]:
+            ext = next((by_sub[e] for e in v["exts"] if e in by_sub), None)
+            nat = not v["routed"] and (ext is None or ext.get("nat") is not False)
+            rows.append({"name": v["name"], "mode": "nat" if nat else "nonat", "ext": ext["name"] if ext else "",
+                         "subnets": [{"name": x["name"], "cidr": x["cidr"], "gw": x["gw"]} for x in subs if x["type"] == "OVERLAY" and x["vpc"] == v["id"] and x["cidr"]][:64]})
+        put_setting(s, vpcs_key(pc), {"at": when, "pc": pc.name, "vpcs": rows[:500]})
+        words.append(f"{len(rows)} VPC(s)")
     vms, conts, vgs, stats = got.get("vms"), got.get("containers"), got.get("vgs"), got.get("stats") or {}
     if vms is not None:
         words.append(f"{len(vms)} VM(s)")
+        moved = keep_vm_addresses(s, pc, vms)
+        words += [moved] if moved else []
     # 2.2: names for the pages of a cluster and a VM
     cats, pps, pds = got.get("cats") or {}, got.get("pps"), got.get("pds")
     host_names = {h["id"]: h["name"] for h in got["hosts"] if h.get("id")}

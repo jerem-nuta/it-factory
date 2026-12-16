@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from ..core import Ctx, Stop, admin, get_setting, put_setting
-from ..tables import Element, Subnet, Vpc, VpcExternal, new_id, now
+from ..tables import Element, Setting, Subnet, Vpc, VpcExternal, new_id, now
 
 router = APIRouter(prefix="/api")
 PLATFORMS = {"nutanix": "VPC", "nsx": "Tier-1 gateway"}
@@ -247,6 +247,102 @@ def import_vpcs(body: ImportIn, c: Ctx = Depends(admin)):
         added.append(b.name)
     if added:
         c.audit("VPCs imported", "", ", ".join(added)[:900])
+    return c.done(added=added)
+
+
+# ---------- 2.2: From Prism, the overlay subnets each Prism Central has
+
+def prism_rows(s) -> dict:
+    """The overlay subnets read from the Prism Centrals that IT Factory has not, and what adding each one does.
+
+    A routed (No-NAT) subnet that overlaps the physical network or a routed subnet of another VPC is refused, as Add a VPC refuses
+    it; one behind NAT that overlaps Network is allowed and said.
+    """
+    have = {v.name.lower(): v for v in s.scalars(select(Vpc))}
+    phys = physical(s)
+    routed = [(v.name, x["name"], ipaddress.IPv4Network(x["cidr"])) for v in have.values() if v.mode == "nonat" for x in v.subnets or []]
+    rows, read = [], []
+    for row in s.scalars(select(Setting).where(Setting.key.like("pcvpcs:%"))):
+        val = row.value or {}
+        read.append({"pc": val.get("pc", ""), "at": val.get("at", "")})
+        for v in val.get("vpcs") or []:
+            mine = have.get(v["name"].lower())
+            for x in v.get("subnets") or []:
+                if mine and any(o["cidr"] == x["cidr"] for o in mine.subnets or []):
+                    continue
+                try:
+                    n = ipaddress.IPv4Network(x["cidr"])
+                except ValueError:
+                    continue
+                mode, bad, warn = (mine.mode if mine else v["mode"]), "", ""
+                word = "No-NAT" if mode == "nonat" else "NAT"
+                if not re.match(NAME, v["name"]):
+                    bad = "Its VPC name has characters a VPC name here does not take: rename it in Prism first."
+                elif not 16 <= n.prefixlen <= 30:
+                    bad = f"A range from /16 to /30 only: {n} is not added."
+                elif mode == "nonat":
+                    o = next(((a, b) for a, b, c in routed if c.overlaps(n) and a.lower() != v["name"].lower()), None)
+                    p = next((label for label, pn in phys if pn.overlaps(n)), None)
+                    bad = (f"Overlaps {o[1]} in {o[0]}: two routed ranges cannot be the same. Not added." if o else
+                           f"Overlaps {p} of the physical network: a No-NAT VPC announces it to the lab by BGP. Change it in Prism first." if p else "")
+                else:
+                    p = next((label for label, pn in phys if pn.overlaps(n)), None)
+                    warn = f"Overlaps {p} in Network: allowed, the VPC is behind NAT." if p else ""
+                what = (f"Adds to {mine.name} ({'No-NAT' if mine.mode == 'nonat' else 'NAT'})." if mine else
+                        f"New VPC {v['name']}, {word}" + (f", on {v['ext']}" if v.get("ext") else "") + ", with this subnet.")
+                rows.append({"key": f"{v['name']}|{n}", "vpc": v["name"], "name": x["name"][:40], "cidr": str(n), "gw": x.get("gw", ""), "mode": mode, "ext": v.get("ext", ""),
+                             "pc": val.get("pc", ""), "what": what, "warn": warn, "bad": bad})
+    return {"rows": rows, "read": sorted(read, key=lambda r: r["pc"].lower())}
+
+
+@router.get("/vpcs/prism")
+def from_prism(c: Ctx = Depends(admin)):
+    """From Prism: GET /api/vpcs/prism. Admins only. Nothing changes until the subnets ticked are added."""
+    return prism_rows(c.s)
+
+
+class PrismIn(BaseModel):
+    """What the browser sends to POST /api/vpcs/prism/add."""
+    keys: list[str] = Field(min_length=1, max_length=500)
+
+
+@router.post("/vpcs/prism/add")
+def add_from_prism(body: PrismIn, c: Ctx = Depends(admin)):
+    """Add the overlay subnets ticked: POST /api/vpcs/prism/add. Admins only. Nothing is changed in Prism.
+
+    Each goes to its VPC here, made when it is not here yet, with the external network of the same name when its routing matches.
+
+    Activity: "Overlay subnets added from Prism".
+    """
+    rows = {r["key"]: r for r in prism_rows(c.s)["rows"]}
+    picked = [rows[k] for k in dict.fromkeys(body.keys) if k in rows and not rows[k]["bad"]]
+    if not picked:
+        raise Stop(409, "Nothing to add: the subnets ticked are refused, or already here.")
+    by_vpc: dict[str, list[dict]] = {}
+    for r in picked:
+        by_vpc.setdefault(r["vpc"], []).append(r)
+    exts = {x.name.lower(): x for x in c.s.scalars(select(VpcExternal))}
+    added = []
+    for name, rs in by_vpc.items():
+        row = next((v for v in c.s.scalars(select(Vpc)) if v.name.lower() == name.lower()), None)
+        more = [SubnetIn(name=r["name"], cidr=r["cidr"], gw=r["gw"]) for r in rs]
+        try:
+            if row is not None:
+                b = VpcIn(name=row.name, plat=row.platform, mode=row.mode, ext=row.external, t0=row.tier0, subnets=[SubnetIn(**x) for x in row.subnets or []] + more,
+                          fips=[FipIn(**f) for f in row.fips or []], bgp=BgpIn(**(row.bgp or {})))
+                v = check(c.s, b, row.id)
+                for k, val in v.items():
+                    setattr(row, k, val)
+                row.changed = now()
+            else:
+                x = exts.get(rs[0]["ext"].lower())
+                b = VpcIn(name=name, plat="nutanix", mode=rs[0]["mode"], ext=x.id if x is not None and x.nat == (rs[0]["mode"] == "nat") else "", subnets=more)
+                c.s.add(Vpc(id=new_id(), changed=now(), **check(c.s, b, "")))
+            c.s.flush()
+        except Stop as e:
+            raise Stop(400, f"{name}: {e.message}") from None
+        added += [f"{r['name']} {r['cidr']} in {name}" for r in rs]
+    c.audit("Overlay subnets added from Prism", "", ", ".join(added)[:3000])
     return c.done(added=added)
 
 

@@ -36,6 +36,7 @@
 </div>
 <div style="display: flex; flex-direction: column; gap: 24px; max-width: 1040px">
 <div role="group" aria-label="Part" style="display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 14px; background: #f8f0ef; align-self: flex-start"><sc-for list="{{ tabs }}" as="tb"><button type="button" onClick="{{ tb.pick }}" aria-pressed="{{ tb.on }}" style="min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; color: #2a1210; background: {{ tb.bg }}; font-weight: {{ tb.fw }}">{{ tb.name }}</button></sc-for></div>
+<sc-if value="{{ tList }}">{{ fromPrism }}</sc-if>
 <sc-if value="{{ tList }}"><section aria-labelledby="vp-list" style="display: flex; flex-direction: column; gap: 16px; padding: 24px; border: 1px solid #ecd9d7; border-radius: 16px">
 <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px"><h2 id="vp-list" style="margin: 0; font-size: 20px; font-weight: 700">VPCs and Tier-1 gateways</h2><button type="button" onClick="{{ addVpc }}" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 0; background: #2a1210; color: #ffffff">Add a VPC</button></div>
 <p style="margin: 0; color: #6b5552">Each one is an address space of its own: the same range may be used in two of them. The subnets of Network are the underlay.</p>

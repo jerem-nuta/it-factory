@@ -631,17 +631,24 @@ const TABS = [
   ['vm', 'VMs'],
 ];
 function Dialog({ title, sub, onClose, children, label }) {
-  const ref = React.useRef(null);
+  const ref = React.useRef(null),
+    closeRef = React.useRef(onClose);
+  closeRef.current = onClose;
   React.useEffect(() => {
     const prev = document.activeElement;
     if (ref.current) ref.current.focus();
-    return () => prev && prev.focus && prev.focus();
+    // Escape closes it wherever the focus is, also when the button pressed last became disabled
+    const key = (e) => e.key === 'Escape' && closeRef.current();
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('keydown', key);
+      if (prev && prev.focus) prev.focus();
+    };
   }, []);
   return h(
     'div',
     {
       onClick: (e) => e.target === e.currentTarget && onClose(),
-      onKeyDown: (e) => e.key === 'Escape' && onClose(),
       style: {
         position: 'fixed',
         inset: 0,
@@ -690,8 +697,10 @@ function Dialog({ title, sub, onClose, children, label }) {
   );
 }
 
-export function ClusterPage({ c, list, subnets, tab, setTab, close, openVm, loadVms, go }) {
+export function ClusterPage({ c, list, subnets, tab, setTab, close, openVm, loadVms, go, admin, makeComps }) {
   const [vms, setVms] = React.useState(null);
+  const [tick, setTick] = React.useState([]);
+  const [busy, setBusy] = React.useState(false);
   const [cat, setCat] = React.useState('');
   const [q, setQ] = React.useState('');
   const [more, setMore] = React.useState(200);
@@ -909,19 +918,56 @@ export function ClusterPage({ c, list, subnets, tab, setTab, close, openVm, load
           }),
           h('span', { role: 'status', style: { fontSize: 14, color: C.grey } }, nOf(shown.length, 'VM', 'VMs')),
         ),
+        // 2.2: an admin makes the VMs ticked components; one already a component opens its page
+        admin &&
+          h(
+            'div',
+            { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 } },
+            btn(
+              tick.length ? 'Make the ' + nOf(tick.length, 'VM', 'VMs') + ' ticked components' : 'Tick VMs to make them components',
+              async () => {
+                setBusy(true);
+                const ok = await makeComps(c.id, tick);
+                setBusy(false);
+                if (ok) setTick([]);
+              },
+              { small: true, primary: tick.length > 0, disabled: !tick.length || busy },
+            ),
+            hint('A component of type VM, needing ' + c.name + ', on the map and in What it needs. Its addresses follow the VM.'),
+          ),
         table(
           'VMs of ' + c.name,
-          ['VM', 'Address', 'Power', 'vCPU', 'Memory', 'Owner'],
-          shown
-            .slice(0, more)
-            .map((v) => [
-              h('button', { type: 'button', onClick: () => openVm(c.id, v.id || v.n), style: { all: 'unset', cursor: 'pointer', color: C.blue, textDecoration: 'underline', fontWeight: 600 } }, v.n),
+          (admin ? ['Component'] : []).concat(['VM', 'Address', 'Power', 'vCPU', 'Memory', 'Owner']),
+          shown.slice(0, more).map((v) => {
+            const id = v.id || v.n,
+              made = list.find((x) => x.kind === 'VM' && ((x.meta || {}).vm || {}).id === id);
+            const pick = made
+              ? h(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: () => go.page(made.id),
+                    'aria-label': 'Open the component ' + made.name,
+                    style: { all: 'unset', cursor: 'pointer', color: C.blue, textDecoration: 'underline', fontSize: 14 },
+                  },
+                  'Its page',
+                )
+              : h('input', {
+                  type: 'checkbox',
+                  'aria-label': 'Make ' + v.n + ' a component',
+                  checked: tick.includes(id),
+                  onChange: (e) => setTick(e.target.checked ? tick.concat(id) : tick.filter((x) => x !== id)),
+                  style: { width: 20, height: 20, accentColor: C.blue },
+                });
+            return (admin ? [pick] : []).concat([
+              h('button', { type: 'button', onClick: () => openVm(c.id, id), style: { all: 'unset', cursor: 'pointer', color: C.blue, textDecoration: 'underline', fontWeight: 600 } }, v.n),
               h('span', { style: { fontFamily: MONO, fontSize: 14 } }, (v.ips || []).slice(0, 2).join(', ') || '–'),
               v.p === 'ON' ? 'On' : v.p === 'OFF' ? 'Off' : v.p || '–',
               String(v.cpu || '–'),
               size(v.mem),
               v.o || '–',
-            ]),
+            ]);
+          }),
           720,
         ),
         shown.length > more ? btn('Show 200 more', () => setMore(more + 200), { small: true }) : null,

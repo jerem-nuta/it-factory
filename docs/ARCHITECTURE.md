@@ -1,6 +1,6 @@
 # IT Factory architecture, in TOGAF views
 
-Version 2.2 (in progress), 15 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.2, 16 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "IT Factory design register" in Claude, kept up to date with each version.
 
@@ -141,6 +141,9 @@ flowchart TB
   W --> API[apiforms.py: API forms, person's own account]
   PZ -->|GET, and the v3 VM list; Viewer account| PRISM[Prism Central v4 / Prism Element v2.0]
   W --> INV[routes/inventory.py: VMs of a cluster, subnets from Prism]
+  W --> VP[routes/vmpage.py: Open a VM, the page of a VM, VM traffic]
+  B --> V22[views22.js: Where it runs, What it needs, VM traffic; the pages of a cluster and a VM]
+  W --> AO[routes/addons.py: Add-ons] -->|request file| U
   B --> LV[levels.js: the map by levels, laid out in the page]
   W --> AU[automation.py: IT demand steps, in a thread]
   AU -->|vault account without approval, HTTPS, published CAs| EXT2[Prism Central, other APIs, webhooks]
@@ -342,3 +345,12 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | Every run is a thread whose steps are saved at once in the booking (encrypted); a run silent for 15 minutes is shown as stopped by a restart | Imaging takes hours; the page follows it, and a restart of IT Factory never leaves a run said to be going on |
 | The new password of admin goes into the vault (`<cluster>-admin`, admins only) and into My secrets of who booked; it changes again when the cluster is kept | The person gets the cluster without seeing other secrets; the booking really ends |
 | The passwords of `nutanix` and `root`, ZTF on a runner VM over SSH, and the registration with a Foundation VM or Foundation Central stay by hand in 2.2 | Not checked against real nodes yet; each is a later step |
+| Add-ons are turned on and off through the updater, as updates are: a request file with the add-on and on or off; the updater runs only the setup script of that add-on, from a fixed list | IT Factory never gets the Docker socket (P2); a command typed in a page is never run as root |
+| The updater shows IT Factory five lines of `.env` (the Compose profiles, the address and port of Flow logs, the ZTF images), never a password | The page must say what runs and where; `.env` also holds secrets |
+| The Dependency map opens on three views; the older ones stay under Other views | Jerem, 15 December: one picture with every link was not readable, and dependencies must be told apart from the physical infrastructure; nothing that worked is taken away |
+| VMs are never boxes on the map; a VM made a component when an admin ticks it is a component of type VM that needs its cluster | 10,000 VMs on a map is no map; the few that matter become components |
+| The pages of a cluster and of a VM open on top of the page in use, from anywhere | Jerem, 15 December: a side panel was missed in a narrow window |
+| Each VM's address goes in its subnet marked `VM, from <Prism Central>`; an address taken by hand is never changed, a marked one whose VM is gone is released | Network shows what really uses an address, and the person who took one keeps it |
+| Protection domains are asked to Prism Central, which passes the call to each Prism Element (`proxyClusterUuid`) | One account and one address per Prism Central; no password of each Prism Element to keep |
+| Overlay subnets from Prism are offered, ticked and added with the same checks as Add a VPC; nothing is ever changed in Prism | The same rules whatever the source (a routed range never on top of the physical network) |
+| VM traffic groups addresses by the AppType category of their VM, else the component that has the address | Categories are how Prism Central groups VMs, and how Flow policies are written |

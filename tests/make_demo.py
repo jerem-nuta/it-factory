@@ -167,7 +167,7 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
 
 
 GETS_ADMIN = ["/api/public", "/api/state", "/api/monitor?period=day", "/api/monitor?period=week", "/api/monitor/dashboard.json", "/api/updates", "/api/replication",
-              "/api/db/job", "/api/scans", "/api/prism-subnets", "/api/audit?q=", "/api/free-subnets/suggest", "/api/addons"]
+              "/api/db/job", "/api/scans", "/api/prism-subnets", "/api/audit?q=", "/api/free-subnets/suggest", "/api/addons", "/api/vpcs/prism"]
 
 
 TiB, GiB = 1024 ** 4, 1024 ** 3
@@ -214,6 +214,12 @@ def inventory(admin) -> list[str]:
     for k, (src, dst, port, n) in enumerate(rows):
         sql("INSERT INTO flow_hour (at, src, dst, port, proto, action, policy, n) VALUES (:at, :s, :d, :p, 'TCP', :a, :pol, :n)",
             at=hour - dt.timedelta(hours=1 + k % 5), s=src, d=dst, p=port, n=n, a="DROP" if port == 22 else "ALLOW", pol="quarantine" if port == 22 else "app-tier")
+    # VPCs and overlay, From Prism: what pc-workload1 has that IT Factory has not
+    pcvpcs = [{"name": "prod-vpc", "mode": "nat", "ext": "ext-nat", "subnets": [{"name": "app", "cidr": "10.0.2.0/24", "gw": "10.0.2.1"}, {"name": "db", "cidr": "10.0.3.0/24", "gw": "10.0.3.1"}]},
+              {"name": "qa-vpc", "mode": "nat", "ext": "ext-nat", "subnets": [{"name": "qa-web", "cidr": "10.0.10.0/24", "gw": "10.0.10.1"}]},
+              {"name": "lab-routed", "mode": "nonat", "ext": "ext-routed", "subnets": [{"name": "lab-apps", "cidr": "10.68.50.0/25", "gw": "10.68.50.1"}]}]
+    sql("INSERT INTO setting (key, value) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        k=f"pcvpcs:{els['pc-workload1']['id']}", v=json.dumps({"at": now, "pc": "pc-workload1", "vpcs": pcvpcs}))
     return [f"/api/clusters/{els[c]['id']}/vms/{v['id']}" for c, xs in vms.items() for v in xs]
 
 

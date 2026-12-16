@@ -9,12 +9,13 @@ Nobody sees the VMs of a cluster hidden from them, nor the traffic of an address
 import ipaddress
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
 from .. import prism
-from ..core import Ctx, Stop, get_setting, signed_in
+from ..core import Ctx, Stop, admin, get_setting, signed_in
 from ..state import hidden
-from ..tables import Element, Setting, Subnet
+from ..tables import Dependency, Element, Setting, Subnet
 
 router = APIRouter(prefix="/api")
 HOURS = 24
@@ -208,3 +209,45 @@ def traffic(c: Ctx = Depends(signed_in)):
              for x in sorted(pairs.values(), key=lambda x: -x["n"])][:2000]
     return {"hours": HOURS, "on": bool(get_setting(c.s, "flows_status")), "groups": sorted((g for g in groups.values() if g["id"] in used), key=lambda g: g["name"].lower()),
             "flows": flows}
+
+
+class MakeIn(BaseModel):
+    """What the browser sends to POST /api/clusters/{cluster_id}/vms/components."""
+    ids: list[str] = Field(default_factory=list, max_length=200)
+
+
+@router.post("/clusters/{cluster_id}/vms/components")
+def make_components(cluster_id: str, body: MakeIn, c: Ctx = Depends(admin)):
+    """Make the VMs ticked components: POST /api/clusters/{cluster_id}/vms/components. Admins only.
+
+    Each becomes a component of type VM, with its addresses, in the environment of its cluster, needing its cluster (it stops
+    without it). Its addresses follow the VM at each reading of its Prism Central. A VM already a component, or whose name a
+    component has, is left out and said.
+
+    Activity: "VMs made components".
+    """
+    e = c.s.get(Element, cluster_id)
+    if e is None or e.kind not in prism.NX_KINDS:
+        raise Stop(404, "This cluster does not exist.")
+    kept = {(v.get("id") or v["n"]): v for v in get_setting(c.s, prism.vms_key(e), {"vms": []}).get("vms") or []}
+    made = {((x.meta or {}).get("vm") or {}).get("id") for x in c.s.scalars(select(Element).where(Element.kind == "VM"))}
+    names = {x.name.lower() for x in c.s.scalars(select(Element))}
+    done, skipped = [], []
+    for i in dict.fromkeys(body.ids):
+        v = kept.get(i)
+        if v is None:
+            continue
+        if i in made or v["n"].lower() in names:
+            skipped.append(v["n"])
+            continue
+        x = Element(name=v["n"][:80], kind="VM", descr=f"VM on {e.name}"[:300], env=e.env, fqdns=[], ips=(v.get("ips") or [])[:8],
+                    meta={"vm": {"cl": e.id, "id": i}})
+        c.s.add(x)
+        c.s.flush()
+        c.s.add(Dependency(element_id=x.id, needs_id=e.id, kind="stop"))
+        names.add(v["n"].lower())
+        done.append(v["n"])
+    if not done:
+        raise Stop(409, "Nothing to make: " + (", ".join(skipped) + " already " + ("is a component" if len(skipped) == 1 else "are components") if skipped else "tick VMs first") + ".")
+    c.audit("VMs made components", e.name, ", ".join(done)[:3000] + (f"; left out, already components: {', '.join(skipped)}" if skipped else ""))
+    return c.done(made=done, skipped=skipped)

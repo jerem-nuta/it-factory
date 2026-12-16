@@ -155,3 +155,75 @@ def test_vm_traffic_by_apptype(admin, user, lab):
     admin.put(f"/api/components/{dns['id']}", json={**{k: dns[k] for k in ("name", "kind", "fqdns", "ips")}, "restricted": True})
     assert "dns01" not in {g["name"] for g in user.get("/api/traffic").json()["groups"]}
     assert "dns01" in {g["name"] for g in admin.get("/api/traffic").json()["groups"]}
+
+
+def ips_of(subnet):
+    return {r[0]: (r[1], r[2]) for r in sql("SELECT ip, host, fn FROM ip_address WHERE subnet_id = :s", s=subnet)}
+
+
+def test_each_vm_address_goes_in_its_subnet(admin, user, lab):
+    pc = inv1.ready(admin)
+    anna = base.el(admin, "anna")
+    sub = admin.post("/api/subnets", json={"name": "Web 120", "cidr": "10.120.0.0/24", "gw": "10.120.0.1", "vlan": "120", "els": [anna["id"]]}).json()["id"]
+    sql("INSERT INTO ip_address (subnet_id, ip, host, fqdn, fn, owner) VALUES (:s, '10.120.0.21', 'kept-by-hand', '', 'Test', '') ON CONFLICT DO NOTHING", s=sub)
+    assert admin.post(f"/api/components/{pc}/prism/read").status_code == 200
+    got = ips_of(sub)
+    assert got["10.120.0.11"] == ("web-01", "VM, from pc01") and got["10.120.0.150"] == ("db-01", "VM, from pc01")
+    assert got["10.120.0.21"] == ("kept-by-hand", "Test")  # app-01's address was taken by hand: it stays so
+    assert "VM addresses in Network: 2 added, 0 renamed, 0 released" in base.el(admin, "pc01")["meta"]["prism"]["seen"]
+    # web-01 moves to .12, db-01 is gone
+    answers, _ = lab
+    answers["/api/vmm/v4.0/ahv/config/vms"] = base.page([vm("v1", "web-01", ANNA, subs=["s1"], ips=["10.120.0.12"]), vm("v3", "app-01", VORT, subs=["s2"], ips=["10.120.0.21"])])
+    admin.post(f"/api/components/{pc}/prism/read")
+    got = ips_of(sub)
+    assert "10.120.0.11" not in got and "10.120.0.150" not in got and got["10.120.0.12"] == ("web-01", "VM, from pc01") and got["10.120.0.21"][0] == "kept-by-hand"
+
+
+def test_ticked_vms_become_components(admin, user, lab):
+    pc = read(admin)
+    anna = base.el(admin, "anna")
+    assert user.post(f"/api/clusters/{anna['id']}/vms/components", json={"ids": ["v1"]}).status_code == 403
+    r = admin.post(f"/api/clusters/{anna['id']}/vms/components", json={"ids": ["v1", "v2", "nope"]})
+    assert r.status_code == 200 and r.json()["made"] == ["web-01", "db-01"], r.text
+    web01 = base.el(admin, "web-01")
+    assert web01["kind"] == "VM" and web01["ips"] == ["10.120.0.11"] and web01["meta"]["vm"] == {"cl": anna["id"], "id": "v1"}
+    assert web01["deps"] == [{"id": anna["id"], "k": "stop"}]
+    again = admin.post(f"/api/clusters/{anna['id']}/vms/components", json={"ids": ["v1"]})
+    assert again.status_code == 409 and "web-01 already is a component" in again.json()["error"]
+    assert any("VMs made components anna web-01, db-01" in a for a in __import__("conftest").audit())
+    # its addresses follow the VM
+    answers, _ = lab
+    answers["/api/vmm/v4.0/ahv/config/vms"] = base.page([vm("v1", "web-01", ANNA, subs=["s1"], ips=["10.120.0.12"])])
+    admin.post(f"/api/components/{pc}/prism/read")
+    assert base.el(admin, "web-01")["ips"] == ["10.120.0.12"]
+
+
+def overlay(id_, name, vpc, net, prefix=24, gw=""):
+    return {"extId": id_, "name": name, "subnetType": "OVERLAY", "vpcReference": vpc, "ipConfig": [{"ipv4": {"ipSubnet": {"ip": inv1.ip(net), "prefixLength": prefix},
+                                                                                                          "defaultGatewayIp": inv1.ip(gw) if gw else None}}]}
+
+
+def test_overlay_subnets_from_prism(admin, user, lab):
+    answers, _ = lab
+    answers["/api/networking/v4.0/config/subnets"] = base.page(inv1.MORE["/api/networking/v4.0/config/subnets"]["data"] + [
+        {"extId": "x1", "name": "ext-nat", "subnetType": "VLAN", "networkId": 60, "isExternal": True, "isNatEnabled": True},
+        {"extId": "x2", "name": "ext-routed", "subnetType": "VLAN", "networkId": 100, "isExternal": True, "isNatEnabled": False},
+        overlay("o1", "web-tier", "va", "192.168.10.0", gw="192.168.10.1"), overlay("o2", "db-tier", "vb", "10.120.0.0"), overlay("o3", "app-tier", "vb", "172.20.1.0")])
+    answers["/api/networking/v4.0/config/vpcs"] = base.page([{"extId": "va", "name": "vpc-a", "externalSubnets": [{"subnetReference": "x1"}]},
+                                                             {"extId": "vb", "name": "vpc-b", "externalSubnets": [{"subnetReference": "x2"}], "externallyRoutablePrefixes": [{"ipv4": {}}]}])
+    pc = inv1.ready(admin)
+    assert admin.post("/api/subnets", json={"name": "Web 120", "cidr": "10.120.0.0/24", "gw": "10.120.0.1", "vlan": "120"}).status_code == 200
+    assert admin.post(f"/api/components/{pc}/prism/read").status_code == 200
+    assert user.get("/api/vpcs/prism").status_code == 403
+    rows = {r["name"]: r for r in admin.get("/api/vpcs/prism").json()["rows"]}
+    assert rows["web-tier"]["what"] == "New VPC vpc-a, NAT, on ext-nat, with this subnet." and not rows["web-tier"]["bad"]
+    assert "Overlaps Web 120 10.120.0.0/24 of the physical network" in rows["db-tier"]["bad"] and rows["db-tier"]["mode"] == "nonat"
+    assert rows["app-tier"]["what"] == "New VPC vpc-b, No-NAT, on ext-routed, with this subnet."
+    r = admin.post("/api/vpcs/prism/add", json={"keys": [rows["web-tier"]["key"], rows["db-tier"]["key"], rows["app-tier"]["key"]]})
+    assert r.status_code == 200 and r.json()["added"] == ["web-tier 192.168.10.0/24 in vpc-a", "app-tier 172.20.1.0/24 in vpc-b"], r.text  # db-tier refused
+    vpcs = {v["name"]: v for v in admin.state()["vpc"]["list"]}
+    assert vpcs["vpc-a"]["mode"] == "nat" and vpcs["vpc-a"]["subnets"] == [{"name": "web-tier", "cidr": "192.168.10.0/24", "gw": "192.168.10.1", "stretch": False}]
+    assert vpcs["vpc-b"]["mode"] == "nonat"
+    assert [x["name"] for x in admin.get("/api/vpcs/prism").json()["rows"]] == ["db-tier"]  # what is here is no longer offered
+    assert any("Overlay subnets added from Prism" in a for a in __import__("conftest").audit())
+    assert admin.post("/api/vpcs/prism/add", json={"keys": [rows["db-tier"]["key"]]}).status_code == 409

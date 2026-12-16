@@ -8,7 +8,7 @@ import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from
 import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS, shapeOf } from './map.js';
 import { LevelMap } from './levels.js';
-import { RunView, NeedView, TalkView, ClusterPage, VmPage } from './views22.js';
+import { RunView, NeedView, TalkView, ClusterPage, VmPage, capLines } from './views22.js';
 const h = React.createElement;
 const RED = [
   'Addons',
@@ -4641,7 +4641,16 @@ class Network extends Base {
         ip: i.ip,
         name: i.host ? recName(i) : i.fqdn || (i.fn ? 'No name' : ''),
         fn: i.fn || '',
-        owner: i.owner ? (i.owner === me() ? 'You' : short(i.owner)) : 'Free',
+        owner: i.owner ? (i.owner === me() ? 'You' : short(i.owner)) : /^VM, from /.test(i.fn || '') ? 'Prism Central' : 'Free',
+        // 2.2: an address recorded from Prism Central opens the page of its VM; closing it comes back here
+        vm: /^VM, from /.test(i.fn || ''),
+        vmAria: 'Open the page of the VM ' + (i.host || i.ip),
+        openVm: async () => {
+          const r = await call('GET', '/api/vms/find?q=' + encodeURIComponent(i.ip)).catch(() => ({ vms: [] })),
+            v = r.vms.find((x) => x.ips.includes(i.ip)) || r.vms.find((x) => x.n === i.host);
+          if (v) set({ over: { k: 'vm', cl: v.cl, id: v.id } });
+          else toast('This VM is not in the last reading of its Prism Central any more.');
+        },
         on: i.ip === ip,
         bg: i.ip === ip ? '#e3e9ff' : '#ffffff',
         pick: () => this.pick(x, i.ip),
@@ -6308,10 +6317,10 @@ class CompPage extends Base {
   }
 }
 class CompAdmin extends Base {
-  state = { q: kept('comp.q', ''), view: kept('comp.view', 'tree'), prod: kept('comp.prod', ''), arrange: false, fabric: takeFabric() };
-  // keep the filter, the view and the product for the next visit of this page
+  state = { q: kept('comp.q', ''), view: kept('comp.view', 'tree'), prod: kept('comp.prod', ''), sort: kept('comp.sort', 'name'), arrange: false, fabric: takeFabric() };
+  // keep the filter, the view, the product and the order for the next visit of this page
   setState(o, cb) {
-    for (const k of ['q', 'view', 'prod']) if (o && typeof o === 'object' && k in o) keep('comp.' + k, o[k]);
+    for (const k of ['q', 'view', 'prod', 'sort']) if (o && typeof o === 'object' && k in o) keep('comp.' + k, o[k]);
     return super.setState(o, cb);
   }
   renderVals() {
@@ -6359,12 +6368,36 @@ class CompAdmin extends Base {
       loops: loops.map((g) => g.map((id) => S.elements.find((c) => c.id === id).name).join(' and ')),
       none: !found.length,
       noneText: q ? 'Nothing matches this search.' : 'No component yet. Add the first one, such as your network.',
+      // 2.2: the capacity of each cluster, read from its Prism Central; sort by it
+      sort: this.state.sort,
+      onSort: (e) => this.setState({ sort: e.target.value }),
       rows: found
         .slice()
-        .sort(byName)
+        .sort((a, b) => {
+          const k = this.state.sort,
+            used = (c) => {
+              const x = (c.meta || {}).cap || {};
+              return k === 'cpu' ? x.cpuPct : k === 'mem' ? (x.mem ? x.memUsed / x.mem : null) : k === 'sto' ? (x.sto ? x.stoUsed / x.sto : null) : null;
+            };
+          if (['cpu', 'mem', 'sto'].includes(k)) {
+            const ua = used(a),
+              ub = used(b);
+            if (ua !== ub) return ub === null || ub === undefined ? -1 : ua === null || ua === undefined ? 1 : ub - ua;
+          }
+          return k === 'kind' ? a.kind.localeCompare(b.kind) || byName(a, b) : byName(a, b);
+        })
         .map((c) => {
-          const e = editOf(c);
+          const e = editOf(c),
+            cap = capLines(c),
+            isCl = NX_KINDS.includes(c.kind);
           return {
+            hasCap: cap.length > 0,
+            noCap: !cap.length,
+            capNone: isCl ? 'Not read yet' : '—',
+            cap: cap.map((l) => ({ k: l.k, t: l.t, w: Math.min(100, l.p || 0) + '%', c: l.p >= 85 ? '#b3161f' : l.p >= 70 ? '#d97706' : '#7a3b36' })),
+            isCl,
+            page: () => set({ over: { k: 'cl', id: c.id, tab: 'ov' } }),
+            pageAria: 'Open the page of ' + c.name,
             name: c.name,
             kind: c.kind,
             icon: icon(c.kind),
@@ -13537,6 +13570,88 @@ const vpcBody = (v) => ({
       : { asn: v.bgp.asn || '', gws: [], peers: [] },
 });
 const VPC_LVL = { bad: ['Problem', '#fde8e6', '#7a0f15'], warn: ['Look at it', '#fff4d6', '#4a2f00'], ok: ['OK', '#e6f6ee', '#07452f'] };
+// 2.2: VPCs and overlay, From Prism: the overlay subnets read from each Prism Central, ticked to add
+function FromPrism() {
+  const [d, setD] = React.useState(null);
+  const [off, setOff] = React.useState({});
+  const [busy, setBusy] = React.useState(false);
+  const load = () => call('GET', '/api/vpcs/prism').then(setD, (e) => setD({ err: e.message, rows: [], read: [] }));
+  React.useEffect(() => {
+    load();
+  }, []);
+  const R = { line: '#ecd9d7', grey: '#6b5552', red: '#b3161f', dark: '#9b1219', pale: '#f8f0ef' };
+  if (!d) return null;
+  const rows = d.rows,
+    on = rows.filter((r) => !r.bad && !off[r.key]),
+    when = d.read.length
+      ? 'Read from ' + d.read.map((r) => r.pc + ' on ' + new Date(r.at).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })).join(', ')
+      : '';
+  return h(
+    'section',
+    { 'aria-labelledby': 'vp-prism', style: { padding: 20, border: '1px solid ' + R.line, borderRadius: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
+    h(
+      'div',
+      { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 14px' } },
+      h(
+        'h2',
+        { id: 'vp-prism', style: { margin: 0, fontSize: 19, fontWeight: 650 } },
+        rows.length ? 'From Prism: ' + nOf(rows.length, 'overlay subnet', 'overlay subnets') + ' to add' : 'From Prism: nothing to add',
+      ),
+      h('span', { style: { fontSize: 14, color: R.grey } }, d.err || when || 'No Prism Central read yet: read one in Components, its page, with a Viewer account.'),
+    ),
+    rows.map((r) =>
+      h(
+        'label',
+        { key: r.key, style: { display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', borderRadius: 12, background: R.pale } },
+        h('input', {
+          type: 'checkbox',
+          disabled: !!r.bad,
+          checked: !r.bad && !off[r.key],
+          onChange: (e) => setOff({ ...off, [r.key]: !e.target.checked }),
+          style: { width: 20, height: 20, margin: '2px 0 0', accentColor: R.red, flex: 'none' },
+        }),
+        h(
+          'span',
+          { style: { display: 'flex', flexDirection: 'column', gap: 2 } },
+          h(
+            'span',
+            null,
+            h('b', null, r.name),
+            ' ',
+            h('span', { style: { color: R.grey } }, '· ' + r.cidr + ' · VPC ' + r.vpc + ' · ' + (r.mode === 'nonat' ? 'No-NAT' : 'NAT') + ' · ' + r.pc),
+            r.bad ? h('b', { style: { marginLeft: 8, color: R.dark } }, 'Refused') : r.warn ? h('b', { style: { marginLeft: 8, color: '#7a4b00' } }, 'To check') : null,
+          ),
+          h('span', { style: { fontSize: 14, color: r.bad ? R.dark : R.grey } }, r.bad || r.what + (r.warn ? ' ' + r.warn : '')),
+        ),
+      ),
+    ),
+    rows.length > 0 &&
+      h(
+        'div',
+        { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 } },
+        h(
+          'button',
+          {
+            type: 'button',
+            disabled: !on.length || busy,
+            onClick: async () => {
+              setBusy(true);
+              const r = await act('POST', '/api/vpcs/prism/add', { keys: on.map((x) => x.key) });
+              setBusy(false);
+              if (r && r.added) {
+                toast(nOf(r.added.length, 'overlay subnet', 'overlay subnets') + ' added');
+                setOff({});
+                load();
+              }
+            },
+            style: { minHeight: 46, padding: '0 22px', border: 0, borderRadius: 12, background: R.red, color: '#ffffff', fontWeight: 600 },
+          },
+          'Add ' + nOf(on.length, 'subnet', 'subnets'),
+        ),
+        h('span', { style: { fontSize: 14, color: R.grey } }, 'Nothing changes until you add. Nothing is changed in Prism.'),
+      ),
+  );
+}
 class Vpcs extends Base {
   state = { tab: 'list', d: null, isNew: false, del: false, busy: false, u: null, unNote: '', imSrc: 'pc', imText: '', imRead: null, imErr: '', x: null, xDel: false };
   edit(v) {
@@ -13585,6 +13700,7 @@ class Vpcs extends Base {
       subtitle: 'Virtual networks over the physical one: Nutanix Flow Virtual Networking and VMware NSX, down to the switches.',
       tabs,
       tList: s.tab === 'list',
+      fromPrism: s.tab === 'list' ? h(FromPrism) : null, // 2.2: overlay subnets read from Prism Central
       tEdit: s.tab === 'edit' && !!s.d,
       tUnder: s.tab === 'under',
       tChecks: s.tab === 'checks',
@@ -17988,6 +18104,12 @@ function overlay() {
       openVm: (cl, id) => set({ over: { k: 'vm', cl, id, from: o } }),
       loadVms: (id) => call('GET', '/api/clusters/' + id + '/vms'),
       go: to,
+      admin: S.role === 'Admin',
+      makeComps: async (id, ids) => {
+        const r = await act('POST', '/api/clusters/' + id + '/vms/components', { ids });
+        if (r && r.made) toast(nOf(r.made.length, 'VM is', 'VMs are') + ' components now' + (r.skipped.length ? '; already components: ' + r.skipped.join(', ') : ''));
+        return !!r;
+      },
     });
   }
   return h(VmPage, {
