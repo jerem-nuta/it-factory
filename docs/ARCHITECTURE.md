@@ -1,6 +1,6 @@
 # IT Factory architecture, in TOGAF views
 
-Version 2.2, 16 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.3a, 16 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "IT Factory design register" in Claude, kept up to date with each version.
 
@@ -354,3 +354,18 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | Protection domains are asked to Prism Central, which passes the call to each Prism Element (`proxyClusterUuid`) | One account and one address per Prism Central; no password of each Prism Element to keep |
 | Overlay subnets from Prism are offered, ticked and added with the same checks as Add a VPC; nothing is ever changed in Prism | The same rules whatever the source (a routed range never on top of the physical network) |
 | VM traffic groups addresses by the AppType category of their VM, else the component that has the address | Categories are how Prism Central groups VMs, and how Flow policies are written |
+
+## 14. Decisions of 2.3a
+
+| Decision | Why |
+|---|---|
+| A moving address from the first install, held by Keepalived on the IT Factory server itself (`state BACKUP`, `nopreempt`, a check of `/health`), even with one server | Jerem, 16 December: the DNS name and the syslog of Prism Central point to one address that never changes when servers are added (2.3b), removed or lost |
+| Long jobs are rows of the table `task`, with a lease: a beat at least every 20 seconds, lost after 3 minutes; each minute every server marks lost rows in one `UPDATE ... RETURNING` and repairs or takes them over | Several copies on one database must never run a job twice nor leave one "running" for ever; the row is also what the progress bars and Running tasks read |
+| A job that may have sent something (an automation run, a deployment) is never restarted by another server: it is stopped at its step, with Continue where it is safe | Running a creation twice in Prism or Foundation is worse than stopping; reads (scans, Prism readings) start again |
+| Requests for the updater of a server go through the database (`relay_file`, the task row), each server writes its own requests and reads back its own statuses | Each server has its own updater and folder; the page that asks may be served by another server |
+| Pages that change IT Factory itself form a third view, Maintenance, for one directory group (a phone code at each sign-in) and the local accounts; the server checks the right on every route | Jerem, 16 December: a separate Maintenance view for the deployment, updates and recovery pages, chosen by maintenance admins only |
+| Named local accounts, each with its own phone code; the emergency account keeps none | A way in when the directory is down that still names the person in Activity |
+| The numbers of the server are read from inside the container (`/proc` of the host, the container's own cgroup, `pg_stat_io`), never through the Docker socket; each server writes one setting a minute | The socket would make the app root on the host; one setting per server keeps the page and `/metrics` true whichever server answers |
+| Failures of jobs are given for the last 24 hours (gauges), not as counters since start | Finished task rows are kept 7 days and copies restart: a counter would go down; a gauge per day is true on every server |
+| DNS namespaces: a small DNS client of IT Factory's own (PTR, A, SOA over UDP), lab addresses only | No new library in the image; a public resolver would send the names of the lab outside |
+| Flow logs senders can also be written in the firewall of each server (`DOCKER-USER`), off by default, through the updater | Docker publishes past firewalld; the receiver's own list stays the check, the firewall only adds a drop before it |

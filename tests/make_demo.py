@@ -185,7 +185,7 @@ def inventory(admin) -> list[str]:
         "id": f"vm-{n}", "n": n, "p": "ON" if on else "OFF", "h": "AHV", "cpu": cpu, "mem": mem * GiB, "ips": [ip], "o": owner, "pj": "Default",
         "subs": [{"name": "lab-vms", "vlan": "50", "cidr": "10.68.50.0/24", "type": "VLAN"}], "cats": [f"AppType: {app}", "Environment: Production"],
         "host": "", "nics": [{"name": "lab-vms", "vlan": "50", "cidr": "10.68.50.0/24", "type": "VLAN", "ips": [ip]}],
-        "d": [[f"scsi.{i}", d * GiB, "default-container", ""] for i, d in enumerate(disks)]}
+        "d": [[f"scsi.{i}", d * GiB, "default-container", ""] for i, d in enumerate(disks)] + ([["scsi.9", 0, "", "orders-db-logs"]] if n == "orders-db-01" else [])}
     vms = {"anna": [vm(f"web-0{i}", f"10.68.50.{10 + i}", "Web", owner="claire.martin@emeagso2026.local") for i in range(1, 5)]
            + [vm("orders-db-01", "10.68.50.21", "Database", 8, 64, (80, 500)), vm("orders-db-02", "10.68.50.22", "Database", 8, 64, (80, 500))],
            "vortigern": [vm(f"kafka-0{i}", f"10.68.50.{30 + i}", "Kafka", 8, 32, (80, 1000)) for i in range(1, 4)] + [vm("reports-01", "10.68.50.41", "Reports", on=False)]}
@@ -338,7 +338,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
         monkeypatch.setattr(deploycl, k, v)
     ids = seed(admin, user, carol)
     addons(maint, tmp_path, monkeypatch)  # 2.3: Add-ons is a page of the Maintenance view
-    vm_pages = inventory(admin) + ["/api/traffic", "/api/vms/find?q=web"]
+    vm_pages = inventory(admin) + ["/api/traffic", "/api/vms/find?q=web", "/api/vms/find?q=10.68"]  # 10.68: every VM, filtered in the browser
     more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]] + [f"/api/bookings/{ids['booked']}/run"] + vm_pages
     two_three(admin, maint)
     adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"]

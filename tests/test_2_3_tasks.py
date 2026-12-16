@@ -17,7 +17,7 @@ from test_1_6 import fake_scans, small
 from test_1_9b_automation import api, demand, form, setup, steps  # noqa: F401  api is a fixture
 from test_2_2_cluster_deploy import book, dl, new_def, run  # noqa: F401  dl is a fixture
 
-from itfactory import automation, db, deploycl, relay, scanner, tasks
+from itfactory import __version__, automation, db, deploycl, relay, scanner, tasks
 from itfactory.tables import Task
 
 BASH = shutil.which("bash") or "/bin/bash"
@@ -274,7 +274,7 @@ def test_create_in_prism_left_by_a_server_that_stopped_can_be_pressed_again(admi
 # ---------- the database, its versions and its connections
 
 def test_health_refuses_a_read_only_database(anyone, monkeypatch):
-    assert anyone.get("/health").json() | {"server": ""} == {"status": "ok", "version": "2.2", "server": ""}
+    assert anyone.get("/health").json() | {"server": ""} == {"status": "ok", "version": __version__, "server": ""}
     ro = db.make_engine(URL)
     ro_make = db.sessionmaker(bind=ro)
 

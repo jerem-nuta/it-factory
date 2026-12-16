@@ -54,17 +54,20 @@ def find(q: str = "", c: Ctx = Depends(signed_in)):
             "more": max(0, len(hits) - FIND)}
 
 
-def _names(c: Ctx, cls: dict[str, Element]) -> dict[str, tuple[str, str, str, str]]:
-    """Address -> (name, kind, cluster id, VM id) for every VM and component this person sees: the VMs first."""
-    out: dict[str, tuple[str, str, str, str]] = {}
+def _names(c: Ctx, cls: dict[str, Element]) -> dict[str, tuple[str, str, str, str, str]]:
+    """Address -> (name, kind, cluster id, VM id, application) for every VM and component this person sees: the VMs first.
+
+    The application of a VM is its AppType; a component is its own application, its kind said instead.
+    """
+    out: dict[str, tuple[str, str, str, str, str]] = {}
     unseen = hidden(c)
     for e in c.s.scalars(select(Element)):
         if e.id not in unseen:
             for a in e.ips or []:
-                out.setdefault(str(a), (e.name, "component", e.id, ""))
+                out.setdefault(str(a), (e.name, "component", e.id, "", e.kind or ""))
     for e, v in _vms(c, cls):
         for a in v.get("ips") or []:
-            out[str(a)] = (v["n"], "vm", e.id, v.get("id") or v["n"])
+            out[str(a)] = (v["n"], "vm", e.id, v.get("id") or v["n"], _app(v))
     return out
 
 
@@ -120,15 +123,7 @@ def vm(cluster_id: str, vm_id: str, c: Ctx = Depends(signed_in)):
                          "type": n.get("type", ""), "subnet": {"id": sn.id, "name": sn.name} if sn is not None else None,
                          "how": "" if not a else f"IPAM pool of {e.name}" if pool else "Static, or from a DHCP server"})
     # what protects it
-    prot, pr = [], (e.meta or {}).get("prot") or {}
-    for d in pr.get("pds") or []:
-        if v["n"] in d.get("vms", []):
-            prot.append({"kind": "Protection domain", "name": d["name"], "how": ", ".join(x for x in (d.get("every"), "to " + ", ".join(d["to"]) if d.get("to") else "") if x)})
-    for p in pr.get("pps") or []:
-        if set(p.get("cats") or []) & set(v.get("cats") or []):
-            rpo = p.get("rpo")
-            prot.append({"kind": "Protection policy", "name": p["name"], "how": ", ".join(x for x in (
-                f"RPO {_dur(rpo)}" if rpo else "", "to " + ", ".join(p["to"]) if p.get("to") else "", ", ".join(sorted(set(p["cats"]) & set(v["cats"])))) if x)})
+    prot, pr = _prot(e, v), (e.meta or {}).get("prot") or {}
     # its traffic, both ways
     mine = [a for a in v.get("ips") or [] if a]
     flows: list[dict] = []
@@ -141,10 +136,38 @@ def vm(cluster_id: str, vm_id: str, c: Ctx = Depends(signed_in)):
                 continue
             nm = names.get(other)
             flows.append({"dir": "out" if out else "in", "ip": other, "name": nm[0] if nm else "", "kind": nm[1] if nm else "", "cl": nm[2] if nm else "",
-                          "vm": nm[3] if nm else "", "p": _port(r.proto, r.port), "act": r.action, "pol": r.policy, "n": int(r.n)})
-    return {"vm": v, "cluster": {"id": e.id, "name": e.name, "kind": e.kind}, "pc": {"id": pc.id, "name": pc.name} if pc is not None and pc.id in {x.id for x in _visible(c, [pc])} else None,
+                          "vm": nm[3] if nm else "", "app": nm[4] if nm else "", "p": _port(r.proto, r.port), "act": r.action, "pol": r.policy,
+                          "n": int(r.n)})
+    # 2.3a: the volume groups its disks are in, with their size and disks from the last reading of the cluster
+    known = {g["name"]: g for g in ((e.meta or {}).get("sto") or {}).get("vgs") or []}
+    vgs = [{"name": n, "size": known.get(n, {}).get("size", 0), "disks": known.get(n, {}).get("disks", 0)}
+           for n in dict.fromkeys(x[3] for x in v.get("d") or [] if len(x) > 3 and x[3])]
+    return {"vm": v, "cluster": {"id": e.id, "name": e.name, "kind": e.kind}, "vgs": vgs,
+            "pc": {"id": pc.id, "name": pc.name} if pc is not None and pc.id in {x.id for x in _visible(c, [pc])} else None,
             "at": kept.get("at", ""), "subnets": subs, "prot": prot, "protRead": bool(pr.get("pdsAt") or pr.get("ppsAt")), "flows": flows[:500], "hours": HOURS,
             "flowsOn": bool(flowlogs.statuses(c.s))}
+
+
+def _prot(e: Element, v: dict) -> list[dict]:
+    """The protection domains and policies of its cluster that cover a VM."""
+    out, pr = [], (e.meta or {}).get("prot") or {}
+    for d in pr.get("pds") or []:
+        if v["n"] in d.get("vms", []):
+            out.append({"kind": "Protection domain", "name": d["name"], "how": ", ".join(x for x in (d.get("every"), "to " + ", ".join(d["to"]) if d.get("to") else "") if x)})
+    for p in pr.get("pps") or []:
+        if set(p.get("cats") or []) & set(v.get("cats") or []):
+            rpo = p.get("rpo")
+            out.append({"kind": "Protection policy", "name": p["name"], "how": ", ".join(x for x in (
+                f"RPO {_dur(rpo)}" if rpo else "", "to " + ", ".join(p["to"]) if p.get("to") else "", ", ".join(sorted(set(p["cats"]) & set(v["cats"])))) if x)})
+    return out
+
+
+def _card(e: Element, v: dict) -> dict:
+    """2.3a: one VM in the card of its service (VM traffic): its disks, its cards and their subnets, protected or not."""
+    disks = [x for x in v.get("d") or [] if not (len(x) > 3 and x[3])]
+    nics = v.get("nics") or [{"name": s.get("name", ""), "vlan": s.get("vlan", "")} for s in v.get("subs") or []]
+    return {"n": v["n"], "cl": e.id, "clName": e.name, "id": v.get("id") or v["n"], "disks": len(disks), "cap": sum(int(x[1] or 0) for x in disks),
+            "nics": [{"nic": f"card {k + 1}", "sub": n.get("name", ""), "vlan": n.get("vlan", "")} for k, n in enumerate(nics)], "prot": bool(_prot(e, v))}
 
 
 def _visible(c: Ctx, els: list[Element]) -> list[Element]:
@@ -180,11 +203,20 @@ def traffic(c: Ctx = Depends(signed_in)):
         if e.id not in unseen_els:
             for a in e.ips or []:
                 of.setdefault(str(a), "c:" + e.id)
-                groups.setdefault("c:" + e.id, {"id": "c:" + e.id, "name": e.name, "kind": "component", "el": e.id, "n": 0})
+                groups.setdefault("c:" + e.id, {"id": "c:" + e.id, "name": e.name, "kind": "component", "what": e.kind or "", "el": e.id, "n": 0})
+    pcs = {x.id: x.name for x in c.s.scalars(select(Element).where(Element.kind == "Prism Central"))}
     for e, v in _vms(c, cls):
         app = _app(v)
         g = ("a:" + app) if app else ("v:" + (v.get("id") or v["n"]))
-        groups.setdefault(g, {"id": g, "name": app or v["n"], "kind": "app" if app else "vm", "el": "" if app else e.id, "vm": "" if app else (v.get("id") or v["n"]), "n": 0})
+        x = groups.setdefault(g, {"id": g, "name": app or v["n"], "kind": "app" if app else "vm", "el": "" if app else e.id, "vm": "" if app else (v.get("id") or v["n"]), "n": 0,
+                                  "vms": [], "cls": [], "pcs": []})
+        if len(x["vms"]) < 200:  # 2.3a: the card of a service lists its VMs
+            x["vms"].append(_card(e, v))
+        if e.name not in x["cls"]:
+            x["cls"].append(e.name)
+        pc = pcs.get((e.meta or {}).get("pc") or "")
+        if pc and pc not in x["pcs"]:
+            x["pcs"].append(pc)
         for a in v.get("ips") or []:
             of[str(a)] = g
     pairs: dict[tuple[str, str], dict] = {}

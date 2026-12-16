@@ -295,13 +295,15 @@ export function RunView({ list, subnets, openCl, findVm, openVm }) {
 }
 
 // ---------- the boxes of What it needs and VM traffic: a centre, one or two columns each side, arrows with labels
-function Columns({ cols, center, heads, edges, onPick, extra }) {
+function Columns({ cols, center, heads, edges, onPick, extra, under }) {
   const CW = 196,
     BH = 86,
     GY = 14,
     used = cols.map((c, i) => [c, i]).filter(([c]) => c.length),
     GX = edges.some((e) => e.label) ? 128 : 76;
-  const H = Math.max(...used.map(([c]) => c.length)) * (BH + GY) - GY + 48;
+  // 2.3a: under the middle box, its network cards or subnets (a dashed box), as drawn in the 2.2 demo
+  const UH = under && under.length ? 18 + under.length * 22 : 0;
+  const H = Math.max(Math.max(...used.map(([c]) => c.length)) * (BH + GY) - GY + 48, 40 + BH + (UH ? UH + 26 : 0));
   const pos = new Map();
   used.forEach(([c, i], k) => {
     const hh = c.length * (BH + GY) - GY,
@@ -383,12 +385,13 @@ function Columns({ cols, center, heads, edges, onPick, extra }) {
         'button',
         {
           type: 'button',
-          disabled: mid || !onPick || b.fixed,
-          onClick: () => onPick(b.id),
-          'aria-label': b.name + (mid ? '' : ': put it in the middle'),
-          style: { all: 'unset', flex: 1, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 2, cursor: mid || b.fixed ? 'default' : 'pointer', minWidth: 0 },
+          disabled: !b.onClick && (mid || !onPick || b.fixed),
+          onClick: () => (b.onClick ? b.onClick() : onPick(b.id)),
+          'aria-label': b.aria || b.name + (mid ? '' : ': put it in the middle'),
+          'aria-expanded': b.onClick && b.open !== undefined ? b.open : undefined,
+          style: { all: 'unset', flex: 1, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 2, cursor: b.onClick || !(mid || b.fixed) ? 'pointer' : 'default', minWidth: 0 },
         },
-        h('b', { style: { fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, b.name),
+        h('b', { title: b.name, style: { fontSize: 15, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, b.name),
         h('span', { style: { fontSize: 13, color: C.grey, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, b.sub || ''),
         b.tag ? h('span', { style: { fontSize: 12, color: C.blue, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, b.tag) : null,
       ),
@@ -422,6 +425,35 @@ function Columns({ cols, center, heads, edges, onPick, extra }) {
       ),
       labels,
       [...pos].map(box),
+      UH && at(center, 2)
+        ? h(
+            'div',
+            {
+              key: 'under',
+              style: {
+                position: 'absolute',
+                left: at(center, 2).x - 34,
+                top: at(center, 2).y + BH + 18,
+                width: CW + 68,
+                boxSizing: 'border-box',
+                padding: '6px 10px',
+                border: '1px dashed #8a94b3',
+                borderRadius: 10,
+                background: '#ffffff',
+                fontSize: 13,
+                lineHeight: '22px',
+              },
+            },
+            under.map((l, k) => h('div', { key: k, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, title: l.text }, l.node || l.text)),
+          )
+        : null,
+      UH && at(center, 2)
+        ? h('span', {
+            key: 'tick',
+            'aria-hidden': true,
+            style: { position: 'absolute', left: at(center, 2).x + CW / 2, top: at(center, 2).y + BH + 2, height: 16, borderLeft: '2px dotted ' + C.blue },
+          })
+        : null,
       extra,
     ),
   );
@@ -556,6 +588,7 @@ export function NeedView({ list, center, setCenter, back, canBack, openCl }) {
 // ---------- VM traffic: the groups of Flow logs (an AppType, a component, an address)
 export function TalkView({ load, center, setCenter, back, canBack, openVm, openComp }) {
   const [data, setData] = React.useState(null);
+  const [open, setOpen] = React.useState(true);
   React.useEffect(() => {
     load().then(setData, (e) => setData({ err: e.message }));
   }, []);
@@ -572,17 +605,88 @@ export function TalkView({ load, center, setCenter, back, canBack, openVm, openC
   const by = new Map(data.groups.map((g) => [g.id, g])),
     weight = (id) => data.flows.filter((f) => f.f === id || f.t === id).reduce((a, f) => a + f.n, 0),
     cen = center && by.has(center) ? center : data.groups.slice().sort((a, b) => weight(b.id) - weight(a.id))[0].id;
-  const sub = (g) => (g.kind === 'app' ? 'AppType · ' + nOf(g.n, 'address', 'addresses') : g.kind === 'component' ? 'Component' : g.kind === 'vm' ? 'VM' : 'Not a VM or a component known');
-  const box = (id) => ({ id, name: by.get(id).name, sub: sub(by.get(id)) });
+  // 2.3a: as drawn in the 2.2 demo: what each box is, how many VMs, where it runs
+  const sub = (g) =>
+    g.kind === 'app'
+      ? 'AppType: ' + g.name + ' · ' + nOf((g.vms || []).length || g.n, 'VM', 'VMs')
+      : g.kind === 'component'
+        ? g.what || 'Component'
+        : g.kind === 'vm'
+          ? 'VM'
+          : 'Not a VM or a component known';
+  const where = (g) => ((g.cls || []).length ? 'on ' + g.cls.join(', ') + ((g.pcs || []).length ? ' · ' + g.pcs.join(', ') : '') : '');
+  const box = (id) => ({ id, name: by.get(id).name, sub: sub(by.get(id)), tag: where(by.get(id)) });
   const ins = data.flows.filter((f) => f.t === cen && f.f !== cen),
     outs = data.flows.filter((f) => f.f === cen && f.t !== cen),
     self = data.flows.find((f) => f.f === cen && f.t === cen),
     ports = (f) => f.p.slice(0, 3).join(', ') + (f.p.length > 3 ? ' +' + (f.p.length - 3) : '');
-  const cols = [[], ins.map((f) => box(f.f)), [{ ...box(cen), fixed: true }], outs.map((f) => box(f.t)), []];
+  const c0 = by.get(cen),
+    vms = c0.vms || [],
+    mid =
+      c0.kind === 'app' && vms.length
+        ? {
+            ...box(cen),
+            tag: open ? 'Click: hide the details' : 'Click: disks, protection',
+            onClick: () => setOpen(!open),
+            open,
+            aria: c0.name + ': ' + (open ? 'hide its VMs' : 'show its VMs, disks and protection'),
+          }
+        : { ...box(cen), fixed: true };
+  const cols = [[], ins.map((f) => box(f.f)), [mid], outs.map((f) => box(f.t)), []];
+  // its subnets, under it: each subnet of its VMs with how many VMs have a card there
+  const nets = new Map();
+  vms.forEach((v) =>
+    v.nics.forEach((n) => {
+      const k = n.sub + '|' + n.vlan,
+        o = nets.get(k) || { sub: n.sub, vlan: n.vlan, vms: new Set() };
+      o.vms.add(v.n);
+      nets.set(k, o);
+    }),
+  );
+  const under = [...nets.values()].slice(0, 6).map((o) => ({
+    text: o.sub + ' · VLAN ' + (o.vlan || '–') + ' · ' + nOf(o.vms.size, 'VM', 'VMs'),
+    node: h(React.Fragment, null, h('b', null, o.sub || 'no subnet'), ' · VLAN ' + (o.vlan || '–') + ' · ' + nOf(o.vms.size, 'VM', 'VMs')),
+  }));
+  const prot = vms.filter((v) => v.prot).length,
+    totalDisks = vms.reduce((a, v) => a + v.disks, 0),
+    totalCap = vms.reduce((a, v) => a + v.cap, 0);
+  const details =
+    c0.kind === 'app' && vms.length
+      ? card(
+          h('b', { style: { fontSize: 16 } }, c0.name),
+          h(
+            'span',
+            { style: { fontSize: 15, color: C.grey } },
+            nOf(vms.length, 'VM', 'VMs') + (where(c0) ? ' · ' + where(c0) : '') + ' · ',
+            h('b', { style: { color: prot < vms.length ? C.red : C.green } }, prot + ' of ' + vms.length + ' protected'),
+          ),
+          h(
+            'div',
+            { style: { overflowX: 'auto' } },
+            mini(
+              'VMs of ' + c0.name,
+              ['VM', { t: 'Disks', r: true }, { t: 'Capacity', r: true }, 'Interface, subnet', 'Protected'],
+              vms.map((v) => [
+                h('button', { type: 'button', onClick: () => openVm(v.cl, v.id), style: { all: 'unset', cursor: 'pointer', color: C.blue, fontWeight: 600 } }, v.n),
+                String(v.disks),
+                size(v.cap),
+                h(
+                  'span',
+                  null,
+                  v.nics.map((n, k) => h('span', { key: k, style: { display: 'block' } }, n.nic + ' ' + (n.sub || '–'))),
+                ),
+                v.prot ? 'Yes' : h('b', { style: { color: C.red } }, 'No'),
+              ]),
+              ['Total', String(totalDisks), size(totalCap), '', ''],
+            ),
+          ),
+          vms.length >= 200 ? hint('The first 200 VMs.') : null,
+        )
+      : null;
   const edges = ins
     .map((f) => ({ a: f.f, ca: 1, b: cen, cb: 2, label: ports(f), dash: !f.act.includes('ALLOW') && !f.act.includes('ALLOWED') }))
     .concat(outs.map((f) => ({ a: cen, ca: 2, b: f.t, cb: 3, label: ports(f) })));
-  const c = by.get(cen);
+  const c = c0;
   return h(
     'div',
     { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
@@ -605,7 +709,8 @@ export function TalkView({ load, center, setCenter, back, canBack, openVm, openC
       c.kind === 'component' && btn('Open the page of ' + c.name, () => openComp(c.el), { small: true }),
       hint('The last ' + data.hours + ' hours. Ports on the arrows; dashed: dropped.'),
     ),
-    h(Columns, { cols, center: cen, heads: { 1: 'Talks to it', 3: 'It talks to' }, edges, onPick: (id) => setCenter(id, cen) }),
+    h(Columns, { cols, center: cen, heads: { 1: 'Talks to it', 3: 'It talks to' }, edges, onPick: (id) => setCenter(id, cen), under }),
+    open ? details : null,
     self ? hint('Between its own VMs: ' + self.p.join(', ') + ', ' + num(self.n) + ' connections.') : null,
     table(
       'Every flow of the last ' + data.hours + ' hours',
@@ -1012,50 +1117,169 @@ export function ClusterPage({ c, list, subnets, tab, setTab, close, openVm, load
 }
 
 // ---------- the page of a VM, on top
+// 2.3a: the small tables of the card under a VM or a service, as drawn in the 2.2 demo
+const mini = (label, heads, rows, foot) =>
+  h(
+    'table',
+    { 'aria-label': label, style: { borderCollapse: 'collapse', fontSize: 14, minWidth: 0 } },
+    h(
+      'thead',
+      null,
+      h(
+        'tr',
+        null,
+        heads.map((x, k) =>
+          h('th', { key: k, scope: 'col', style: { padding: '4px 10px 4px 0', fontWeight: 500, color: C.grey, textAlign: x.r ? 'right' : 'left', borderBottom: '1px solid ' + C.line } }, x.t || x),
+        ),
+      ),
+    ),
+    h(
+      'tbody',
+      null,
+      rows.concat(foot ? [foot] : []).map((r, i) =>
+        h(
+          'tr',
+          { key: i },
+          r.map((x, k) =>
+            h(
+              k ? 'td' : 'th',
+              {
+                key: k,
+                scope: k ? undefined : 'row',
+                style: {
+                  padding: '6px 10px 6px 0',
+                  textAlign: heads[k].r ? 'right' : 'left',
+                  fontWeight: k && !(foot && i === rows.length) ? 400 : 600,
+                  borderBottom: '1px solid ' + C.line,
+                  verticalAlign: 'top',
+                  fontFamily: heads[k].mono ? MONO : undefined,
+                },
+              },
+              x,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+const card = (...kids) =>
+  h(
+    'div',
+    {
+      style: {
+        border: '1px solid ' + C.line,
+        borderRadius: 16,
+        boxShadow: '0 6px 24px rgba(16,26,58,.12)',
+        padding: '14px 16px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+        background: '#ffffff',
+        maxWidth: 760,
+      },
+    },
+    ...kids,
+  );
+const perDay = (n, hours) => num(Math.round((n * 24) / (hours || 24))) + ' a day';
+// the peers of a VM, one box per application: "web-01, web-02, web-03 and 4 more"
+function peers(fs, hours) {
+  const m = new Map();
+  fs.forEach((f) => {
+    const k = f.kind === 'vm' && f.app ? 'app:' + f.app : f.name || f.ip,
+      o = m.get(k) || { id: k, names: [], sub: f.kind === 'vm' ? f.app || 'VM' : f.kind === 'component' ? f.app || 'Component' : 'An address', ports: [], n: 0, drop: true, f };
+    const nm = f.name || f.ip;
+    if (!o.names.includes(nm)) o.names.push(nm);
+    if (!o.ports.includes(f.p)) o.ports.push(f.p);
+    o.n += f.n;
+    o.drop = o.drop && !/ALLOW/.test(f.act);
+    m.set(k, o);
+  });
+  return [...m.values()].map((o) => ({ ...o, name: o.names.slice(0, 3).join(', ') + (o.names.length > 3 ? ' and ' + (o.names.length - 3) + ' more' : ''), tag: perDay(o.n, hours) }));
+}
+
 export function VmPage({ cl, id, close, back, backLabel, load, go }) {
   const [d, setD] = React.useState(null);
+  const [open, setOpen] = React.useState(true);
   React.useEffect(() => {
     load(cl, id).then(setD, (e) => setD({ err: e.message }));
   }, [cl, id]);
   if (!d) return h(Dialog, { title: 'VM', onClose: close, label: 'VM' }, hint('Reading…'));
   if (d.err) return h(Dialog, { title: 'VM', onClose: close, label: 'VM' }, h('p', { role: 'alert', style: { margin: 0 } }, d.err), back ? btn(backLabel, back, { small: true }) : null);
   const v = d.vm,
-    ins = d.flows.filter((f) => f.dir === 'in'),
-    outs = d.flows.filter((f) => f.dir === 'out'),
-    merge = (fs) => {
-      const m = new Map();
-      fs.forEach((f) => {
-        const k = f.name || f.ip,
-          o = m.get(k) || { id: k, name: k, sub: f.name ? (f.kind === 'vm' ? 'VM' : 'Component') + ' · ' + f.ip : 'An address', ports: [], n: 0, drop: true, f };
-        if (!o.ports.includes(f.p)) o.ports.push(f.p);
-        o.n += f.n;
-        o.drop = o.drop && !/ALLOW/.test(f.act);
-        m.set(k, o);
-      });
-      return [...m.values()];
-    };
-  const L = merge(ins),
-    R = merge(outs),
-    me = { id: '__vm', name: v.n, sub: appOf(v) ? 'AppType: ' + appOf(v) : 'No AppType', fixed: true };
+    L = peers(
+      d.flows.filter((f) => f.dir === 'in'),
+      d.hours,
+    ),
+    R = peers(
+      d.flows.filter((f) => f.dir === 'out'),
+      d.hours,
+    );
+  const me = {
+    id: '__vm',
+    name: v.n,
+    sub: appOf(v) ? 'AppType: ' + appOf(v) : 'No AppType',
+    tag: open ? 'Click: hide the details' : 'Click: disks, protection',
+    onClick: () => setOpen(!open),
+    open,
+    aria: v.n + ': ' + (open ? 'hide its disks and protection' : 'show its disks and protection'),
+  };
   const edges = L.map((x) => ({ a: x.id, ca: 1, b: '__vm', cb: 2, label: x.ports.slice(0, 3).join(', '), dash: x.drop })).concat(
     R.map((x) => ({ a: '__vm', ca: 2, b: x.id, cb: 3, label: x.ports.slice(0, 3).join(', '), dash: x.drop })),
   );
-  const disks = v.d || [];
-  const ctrs = [...new Set(disks.map((x) => x[2]).filter(Boolean))];
-  const section = (t, ...kids) => h('section', { style: { display: 'flex', flexDirection: 'column', gap: 8 } }, h('h3', { style: { margin: 0, fontSize: 17 } }, t), ...kids);
+  const disks = (v.d || []).filter((x) => !x[3]),
+    ctrs = [...new Set(disks.map((x) => x[2]).filter(Boolean))],
+    total = disks.reduce((a, x) => a + (+x[1] || 0), 0);
+  const nicLine = (s) => ({
+    text: [s.nic, s.as || (s.subnet && s.subnet.name) || '', s.vlan ? 'VLAN ' + s.vlan : '', s.ip || ''].filter(Boolean).join(' · '),
+    node: h(React.Fragment, null, s.nic + ' · ', h('b', null, s.as || (s.subnet && s.subnet.name) || 'no subnet'), (s.vlan ? ' · VLAN ' + s.vlan : '') + (s.ip ? ' · ' + s.ip : '')),
+  });
+  const subLink = (s) =>
+    s.subnet
+      ? h('button', { type: 'button', onClick: () => go.subnet(s.subnet.id), style: { all: 'unset', cursor: 'pointer', color: C.blue, textDecoration: 'underline' } }, s.as || s.subnet.name)
+      : s.as || '–';
+  const prot = !d.protRead
+    ? hint('Not read yet: read its Prism Central.')
+    : d.prot.length
+      ? h('span', null, d.prot.map((p) => p.kind + ' ' + p.name + (p.how ? ': ' + p.how : '')).join('; '))
+      : h('span', { style: { color: C.red, fontWeight: 600 } }, 'Not protected: no protection domain or policy covers it.');
+  const details = card(
+    h('b', { style: { fontSize: 16 } }, v.n),
+    hint([v.cpu ? v.cpu + ' vCPU' : '', v.mem ? size(v.mem) + ' memory' : '', v.p === 'ON' ? 'On' : v.p === 'OFF' ? 'Off' : v.p, v.host ? 'on ' + v.host : ''].filter(Boolean).join(' · ')),
+    h(
+      'div',
+      { style: { display: 'flex', flexWrap: 'wrap', gap: '10px 24px', alignItems: 'flex-start' } },
+      disks.length
+        ? mini(
+            'Disks of ' + v.n,
+            ['Disk', { t: 'Capacity', r: true }],
+            disks.map((x) => [x[0], size(x[1])]),
+            disks.length > 0 ? ['Total', size(total)] : null,
+          )
+        : hint('No disk read.'),
+      d.subnets.length
+        ? mini(
+            'Network cards of ' + v.n,
+            ['Interface', 'Subnet', 'VLAN', { t: 'Address', mono: true }],
+            d.subnets.map((s) => [s.nic, subLink(s), s.vlan || '–', s.ip || 'none seen']),
+          )
+        : hint('No network card read.'),
+    ),
+    ctrs.length ? h('span', { style: { fontSize: 15 } }, 'Disks in ' + ctrs.join(', ')) : null,
+    (d.vgs || []).length
+      ? h(
+          'span',
+          { style: { fontSize: 15 } },
+          h('span', { style: { color: C.grey } }, 'Volume groups '),
+          d.vgs.map((g) => g.name + (g.size ? ' (' + size(g.size) + ', ' + nOf(g.disks, 'disk', 'disks') + ')' : '')).join('; '),
+        )
+      : null,
+    h('div', { style: { display: 'flex', gap: 12, fontSize: 15 } }, h('span', { style: { color: C.grey, flex: 'none' } }, 'Protection'), prot),
+  );
   return h(
     Dialog,
     {
       title: v.n,
-      sub: [
-        v.p === 'ON' ? 'On' : v.p === 'OFF' ? 'Off' : v.p,
-        v.cpu ? v.cpu + ' vCPU' : '',
-        v.mem ? size(v.mem) + ' memory' : '',
-        v.o ? 'owner ' + v.o : '',
-        v.pj && v.pj !== '_internal' ? 'project ' + v.pj : '',
-      ]
-        .filter(Boolean)
-        .join(' · '),
+      sub: [v.p === 'ON' ? 'On' : v.p === 'OFF' ? 'Off' : v.p, v.o ? 'owner ' + v.o : '', v.pj && v.pj !== '_internal' ? 'project ' + v.pj : ''].filter(Boolean).join(' · '),
       onClose: close,
       label: 'VM ' + v.n,
     },
@@ -1066,69 +1290,24 @@ export function VmPage({ cl, id, close, back, backLabel, load, go }) {
           v.cats.map((x) => chip(x, false, x)),
         )
       : hint('No category.'),
-    section(
-      'Where it runs',
-      h(
-        'div',
-        { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
-        chip(d.pc ? 'Prism Central ' + d.pc.name : 'No Prism Central'),
-        h('span', { 'aria-hidden': true }, '›'),
-        btn('Cluster ' + d.cluster.name, () => go.cluster(d.cluster.id), { small: true, aria: 'Open the page of the cluster ' + d.cluster.name }),
-        h('span', { 'aria-hidden': true }, '›'),
-        chip(v.host ? 'Host ' + v.host : 'Host not read'),
-        ctrs.length ? h('span', { 'aria-hidden': true }, '›') : null,
-        ctrs.length ? chip('Storage ' + ctrs.join(', ')) : null,
-      ),
-      disks.length
-        ? table(
-            'Disks of ' + v.n,
-            ['Disk', 'Capacity', 'In'],
-            disks.map((x) => [x[0], x[3] ? 'Volume group' : size(x[1]), x[3] ? 'Volume group ' + x[3] : x[2] || '–']),
-          )
-        : null,
+    h(
+      'div',
+      { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
+      chip(d.pc ? 'Prism Central ' + d.pc.name : 'No Prism Central'),
+      h('span', { 'aria-hidden': true }, '›'),
+      btn('Cluster ' + d.cluster.name, () => go.cluster(d.cluster.id), { small: true, aria: 'Open the page of the cluster ' + d.cluster.name }),
+      h('span', { 'aria-hidden': true }, '›'),
+      chip(v.host ? 'Host ' + v.host : 'Host not read'),
+      ctrs.length ? h('span', { 'aria-hidden': true }, '›') : null,
+      ctrs.length ? chip('Storage ' + ctrs.join(', ')) : null,
     ),
-    section(
-      'Its subnets',
-      d.subnets.length
-        ? h(
-            'div',
-            { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 10 } },
-            d.subnets.map((s, k) =>
-              h(
-                'div',
-                { key: k, style: { border: '1px solid ' + C.line, borderRadius: 12, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 4 } },
-                s.subnet
-                  ? h(
-                      'button',
-                      { type: 'button', onClick: () => go.subnet(s.subnet.id), style: { all: 'unset', cursor: 'pointer', color: C.blue, textDecoration: 'underline', fontWeight: 650 } },
-                      s.subnet.name,
-                    )
-                  : h('b', null, s.as + ' (not in Network)'),
-                hint((s.subnet && s.as && s.as !== s.subnet.name ? 'On ' + d.cluster.name + ': ' + s.as + ' · ' : '') + 'VLAN ' + (s.vlan || '–') + (s.cidr ? ' · ' + s.cidr : '')),
-                h('span', { style: { fontFamily: MONO, fontSize: 14 } }, s.ip || 'No address seen'),
-                s.how ? hint(s.how) : null,
-              ),
-            ),
-          )
-        : hint('No network card read.'),
-    ),
-    section(
-      'Protection',
-      !d.protRead
-        ? hint('Not read yet: read its Prism Central.')
-        : d.prot.length
-          ? h(
-              'ul',
-              { style: { margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 4 } },
-              d.prot.map((p, k) => h('li', { key: k }, h('b', null, p.kind + ' ' + p.name), p.how ? ': ' + p.how : '')),
-            )
-          : h('p', { style: { margin: 0, padding: '10px 12px', borderRadius: 12, background: C.redBg, color: C.red, fontWeight: 600 } }, 'Not protected: no protection domain or policy covers it.'),
-    ),
-    section(
-      'Its traffic, the last ' + d.hours + ' hours',
-      d.flows.length
-        ? h(Columns, { cols: [[], L, [me], R, []], center: '__vm', heads: { 1: 'Sends to it', 3: 'It sends to' }, edges, onPick: null })
-        : hint(d.flowsOn ? 'No traffic seen in the last ' + d.hours + ' hours.' : 'Flow logs are not on: an admin turns them on in Administration, Add-ons.'),
+    h(
+      'section',
+      { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+      h('h3', { style: { margin: 0, fontSize: 17 } }, 'Its traffic, the last ' + d.hours + ' hours'),
+      h(Columns, { cols: [[], L, [me], R, []], center: '__vm', heads: { 1: 'Sends to it', 3: 'It sends to' }, edges, onPick: null, under: d.subnets.map(nicLine) }),
+      open ? details : null,
+      d.flows.length ? null : hint(d.flowsOn ? 'No traffic seen in the last ' + d.hours + ' hours.' : 'Flow logs are not on: a maintenance admin turns them on in Maintenance, Add-ons.'),
       d.flows.length
         ? table(
             'Traffic of ' + v.n,

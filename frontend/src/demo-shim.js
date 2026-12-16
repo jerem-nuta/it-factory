@@ -32,6 +32,13 @@ const answer = (status, body, type = 'application/json') => new Response(type ==
 
 // A reading: the same address, else the same page with other filters, else nothing recorded.
 function read(rec, path, query) {
+  const every = rec['GET /api/vms/find?q=10.68'];
+  if (path === '/api/vms/find' && every) {
+    // Open a VM: any name or address typed, found among every VM of the recording
+    const q = (new URLSearchParams(query).get('q') || '').trim().toLowerCase(),
+      vms = q ? every.body.vms.filter((v) => v.n.toLowerCase().includes(q) || (v.ips || []).some((a) => a.startsWith(q))) : [];
+    return answer(200, { vms, more: 0 });
+  }
   const hit = rec['GET ' + path + query] || rec[Object.keys(rec).find((k) => k.split('?')[0] === 'GET ' + path)];
   if (hit) return answer(hit.status, hit.body, hit.type || 'application/json');
   return answer(404, { error: 'Not in the demo: this page reads live data from your lab.' });

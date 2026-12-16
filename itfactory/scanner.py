@@ -129,7 +129,8 @@ async def scan(hosts: list[str], do_ping: bool, ports: list[int], job: dict) -> 
     out = [r for r in await asyncio.gather(*(one(h) for h in hosts)) if r]
     # Then the names of what answered, once the pings are done.
     _free.set(asyncio.Semaphore(LOOKUPS._max_workers))
-    for r, name in zip(out, await asyncio.gather(*(_name(r["ip"], job.get("dns")) for r in out)), strict=True):
+    dns = job.get("dns")  # 2.3a: the servers of the subnet's DNS namespace, if it has one
+    for r, name in zip(out, await asyncio.gather(*(_name(r["ip"], dns) if dns else _name(r["ip"]) for r in out)), strict=True):
         r["name"] = name
     return out, no_ping
 

@@ -1,6 +1,6 @@
 # IT Factory: deployment, testing and migrations
 
-Version 2.2, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. IT Factory 2.2 is installed new, on an empty server, as below. New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server sized for 5 Prism Centrals and 10,000 VMs, [Flow logs](#step-28-flow-logs-optional) (the hit logs of Flow Network Security, received over syslog, for VM traffic), and [ZTF for cluster deployment](#step-29-ztf-for-cluster-deployment-optional), both as add-ons off by default, turned on or off in **Administration, Add-ons**. [Ask for a subnet](#step-31-ask-for-a-subnet-optional), [AD passwords](#step-32-ad-passwords-optional), [Clusters to deploy](#step-33-clusters-to-deploy-optional) and [the Dependency map in three views](#step-34-the-dependency-map-in-three-views), with the pages of a cluster and of a VM. What came with each version is in README.md.
+Version 2.3a, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. IT Factory 2.3a is installed new, on an empty server, as below; 2.3b comes as a signed update of 2.3a. New in 2.3a: [the moving address](#step-4-create-the-key-and-the-settings) of IT Factory from the first install, [the Maintenance view and its admins](#step-35-maintenance-admins-23a) (Updates, Add-ons, Replication, Database and Maintenance mode leave Administration), **Running tasks** at the bottom right of every page, [who may send Flow logs](#step-28-flow-logs-optional) (refused senders, Keep in step with Components, the firewall of each server), [the servers and the jobs](#step-17-logs-and-monitoring-optional) in Logs and monitoring, and [DNS namespaces](#step-36-dns-namespaces-optional-23a). New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server sized for 5 Prism Centrals and 10,000 VMs, [Flow logs](#step-28-flow-logs-optional) (the hit logs of Flow Network Security, received over syslog, for VM traffic), and [ZTF for cluster deployment](#step-29-ztf-for-cluster-deployment-optional), both as add-ons off by default, turned on or off in **Maintenance, Add-ons**. [Ask for a subnet](#step-31-ask-for-a-subnet-optional), [AD passwords](#step-32-ad-passwords-optional), [Clusters to deploy](#step-33-clusters-to-deploy-optional) and [the Dependency map in three views](#step-34-the-dependency-map-in-three-views), with the pages of a cluster and of a VM. What came with each version is in README.md.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -49,7 +49,7 @@ Version 2.2, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your
 | Encryption in the database | Passwords and keys, and also user names (people and service accounts), display names, Activity, project history, links and files, API calls, certificates and requests. Host names, IP addresses and subnets stay readable. | A stolen database or dump is useless without the master key. | |
 | Projects | Admins create them; users ask for them in **Approvals**. Each project has an owner (a person or a team) and an admin. | Track work next to the accounts and servers it touches. | |
 | Categories and types | Server and account categories, and component types, sit under main names (Infrastructure, Data…; Network, Compute…). Admins manage them in **Administration, Categories** and **Component types**; renaming one renames it everywhere it is used. | Short menus, even with many names. | [Step 11](#step-11-draw-the-dependency-map-optional), [step 14](#step-14-categories-optional) |
-| Updates | From 1.0f, installed from **Administration, Updates** by a small updater service on the server, and only when signed by your own key, which never leaves your PC. A backup is made first, and an update that fails its checks goes back by itself. `git pull` keeps working. | Updates without a terminal, and nobody else can put code on your server, not even through IT Factory. | [Install updates from the browser](#install-updates-from-the-browser) |
+| Updates | From 1.0f, installed from **Maintenance, Updates** by a small updater service on the server, and only when signed by your own key, which never leaves your PC. A backup is made first, and an update that fails its checks goes back by itself. `git pull` keeps working. | Updates without a terminal, and nobody else can put code on your server, not even through IT Factory. | [Install updates from the browser](#install-updates-from-the-browser) |
 | Clusters | From 1.1, **Administration, Components, New cluster** creates a cluster, its nodes and their controllers in one go: Nutanix AHV, VMware vSphere, Microsoft Hyper-V, Oracle RAC, Kubernetes, or any other. Each address says what it is for. Addresses in a subnet are taken there; a Kubernetes load balancer pool becomes an IPAM range of the cluster. Environments shows one row per cluster, with its parts under it. A CSV file per platform fills the form. | One form instead of a dozen, and a map that is right from the start. | [Step 15](#step-15-new-cluster-optional) |
 | Subnet scan | Ping and the usual ports of each family, inside the subnet only, at most a /22. It never frees or overwrites an address. | Find what is already in use. | Admins change the ports on the subnet page |
 | Wrong passwords | Five within 15 minutes, then a 30 minute pause (1.2). Wrong phone codes count the same way. | Stops guessing; 30 minutes is what PCI DSS asks. If Active Directory locks accounts after more than five, IT Factory always pauses first. | **General settings, Sign-in** |
@@ -66,7 +66,7 @@ Version 2.2, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your
 
 | Tested | Not tested yet |
 |---|---|
-| The application, with 736 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, phone codes (set up, recovery codes, wrong codes, reset), Logs and monitoring (syslog to a real listener, /metrics with its token, Grafana and Prometheus files), ways in, New cluster from a scan, component types and categories, teams, approvals, projects, critical projects, subnet import and scan, the sign-in page and VPCs (1.3), licences (1.4), cluster booking (1.5), scans of every subnet, Network of the nodes, How to access its parts and the Categories list (1.6), Edit the whole cluster, network cards, text size and font, column widths and Export filters (1.7), the AHV bond modes, trunk network cards and Versions (1.8), the network of the nodes in Edit the whole cluster and the switches that follow it (1.8a), IT demands from the designer to done, Versions from Prism (with Prism's answers played from its official client), the address of IT Factory, and code quality checks (1.9), and trusting the CA of a server, from a Prism error too (1.9a), and the automation of IT demands against a stand-in Prism Central and a webhook over HTTPS (1.9b; the AWX step was removed in 2.2), the Replication page and the exports to a stand-in S3 endpoint that checks every signature (2.0), and for 2.2 the new name (backup files, the label of the keys, the header of requests, the signing key), the Flow logs receiver (TCP and UDP framing, JSON and key=value lines, the allow-list, totals by hour and day, folding above 100,000 pairs, cleaning, health and metrics) and the ZTF job server with a stand-in `ztf` command (token, one job per cluster, passwords masked in the log, stop, refusals). Ask for a subnet (2.2): regions from the Prism Centrals, free subnets that cannot take addresses, stretched subnets checked against their regions, the smallest free subnet that fits, a stretched one never for a one-site demand, giving by hand, release only when nothing uses it, stretched on three sites and refused on five, Create in Prism against a stand-in Prism Central (the v4 body with the pool and the DNS, a 429 sent again with the same request id, a subnet already there, a failed task, a cluster not found, a Prism Central name the DNS does not know, Create in Prism again, the password never on the demand nor in Activity), checked in a real browser as a user, a manager and the team (three sites, one cluster failed then created again). AD passwords (2.2): against a real Samba Active Directory (password rules, an expired or must-change password changed at sign-in, My AD password refused by the history, the rights check of an OU, a locked or disabled account), and in a real browser. Clusters to deploy (2.2): against stand-ins of a Foundation VM, Foundation Central, the image server, Prism Element, the BMCs (Redfish) and a CVM (SSH), with the real ZTF job server and a stand-in `ztf`: each method, Check before running (a node refused, a node off, a changed certificate, a cluster still on the VIP), a failed imaging, a destroy that fails, re-image and keep, no password in a step, Activity or the database, and in a real browser as an admin and as the person who booked. Administration, Add-ons (2.2): the real updater turning an add-on on and off with setup scripts that only print, nothing else ever run, a failure and an updater that does not pick the request up, Activity once, the settings of Flow logs and the health of the receiver, and in a real browser with the real updater. The Dependency map (2.2): categories, disks, hosts, protection policies, protection domains through Prism Central, VPCs, each against a stand-in Prism Central, a part refused keeping what was kept; Open a VM, the page of a VM (its subnets in Network, IPAM pool or static, what protects it, its traffic), VM traffic by AppType from Flow logs totals, a hidden component's traffic hidden; each VM's address in its subnet, an address taken by hand kept; VMs made components; overlay subnets from Prism with the checks of Add a VPC; in a real browser as a user and an admin, and in the demo. The demo: the menu entry on every page, its own window, an admin gets both views and a user only hers, no secret in the recordings, and nothing sent to the API (a change in the demo was checked against the real server: maintenance stayed off). Streaming replication was played on PostgreSQL 18.7 with the same certificate, pg_hba.conf, role, slot and pg_basebackup options as the script: TLS only, live changes, a read-only standby, promotion. A database made by the real 1.4 then opened by 1.5: nothing changed, the bookings start empty. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. Every test ran on PostgreSQL 18.7; GitLab and GitHub run them again on PostgreSQL 18 at each push. The 2.2 add-on images were not built in my workspace (no Docker there): their files were checked with `docker compose config`, `bash -n` and ShellCheck, so build them once with Test 1 and steps 28 and 29. The `/data` disk of step 1.0 (mount, `data-root`, Docker waiting for `/data`, SELinux labels) was checked in the guide and with `tune-rocky.sh check`, not on a real Rocky Linux 10 server: run its Check once | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
+| The application, with 736 automated tests and checks in a real browser for sign-in, vault, map (clusters, nodes, switch ports, focus, new tabs), New cluster (Nutanix through the form, Kubernetes through a CSV file) and Environments by cluster, phone codes (set up, recovery codes, wrong codes, reset), Logs and monitoring (syslog to a real listener, /metrics with its token, Grafana and Prometheus files), ways in, New cluster from a scan, component types and categories, teams, approvals, projects, critical projects, subnet import and scan, the sign-in page and VPCs (1.3), licences (1.4), cluster booking (1.5), scans of every subnet, Network of the nodes, How to access its parts and the Categories list (1.6), Edit the whole cluster, network cards, text size and font, column widths and Export filters (1.7), the AHV bond modes, trunk network cards and Versions (1.8), the network of the nodes in Edit the whole cluster and the switches that follow it (1.8a), IT demands from the designer to done, Versions from Prism (with Prism's answers played from its official client), the address of IT Factory, and code quality checks (1.9), and trusting the CA of a server, from a Prism error too (1.9a), and the automation of IT demands against a stand-in Prism Central and a webhook over HTTPS (1.9b; the AWX step was removed in 2.2), the Replication page and the exports to a stand-in S3 endpoint that checks every signature (2.0), and for 2.2 the new name (backup files, the label of the keys, the header of requests, the signing key), the Flow logs receiver (TCP and UDP framing, JSON and key=value lines, the allow-list, totals by hour and day, folding above 100,000 pairs, cleaning, health and metrics) and the ZTF job server with a stand-in `ztf` command (token, one job per cluster, passwords masked in the log, stop, refusals). Ask for a subnet (2.2): regions from the Prism Centrals, free subnets that cannot take addresses, stretched subnets checked against their regions, the smallest free subnet that fits, a stretched one never for a one-site demand, giving by hand, release only when nothing uses it, stretched on three sites and refused on five, Create in Prism against a stand-in Prism Central (the v4 body with the pool and the DNS, a 429 sent again with the same request id, a subnet already there, a failed task, a cluster not found, a Prism Central name the DNS does not know, Create in Prism again, the password never on the demand nor in Activity), checked in a real browser as a user, a manager and the team (three sites, one cluster failed then created again). AD passwords (2.2): against a real Samba Active Directory (password rules, an expired or must-change password changed at sign-in, My AD password refused by the history, the rights check of an OU, a locked or disabled account), and in a real browser. Clusters to deploy (2.2): against stand-ins of a Foundation VM, Foundation Central, the image server, Prism Element, the BMCs (Redfish) and a CVM (SSH), with the real ZTF job server and a stand-in `ztf`: each method, Check before running (a node refused, a node off, a changed certificate, a cluster still on the VIP), a failed imaging, a destroy that fails, re-image and keep, no password in a step, Activity or the database, and in a real browser as an admin and as the person who booked. Maintenance, Add-ons (2.2): the real updater turning an add-on on and off with setup scripts that only print, nothing else ever run, a failure and an updater that does not pick the request up, Activity once, the settings of Flow logs and the health of the receiver, and in a real browser with the real updater. The Dependency map (2.2): categories, disks, hosts, protection policies, protection domains through Prism Central, VPCs, each against a stand-in Prism Central, a part refused keeping what was kept; Open a VM, the page of a VM (its subnets in Network, IPAM pool or static, what protects it, its traffic), VM traffic by AppType from Flow logs totals, a hidden component's traffic hidden; each VM's address in its subnet, an address taken by hand kept; VMs made components; overlay subnets from Prism with the checks of Add a VPC; in a real browser as a user and an admin, and in the demo. The demo: the menu entry on every page, its own window, an admin gets both views and a user only hers, no secret in the recordings, and nothing sent to the API (a change in the demo was checked against the real server: maintenance stayed off). Streaming replication was played on PostgreSQL 18.7 with the same certificate, pg_hba.conf, role, slot and pg_basebackup options as the script: TLS only, live changes, a read-only standby, promotion. A database made by the real 1.4 then opened by 1.5: nothing changed, the bookings start empty. Updates from the browser, with the real updater, real Git and real SSH signatures; Docker, the backup and `check.sh` were played by small scripts. Every test ran on PostgreSQL 18.7; GitLab and GitHub run them again on PostgreSQL 18 at each push. The 2.2 add-on images were not built in my workspace (no Docker there): their files were checked with `docker compose config`, `bash -n` and ShellCheck, so build them once with Test 1 and steps 28 and 29. The `/data` disk of step 1.0 (mount, `data-root`, Docker waiting for `/data`, SELinux labels) was checked in the guide and with `tune-rocky.sh check`, not on a real Rocky Linux 10 server: run its Check once | Your own Active Directory. I used a Samba one: nested groups, two servers, disabled accounts |
 | Every Docker command of this guide: install, go back, backup, restore, move | The official images `python:3.13-slim` and `postgres:18`. My workspace cannot download them, so I used equivalents. PostgreSQL 18 itself: run Part 2 on your server |
 | SAML and OpenID Connect, with a provider played by the tests, including forged answers | Your Authentik, your Windows PKI, your GitLab, a real Rocky Linux 10 server and its SELinux. The updater building and restarting real containers. The Prometheus and Grafana containers of `scripts/setup-monitoring.sh` and the Helm ServiceMonitor: their files were checked, not run. A real phone app: codes were computed as the apps do (RFC 6238 test values) |
 | API forms, with a pretend API server | Real Nutanix, Harbor and Proxmox servers; a real Foundation VM, Foundation Central, BMC and CVM for Clusters to deploy |
@@ -297,8 +297,16 @@ sudo git config core.sshCommand 'ssh -i /root/.ssh/it-factory'
 
 ```bash
 cd /opt/it-factory
-sudo bash scripts/setup.sh it-factory.myhomelab.local
+sudo bash scripts/setup.sh it-factory.myhomelab.local 10.68.40.70
 ```
+
+The second word is **the moving address** of IT Factory (2.3): a free address of this server's subnet, held by Keepalived on this server, even when it is the only one. Point the DNS name `it-factory.myhomelab.local` to it, and the syslog of each Prism Central (Flow logs), never to the server's own address: when a server is added, removed or lost (2.3b), the address moves and nothing else changes. Without it, the script asks; press Enter to install without one, and add it later with `sudo bash scripts/ha.sh vip 10.68.40.70`.
+
+```bash
+sudo bash scripts/ha.sh status
+```
+
+**Check:** `This server holds 10.68.40.70`, and `ping 10.68.40.70` answers from your PC.
 
 > **Save the master key now.** Show it with the command below, and keep a copy in a safe place that is not this server and not next to the backups.
 >
@@ -419,7 +427,7 @@ Press **Test connection**. Four lines must be green. Then **Save directory**.
 
 **7.3** **Groups and rights** opens. Find `GG-ITFactory-Admins`, choose **Admin**. Find `GG-ITFactory-Users`, choose **User**. Press **Save rights**.
 
-**Check:** sign out, and sign in with your own account. You see **Administration** in the menu. Keep the emergency password in a safe place: from now on you do not need it.
+**Check:** sign out, and sign in with your own account. You see **Administration** in the menu. Keep the emergency password in a safe place: you need it once more, to choose the maintenance admins ([step 35](#step-35-maintenance-admins-23a)).
 
 ### Step 7 with FreeIPA instead (lab)
 
@@ -755,6 +763,13 @@ helm upgrade it-factory helm/it-factory -n it-factory --reuse-values --set monit
 
 **Check:** in Grafana, the dashboard **IT Factory**, with **Signed in** above 0 after your own sign-in.
 
+**Servers and jobs** (2.3a). Logs and monitoring shows two more sections, read again every 30 seconds:
+
+- **Servers:** for each IT Factory server, the CPU and memory of the whole host, the reads and writes of each disk, each container that reports (`it-factory-app`, `it-factory-flows`) and the database (reads and writes from `pg_stat_io`, connections, size), with the last hour drawn. Read every 10 seconds from inside the container, with no Docker socket; a server that has not written for 3 minutes is shown as not reporting.
+- **Jobs:** scans, Prism readings, automation runs and tests, deployments, Create in Prism, exports to S3, updates and add-ons: queued, running, done and failed in the last 24 hours, with the last failure.
+
+The same numbers are in `/metrics` (`itfactory_host_cpu_percent`, `itfactory_host_memory_bytes`, `itfactory_disk_iops`, `itfactory_container_cpu_percent`, `itfactory_db_io_per_second`, `itfactory_jobs`, `itfactory_job_failures_last_day`, `itfactory_tasks_lost_last_day`…) and in two new rows of the Grafana dashboard, **Servers** and **Jobs**: download it again from the page and import it over the old one. Suggested alerts: CPU above 85 % for 10 minutes, less than 10 % memory available, `time() - itfactory_job_last_failure_timestamp_seconds < 3600`.
+
 ## Step 18. Ways in, and New cluster from a scan (optional)
 
 **Ways in:** in **Components**, **Edit** a component, **Ways in**: its web page, SSH, RDP, VNC, Telnet, or any other link (`spice://`…). Everyone who sees the component gets the buttons, on its page and in **Environments**: a web page opens in a new tab, SSH opens your SSH program with the command to copy, RDP downloads a small `.rdp` file. When the last scan found such ports open, the page offers **Add them as ways in**. No password is kept in a way in.
@@ -895,9 +910,9 @@ The manager sees what the automation will call before approving. The team sees e
 
 From 2.2. Prism Central sends the hit logs of its Flow Network Security policies over syslog; the container `it-factory-flows` counts them, and VM traffic on the Dependency map comes from these totals (Prism Central has no API for its flows yet).
 
-**Where:** IT Factory, **Administration, Add-ons**, then each Prism Central. The page needs the updater of the server, the one of [Install updates from the browser](#install-updates-from-the-browser): if the page says it cannot do it yet, run on the server `cd /opt/it-factory` and `sudo bash scripts/install-updater.sh` (without a signing key yet, it still installs the updater, and says no key may sign updates yet).
+**Where:** IT Factory, **Maintenance, Add-ons**, then each Prism Central. The page needs the updater of the server, the one of [Install updates from the browser](#install-updates-from-the-browser): if the page says it cannot do it yet, run on the server `cd /opt/it-factory` and `sudo bash scripts/install-updater.sh` (without a signing key yet, it still installs the updater, and says no key may sign updates yet).
 
-**28.1 Turn the receiver on.** In **Administration, Add-ons**, **Flow logs**, click **Turn on**. The updater runs `scripts/setup-flows.sh` on the server, and the page shows what it prints. The receiver listens on port 5514, TCP and UDP, on the address of the server; the page shows that address.
+**28.1 Turn the receiver on.** In **Maintenance, Add-ons** (**Administration, Add-ons** in 2.2), **Flow logs**, click **Turn on**. The updater runs `scripts/setup-flows.sh` on the server, and the page shows what it prints. The receiver listens on port 5514, TCP and UDP, on the address of the server; the page shows that address.
 
 **28.2 Tell it which Prism Centrals to read.** Under **Take lines only from**, tick each Prism Central of Components. A Prism Central of three VMs sends from each VM: give the addresses of its VMs under **Other addresses** when Components has only its virtual IP. **Save**. Lines from any other address are dropped and counted: Docker publishes the port past firewalld, so this list is the check. The receiver reads the setting again each minute.
 
@@ -916,13 +931,21 @@ sudo docker compose exec app python -m itfactory flows-settings --allow $PCS
 
 **Activity** says `Add-on asked`, then `Add-on turned on` or `Add-on not changed` with the last line the script printed, and `Flow logs changed` with what was saved.
 
+**28.4 Who may send** (2.3a). Flow logs moved to **Maintenance, Add-ons**. Under **Take lines only from**:
+
+- **Refused senders:** each address whose lines were dropped, with its count and its last line, and **Allow**: a Prism Central set up but not ticked shows here.
+- **Keep in step with Components** (off by default): the senders are every Prism Central of Components, and only those, checked each minute. Admins then change who may send by changing Components.
+- **Also drop them in the firewall of each server** (off by default): the list goes into the firewall of every IT Factory server whose Flow logs are on, in the chain `IT-FACTORY-FLOWS` of `DOCKER-USER` (where Docker looks first), through the updater; a service puts the rules back at each start. Turn it on once the list is right: a refused sender then never reaches the receiver, so it is no longer listed.
+
+On the server, the same by hand: `sudo bash scripts/setup-flows.sh firewall`, and `sudo iptables -S IT-FACTORY-FLOWS` shows the rules.
+
 ## Step 29. ZTF for cluster deployment (optional)
 
 From 2.2. Cluster booking can deploy a booked cluster with the Zero Touch Framework (ZTF 2.1.1). It runs in the container `it-factory-ztf`, next to IT Factory.
 
 ZTF 2.1.1 cannot destroy a cluster (its Foundation Central resource has no delete): at the end of a booking, IT Factory destroys it from a CVM, for every method ([step 33](#step-33-clusters-to-deploy-optional)).
 
-**Where:** IT Factory, **Administration, Add-ons**, **ZTF, for cluster deployment**, **Turn on**, with the updater as in step 28. The first time, the build needs GitHub and the image registries of ZTF's Dockerfile (Docker Hub and ghcr.io): the page says so, in yellow, until `ZTF_BASE_IMAGE` is set (below). The build takes 10 to 20 minutes; you can leave the page, and come back to see the end.
+**Where:** IT Factory, **Maintenance, Add-ons**, **ZTF, for cluster deployment**, **Turn on**, with the updater as in step 28. The first time, the build needs GitHub and the image registries of ZTF's Dockerfile (Docker Hub and ghcr.io): the page says so, in yellow, until `ZTF_BASE_IMAGE` is set (below). The build takes 10 to 20 minutes; you can leave the page, and come back to see the end.
 
 It builds ZTF from its tag `v2.1.1` (target `runtime` of its own Dockerfile), adds the job server of IT Factory, makes a token in `/etc/it-factory/addons/ztf.token`, and starts the container. The page then says `ZTF answers: ztf, version 2.1.1. No job running.` or close to it. ZTF is not turned off while one of its jobs runs.
 
@@ -1079,6 +1102,39 @@ Deployment is finished. Go to Part 2.
 
 ---
 
+## Step 35. Maintenance admins (2.3a)
+
+**Where:** your browser, signed in as `emergency`.
+
+2.3 adds a third view, **Maintenance** (teal), for the pages that change IT Factory itself: **Maintenance admins**, **Updates**, **Add-ons**, **Replication**, **Database**, **Maintenance mode**, and in 2.3b **Deployment and recovery**. They leave Administration: an admin who is not a maintenance admin sees none of them, and their addresses answer *This page is for maintenance admins*, written in Activity.
+
+Maintenance admins are the members of one directory group, who give a phone code at each sign-in, and the local accounts: `emergency`, and named local accounts such as `jeremie@local`, each with its own phone code. Only a maintenance admin chooses the group: Groups and rights does not offer this right.
+
+**35.1** Create the group in Active Directory, with yourself in it:
+
+```powershell
+New-ADGroup -Name "IT-Factory-Maintenance" -GroupScope Global -Path "OU=Groups,DC=myhomelab,DC=local"
+Add-ADGroupMember -Identity "IT-Factory-Maintenance" -Members "jeremie.moreau"
+```
+
+**35.2** Sign in as `emergency` (**Use a local account** on the sign-in page). **Maintenance** in the menu, **Maintenance admins**: choose the directory, type `IT-Factory-Maintenance`, **Save**.
+
+**35.3** Add a named local account for yourself, for when the directory is down: **New named local account** `jeremie`, **Add it**. Its password is shown once: save it with the master key. At its first sign-in (`jeremie@local`, **Use a local account**) it sets up its phone code.
+
+**Check:** sign out, and sign in with your own account and your phone code. **Maintenance** is in the menu; an admin outside the group does not see it.
+
+## Step 36. DNS namespaces (optional, 2.3a)
+
+**Where:** **Administration, DNS**.
+
+A namespace is a domain and the DNS servers that know it. The scans of its subnets ask these servers for the names of the addresses that answer, and **Create in Prism** gives them, with the domain, to the AHV IPAM of the new subnet. A subnet in no namespace keeps the resolver of the IT Factory server. Only servers of the lab are taken: a public resolver is refused, so that no name of the lab is asked outside.
+
+**36.1** **New namespace**: a name (`Lab`), the domain (`myhomelab.local`), the DNS servers (the FreeIPA server, or your domain controllers), **Test it**: each server must answer for the domain.
+
+**36.2** **Add a subnet**, or **Add every subnet in no namespace**, then **Save**. A subnet is in one namespace at most.
+
+**Check:** scan one of its subnets (Network): the names come from these servers. Activity says `DNS namespaces changed`.
+
 # Part 2. Testing
 
 ## Step 34. The Dependency map in three views
@@ -1169,7 +1225,7 @@ You need two accounts: yours, in `GG-ITFactory-Admins`, and a test one in `GG-IT
 | 27 | User: on the map, Ctrl+click a component. Then select a component, **Focus**, and open **Open this view in a new tab** in a private window | Its page opens in a new tab. The private window asks to sign in, then shows the same focused view |
 | 28 | Admin: **Administration, Component types**, rename `Switch` to `Leaf switch` | Every switch says `Leaf switch`, in **Components** and on the map |
 | 29 | Admin: **Administration, Categories**, **Add the usual ones**. In **Environments**, add a category to a server | A menu of main categories; pointing at one shows its categories |
-| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Administration, Updates**, choose the unsigned `it-factory-1.5b-update.bundle` | `It is not an IT Factory update`, and nothing changes |
+| 30 | Admin: once [the updater is installed](#install-updates-from-the-browser), **Maintenance, Updates**, choose the unsigned `it-factory-1.5b-update.bundle` | `It is not an IT Factory update`, and nothing changes |
 | 31 | Admin: **Administration, Components, New cluster**, Nutanix AHV, 3 nodes, as in [Step 15](#step-15-new-cluster-optional). On the Nodes step, type an address of the DHCP range | Red: `In the DHCP range of …`, and **Next** says what to fix |
 | 32 | Admin: finish and **Create** | The cluster's page, each address with what it is for. In **Network**, the addresses are taken, such as `Cluster virtual IP, ahv-dr` |
 | 33 | User: **Environments** | One row for the cluster, `3 nodes, 3 CVMs`. Select it: its nodes and CVMs are listed. There is no **New cluster** for a user |
@@ -1235,7 +1291,7 @@ You need two accounts: yours, in `GG-ITFactory-Admins`, and a test one in `GG-IT
 | 93 | Admin: **Publish**. User: send a demand. Manager: open it | **Automation** lists what it will call; after **Approve**, the page follows the run: ✓ for each step, then **Done** |
 | 94 | Team member: open the run, **What was sent and what came back** | The call and the answer, with the password masked; the person who asked sees only the results |
 | 95 | Admin: a form with **The team presses Run** and a wrong address; team member: **Run the automation** | **Failed** with the reason, the next steps **Not run**, **Run again** (click twice) |
-| 96 | Admin: **Administration, Replication** | **Copies of IT Factory on this database**: this server, running, version 2.0; the streaming replica and the standby from backups, with their state |
+| 96 | Admin: **Maintenance, Replication** | **Copies of IT Factory on this database**: this server, running, version 2.0; the streaming replica and the standby from backups, with their state |
 | 97 | Admin: **Encrypted export to S3**, your Objects bucket and keys, an export password, **Save**, **Test the bucket**, **Export now**, **List the exports** | `The bucket works`; the export listed; the keys are never shown again (**Kept**); **Activity**: `Export sent to S3` |
 | 98 | Server: `sudo docker compose exec app python -m itfactory s3-list`, then `s3-get` of one export and `restore … --replace` on a test server with the same master key | The content of server A, after typing the export password |
 | 99 | Servers A and B: 5.2 or 5.3; then on B `sudo bash scripts/check.sh` | `this server receives the changes of server A` (5.3) or `a copy of server A came in the last 25 hours` (5.2); on A, the Replication page shows server B |
@@ -1254,6 +1310,13 @@ You need two accounts: yours, in `GG-ITFactory-Admins`, and a test one in `GG-IT
 | 112 | Team member: **Give** the first one | The demand is **Done** with its VLAN, range and gateway; in **Free subnets** it is **Given** with the demand's number; **Release** puts it back once nothing uses it |
 | 113 | Before giving: **Create it in Prism on** | The three clusters, ticked, each with its region and Prism Central; **Pool, from** and **to** filled; the button names the clusters |
 | 114 | After giving: **In Prism**, on the demand; then in each Prism Central, **Subnets** | **Created** on each cluster (or **Not created** with Prism's reason, and **Create in Prism again**); the subnet is in Prism with the VLAN, the pool and the DNS |
+| 115 | 2.3a. Admin who is not a maintenance admin: open `#Updates` in the address | *This page is for maintenance admins*; no **Maintenance** in the menu; Activity: `Maintenance page refused` |
+| 116 | Maintenance admin (step 35): **Maintenance** in the menu | The teal view: Maintenance admins, Updates, Add-ons, Replication, Database, Maintenance mode; **Administration** goes back |
+| 117 | Admin: **Network**, a subnet, **Scan now**; then **Running tasks** at the bottom right | The scan with its progress, its server, the time left; **Stop after this step** stops it after the address under way |
+| 118 | Maintenance admin: **Add-ons**, Flow logs, a sender not ticked sends lines | It is under **Refused senders**, with its count; **Allow** moves it to the senders |
+| 119 | Admin: **Logs and monitoring** | **Servers**: the server with CPU, memory, disks, its containers and the database, the last hour drawn; **Jobs**: running, queued, done and failed in 24 hours |
+| 120 | Admin: **Administration, DNS**, a namespace, **Test it** | Each server answers for the domain, or says why not; a public address such as 8.8.8.8 is refused |
+| 121 | **Dependency map**, **Open a VM**, a VM with traffic | The VMs it talks to grouped by application, with a count a day; its cards under it; clicking it shows its disks, cards, volume groups and protection |
 
 ## Test 4. API forms
 
@@ -1306,9 +1369,9 @@ A backup that was never restored is only a hope.
 
 ## Install a new version
 
-There are two ways. **From the browser**, once the updater is set up ([below](#install-updates-from-the-browser)): you sign the update on your PC and choose it in **Administration, Updates**. **With `git pull`**, as here: it always works, also when the updater is not installed. Version 1.0f, which brings the updater, is installed this way.
+There are two ways. **From the browser**, once the updater is set up ([below](#install-updates-from-the-browser)): you sign the update on your PC and choose it in **Maintenance, Updates**. **With `git pull`**, as here: it always works, also when the updater is not installed. Version 1.0f, which brings the updater, is installed this way.
 
-Each version comes as two files: the complete folder (`.zip`), and the update (`.bundle`) for the folder you already have. **Use the bundle, not the zip:** replacing your folder with a new zip loses the address of your GitLab ([Keep the copies in step](#keep-the-copies-in-step)).
+From 2.2, a new version comes as **a zip of its sources**, such as `it-factory-2.3a-sources.zip`, unpacked into `sources` on your PC as in [step 2.2](#step-2-put-the-code-on-gitlab-or-github): the Git folder `.git` stays apart, with the address of your GitLab, so a new zip never loses it. Until 2.1, each version came as a complete folder and a `.bundle` pulled into it; the commands below are for that older layout.
 
 **1. On your PC.** Leave the update in your Downloads folder. In your `it-factory` folder, these two lines put it in and send it to GitLab. For version 1.5b, for example:
 
@@ -1333,7 +1396,7 @@ The tables of the database are upgraded automatically when IT Factory starts. Wh
 
 ## Install updates from the browser
 
-From 1.0f. IT Factory cannot change its own files: its container is read-only. A small service on the server, the updater, does it when an admin asks in **Administration, Updates**. It installs nothing that is not signed by your own key, and that does not continue from the version in use.
+From 1.0f. IT Factory cannot change its own files: its container is read-only. A small service on the server, the updater, does it when an admin asks in **Maintenance, Updates**. It installs nothing that is not signed by your own key, and that does not continue from the version in use.
 
 | Where | What |
 |---|---|
@@ -1360,7 +1423,7 @@ sudo bash scripts/install-updater.sh
 sudo bash scripts/check.sh
 ```
 
-**Check:** the first command ends with `Ready.` and the name of your key. `check.sh` shows `OK the updater is ready`. **Administration, Updates** says **Installed and ready**, and lists your key under **Allowed signers**.
+**Check:** the first command ends with `Ready.` and the name of your key. `check.sh` shows `OK the updater is ready`. **Maintenance, Updates** says **Installed and ready**, and lists your key under **Allowed signers**.
 
 ### Each new version
 
@@ -1380,9 +1443,9 @@ The second line writes `it-factory-1.5b-signed.bundle` in your Downloads folder.
 bash scripts/sign-update.sh 2.0a --from 1.8a
 ```
 
-It works on a server on 1.8a or on any version after it. The version in use is in **Administration, Updates**, under **This server**. The migrations in between run when IT Factory starts, in order.
+It works on a server on 1.8a or on any version after it. The version in use is in **Maintenance, Updates**, under **This server**. The migrations in between run when IT Factory starts, in order.
 
-**2. In IT Factory:** **Administration, Updates**, **Update file**, choose `it-factory-1.5b-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
+**2. In IT Factory:** **Maintenance, Updates**, **Update file**, choose `it-factory-1.5b-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
 
 | Check | Refused when |
 |---|---|
@@ -1450,11 +1513,11 @@ In its `postgresql.conf`, check that `listen_addresses` lets it answer the netwo
 
 **2. Make a backup:** `sudo bash scripts/backup.sh`
 
-**3. Move.** In IT Factory: **Administration, Database**. Fill in the new server, press **Check this server**, then **Move everything**.
+**3. Move.** In IT Factory: **Maintenance, Database**. Fill in the new server, press **Check this server**, then **Move everything**.
 
 Choose **Encrypted, and its certificate is checked** if the certificate of PostgreSQL comes from your PKI. Otherwise, choose **without checking its certificate**.
 
-**Check:** sign in again. **Administration, Database** shows the new address. Open one password.
+**Check:** sign in again. **Maintenance, Database** shows the new address. Open one password.
 
 **To go back:** press **Go back** on the same page. Changes made since the move are lost.
 
@@ -1468,7 +1531,7 @@ sudo docker compose up -d
 sudo bash scripts/check.sh
 ```
 
-Then press **Forget it** in **Administration, Database**.
+Then press **Forget it** in **Maintenance, Database**.
 
 > **`scripts/backup.sh` does not work any more from here.** Turn it off with `sudo systemctl disable --now it-factory-backup.timer`, and back up the new PostgreSQL server instead.
 
@@ -1607,7 +1670,7 @@ sudo docker compose up -d --force-recreate app
 
 # Part 5. Replication and copies
 
-From 2.0. IT Factory holds the passwords that repair the lab: it must not live only on the server it protects. Choose one design or combine them. **Administration, Replication** shows where each one stands, and `/metrics` gives the same to Prometheus.
+From 2.0. IT Factory holds the passwords that repair the lab: it must not live only on the server it protects. Choose one design or combine them. **Maintenance, Replication** shows where each one stands, and `/metrics` gives the same to Prometheus.
 
 | Design | What you get | Data lost when server A dies | Back in service | Section |
 |---|---|---|---|---|
@@ -1621,7 +1684,7 @@ In every design the **master key** of server A is needed to open the data: copy 
 
 ## 5.1 Encrypted export to S3
 
-**Where:** Nutanix Objects (or any S3), then your browser: **Administration, Replication**.
+**Where:** Nutanix Objects (or any S3), then your browser: **Maintenance, Replication**.
 
 1. In Objects, make a bucket such as `it-factory-exports`, and an access key that can only write, list and delete in it. Turn on **versioning** or **WORM** on the bucket if you want copies nobody can change.
 2. Publish the certificate authority of Objects in **Certificates** ([Step 26](#step-26-trust-the-ca-of-a-server-optional) reads it for you).
@@ -1659,7 +1722,7 @@ On a new server whose IT Factory is still empty, give the bucket in the command 
    ```
    Give the address of server B, paste the printed `ssh-ed25519` line on B, press Enter, check that the key of server B is the one B showed, and choose how often (every hour by default). The first copy is sent at once.
 
-Server A makes a backup (`scripts/backup.sh`) and sends it over SSH with its own key, which can only hand a copy to `standby.sh receive` on B: no shell, no forwarding. Server B checks the copy, restores it into a new database and swaps it in only when everything worked, and keeps the last 7. Its IT Factory stays stopped. Each copy is written in **Activity** (`Standby copy sent` or `Standby copy failed`) and shown in **Administration, Replication**.
+Server A makes a backup (`scripts/backup.sh`) and sends it over SSH with its own key, which can only hand a copy to `standby.sh receive` on B: no shell, no forwarding. Server B checks the copy, restores it into a new database and swaps it in only when everything worked, and keeps the last 7. Its IT Factory stays stopped. Each copy is written in **Activity** (`Standby copy sent` or `Standby copy failed`) and shown in **Maintenance, Replication**.
 
 `sudo bash scripts/standby.sh status` shows the next copy and the last ones, on either server. `sudo bash scripts/check.sh` on B says whether a copy came in the last 25 hours. To stop: `sudo bash scripts/standby.sh off` on A.
 
@@ -1682,7 +1745,7 @@ Server A makes a backup (`scripts/backup.sh`) and sends it over SSH with its own
 
 How it is protected: the database of A is published on the address of A only, for server B only (`pg_hba.conf`: the `replicator` role, from B's address, over TLS, with SCRAM). B checks A's certificate (`verify-full`): nobody can stand in for A. IT Factory on A keeps its own internal network. A replication slot keeps the changes B has not received yet, up to 10 GB; after that, run step 2 again. The database of B is read-only and its IT Factory stays stopped.
 
-**Administration, Replication** shows the replica and how far behind it is; `sudo bash scripts/replica.sh status` shows it on either server; `check.sh` checks it on both. To stop: `sudo bash scripts/replica.sh off` on A.
+**Maintenance, Replication** shows the replica and how far behind it is; `sudo bash scripts/replica.sh status` shows it on either server; `check.sh` checks it on both. To stop: `sudo bash scripts/replica.sh off` on A.
 
 ## 5.4 Both: streaming and copies
 
@@ -1695,7 +1758,7 @@ Do 5.3, then 5.2. On B, `standby.sh receiver` sees the replica and keeps the cop
 1. On server A, move the database to the Patroni cluster: [Migration 1](#migration-1-to-your-own-postgresql-server), with the address of its HAProxy on the port that always leads to the primary (5000 in the golden image). Then, as a superuser of that PostgreSQL: `GRANT pg_monitor TO itfactory;` (the Replication page then shows its replicas).
 2. Install server B as in [Migration 2](#migration-2-to-another-docker-server), steps 2 and 3, with the master key of A, but **without** a restore: in its `.env`, the same `DATABASE_URL` as A, no `COMPOSE_PROFILES=builtin-db`, the same `ITFACTORY_HOST`, and `ITFACTORY_COPY_NAME` set to its own short name (`setup.sh` writes the host name there). Then `sudo docker compose up -d --build`.
 3. On the two load balancers: `deploy/ha/haproxy.cfg` and `deploy/ha/keepalived.conf`, with your addresses. Point the DNS name of IT Factory to the VIP.
-4. **Administration, Replication** lists both copies, running, with their version.
+4. **Maintenance, Replication** lists both copies, running, with their version.
 
 Both servers answer at once: sign-ins are kept in the database, so any server can answer any request. Scans, Prism readings and S3 exports start on one server only (each slot is taken under a lock in the database). Your own HTTPS certificate is kept in the database, so both servers show it. **Updates:** each server is updated on its own (its Updates page or `git pull`); update the second one right after the first. The Updates page warns while more than one copy runs. Migrations only add columns and tables, so the copy not yet updated keeps working for those minutes.
 
@@ -1752,9 +1815,9 @@ For an update, change the version in `.env` and run the last three lines again.
 |---|---|---|
 | Your PC | `~/Documents/NUTANIX/it-factory`: the Git folder `.git`, and the code in `sources` (step 2.2) | You. A new version comes in as a zip unpacked into `sources`, then a commit |
 | GitLab | `git@gitlab.myhomelab.local:jerem/it-factory.git` | Only your pushes |
-| The server | `/opt/it-factory` | Nobody by hand: it reads GitLab with a read-only key, or takes the updates you signed, through **Administration, Updates** |
+| The server | `/opt/it-factory` | Nobody by hand: it reads GitLab with a read-only key, or takes the updates you signed, through **Maintenance, Updates** |
 
-A new version always goes the same way: **bundle → your PC → GitLab → the server**, or **bundle → your PC (signed) → Administration, Updates**, with a push to GitLab so that it stays in step. On all three, `git log --oneline -1` shows the same line when they are in step.
+A new version always goes the same way: **bundle → your PC → GitLab → the server**, or **bundle → your PC (signed) → Maintenance, Updates**, with a push to GitLab so that it stays in step. On all three, `git log --oneline -1` shows the same line when they are in step.
 
 ## SSH keys
 
@@ -1943,7 +2006,7 @@ sudo docker compose logs --tail 50 app
 | `ssh` or `git` asks for a password for `git@gitlab…` | GitLab refused the key. See [When GitLab asks for a password](#when-gitlab-asks-for-a-password) |
 | `git status` or `git pull` lists `scripts/*.sh` as changed, and `git diff` shows only `old mode 100755` / `new mode 100644` | Windows cannot keep the "executable" flag. `git config core.filemode false` in your folder. Packages from 1.0e on come with it |
 | `getcwd: cannot access parent directories` | Your shell is in a folder that was deleted. Run `cd /` and start again |
-| **Administration, Updates** says **Not installed** | Do [Install updates from the browser](#install-updates-from-the-browser). On Kubernetes, update with Helm instead |
+| **Maintenance, Updates** says **Not installed** | Do [Install updates from the browser](#install-updates-from-the-browser). On Kubernetes, update with Helm instead |
 | Updates: `It is not an IT Factory update` | Upload the `-signed.bundle` made by `sign-update.sh`, not the `-update.bundle` I send |
 | Updates: `Not signed by an allowed key` | `sudo cat /etc/it-factory/update-signers` must show your key, exactly as printed by `bash scripts/sign-update.sh --server-line` on the PC that signed |
 | Updates: `It needs an earlier update first` | The server is older than the version the file continues from. Install the missing version first, from the page or with `git pull` |
