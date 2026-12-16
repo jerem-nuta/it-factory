@@ -229,6 +229,11 @@ on_key() {
   ssh -i "$k" "${SSHO[@]}" -o BatchMode=yes "$HUSER@$ip" "sudo -n $REMOTE $(printf '%q ' "$@")"
 }
 on() { on_key "$KEY" "$@"; }
+PITR_REPO=${PITR_REPO:-/etc/it-factory/pitr-repo.env}   # 2.3b: Restore to any minute is on (scripts/pitr.sh)
+pitr_join() {  # IP: a server that joins takes pgBackRest's settings, if Restore to any minute is on
+  [ -s "$PITR_REPO" ] || return 0
+  bash scripts/pitr.sh join "$1" || echo "$1 did not take the settings of Restore to any minute: Maintenance, Restore to any minute, Turn it on again."
+}
 
 # The servers: init NAME IP SITE | add NAME IP SITE ROLE | role NAME ROLE | drop NAME | get NAME | others | count | list
 #   2.3b, three servers: whois IP | ips | members (name=ip ...) | mode patroni
@@ -551,6 +556,7 @@ add() {  # IP NAME SITE FINGERPRINT: a second server, a streaming replica with i
   streams "$ip" || die "$name does not receive the changes of this database: on $name, cd /opt/it-factory && sudo docker compose logs --tail 50 db"
   hajson role "$name" replica
   sync_list
+  pitr_join "$ip"
   on "$ip" remote-check || echo "$name follows this server. Look at the lines PROBLEM above when you have the time."   # 2.5e: they do not undo it
   echo "$name ($ip) is a streaming replica. Failover: Make it the primary, or on it: sudo bash scripts/standby.sh failover"
   echo "RESULT {\"added\": \"$name\"}"
@@ -1313,6 +1319,8 @@ add_two() {  # IP NAME SITE FP IP NAME SITE FP: two servers; the three run Postg
   step 13 "Checks it"
   on "$ip2" remote-check || true
   on "$ip3" remote-check || true
+  # Restore to any minute: a new database (Patroni's), the same bucket; its backups before stay 30 days
+  if [ -s "$PITR_REPO" ]; then bash scripts/pitr.sh after-move || echo "Restore to any minute did not take the new database: Maintenance, Restore to any minute, Turn it on again."; fi
   echo "The three servers run PostgreSQL under Patroni (leader $me, synchronous standby $(pl_who "Sync Standby")). The database that came with IT Factory stays here, stopped, in the volume it-factory_db18."
   echo "RESULT {\"added\": [\"$n2\", \"$n3\"], \"mode\": \"patroni\"}"
 }
@@ -1376,6 +1384,7 @@ add_ha3() {  # IP NAME SITE FINGERPRINT: a server joins the others (after one wa
   vip_all
   step 12 "Checks it"
   on "$ip" remote-check || true
+  pitr_join "$ip"
   echo "$name runs PostgreSQL under Patroni with the others."
   echo "RESULT {\"added\": \"$name\", \"mode\": \"patroni\"}"
 }
@@ -1565,6 +1574,7 @@ external_start() {  # IP...: the databases that came with this server stop (volu
   if [ -n "$cur" ]; then set_env COMPOSE_FILE "$(tr ':' '\n' <<< "$cur" | grep -vxF "$ovr" | paste -sd: -)"; fi
   rm -f "$ovr" "$REPL/role" /etc/it-factory/standby.conf
   systemctl disable --now it-factory-standby.timer it-factory-backup.timer > /dev/null 2>&1 || true
+  bash scripts/pitr.sh remote-pitr-off > /dev/null 2>&1 || true   # its timer and the bucket's keys go; the bucket stays
   for x in "$@"; do ha_unfirewall "$x"; done
   docker compose up -d > /dev/null
 }
@@ -1989,6 +1999,9 @@ case "${1:-}" in
   apps) apps "${2:-}";;
   others) list_others;;
   to-external) to_external;;
+  # 2.3b: Restore to any minute (scripts/pitr.sh), from the page, and on the other servers
+  pitr-on | pitr-off | pitr-backup | pitr-restore | pitr-keep | pitr-switch | pitr-drop) op=$1; shift; exec bash scripts/pitr.sh "${op#pitr-}" "$@";;
+  remote-pitr-setup | remote-pitr-backup | remote-pitr-off) exec bash scripts/pitr.sh "$@";;
   remote-external-check) r_external_check;;
   remote-external-use) r_external_use;;
   remote-external-start) shift; r_external_start "$@";;

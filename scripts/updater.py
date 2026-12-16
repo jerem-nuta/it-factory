@@ -48,10 +48,13 @@ ARG = {"ip": re.compile(r"^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d
        "site": re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .,()'-]{0,59}$"),
        "fp": re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$"),
        "dns": re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"),  # 2.4b
-       "yesno": re.compile(r"^(yes|no)$")}
+       "yesno": re.compile(r"^(yes|no)$"),
+       "kind": re.compile(r"^(full|diff)$"), "when": re.compile(r"^20\d\d-[01]\d-[0-3]\dT[0-2]\d:[0-5]\d:[0-5]\dZ$")}  # 2.5f
 HA = {"key-install": [], "hostkey": ["ip"], "check-key": [], "add": ["ip", "name", "site", "fp"],
       "add-two": ["ip", "name", "site", "fp", "ip", "name", "site", "fp"], "remove": ["name"], "primary": ["name"], "drill": [], "to-external": [],
-      "readonly-add": ["ip", "name", "site", "fp", "dns", "yesno"], "readonly-remove": ["name"]}  # 2.4b: read-only servers
+      "readonly-add": ["ip", "name", "site", "fp", "dns", "yesno"], "readonly-remove": ["name"],  # 2.4b: read-only servers
+      # 2.5f, Restore to any minute (scripts/pitr.sh): the bucket and its keys come as a one-shot file
+      "pitr-on": [], "pitr-off": [], "pitr-backup": ["kind"], "pitr-restore": ["when"], "pitr-keep": [], "pitr-switch": [], "pitr-drop": []}
 HA_MAX = 150 * 60  # installing Docker and copying the database on a new server; the service allows 160
 ONE_MAX = 40 * 60  # 2.3b: a new version on one other server (its code, its images, its start)
 STEP = re.compile(r"^STEP (\d{1,2}) (.{1,200})$")
@@ -174,6 +177,7 @@ def hello() -> None:
                                 "profiles": [p for p in e.pop("COMPOSE_PROFILES", "").split(",") if p], "env": e,
                                 "vip": {"address": vip, "here": holds(vip)} if vip else {},
                                 "ha": read("/etc/it-factory/ha.json", {}), "secrets": os.path.isdir(SECRETS),
+                                "pitr": read("/etc/it-factory/pitr.json", {}),
                                 "origin": git("config", "--get", "remote.origin.url", check=False).stdout.strip()[:300]})
 
 

@@ -74,6 +74,8 @@ services:
       # PostgreSQL 18 keeps its files in /var/lib/postgresql/18/docker: the volume is mounted one level up.
       # A new volume, so that the PostgreSQL 17 files of earlier versions (volume "db") are never touched.
       - db18:/var/lib/postgresql
+      # 2.3b, Restore to any minute (scripts/pitr.sh): pgbackrest.conf and the CAs of Nutanix Objects. Empty until then.
+      - ${PITR_DIR:-/etc/it-factory/pgbackrest}:/etc/pgbackrest:ro,z
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U itfactory -d itfactory"]
       interval: 5s
@@ -139,6 +141,7 @@ services:
       - ${HA_DIR:-/etc/it-factory/ha}:/etc/it-factory-ha:ro,z
       # A new volume: the database that came with IT Factory (volume db18) is left as it was, stopped, when it moves here.
       - pg18:/var/lib/postgresql
+      - ${PITR_DIR:-/etc/it-factory/pgbackrest}:/etc/pgbackrest:ro,z  # Restore to any minute (scripts/pitr.sh)
     shm_size: ${PG_SHM_SIZE:-256mb}
     healthcheck:
       test: ["CMD", "pg_isready", "-q", "-h", "/var/run/postgresql"]
