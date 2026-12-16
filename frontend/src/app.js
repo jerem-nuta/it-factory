@@ -13,6 +13,7 @@ const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
 const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Maintenance'];
 const RED = [
+  'FirstStart',
   'AdPasswords',
   'ClusterDeploy',
   'DemandForms',
@@ -41,6 +42,7 @@ const RED = [
   'Activity',
 ];
 const TITLES = {
+  FirstStart: 'First start',
   MaintAdmins: 'Maintenance admins',
   MaintLocked: 'Maintenance',
   Demands: 'IT demands',
@@ -393,6 +395,8 @@ const keepAfter = (h_) => {
     if (h_ && !/^(Login|Main|Code)?$/.test(h_)) sessionStorage.setItem('it-factory-after', h_);
   } catch (e) {}
 };
+// 2.3b: an admin lands on First start until it is hidden
+const landing = () => (S.role === 'Admin' && S.firstStart ? 'FirstStart' : 'Main');
 const takeAfter = () => {
   try {
     const h_ = sessionStorage.getItem('it-factory-after') || '';
@@ -1293,7 +1297,7 @@ class Login extends Base {
       return;
     }
     await load();
-    const to = takeAfter() || 'Main';
+    const to = takeAfter() || landing();
     if (location.hash === '#' + to) root.move();
     else go(to);
   }
@@ -12199,7 +12203,7 @@ class Code extends Base {
   }
   after() {
     if (this.mine) return go('MyCode');
-    const to = takeAfter() || 'Main';
+    const to = takeAfter() || landing();
     if (location.hash === '#' + to) root.move();
     else go(to);
   }
@@ -13501,6 +13505,147 @@ function jobsView(j) {
   };
 }
 
+// 2.3b: First start, the assistant of a new IT Factory (Administration). Each step says what is there already; Prism Central and vCenter have a short form.
+class FirstStart extends Base {
+  state = { d: null, busy: false, pc: { fqdn: '', ip: '', region: '', env: '', login: '', password: '' }, vc: { fqdn: '', ip: '', env: '', login: '', password: '' }, pcNote: '', vcNote: '' };
+  componentDidMount() {
+    this.read();
+  }
+  async read() {
+    try {
+      this.setState({ d: await call('GET', '/api/first-start') });
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  async put(body) {
+    const d = await act('PUT', '/api/first-start', body);
+    if (d) this.setState({ d });
+    load();
+  }
+  form(k, d) {
+    const st = this.state,
+      f = st[k],
+      pc = k === 'pc',
+      up = (o) => this.setState({ [k]: { ...this.state[k], ...o }, [k + 'Note']: '' });
+    const v = (name, value, on) => ({ [k + 'Id' + name]: 'fs-' + k + '-' + name.toLowerCase(), [k + name]: value, [k + 'On' + name]: on });
+    return {
+      ...v('Fqdn', f.fqdn, (e) => up({ fqdn: e.target.value.trim().slice(0, 253) })),
+      ...v('Ip', f.ip, (e) => up({ ip: e.target.value.trim().slice(0, 45) })),
+      ...v('Region', f.region, (e) => up({ region: e.target.value.slice(0, 60) })),
+      ...v('Env', f.env || d.envs[0] || '', (e) => up({ env: e.target.value })),
+      ...v('Login', f.login, (e) => up({ login: e.target.value.trim().slice(0, 256) })),
+      ...v('Password', f.password, (e) => up({ password: e.target.value.slice(0, 1000) })),
+      [k + 'LoginHint']: pc ? 'A read-only account of Prism Central, such as svc-itf-ro@emeagso2026.local.' : 'Such as administrator@vsphere.local, or an account of your directory.',
+      [k + 'CantAdd']: st.busy || !f.fqdn || !f.login || !f.password,
+      [k + 'AddText']: pc ? 'Read it, then add it' : 'Add it',
+      [k + 'Note']: st[k + 'Note'],
+      [k + 'Add']: async () => {
+        this.setState({ busy: true, [k + 'Note']: pc ? 'Reading ' + f.fqdn + ' with this account…' : '' });
+        try {
+          const r = await call('POST', '/api/first-start/' + (pc ? 'prism' : 'vcenter'), { ...f, env: f.env || d.envs[0] || '' });
+          const said = pc
+            ? r.ok
+              ? 'Added and read. ' + (r.lines || []).slice(0, 3).join(' ')
+              : 'Added, but the reading failed: ' + r.error
+            : 'Added, with its account in the vault and its row in Environments.';
+          this.setState({ d: r, [k]: { ...f, fqdn: '', ip: '', password: '' }, [k + 'Note']: said });
+          load();
+        } catch (e) {
+          this.setState({ [k + 'Note']: e.message });
+        }
+        this.setState({ busy: false });
+      },
+    };
+  }
+  renderVals() {
+    const st = this.state,
+      d = st.d || { steps: [], done: 0, total: 0, envs: [], maint: false };
+    const LABEL = {
+      CertAdmin: 'Open Certificates',
+      General: 'Open General settings',
+      Dns: 'Open DNS',
+      Settings: 'Open Directories',
+      Groups: 'Open Groups and rights',
+      MaintAdmins: 'Open Maintenance admins',
+      Replication: 'Open Replication',
+      Monitoring: 'Open Logs and monitoring',
+      Addons: 'Open Add-ons',
+    };
+    return {
+      title: 'First start',
+      subtitle: 'What a new IT Factory needs, in order. Each step says what is there already: stop when you want, and come back from the menu.',
+      progress: d.done + ' of ' + d.total + ' needed steps done',
+      progressNote: 'Optional steps are not counted.',
+      pct: d.total ? Math.round((100 * d.done) / d.total) : 0,
+      finished: !!d.finished,
+      hideText: d.hidden ? 'Open it after sign-in again' : 'Hide this assistant',
+      hideNote: d.hidden ? 'Hidden: it stays in Administration, First start.' : 'It opens after each sign-in of an admin until it is hidden.',
+      toggleHide: () => this.put({ hidden: !d.hidden }),
+      steps: d.steps.map((x, i) => {
+        const pill = x.done ? ['Done', '#e6f6ee', '#07452f'] : x.skipped ? ['Skipped', '#f1ecea', '#4a3633'] : x.optional ? ['Optional', '#eef2f7', '#1f3a5a'] : ['To do', '#fff1d6', '#6b4500'];
+        const locked = !!x.maint && !d.maint;
+        return {
+          aria: 'Step ' + (i + 1) + ': ' + x.title + ', ' + pill[0].toLowerCase(),
+          mark: x.done ? '✓' : String(i + 1),
+          dotBg: x.done ? '#1f7a4d' : '#f3e6e4',
+          dotFg: x.done ? '#ffffff' : '#2a1210',
+          border: x.done ? '#cfe9da' : '#ecd9d7',
+          title: x.title,
+          why: x.why,
+          now: x.now,
+          pill: pill[0],
+          pillBg: pill[1],
+          pillFg: pill[2],
+          needMaint: locked,
+          hasPage: !!x.page && !locked,
+          page: x.page ? '#' + x.page : '', // an address made here is not turned into #Page by compile.mjs
+          pageLabel: LABEL[x.page] || 'Open',
+          hasPage2: !!x.page2,
+          page2: x.page2 ? '#' + x.page2 : '',
+          page2Label: LABEL[x.page2] || 'Open',
+          isEnv: x.action === 'env',
+          cantList: st.busy || x.done,
+          listThem: async () => {
+            this.setState({ busy: true });
+            const r = await act('POST', '/api/first-start/environments', undefined, 'Listed in Environments.');
+            if (r) this.setState({ d: r });
+            this.setState({ busy: false });
+            load();
+          },
+          canSkip: !x.done && !x.optional,
+          skipText: x.skipped ? 'Do it after all' : 'Skip for now',
+          skip: () => this.put(x.skipped ? { unskip: x.id } : { skip: x.id }),
+          envs: d.envs,
+          hasList: !!(x.list && x.list.length),
+          list: (x.list || []).map((r) => ({
+            name: r.name,
+            href: compHref(r.id),
+            words:
+              r.state === 'ok' && r.at
+                ? 'read ' + new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(r.at) ? r.at : r.at + 'Z').toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
+                : r.words || 'in Components and Environments',
+            bg: r.state === 'ok' ? '#e6f6ee' : r.state === 'bad' ? '#fde8e6' : '#f8f0ef',
+            fg: r.state === 'ok' ? '#07452f' : r.state === 'bad' ? '#7a0f15' : '#2a1210',
+          })),
+          formTitle:
+            x.form === 'prism'
+              ? x.list && x.list.length
+                ? 'Add another Prism Central'
+                : 'Add a Prism Central'
+              : x.form === 'vcenter'
+                ? x.list && x.list.length
+                  ? 'Add another vCenter'
+                  : 'Add a vCenter'
+                : '',
+          isPc: x.form === 'prism',
+          isVc: x.form === 'vcenter',
+          ...(x.form === 'prism' ? this.form('pc', d) : x.form === 'vcenter' ? this.form('vc', d) : {}),
+        };
+      }),
+    };
+  }
+}
 class Monitoring extends Base {
   state = { d: null, period: 'day', sy: null, test: null, note: '', show: '', sure: '', busy: false, sv: null };
   componentDidMount() {
@@ -18260,6 +18405,7 @@ class Replication extends Base {
 }
 
 const PAGES = {
+  FirstStart,
   MaintAdmins,
   MaintLocked,
   Addons,

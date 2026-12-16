@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from . import __version__, access, config, db, net, replication, scanner
 from .core import EMERGENCY, Ctx, general, get_setting, in_maint_group, is_local, maintenance, rules
 from .routes import names as name_lists
-from .routes import adpasswords, bookings, demands, freesubnets, licences, network, vpcs
+from .routes import adpasswords, bookings, demands, firststart, freesubnets, licences, network, vpcs
 from .routes.codes import my_code
 from .routes.look import look, look_admin
 from .tables import (AccessRequest, Account, LocalAccount, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
@@ -278,6 +278,7 @@ def build(c: Ctx) -> dict:
             "look": look_admin(s), "vpc": vpcs.everything(s), "lic": licences.everything(s),
             "autoscan": network.autoscan_view(s),
             "copies": replication.copies(s),  # 2.0: the copies of the app on this database, for Updates and Replication
+            "firstStart": firststart.show(s),  # 2.3b: open First start after sign-in, until an admin hides it
         }
     return out
 
