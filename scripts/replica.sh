@@ -8,6 +8,8 @@
 #   On server B, when A is lost:        sudo bash scripts/standby.sh failover
 #   On server A, to stop it:            sudo bash scripts/replica.sh off
 #   With your own PostgreSQL:           sudo bash scripts/replica.sh grant   (prints what the DBA runs)
+# 2.3b: Deployment and recovery (scripts/ha.sh) runs the same without questions: REPLICA_B, REPLICA_A, REPLICA_PWFILE,
+# REPLICA_PW, REPLICA_DBPW and REPLICA_YES=yes give the answers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DIR=/etc/it-factory/replication            # certificates, pg_hba.conf and the role of this server
@@ -39,10 +41,12 @@ primary() {
   builtin || die "Streaming replication here is for the built-in database. With your own PostgreSQL, use its replication (Patroni): DEPLOYMENT.md, Part 5."
   [ -n "$(docker compose ps -q db)" ] || die "Start IT Factory first: sudo docker compose up -d"
   [ "$(role)" = standby ] && die "This server is a standby. Run this on server A."
-  read -rp "Address of server B (its IP address): " B
+  B=${REPLICA_B:-}
+  [ -n "$B" ] || read -rp "Address of server B (its IP address): " B
   ip_ok "$B" || die "$B is not an IP address."
   MINE=$(hostname -I | awk '{print $1}')
-  read -rp "Address of this server that server B reaches [$MINE]: " A
+  A=${REPLICA_A:-}
+  [ -n "$A" ] || read -rp "Address of this server that server B reaches [$MINE]: " A
   A=${A:-$MINE}
   ip_ok "$A" || die "$A is not an IP address."
   NET=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' it-factory_database 2>/dev/null | awk '{print $1}')
@@ -97,6 +101,11 @@ EOF
   docker compose up -d db
   wait_db
   docker compose up -d --force-recreate app
+  if [ -n "${REPLICA_PWFILE:-}" ]; then   # 2.3b: for ha.sh, which gives it to server B on standard input, never on a screen
+    (umask 077; printf '%s\n' "$PW" > "$REPLICA_PWFILE")
+    echo "This server sends its changes to $B, over TLS."
+    return 0
+  fi
   cat <<EOF
 
 Server A is ready. Now on server B, with the same version of IT Factory in $PWD, setup.sh done,
@@ -121,15 +130,17 @@ standby() {
   [ -s "$DIR/primary.crt" ] || die "First paste the certificate printed by 'replica.sh primary' on server A."
   [ -s /etc/it-factory/master.key ] || die "Put the master key of server A in /etc/it-factory/master.key first: after a failover, it opens the data."
   [ "$(role)" = primary ] && die "This server is server A. Run this on server B."
-  read -rp "Address of server A: " A
+  A=${REPLICA_A:-}
+  [ -n "$A" ] || read -rp "Address of server A: " A
   ip_ok "$A" || die "$A is not an IP address."
-  read -rsp "Replication password printed on server A: " PW
-  echo
+  PW=${REPLICA_PW:-}
+  if [ -z "$PW" ]; then read -rsp "Replication password printed on server A: " PW; echo; fi
   [ -n "$PW" ] || die "No password given."
-  read -rsp "Database password of server A, printed with it: " DBPW
-  echo
+  DBPW=${REPLICA_DBPW:-}
+  if [ -z "$DBPW" ]; then read -rsp "Database password of server A, printed with it: " DBPW; echo; fi
   [[ "$DBPW" =~ ^[A-Za-z0-9]{16,}$ ]] || die "This is not the database password printed on server A."
-  read -rp "This replaces the database of this server with a live copy of server A. Type yes: " OK
+  OK=${REPLICA_YES:-}
+  [ -n "$OK" ] || read -rp "This replaces the database of this server with a live copy of server A. Type yes: " OK
   [ "$OK" = yes ] || { echo "Nothing was changed."; exit 1; }
 
   cat > "$OVR" <<EOF
@@ -138,6 +149,7 @@ standby() {
 services:
   app:
     profiles: [promoted]
+$(for a in flows ztf; do [[ ",$(get COMPOSE_PROFILES)," == *",$a,"* ]] && printf '  %s:\n    profiles: [promoted]   # 2.3b: its add-ons wait too, ready\n' "$a"; done)
   db:
     command: ["postgres", "-c", "hot_standby=on", "-c", "wal_level=replica", "-c", "max_wal_senders=5", "-c", "max_replication_slots=5"]
     volumes:
@@ -187,7 +199,8 @@ status() {
 
 off() {
   [ "$(role)" = primary ] || die "Run it on server A."
-  read -rp "Stop sending changes to server B? Type yes: " OK
+  OK=${REPLICA_YES:-}
+  [ -n "$OK" ] || read -rp "Stop sending changes to server B? Type yes: " OK
   [ "$OK" = yes ] || exit 1
   sql -v slot="$SLOT" -c "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = :'slot' AND NOT active" >/dev/null || true
   drop_file "$OVR"

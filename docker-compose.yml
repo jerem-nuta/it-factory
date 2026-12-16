@@ -38,6 +38,8 @@ services:
       - data:/data
       # Shared with the updater service (scripts/install-updater.sh): IT Factory leaves update files and requests, the updater answers.
       - ${UPDATES_DIR:-/var/lib/it-factory-updates}:/updates:z
+      # 2.3b: one-shot secrets for the updater (a typed password, the servers' key), in memory (tmpfs /run); read and removed by ha.sh
+      - ${HA_SECRETS_DIR:-/run/it-factory-ha}:/run/it-factory-ha:z
       # 2.2: tokens of the add-ons, such as ztf.token (scripts/setup-ztf.sh). Read only.
       - ${ADDONS_DIR:-/etc/it-factory/addons}:/run/secrets/addons:ro,z
     read_only: true

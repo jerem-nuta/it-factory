@@ -175,7 +175,8 @@ status() {
 
 failover() {
   echo "Failover: IT Factory starts on this server, server B, with the last data it has."
-  read -rp "Is server A stopped, or cut off from the network for good? IT Factory must never run on both. Type yes: " OK
+  OK=${STANDBY_YES:-}   # 2.3b: given by ha.sh (Make it the primary), once server A has stopped taking changes
+  [ -n "$OK" ] || read -rp "Is server A stopped, or cut off from the network for good? IT Factory must never run on both. Type yes: " OK
   [ "$OK" = yes ] || { echo "Nothing was changed."; exit 1; }
   # 2.3: this server's IT Factory must be able to open the database it takes over (not one upgraded by a newer version)
   if ! docker compose run --rm --no-deps -T app python -m itfactory version-check; then

@@ -44,7 +44,7 @@ def test_the_updater_runs_the_script_of_the_add_on(root):
     assert st["lines"] == ["flows off", f"pwd {root.app}", "stdin 0"]  # in the folder of IT Factory, nothing typed in
     assert not os.listdir(root.up / "requests")
     hello = json.loads((root.up / "updater.json").read_text())
-    assert hello["updater"] == "2" and hello["profiles"] == ["builtin-db", "flows"]
+    assert hello["updater"] == "3" and hello["profiles"] == ["builtin-db", "flows"]  # 3: Deployment and recovery (2.3b)
     assert hello["env"] == {"FLOWS_ADDRESS": "10.68.40.40", "FLOWS_PORT": "5514", "ZTF_BASE_IMAGE": "naboo.emeagso2026.local/it-factory/ztf:2.1.1"}
     assert "never-shown" not in (root.up / "updater.json").read_text()
 

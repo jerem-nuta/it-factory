@@ -22,7 +22,7 @@ import threading
 import time
 
 CONF = os.environ.get("ITFACTORY_UPDATER_CONF", "/etc/it-factory/updater.conf")
-VERSION = "2"  # 2: add-ons (2.2)
+VERSION = "3"  # 2: add-ons (2.2); 3: Deployment and recovery (2.3b)
 ID = re.compile(r"^[a-f0-9]{16}$")
 TAG = re.compile(r"^refs/tags/(release-([0-9]+\.[0-9]+[a-z]?))$")
 # 2.2: the add-ons an admin turns on and off in Administration, Add-ons. Nothing else is ever run for them.
@@ -34,6 +34,18 @@ ADDONS = {
     ("ztf", "off"): ["bash", "scripts/setup-ztf.sh", "off"],
 }
 ADDON_MAX = 80 * 60  # building ZTF the first time takes 10 to 20 minutes; a stuck build is stopped (the service allows 90)
+# 2.3b: Deployment and recovery, asked by a maintenance admin. Each op runs scripts/ha.sh with arguments checked here, one
+# by one, by their kind; ha.sh checks them again. A typed password or the servers' key comes as a one-shot file in SECRETS
+# (tmpfs, made by install-updater.sh), which ha.sh reads and removes; what is left of a job is removed at its end.
+SECRETS = os.environ.get("ITFACTORY_SECRETS", "/run/it-factory-ha")
+ARG = {"ip": re.compile(r"^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$"),
+       "name": re.compile(r"^[a-z][a-z0-9-]{0,31}$"),
+       "site": re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .,()'-]{0,59}$"),
+       "fp": re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")}
+HA = {"key-install": [], "hostkey": ["ip"], "check-key": [], "add": ["ip", "name", "site", "fp"],
+      "add-two": ["ip", "name", "site", "fp", "ip", "name", "site", "fp"], "remove": ["name"], "primary": ["name"], "drill": []}
+HA_MAX = 150 * 60  # installing Docker and copying the database on a new server; the service allows 160
+STEP = re.compile(r"^STEP (\d{1,2}) (.{1,200})$")
 
 
 def conf() -> dict:
@@ -142,12 +154,20 @@ def env() -> dict:
 
 
 def hello() -> None:
-    """Tell IT Factory the updater is here, which keys may sign, and which add-ons are on."""
+    """Tell IT Factory the updater is here, which keys may sign, which add-ons are on, and (2.3b) its servers."""
     e = env()
     vip = e.get("ITFACTORY_VIP", "")
     write(f"{U}/updater.json", {"updater": VERSION, "signers": signers(), "at": now(), "app": APP,
                                 "profiles": [p for p in e.pop("COMPOSE_PROFILES", "").split(",") if p], "env": e,
-                                "vip": {"address": vip, "here": holds(vip)} if vip else {}})
+                                "vip": {"address": vip, "here": holds(vip)} if vip else {},
+                                "ha": read("/etc/it-factory/ha.json", {}), "secrets": os.path.isdir(SECRETS)})
+
+
+def ha_ok(op, args) -> bool:
+    """An op of the fixed list, with as many arguments as it takes, each of its kind."""
+    if not isinstance(op, str) or op not in HA or not isinstance(args, list) or len(args) != len(HA[op]):
+        return False
+    return all(isinstance(a, str) and ARG[k].match(a) for k, a in zip(HA[op], args, strict=True))
 
 
 def holds(address: str) -> bool:
@@ -181,6 +201,58 @@ def addon(job: str, by: str, name: str, turn: str) -> None:
     st |= {"state": "done" if rc == 0 else "failed", "rc": rc, "ended": now(), "endedAt": utc()}
     if rc and rc < 0:
         st["lines"].append(f"Stopped after {ADDON_MAX // 60} minutes.")
+    write(path, st)
+    hello()
+
+
+def ha(job: str, by: str, op: str, args: list[str]) -> None:
+    """2.3b: run one op of Deployment and recovery.
+
+    ha.sh says its steps (STEPS a|b|c, then STEP n label), and lines FINGERPRINT and RESULT for the page; every other
+    line is shown as it comes, the last 80.
+    """
+    path = f"{U}/status/{job}.json"
+    st = {"id": job, "action": "ha", "op": op, "args": args, "by": by, "state": "running", "started": now(), "startedAt": utc(), "lines": [], "steps": []}
+    write(path, st)
+    p = subprocess.Popen(["bash", "scripts/ha.sh", op, *args], cwd=APP, stdin=subprocess.DEVNULL,  # noqa: S603, S607  a fixed list, checked arguments
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                         env={**os.environ, "HA_JOB": job, "HA_SECRETS": SECRETS, "HA_BY": by})
+    timer = threading.Timer(HA_MAX, p.kill)
+    timer.start()
+    said = time.time()
+    try:
+        for raw in p.stdout:
+            line = raw.rstrip()[:300]
+            if line.startswith("STEPS "):
+                st["steps"] = [{"label": x[:200], "state": ""} for x in line[6:].split("|")][:20]
+            elif (m := STEP.match(line)) and st["steps"]:
+                n = min(int(m.group(1)), len(st["steps"])) - 1
+                for i, s in enumerate(st["steps"]):
+                    s["state"] = "done" if i < n else "run" if i == n else s["state"] if s["state"] == "failed" else ""
+            elif line.startswith("FINGERPRINT "):
+                st["fingerprint"] = line[12:80]
+            elif line.startswith("RESULT "):
+                try:
+                    st["result"] = json.loads(line[7:])
+                except ValueError:
+                    pass
+            else:
+                st["lines"] = (st["lines"] + [line])[-80:]
+            if time.time() - said > 1:
+                write(path, st)
+                said = time.time()
+        rc = p.wait()
+    finally:
+        timer.cancel()
+        for f in os.listdir(SECRETS) if os.path.isdir(SECRETS) else []:
+            if f.startswith(job + "."):
+                os.remove(os.path.join(SECRETS, f))
+    for s in st["steps"]:
+        if s["state"] == "run":
+            s["state"] = "done" if rc == 0 else "failed"
+    st |= {"state": "done" if rc == 0 else "failed", "rc": rc, "ended": now(), "endedAt": utc()}
+    if rc:
+        st["error"] = next((x for x in reversed(st["lines"]) if x.strip()), "It stopped.")[:300] if rc > 0 else f"Stopped after {HA_MAX // 60} minutes."
     write(path, st)
     hello()
 
@@ -405,9 +477,11 @@ def main() -> int:
         except OSError:
             pass
         job, action, by = str(req.get("id", "")), req.get("action"), str(req.get("by", ""))[:320]
-        if not ID.match(job) or action not in ("check", "install", "back", "addon"):
+        if not ID.match(job) or action not in ("check", "install", "back", "addon", "ha"):
             continue
         if action == "addon" and not (isinstance(req.get("addon"), str) and isinstance(req.get("turn"), str) and (req["addon"], req["turn"]) in ADDONS):
+            continue
+        if action == "ha" and not ha_ok(req.get("op"), req.get("args")):
             continue
         try:
             if action == "check":
@@ -416,6 +490,8 @@ def main() -> int:
                 install(job, by)
             elif action == "addon":
                 addon(job, by, req["addon"], req["turn"])
+            elif action == "ha":
+                ha(job, by, req["op"], req["args"])
             else:
                 back(job, by)
         except Exception as e:  # noqa: BLE001 - always leave an answer for the page

@@ -20,6 +20,7 @@ KEY_FILE = os.environ.get("ITFACTORY_KEY_FILE", "/run/secrets/master.key")
 DATA_DIR = os.environ.get("ITFACTORY_DATA", "/data")
 # Shared with the updater service of the server (scripts/install-updater.sh). Without it, Administration, Updates says so.
 UPDATES_DIR = os.environ.get("ITFACTORY_UPDATES", "/updates")
+SECRETS_DIR = os.environ.get("ITFACTORY_SECRETS", "/run/it-factory-ha")  # 2.3b: one-shot secrets for the updater (tmpfs)
 
 # Off when something in front of IT Factory handles HTTPS, such as a Kubernetes ingress.
 TLS = _flag("ITFACTORY_TLS", True)

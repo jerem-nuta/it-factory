@@ -21,6 +21,11 @@ install -d -m 755 -o root -g root "$U"
 install -d -m 750 -o 10001 -g 10001 "$U/inbox" "$U/requests"
 install -d -m 755 -o root -g root "$U/status"
 chcon -R -t container_file_t "$U" 2>/dev/null || true
+# 2.3b: the one-shot secrets of Deployment and recovery (a typed password, the servers' key), in memory only (tmpfs /run):
+# IT Factory writes one, ha.sh reads and removes it. Made again at each start of the server.
+echo 'd /run/it-factory-ha 0700 10001 10001 -' > /etc/tmpfiles.d/it-factory-ha.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/it-factory-ha.conf
+chcon -t container_file_t /run/it-factory-ha 2>/dev/null || true
 install -d -m 700 /etc/it-factory
 touch /etc/it-factory/update-signers
 chown root:root /etc/it-factory/update-signers
@@ -35,12 +40,12 @@ EOF
 chmod 600 /etc/it-factory/updater.conf
 cat > /etc/systemd/system/it-factory-updater.service <<'EOF'
 [Unit]
-Description=IT Factory updater: installs the signed updates chosen in Administration, Updates, and turns the add-ons on or off
+Description=IT Factory updater: installs the signed updates chosen in Maintenance, Updates, turns the add-ons on or off, and adds or removes the servers of IT Factory
 After=docker.service
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /usr/local/sbin/it-factory-updater
-TimeoutStartSec=90min
+TimeoutStartSec=160min
 EOF
 cat > /etc/systemd/system/it-factory-updater.path <<EOF
 [Unit]
