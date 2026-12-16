@@ -67,7 +67,7 @@ write_files:
   #   Static IP : fill in IP_ADDRESS, GATEWAY and DNS_SERVERS, for example
   #                 IP_ADDRESS="10.68.40.55/27"        (the prefix is required)
   #                 GATEWAY="10.68.40.33"
-  #                 DNS_SERVERS="10.68.40.50"
+  #                 DNS_SERVERS="10.68.40.50 10.68.40.51"  (adds01 and adds02)
   #   Every IT Factory server and the moving address in this one subnet (VLAN).
   # ===========================================================================
   - path: /etc/static-ip.conf
@@ -75,7 +75,7 @@ write_files:
     content: |
       IP_ADDRESS="10.68.40.55/27"
       GATEWAY="10.68.40.33"
-      DNS_SERVERS="10.68.40.50"
+      DNS_SERVERS="10.68.40.50 10.68.40.51"
       DNS_SEARCH="emeagso2026.local"
       # Only needed if the VM has several network cards, for example "ens4"
       INTERFACE=""
@@ -86,7 +86,8 @@ write_files:
   #                  as "sdb". A disk with anything on it is never formatted.
   #   DOCKER_REPO  : the .repo file of Docker CE; your mirror without Internet
   #   TIME_SERVERS : empty = the time servers of the image; or your own, such
-  #                  as "10.68.40.50 10.68.40.51" (needed without Internet)
+  #                  as "10.68.40.50 10.68.40.51", adds01 and adds02 (needed
+  #                  without Internet)
   #   UPGRADE      : yes = dnf upgrade at the first boot (then one reboot)
   # ===========================================================================
   - path: /etc/it-factory-prepare.conf
