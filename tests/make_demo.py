@@ -2,8 +2,8 @@
 
 Not a test of the suite (its name does not start with test_). Run it on purpose, with the test database:
     python -m pytest -q -p no:cacheprovider tests/make_demo.py
-It writes itfactory/demo/admin.json and itfactory/demo/user.json: what IT Factory answers to an admin (Alice) and to
-a user (Bob), for every address the pages read. The demo (Open the demo, in the menu) replays them in the browser: the
+It writes itfactory/demo/admin.json, user.json and maint.json: what IT Factory answers to an admin (Alice), to a user
+(Bob) and, from 2.3, to a maintenance admin (the emergency account), for every address the pages read. The demo (Open the demo, in the menu) replays them in the browser: the
 real interface, sample data, nothing saved. `npm run build` also puts them in samples/it-factory-demo.html, the demo
 that opens with no server. Only sample data goes in: no real name, address or secret.
 """
@@ -16,7 +16,8 @@ from conftest import DIR, Browser, sql
 import test_2_2_cluster_deploy as cd
 from test_2_2_free_subnets import FakePrism
 
-from itfactory import config, deploycl, flows, prismnet, web, ztf
+from itfactory import config, db, deploycl, flows, prismnet, tasks, web, ztf
+from itfactory.tables import Task, new_id
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "itfactory" / "demo"
 RIGHTS = {f"{DIR}|Admins": "Admin", f"{DIR}|Users": "User", f"{DIR}|Network": "Manager"}
@@ -166,8 +167,10 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
     return {"subnets": [x["id"] for x in admin.state()["subnets"]], "clusters": [ids["anna"], ids["vortigern"]], "dir": DIR, "ask": d2, "booked": b1}
 
 
-GETS_ADMIN = ["/api/public", "/api/state", "/api/monitor?period=day", "/api/monitor?period=week", "/api/monitor/dashboard.json", "/api/updates", "/api/replication",
-              "/api/db/job", "/api/scans", "/api/prism-subnets", "/api/audit?q=", "/api/free-subnets/suggest", "/api/addons", "/api/vpcs/prism"]
+GETS_ADMIN = ["/api/public", "/api/state", "/api/monitor?period=day", "/api/monitor?period=week", "/api/monitor/dashboard.json", "/api/scans", "/api/prism-subnets",
+              "/api/audit?q=", "/api/free-subnets/suggest", "/api/vpcs/prism", "/api/tasks", "/api/dns", "/api/monitor/servers"]
+# 2.3: the pages of the Maintenance view, read by a maintenance admin only
+GETS_MAINT = ["/api/updates", "/api/replication", "/api/db/job", "/api/addons", "/api/maint-admins"]
 
 
 TiB, GiB = 1024 ** 4, 1024 ** 3
@@ -253,7 +256,47 @@ def addons(admin, box: pathlib.Path, monkeypatch) -> None:
     r.line("10.68.40.99", b"src=10.68.50.9 dst=10.68.40.20 dport=22 proto=6 action=DROP", "udp")
     r.minute_lines = 2400
     flows.save(r.take(), r.status(), at)
-GETS_USER = ["/api/public", "/api/state"]
+    from itfactory import relay
+    relay.tick()  # 2.3: the relay reads the status the updater wrote: the add-on task ends
+GETS_USER = ["/api/public", "/api/state", "/api/tasks"]
+
+
+def two_three(admin, maint) -> None:
+    """2.3a: the maintenance group and a named local account, DNS namespaces, the numbers of the server, jobs in the task table."""
+    ok(maint.put("/api/maint-admins", json={"dir": DIR, "name": "IT-Factory-Maintenance"}))
+    ok(maint.post("/api/local-accounts", json={"name": "jeremie"}))  # its one-time password is shown once, never recorded
+    subnets = {x["name"]: x["id"] for x in admin.state()["subnets"]}
+    ok(admin.put("/api/dns", json={"namespaces": [
+        {"name": "Lab", "domain": "emeagso2026.local", "servers": ["10.68.40.11", "10.68.40.12"], "subnets": [subnets["Management"], subnets["Storage"]]},
+        {"name": "Lab VMs", "domain": "lab.emeagso2026.local", "servers": ["10.68.50.53"], "subnets": [subnets["Lab VMs"]]}]}))
+    base = dt.datetime.now(dt.timezone.utc)
+    hour = [{"at": (base - dt.timedelta(minutes=60 - i)).isoformat()[:16], "cpu": round(21 + 9 * ((i * 7) % 11) / 10, 1), "mem": 9.4e9 + 1.5e8 * (i % 5),
+             "iops": round(55 + (i * 13) % 40, 1), "mbs": round(2.4 + (i % 4) * 0.3, 1), "db": round(70 + (i * 17) % 35, 1)} for i in range(60)]
+    last = {"at": base.isoformat(timespec="seconds"), "cpu": hour[-1]["cpu"], "mem": {"total": 16.4e9, "available": 6.9e9, "used": 9.5e9},
+            "disks": {"sda": {"rio": 1.8, "wio": 9.6, "rmb": 0.02, "wmb": 0.35}, "sdb": {"rio": 31.0, "wio": 58.4, "rmb": 1.1, "wmb": 2.4}},
+            "app": {"cpu": 6.1, "mem": 598e6, "rio": 0.3, "wio": 3.1, "rmb": 0.0, "wmb": 0.04}, "db": {"reads": 38.5, "writes": 52.0, "conns": 14, "size": 296e6}}
+    sql("INSERT INTO setting (key, value) VALUES ('hoststats:it-factory-1', CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        v=json.dumps({"at": last["at"], "cpus": 4, "last": last, "hour": hour}))
+    st = sql("SELECT value FROM setting WHERE key = 'flows_status'")
+    if st:  # 2.2 wrote one status: in 2.3 each receiver writes its own, with its container
+        v = {**st[0][0], "container": {"cpu": 1.2, "mem": 94e6, "rio": 0, "wio": 0.4, "rmb": 0, "wmb": 0.01}}
+        sql("INSERT INTO setting (key, value) VALUES ('flows_status:it-factory-1', CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value", v=json.dumps(v))
+        sql("DELETE FROM setting WHERE key = 'flows_status'")
+    now_ = base.replace(microsecond=0)
+    sub_ids = {x["name"]: x["id"] for x in admin.state()["subnets"]}
+    jobs = [("scan", sub_ids["Lab VMs"], "Scan of Lab VMs (10.68.50.0/24)", "running", 254, 118, 0, 0, "", 2),
+            ("prism", "", "Reading pc-workload1", "queued", 0, 0, 0, 0, "", 0),
+            ("scan", sub_ids["Management"], "Scan of Management (10.68.40.0/24)", "done", 254, 254, 0, 0, "41 answered, 213 silent", 90),
+            ("prism", "", "Reading pc-workload2", "done", 0, 0, 4, 4, "2 clusters, 6 nodes", 75),
+            ("automation", "", "DEM-0003, step 2 of 3: Create the VM", "failed", 0, 0, 3, 2, "Prism Central answered 403: the account may not create VMs in this project", 130),
+            ("s3", "", "Export to S3", "done", 0, 0, 0, 0, "it-factory-2026-12-16.enc, 2.1 MB", 300)]
+    with db.session() as s:
+        for kind, ref, title, state, total, done, steps, step, detail, ago in jobs:
+            started, live = now_ - dt.timedelta(minutes=ago + 2), state in ("running", "queued")
+            s.add(Task(id=new_id(), kind=kind, ref=ref, title=title, server="it-factory-1", state=state, step=step, steps=steps, done=done, total=total,
+                       by="alice@lab.test", by_name="Alice Admin", see="admin", detail=detail, started=started, beat=now_ if live else started,
+                       ended=None if live else now_ - dt.timedelta(minutes=ago)))
+        s.commit()
 # The test directory is a stand-in with no LDAP server behind it: its two answers are written here, as a real one gives them.
 GROUP_LIST = [("Admins", 2), ("Users", 14), ("Network", 3), ("Platform", 4), ("Security", 2)]
 
@@ -278,7 +321,8 @@ def record(b: Browser, paths: list[str]) -> dict:
     return out
 
 
-def test_make_demo(admin, user, carol, monkeypatch, tmp_path):
+def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
+    monkeypatch.setattr(tasks, "me", lambda: "it-factory-1")  # the server of the sample lab, whatever the name of this machine
     monkeypatch.setattr(prismnet, "INLINE", True)
     monkeypatch.setattr(prismnet, "sleep", lambda s: None)
     monkeypatch.setattr(prismnet, "_http", FakePrism({"anna", "vortigern"}))
@@ -293,10 +337,13 @@ def test_make_demo(admin, user, carol, monkeypatch, tmp_path):
     for k, v in (("INLINE", True), ("sleep", lambda s: None), ("peer_pem", lab.pem), ("probe", lab.probe), ("ssh", lab.ssh), ("_target", lambda url, http_ok=False: None)):
         monkeypatch.setattr(deploycl, k, v)
     ids = seed(admin, user, carol)
-    addons(admin, tmp_path, monkeypatch)
+    addons(maint, tmp_path, monkeypatch)  # 2.3: Add-ons is a page of the Maintenance view
     vm_pages = inventory(admin) + ["/api/traffic", "/api/vms/find?q=web"]
     more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]] + [f"/api/bookings/{ids['booked']}/run"] + vm_pages
-    data = {"admin": record(admin, GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"]) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more)}
+    two_three(admin, maint)
+    adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"]
+    data = {"admin": record(admin, adm) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more),
+            "maint": record(maint, adm + GETS_MAINT) | directory_answers(ids["dir"])}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     for role, rec in data.items():

@@ -20,6 +20,13 @@ def test_an_admin_gets_both_views_a_user_only_hers(admin, user, anyone):
     assert a.headers["cache-control"] == "no-store"
 
 
+def test_a_maintenance_admin_also_gets_the_maintenance_view(maint):
+    """2.3: the Maintenance view has its own recording, for maintenance admins only."""
+    v = maint.get("/api/demo").json()
+    assert set(v) == {"admin", "user", "maint"} and v["maint"]["GET /api/state"]["body"]["mv"]["on"] is True
+    assert "GET /api/maint-admins" in v["maint"] and "GET /api/maint-admins" not in v["admin"]
+
+
 def test_the_demo_page_loads_the_demo_code_under_the_usual_rules(anyone):
     r = anyone.get("/demo")
     assert r.status_code == 200 and "/static/demo.js?v=" in r.text and "<script>" not in r.text
@@ -27,7 +34,7 @@ def test_the_demo_page_loads_the_demo_code_under_the_usual_rules(anyone):
 
 
 def test_the_recordings_are_complete_and_hold_no_secret():
-    for role in ("admin", "user"):
+    for role in ("admin", "user", "maint"):
         rec = json.loads((DEMO / f"{role}.json").read_text(encoding="utf-8"))
         answers = {k: v for k, v in rec.items() if not k.startswith("_")}
         assert {"GET /api/public", "GET /api/state"} <= set(answers)

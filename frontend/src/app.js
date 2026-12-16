@@ -18658,7 +18658,7 @@ function TasksPanel() {
   const [open, setOpen] = React.useState(false);
   const [n, setN] = React.useState(0);
   React.useEffect(() => {
-    if (DEMO || !S.ready || S.closed) return undefined;
+    if (!S.ready || S.closed) return undefined;
     let t,
       alive = true;
     const read = async () => {
@@ -18670,8 +18670,9 @@ function TasksPanel() {
       }
       if (!alive) return;
       if (x) setD(x);
-      // fast while something runs or the panel is open; otherwise a look each minute, and at each page change
-      t = setTimeout(read, open || (x && x.running.length) ? 3000 : 60000);
+      // fast while something runs or the panel is open; otherwise a look each minute, and at each page change.
+      // The demo replays one recording: read once.
+      if (!DEMO) t = setTimeout(read, open || (x && x.running.length) ? 3000 : 60000);
     };
     read();
     const again = () => setN((k) => k + 1);
@@ -18688,7 +18689,7 @@ function TasksPanel() {
     document.addEventListener('keydown', esc);
     return () => document.removeEventListener('keydown', esc);
   }, [open]);
-  if (DEMO || !S.ready || S.closed) return null;
+  if (!S.ready || S.closed) return null;
   const run = (d.running || []).slice().sort((a, b) => (a.state === 'queued') - (b.state === 'queued')),
     old = (d.recent || []).slice(0, 8);
   const stop = async (t) => {

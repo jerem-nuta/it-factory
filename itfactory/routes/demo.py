@@ -2,8 +2,8 @@
 
 GET /demo sends the page. The page reads GET /api/demo once, then answers every call of the interface itself, in the
 browser: a reading gets the answer recorded from a sample lab (tests/make_demo.py), a change is shown as done but is
-not sent and not saved. Nothing in the demo reaches the real data. An admin gets both recordings (the admin view and
-the user view); anyone else gets the user view only.
+not sent and not saved. Nothing in the demo reaches the real data. Everyone gets the user view; an admin also the admin
+view; a maintenance admin (2.3) also the maintenance view.
 """
 
 import json
@@ -34,8 +34,10 @@ def page():
 
 @router.get("/api/demo")
 def data(c: Ctx = Depends(signed_in)):
-    """The sample answers this person may replay: the user view, and the admin view for an admin."""
+    """The sample answers this person may replay: the user view, the admin view for an admin, the maintenance view (2.3)."""
     out = {"user": recording("user")}
     if c.is_admin:
         out["admin"] = recording("admin")
+    if c.is_maint:
+        out["maint"] = recording("maint")
     return out

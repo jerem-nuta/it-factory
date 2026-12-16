@@ -272,7 +272,7 @@ def turn(name: str, body: TurnIn, c: Ctx = Depends(maint)):
         except ztf.ZtfError:
             pass
     job = secrets.token_hex(8)
-    where = updates._ask(c, job, "addon", body.server, title=f"{ADDONS[name]} {body.turn}", addon=name, turn=body.turn)
+    where = updates._ask(c, job, "addon", body.server, title=f"Turn {body.turn} {ADDONS[name]}", addon=name, turn=body.turn)
     put_setting(c.s, SETTING, {**get_setting(c.s, SETTING), name: {"id": job, "addon": name, "turn": body.turn, "by": c.me, "logged": False, "server": where}})
     c.audit("Add-on asked", ADDONS[name], f"turn {body.turn}")
     c.s.commit()

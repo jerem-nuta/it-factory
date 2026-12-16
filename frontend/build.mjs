@@ -52,7 +52,7 @@ fs.writeFileSync(OUT + 'demo.html', page('Demo', 'demo.js'));
 // the same demo in one file that opens with no server: samples/it-factory-demo.html (fonts, styles, code and data inside)
 const rec = (role) => JSON.parse(fs.readFileSync('../itfactory/demo/' + role + '.json', 'utf8'));
 const inline = (s) => s.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
-const data = inline(JSON.stringify({ admin: rec('admin'), user: rec('user') }));
+const data = inline(JSON.stringify({ admin: rec('admin'), user: rec('user'), maint: rec('maint') }));
 const css1 = css.replace(/url\(\/static\/([a-z0-9-]+\.woff2)\)/g, (m, f) => 'url(data:font/woff2;base64,' + fs.readFileSync(FONTS[f]).toString('base64') + ')');
 fs.writeFileSync(
   '../samples/it-factory-demo.html',
