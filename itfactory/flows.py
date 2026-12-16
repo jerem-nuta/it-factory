@@ -101,6 +101,8 @@ class Receiver:
     """Counts what Prism Central sends; one asyncio loop, so no lock is needed."""
 
     def __init__(self):
+        from .hoststats import CgroupRate
+        self.ctr = CgroupRate()  # 2.3: this container's CPU, memory and I/O, in each report
         self.cfg = dict(DEFAULTS)
         self.allow: set[str] = set()
         self.totals: Counter = Counter()
@@ -171,7 +173,8 @@ class Receiver:
         return {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "since": self.since.isoformat(timespec="seconds"),
                 "lines": self.n["lines"], "bad": self.n["bad"], "others": self.n["others"], "lastOther": self.last_other, "off": self.n["off"],
                 "folded": self.n["folded"], "rate": self.rate, "peak": self.peak, "peakAt": self.peak_at, "senders": self.senders,
-                "samples": list(self.samples), "refused": {k: v for k, v in self.refused.items() if k not in self.allow}}
+                "samples": list(self.samples), "refused": {k: v for k, v in self.refused.items() if k not in self.allow},
+                "container": self.ctr()}
 
 
 def _ip(a) -> bool:

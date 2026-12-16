@@ -118,8 +118,9 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     prepare()
-    from . import relay, scanner, tasks
+    from . import hoststats, relay, scanner, tasks
     tasks.sweep(mine=True)  # what this server ran before it stopped: repaired, or taken over
     scanner.scheduler()  # Automatic scans, when an admin turns them on
     relay.loop()  # requests for this server's updater, wherever they were asked
+    hoststats.loop()  # 2.3: CPU, memory, disks, this container and the database, every 10 seconds
     asyncio.run(run())

@@ -2,7 +2,15 @@
 // A page is plain HTML with {{value}}, <sc-if value="{{x}}"> and <sc-for list="{{xs}}" as="x">.
 import fs from 'fs';
 const VOID = new Set(['input', 'br', 'img', 'hr']);
-const ATTR = { for: 'htmlFor', class: 'className', 'stroke-width': 'strokeWidth', 'stroke-linecap': 'strokeLinecap', 'stroke-linejoin': 'strokeLinejoin', viewbox: 'viewBox' };
+const ATTR = {
+  for: 'htmlFor',
+  class: 'className',
+  'stroke-width': 'strokeWidth',
+  'stroke-linecap': 'strokeLinecap',
+  'stroke-linejoin': 'strokeLinejoin',
+  viewbox: 'viewBox',
+  'vector-effect': 'vectorEffect',
+};
 const ent = (s) =>
   s
     .replace(/&lt;/g, '<')

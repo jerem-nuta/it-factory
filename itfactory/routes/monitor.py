@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from .. import __version__, config, crypto, db, flows, syslog, web
+from .. import __version__, config, crypto, db, flows, hoststats, syslog, tasks, web
 from ..core import EMERGENCY, MFA_RULES, Ctx, Stop, admin, get_setting, paused_names, put_setting, rules, secret_setting
 from ..tables import Audit, Directory, Person, PersonCode, Session, SignInCount, now
 
@@ -93,6 +93,33 @@ def overview(period: str = "day", c: Ctx = Depends(admin)):
         "syslog": {**{k: conf.get(k, v) for k, v in syslog.DEFAULT.items()}, "hasKey": bool(secret_setting(s, "syslog")), "status": syslog.sender.status()},
         "monitor": {"on": m["on"], "made": m["made"], "url": f"https://{config.HOST}{'' if config.HTTPS_PORT == '443' else ':' + config.HTTPS_PORT}/metrics"},
     }
+
+
+# ---------- 2.3: the servers and the jobs
+
+def servers(s) -> list[dict]:
+    """Each IT Factory server's last report, with the containers that report on it (the app, the Flow logs receiver)."""
+    each = hoststats.reports(s)
+    fl = flows.statuses(s)
+    out = []
+    for name, r in sorted(each.items()):
+        last, a = r.get("last") or {}, hoststats.age(r.get("at", ""))
+        ctrs = [{"name": "it-factory-app", **last["app"]}] if last.get("app") else []
+        f = (fl.get(name) or {}).get("container")
+        if f:
+            ctrs.append({"name": "it-factory-flows", **f})
+        out.append({"name": name, "at": r.get("at", ""), "age": a, "fresh": a is not None and a < hoststats.STALE, "cpus": r.get("cpus", 0),
+                    "cpu": last.get("cpu"), "mem": last.get("mem") or {}, "disks": last.get("disks") or {}, "containers": ctrs,
+                    "db": last.get("db") or {}, "hour": r.get("hour") or []})
+    return out
+
+
+@router.get("/api/monitor/servers")
+def servers_and_jobs(c: Ctx = Depends(admin)):
+    """The server, the database and the jobs: GET /api/monitor/servers. Admins only."""
+    sv = servers(c.s)
+    fresh = [x for x in sv if x["fresh"] and x["db"]]
+    return {"servers": sv, "db": max(fresh, key=lambda x: x["at"])["db"] if fresh else {}, "jobs": tasks.summary(c.s), "every": hoststats.EVERY}
 
 
 # ---------- syslog
@@ -299,6 +326,37 @@ def numbers(s) -> str:
         metric("itfactory_flows_dropped_total", "counter", "Lines dropped: from other addresses, while off, or folded past the limit of totals.",
                [({"why": "other address"}, fl.get("others", 0)), ({"why": "off"}, fl.get("off", 0)), ({"why": "folded"}, fl.get("folded", 0))])
         metric("itfactory_flows_lines_per_second", "gauge", "Hit log lines a second, over the last minute.", [({}, fl.get("rate", 0))])
+    # 2.3: each server's host and containers, the database, the jobs
+    sv = [x for x in servers(s) if x["fresh"]]
+    if sv:
+        metric("itfactory_server_report_timestamp_seconds", "gauge", "Last sample each IT Factory server wrote (every minute).",
+               [({"server": x["name"]}, round(dt.datetime.fromisoformat(x["at"]).timestamp(), 3)) for x in sv])
+        metric("itfactory_host_cpu_percent", "gauge", "CPU used on the host, all cores, over the last 10 seconds.", [({"server": x["name"]}, x["cpu"]) for x in sv if x["cpu"] is not None])
+        metric("itfactory_host_memory_bytes", "gauge", "Memory of the host.",
+               [({"server": x["name"], "state": k}, x["mem"][k]) for x in sv for k in ("used", "available", "total") if k in x["mem"]])
+        metric("itfactory_disk_iops", "gauge", "Reads and writes a second on each disk of the host.",
+               [({"server": x["name"], "device": d, "op": op}, v[k]) for x in sv for d, v in sorted(x["disks"].items()) for op, k in (("read", "rio"), ("write", "wio"))])
+        metric("itfactory_disk_bytes_per_second", "gauge", "Bytes read and written a second on each disk of the host.",
+               [({"server": x["name"], "device": d, "op": op}, round(v[k] * 1e6)) for x in sv for d, v in sorted(x["disks"].items()) for op, k in (("read", "rmb"), ("write", "wmb"))])
+        ctr = [(x["name"], cx) for x in sv for cx in x["containers"]]
+        metric("itfactory_container_cpu_percent", "gauge", "CPU of each container, in percent of the whole server.", [({"server": n, "container": cx["name"]}, cx["cpu"]) for n, cx in ctr])
+        metric("itfactory_container_memory_bytes", "gauge", "Memory of each container.", [({"server": n, "container": cx["name"]}, cx["mem"]) for n, cx in ctr])
+        metric("itfactory_container_iops", "gauge", "Reads and writes a second of each container.",
+               [({"server": n, "container": cx["name"], "op": op}, cx[k]) for n, cx in ctr for op, k in (("read", "rio"), ("write", "wio"))])
+        dbx = max((x for x in sv if x["db"]), key=lambda x: x["at"], default=None)
+        if dbx:
+            d = dbx["db"]
+            if "reads" in d:
+                metric("itfactory_db_io_per_second", "gauge", "Reads and writes a second counted by PostgreSQL (pg_stat_io).", [({"op": "read"}, d["reads"]), ({"op": "write"}, d["writes"])])
+            if "conns" in d:
+                metric("itfactory_db_connections", "gauge", "Connections to the database of IT Factory.", [({}, d["conns"])])
+                metric("itfactory_db_size_bytes", "gauge", "Size of the database of IT Factory.", [({}, d["size"])])
+    js = tasks.summary(s)
+    metric("itfactory_jobs", "gauge", "Jobs queued and running, by kind.", [({"kind": j["kind"], "state": j["state"]}, j["n"]) for j in js["live"]])
+    metric("itfactory_job_failures_last_day", "gauge", "Jobs failed or lost in the last 24 hours, by kind.", [({"kind": f["kind"]}, f["n"]) for f in js["failed"]])
+    metric("itfactory_tasks_lost_last_day", "gauge", "Jobs left by a server that stopped, in the last 24 hours.", [({}, sum(f["lost"] for f in js["failed"]))])
+    metric("itfactory_job_last_failure_timestamp_seconds", "gauge", "Last job that failed or was lost, by kind.",
+           [({"kind": f["kind"]}, round(dt.datetime.fromisoformat(f["last"]["at"]).timestamp(), 3)) for f in js["failed"]])
     metric("itfactory_activity_total", "counter", "Lines of Activity, by action.",
            [({"action": a}, n) for a, n in s.execute(select(Audit.action, func.count()).group_by(Audit.action).order_by(Audit.action))])
     return "\n".join(out) + "\n"

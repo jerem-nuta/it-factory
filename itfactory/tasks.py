@@ -197,6 +197,28 @@ def left(x: Task, usual: dict, t: dt.datetime) -> int | None:
     return max(0, int(u - spent)) if u else None
 
 
+FAILED = ("failed", "lost")
+
+
+def summary(s, t: dt.datetime | None = None) -> dict:
+    """2.3: for Logs and monitoring and /metrics: jobs queued and running, by kind; failed and lost in the last day."""
+    t = t or now()
+    live: dict[tuple, int] = {}
+    for kind, state, n in s.execute(select(Task.kind, Task.state, literal_column("count(*)")).where(Task.state.in_(LIVE)).group_by(Task.kind, Task.state)):
+        live[(kind, state)] = n
+    failed: dict[str, dict] = {}
+    for x in s.scalars(select(Task).where(Task.state.in_(FAILED), Task.ended > t - dt.timedelta(days=1)).order_by(Task.ended.desc())):
+        f = failed.setdefault(x.kind, {"kind": x.kind, "what": WORDS.get(x.kind, x.kind), "n": 0, "lost": 0, "last": None})
+        f["n"] += 1
+        f["lost"] += x.state == "lost"
+        if f["last"] is None:
+            f["last"] = {"title": x.title, "detail": x.detail, "at": x.ended.isoformat(timespec="seconds"), "server": x.server, "state": x.state}
+    done = dict(s.execute(select(Task.kind, literal_column("count(*)")).where(Task.state == "done", Task.ended > t - dt.timedelta(days=1)).group_by(Task.kind)).all())
+    return {"live": [{"kind": k, "what": WORDS.get(k, k), "state": st, "n": n} for (k, st), n in sorted(live.items())],
+            "failed": sorted(failed.values(), key=lambda f: f["last"]["at"], reverse=True),
+            "done": [{"kind": k, "what": WORDS.get(k, k), "n": n} for k, n in sorted(done.items())]}
+
+
 def view(x: Task, usual: dict, t: dt.datetime) -> dict:
     """One job as the panel shows it."""
     alive = x.state in LIVE

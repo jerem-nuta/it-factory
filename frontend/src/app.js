@@ -13320,10 +13320,101 @@ const syForm = (y) => ({
   keyName: y.cc && y.hasKey ? 'kept' : '',
   certName: y.cert ? 'kept' : '',
 });
+// 2.3: the numbers of Logs and monitoring, Servers and Jobs
+const gb = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round((n || 0) / 1e6) + ' MB');
+const num1 = (n) => (n == null ? '–' : n >= 100 ? String(Math.round(n)) : String(Math.round(n * 10) / 10));
+function spark(vals) {
+  const v = vals.length ? vals : [0],
+    top = Math.max(1e-9, ...v);
+  return v.map((x, i) => (v.length > 1 ? (i / (v.length - 1)) * 120 : 60).toFixed(1) + ',' + (31 - (x / top) * 29).toFixed(1)).join(' ');
+}
+function serverView(v) {
+  const h = v.hour || [],
+    m = v.mem || {},
+    disks = Object.entries(v.disks || {}),
+    iops = disks.reduce((a, [, d]) => a + d.rio + d.wio, 0),
+    mbs = disks.reduce((a, [, d]) => a + d.rmb + d.wmb, 0);
+  const chart = (label, now, vals, sub, unit) => ({ label, now, pts: spark(vals), sub, aria: label + ', last hour, now ' + now + (unit ? ' ' + unit : '') });
+  return {
+    name: v.name,
+    state: v.fresh ? 'Reporting, ' + agoText(v.at) : 'Not reporting since ' + agoText(v.at),
+    bg: v.fresh ? '#e6f6ee' : '#fde8e6',
+    fg: v.fresh ? '#07452f' : '#7a0f15',
+    charts: [
+      chart(
+        'CPU of the host',
+        v.cpu == null ? '–' : num1(v.cpu) + ' %',
+        h.map((x) => x.cpu),
+        v.cpus + ' CPUs, the last hour',
+      ),
+      chart(
+        'Memory used',
+        gb(m.used),
+        h.map((x) => x.mem),
+        gb(m.available) + ' available of ' + gb(m.total),
+      ),
+      chart(
+        'Disk reads and writes',
+        num1(iops) + ' a second',
+        h.map((x) => x.iops),
+        num1(mbs) + ' MB/s, all disks',
+      ),
+      chart(
+        'Database reads and writes',
+        num1(v.db && v.db.reads != null ? v.db.reads + v.db.writes : null) + ' a second',
+        h.map((x) => x.db),
+        'From pg_stat_io',
+      ),
+    ],
+    hasRows: disks.length + (v.containers || []).length > 0,
+    rows: [
+      ...disks.map(([n, d]) => ({ name: n, kind: 'disk', cpu: '', mem: '', rio: num1(d.rio), wio: num1(d.wio), mb: num1(d.rmb) + ', ' + num1(d.wmb) })),
+      ...(v.containers || []).map((c) => ({ name: c.name, kind: 'container', cpu: num1(c.cpu) + ' %', mem: gb(c.mem), rio: num1(c.rio), wio: num1(c.wio), mb: num1(c.rmb) + ', ' + num1(c.wmb) })),
+    ],
+  };
+}
+function jobsView(j) {
+  const kinds = {};
+  const row = (k, what) => (kinds[k] = kinds[k] || { what, queued: 0, running: 0, done: 0, failed: 0, last: '' });
+  (j.live || []).forEach((x) => (row(x.kind, x.what)[x.state] = x.n));
+  (j.done || []).forEach((x) => (row(x.kind, x.what).done = x.n));
+  (j.failed || []).forEach((x) => {
+    const r = row(x.kind, x.what);
+    r.failed = x.n;
+    r.last = x.last ? agoText(x.last.at) + ': ' + x.last.title + (x.last.detail ? '. ' + x.last.detail : '') + (x.last.state === 'lost' ? ' (lost)' : '') : '';
+  });
+  const rows = Object.values(kinds).map((r) => ({ ...r, badFg: r.failed ? '#7a0f15' : 'inherit', badFw: r.failed ? 700 : 400 }));
+  const sum = (k) => rows.reduce((a, r) => a + r[k], 0),
+    lost = (j.failed || []).reduce((a, x) => a + x.lost, 0);
+  const tile = (label, n, warn) => ({ label, n, bg: warn && n ? '#fde8e6' : '#f8f0ef', fg: warn && n ? '#7a0f15' : '#2a1210' });
+  return {
+    jobTiles: [
+      tile('Running', sum('running')),
+      tile('Queued', sum('queued')),
+      tile('Done, 24 hours', sum('done')),
+      tile('Failed, 24 hours', sum('failed') - lost, true),
+      tile('Lost, 24 hours', lost, true),
+    ],
+    jobRows: rows,
+    hasJobRows: rows.length > 0,
+    noJobs: rows.length === 0,
+  };
+}
+
 class Monitoring extends Base {
-  state = { d: null, period: 'day', sy: null, test: null, note: '', show: '', sure: '', busy: false };
+  state = { d: null, period: 'day', sy: null, test: null, note: '', show: '', sure: '', busy: false, sv: null };
   componentDidMount() {
     this.read();
+    this.readServers();
+    this.timer = setInterval(() => this.readServers(), 30000);
+  }
+  async readServers() {
+    try {
+      const sv = await call('GET', '/api/monitor/servers', undefined, true);
+      if (!this.gone) this.setState({ sv });
+    } catch {
+      /* the next look tries again */
+    }
   }
   async read(period = this.state.period) {
     try {
@@ -13335,6 +13426,7 @@ class Monitoring extends Base {
   }
   componentWillUnmount() {
     this.gone = true;
+    clearInterval(this.timer);
   }
   body() {
     const y = this.state.sy;
@@ -13370,6 +13462,20 @@ class Monitoring extends Base {
       saved = d && JSON.stringify(syForm(d.syslog)) === JSON.stringify({ ...y, key: '' }) && !y.key;
     const tile = (label, n, bg, fg) => ({ label, n, bg, fg });
     return {
+      ...(() => {
+        const sv = s.sv || { servers: [], db: {}, jobs: {} },
+          db = sv.db || {};
+        return {
+          svNote: s.sv ? 'Read again every 30 seconds' : 'Reading…',
+          svNone: !!s.sv && !sv.servers.length,
+          servers: sv.servers.map(serverView),
+          hasDb: db.conns != null,
+          dbIo: db.reads != null ? num1(db.reads) + ' reads and ' + num1(db.writes) + ' writes a second' : '',
+          dbConns: db.conns + ' connections',
+          dbSize: gb(db.size) + ' on disk',
+          ...jobsView(sv.jobs || {}),
+        };
+      })(),
       title: 'Logs and monitoring',
       subtitle: 'Who signs in, and the activity sent to your syslog server or SIEM and to Prometheus and Grafana.',
       periods: [
