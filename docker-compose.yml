@@ -40,6 +40,8 @@ services:
       - ${UPDATES_DIR:-/var/lib/it-factory-updates}:/updates:z
       # 2.3b: one-shot secrets for the updater (a typed password, the servers' key), in memory (tmpfs /run); read and removed by ha.sh
       - ${HA_SECRETS_DIR:-/run/it-factory-ha}:/run/it-factory-ha:z
+      # 2.3b, three servers: the CA certificate of their PostgreSQL (nothing else of /etc/it-factory/ha), to check the one it reaches
+      - ${HA_PUBLIC_DIR:-/etc/it-factory/ha-public}:/run/secrets/ha:ro,z
       # 2.2: tokens of the add-ons, such as ztf.token (scripts/setup-ztf.sh). Read only.
       - ${ADDONS_DIR:-/etc/it-factory/addons}:/run/secrets/addons:ro,z
     read_only: true
@@ -81,6 +83,72 @@ services:
       - no-new-privileges:true
     logging: *logging
 
+  # 2.3b, three servers (Maintenance, Deployment and recovery, Add two servers): on each server one member of etcd and
+  # PostgreSQL 18 under Patroni, from one image (addons/patroni). Only while COMPOSE_PROFILES has "ha3" (scripts/ha.sh).
+  # They use the network of the server itself, on its own address (HA_IP): etcd 2379 and 2380, PostgreSQL 5432, Patroni
+  # 8008, each over TLS with the certificates of /etc/it-factory/ha (a CA of IT Factory's own); firewalld opens these ports
+  # to the other two servers only. IT Factory reaches whichever PostgreSQL takes changes (DATABASE_URL names the three).
+  etcd:
+    image: ${PATRONI_IMAGE:-it-factory-patroni:local}
+    build: &patroni_build
+      context: addons/patroni
+      args:
+        POSTGRES_IMAGE: ${POSTGRES_IMAGE:-postgres:18}
+        BASE_IMAGE: ${BASE_IMAGE:-python:3.13-slim}
+        ETCD_IMAGE: ${ETCD_IMAGE:-quay.io/coreos/etcd:v3.6.18}
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+    profiles: [ha3]
+    restart: unless-stopped
+    init: true
+    network_mode: host
+    user: "999:999"
+    command: ["etcd", "--config-file", "/etc/it-factory-ha/etcd.yml"]
+    environment:
+      ETCDCTL_ENDPOINTS: https://${HA_IP:-127.0.0.1}:2379
+      ETCDCTL_CACERT: /etc/it-factory-ha/ca.crt
+      ETCDCTL_CERT: /etc/it-factory-ha/server.crt
+      ETCDCTL_KEY: /etc/it-factory-ha/server.key
+    volumes:
+      - ${HA_DIR:-/etc/it-factory/ha}:/etc/it-factory-ha:ro,z
+      - etcd:/var/lib/etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 120s
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
+  pg:
+    image: ${PATRONI_IMAGE:-it-factory-patroni:local}
+    build: *patroni_build
+    profiles: [ha3]
+    restart: unless-stopped
+    init: true
+    network_mode: host
+    user: "999:999"
+    command: ["patroni", "/etc/it-factory-ha/patroni.yml"]
+    environment:
+      PATRONICTL_CONFIG_FILE: /etc/it-factory-ha/patroni.yml
+      TZ: ${TZ:-Europe/Paris}
+    volumes:
+      - ${HA_DIR:-/etc/it-factory/ha}:/etc/it-factory-ha:ro,z
+      # A new volume: the database that came with IT Factory (volume db18) is left as it was, stopped, when it moves here.
+      - pg18:/var/lib/postgresql
+    shm_size: ${PG_SHM_SIZE:-256mb}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-h", "/var/run/postgresql"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 600s  # a replica copies the whole database first
+    stop_grace_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+
   # Flow logs (2.2): the receiver of the hit logs that Prism Central sends over syslog. The IT Factory image, another
   # command. Only while COMPOSE_PROFILES has "flows" (scripts/setup-flows.sh). It has no master key and opens no secret:
   # it writes totals in the database each minute. Docker publishes its port past firewalld, so it reads only the
@@ -102,8 +170,10 @@ services:
     ports:
       - "${FLOWS_ADDRESS:-0.0.0.0}:${FLOWS_PORT:-5514}:5514/tcp"
       - "${FLOWS_ADDRESS:-0.0.0.0}:${FLOWS_PORT:-5514}:5514/udp"
+    volumes:
+      - ${HA_PUBLIC_DIR:-/etc/it-factory/ha-public}:/run/secrets/ha:ro,z  # 2.3b, three servers: the CA of their PostgreSQL
     networks:
-      - default    # Prism Central sends here
+      - default    # Prism Central sends here; 2.3b: the PostgreSQL of the three servers
       - database   # the totals
     read_only: true
     tmpfs:
@@ -221,6 +291,8 @@ networks:
 volumes:
   data:
   db18:
+  pg18:  # 2.3b, three servers: PostgreSQL under Patroni
+  etcd:  # 2.3b, three servers
   ztf_state:
   prometheus:
   grafana:

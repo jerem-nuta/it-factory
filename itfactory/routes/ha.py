@@ -32,6 +32,7 @@ FP = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
 JOB = re.compile(r"^[a-f0-9]{16}$")
 QUICK = {"hostkey", "check-key"}  # they may run while another op runs
 WORDS = {"key-install": ("Servers' key installed", "Servers' key not installed"), "add": ("Server added", "Server not added"),
+         "add-two": ("Two servers added", "Two servers not added"),
          "remove": ("Server removed", "Server not removed"), "primary": ("Primary changed", "Primary not changed"),
          "check-key": ("Servers' key checked", "Servers' key checked")}
 
@@ -62,9 +63,36 @@ def fingerprint(pub: str) -> str:
     return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
 
 
-def _servers() -> list[dict]:
+def _mode() -> str:
+    """The mode of the servers: patroni once Add two servers ended well (three servers, scenario 3), else empty."""
+    return str((_hello().get("ha") or {}).get("mode") or "")
+
+
+def _servers(c: Ctx | None = None) -> list[dict]:
     servers = (_hello().get("ha") or {}).get("servers") or []
-    return servers or [{"name": tasks.me(), "ip": "", "site": "", "role": "primary", "added": "", "alone": True}]
+    servers = servers or [{"name": tasks.me(), "ip": "", "site": "", "role": "primary", "added": "", "alone": True}]
+    return _live(c, servers) if c is not None and _mode() == "patroni" else servers
+
+
+def _live(c: Ctx, servers: list[dict]) -> list[dict]:
+    """2.3b, three servers: the roles now, from PostgreSQL itself (Patroni changes them by itself).
+
+    The leader is the server IT Factory's connection reached (its address takes the one that takes changes); the
+    others are known from pg_stat_replication there (pg_monitor). A server that copies nothing now is "down".
+    """
+    try:
+        leader = c.s.execute(text("SELECT host(inet_server_addr())")).scalar()
+        rows = c.s.execute(text("SELECT host(client_addr), sync_state FROM pg_stat_replication WHERE state = 'streaming'")).all()
+    except Exception:  # noqa: BLE001  not reachable now: the roles of the list
+        c.s.rollback()
+        return servers
+    copies = {str(ip): str(st) for ip, st in rows if ip}
+    for x in servers:
+        if x.get("role") == "joining":
+            continue
+        ip = x.get("ip")
+        x["role"] = "primary" if ip == leader else "sync" if copies.get(ip) in ("sync", "quorum") else "replica" if ip in copies else "down"
+    return servers
 
 
 def _lag(c: Ctx) -> dict:
@@ -96,8 +124,9 @@ def _ends(c: Ctx) -> None:
                 c.s.delete(row)
         if j["op"] in WORDS:
             args = j.get("args") or []
-            target = args[1] if j["op"] == "add" and len(args) > 1 else args[0] if args else ""
-            detail = (", ".join(args[0:1] + args[2:3]) if j["op"] == "add" else "") + ("" if ok else (" " if j["op"] == "add" else "") + str(st.get("error", ""))[:300])
+            target = args[1] if j["op"] == "add" and len(args) > 1 else f"{args[1]}, {args[5]}" if j["op"] == "add-two" and len(args) > 5 else args[0] if args else ""
+            said = ", ".join(args[0:1] + args[2:3]) if j["op"] == "add" else f"{args[0]}, {args[2]}; {args[4]}, {args[6]}" if j["op"] == "add-two" and len(args) > 6 else ""
+            detail = said + ("" if ok else (" " if said else "") + str(st.get("error", ""))[:300])
             c.audit(WORDS[j["op"]][0 if ok else 1], target, detail.strip())
         j["logged"], changed = True, True
     if changed:
@@ -109,18 +138,18 @@ def _busy(c: Ctx) -> Task | None:
     return c.s.scalar(select(Task).where(Task.kind == "ha", Task.state.in_(("queued", "running"))).order_by(Task.started.desc()).limit(1))
 
 
-def _ask(c: Ctx, op: str, args: list[str], title: str, secret: str | None = None, ext: str = "pw") -> str:
-    """Hand one op to the updater of this server. A secret goes in a one-shot file, never in the request."""
+def _ask(c: Ctx, op: str, args: list[str], title: str, secret: str | None = None, ext: str = "pw", more: dict[str, str] | None = None) -> str:
+    """Hand one op to the updater of this server. A secret goes in a one-shot file, never in the request (more: others, by ending)."""
     why = can_ask()
     if why:
         raise Stop(503, why)
     if op not in QUICK and (x := _busy(c)) is not None and x.args and (x.args.get("request") or {}).get("op") not in QUICK:
         raise Stop(409, f"{x.title} is running: wait for its end (Running tasks).")
     job = secrets.token_hex(8)
-    if secret is not None:
-        fd = os.open(os.path.join(config.SECRETS_DIR, f"{job}.{ext}"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    for end, value in (({ext: secret} if secret is not None else {}) | (more or {})).items():
+        fd = os.open(os.path.join(config.SECRETS_DIR, f"{job}.{end}"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as f:
-            f.write(secret)
+            f.write(value)
     relay.ask(c.s, tasks.me(), "ha", job, {"id": job, "action": "ha", "op": op, "args": args, "by": c.me}, title, c.me, c.name)
     jobs = get_setting(c.s, JOBS)
     put_setting(c.s, JOBS, {**dict(list(jobs.items())[-29:]), job: {"op": op, "args": args, "by": c.me, "logged": op == "hostkey"}})
@@ -131,7 +160,7 @@ def view(c: Ctx) -> dict:
     """What the page shows."""
     _ends(c)
     h = _hello()
-    servers, k, new, lag = _servers(), get_setting(c.s, KEY), get_setting(c.s, NEW_KEY), _lag(c)
+    servers, k, new, lag = _servers(c), get_setting(c.s, KEY), get_setting(c.s, NEW_KEY), _lag(c)
     for x in servers:
         if x.get("ip") in lag:
             x["lag"] = lag[x["ip"]]
@@ -140,7 +169,7 @@ def view(c: Ctx) -> dict:
     jobs = get_setting(c.s, JOBS)
     last = [{"id": j, "op": v["op"], "args": v.get("args", []), "state": (relay.status(c.s, j) or {}).get("state", "waiting")} for j, v in list(jobs.items())[-8:]]
     return {"ready": not can_ask(), "why": can_ask(), "here": tasks.me(), "vip": h.get("vip") or {}, "servers": servers,
-            "scenario": 1 if n < 2 else 2 if n == 2 else 3, "user": "sysadmin", "origin": str(h.get("origin") or "")[:300],
+            "scenario": 3 if _mode() == "patroni" else 1 if n < 2 else 2, "user": "sysadmin", "origin": str(h.get("origin") or "")[:300],
             "key": {x: k.get(x) for x in ("pub", "fp", "at", "by")} if k.get("pub") else None, "newKey": bool(new.get("pub")),
             "running": {"id": running.id, "title": running.title} if running else None, "jobs": last}
 
@@ -208,22 +237,38 @@ class ServerIn(BaseModel):
     password: str = Field(min_length=1, max_length=1000)
 
 
-@router.post("/api/ha/servers")
-def add_server(body: ServerIn, c: Ctx = Depends(maint)):
-    """Add one server, a streaming replica (scenario 2): POST /api/ha/servers. Maintenance admins only.
-
-    Activity: "Server being added", then "Server added" or "Server not added" with the reason.
-    """
-    ip, name, site = _ip(body.ip), body.name.strip(), body.site.strip() or "Other site"
+def _one(ip: str, name: str, site: str, fp: str, who: str = "") -> list[str]:
+    """One new server's address, name, site and host key, checked as ha.sh checks them (who: its name, with two)."""
+    ip, name, site = _ip(ip), name.strip(), site.strip() or "Other site"
     if not NAME.match(name):
         raise Stop(400, "The name: small letters, digits and dashes, such as itf-2.")
     if not SITE.match(site):
         raise Stop(400, "The site: letters, digits, spaces and . , ( ) ' - only, such as Lyon DC2.")
-    if not FP.match(body.fp):
-        raise Stop(400, "Read its host key first, and compare it with the console of the VM.")
+    if not FP.match(fp):
+        raise Stop(400, f"{who}: read its host key first, and compare it with the console of the VM." if who else "Read its host key first, and compare it with the console of the VM.")
+    return [ip, name, site, fp]
+
+
+@router.post("/api/ha/servers")
+def add_server(body: ServerIn, c: Ctx = Depends(maint)):
+    """Add one server, a streaming replica (scenario 2): POST /api/ha/servers. Maintenance admins only.
+
+    With three servers (Patroni), it adds the third one back after one was removed. Activity: "Server being added", then
+    "Server added" or "Server not added" with the reason.
+    """
+    ip, name, site, _fp = _one(body.ip, body.name, body.site, body.fp)
     if not get_setting(c.s, KEY).get("pub"):
         raise Stop(409, "Make the servers' key first.")
     servers = [x for x in _servers() if not x.get("alone")]
+    if _mode() == "patroni":
+        if len(servers) >= 3:
+            raise Stop(409, "There are three servers already.")
+        if any(x["name"] == name or x["ip"] == ip for x in servers):
+            raise Stop(409, f"{name} or {ip} is one of the servers already.")
+        job = _ask(c, "add", [ip, name, site, body.fp], f"Add {name} ({ip}) to the three servers", secret=body.password)
+        c.audit("Server being added", name, f"{ip}, {site}")
+        c.s.commit()
+        return {"id": job, **view(c)}
     if len(servers) >= 2:
         raise Stop(409, "There are two servers already. A third one comes with Add two servers (Patroni and etcd).")
     if any(x["name"] == name or x["ip"] == ip for x in servers):
@@ -234,8 +279,50 @@ def add_server(body: ServerIn, c: Ctx = Depends(maint)):
     return {"id": job, **view(c)}
 
 
-def _known(name: str) -> dict:
-    x = next((x for x in _servers() if x["name"] == name and not x.get("alone")), None)
+class OneIn(BaseModel):
+    """One of the two servers of POST /api/ha/servers/two."""
+    ip: str = Field(max_length=15)
+    name: str = Field(max_length=32)
+    site: str = Field("", max_length=60)
+    fp: str = Field(max_length=60)
+
+
+class TwoIn(BaseModel):
+    """What the browser sends to POST /api/ha/servers/two. The passwords are used once by the updater and kept nowhere."""
+    servers: list[OneIn] = Field(min_length=2, max_length=2)
+    password: str = Field(min_length=1, max_length=1000)
+    password2: str = Field("", max_length=1000)  # the second server's, when it is not the same
+
+
+@router.post("/api/ha/servers/two")
+def add_two(body: TwoIn, c: Ctx = Depends(maint)):
+    """Add two servers: three servers with PostgreSQL under Patroni and etcd (scenario 3): POST /api/ha/servers/two.
+
+    From one server only (or again, with the two an earlier try left as "joining"). The database moves into Patroni
+    during a short stop. Activity: "Servers being added", then "Two servers added" or "Two servers not added".
+    """
+    a, b = (_one(x.ip, x.name, x.site, x.fp, who=x.name.strip()[:32] or "a server") for x in body.servers)
+    if a[0] == b[0] or a[1] == b[1]:
+        raise Stop(400, "The two servers need an address and a name each.")
+    if not get_setting(c.s, KEY).get("pub"):
+        raise Stop(409, "Make the servers' key first.")
+    if _mode() == "patroni":
+        raise Stop(409, "Three servers run already.")
+    for x in _servers():
+        if x.get("alone") or x["role"] == "primary" or (x["name"] in (a[1], b[1]) and x["role"] == "joining"):
+            continue
+        raise Stop(409, "Add two servers starts from one server. With two, remove the replica first: its VM can be one of the two.")
+    if any(x.get("ip") in (a[0], b[0]) for x in _servers() if x["role"] == "primary"):
+        raise Stop(409, "That address is this server's.")
+    job = _ask(c, "add-two", [*a, *b], f"Add {a[1]} and {b[1]}: three servers", secret=body.password,
+               more={"pw2": body.password2} if body.password2 else None)
+    c.audit("Servers being added", f"{a[1]}, {b[1]}", f"{a[0]}, {a[2]}; {b[0]}, {b[2]}")
+    c.s.commit()
+    return {"id": job, **view(c)}
+
+
+def _known(name: str, c: Ctx | None = None) -> dict:
+    x = next((x for x in _servers(c) if x["name"] == name and not x.get("alone")), None)
     if x is None:
         raise Stop(404, f"There is no server called {name[:32]}.")
     return x
@@ -244,8 +331,11 @@ def _known(name: str) -> dict:
 @router.post("/api/ha/servers/{name}/primary")
 def make_primary(name: str, c: Ctx = Depends(maint)):
     """Make a replica the primary, a planned switchover: POST /api/ha/servers/{name}/primary. Maintenance admins only."""
-    x = _known(name)
-    if x["role"] != "replica":
+    x = _known(name, c)
+    if _mode() == "patroni":
+        if x["role"] != "sync":
+            raise Stop(409, f"Only the synchronous standby has every change now, and {name} is not it: wait, or choose it.")
+    elif x["role"] != "replica":
         raise Stop(409, f"{name} is not a replica now.")
     job = _ask(c, "primary", [name], f"Make {name} the primary")
     c.audit("Primary change asked", name)
@@ -261,7 +351,7 @@ class RemoveIn(BaseModel):
 @router.post("/api/ha/servers/{name}/remove")
 def remove_server(name: str, body: RemoveIn, c: Ctx = Depends(maint)):
     """Remove a server: POST /api/ha/servers/{name}/remove. Its VM is not deleted. Maintenance admins only."""
-    x = _known(name)
+    x = _known(name, c)
     if body.confirm.strip() != name:
         raise Stop(400, f"Type {name} to confirm.")
     if x["role"] == "primary":

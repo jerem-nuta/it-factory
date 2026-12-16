@@ -52,10 +52,11 @@ def pool_sizes() -> tuple[int, int]:
 
 def make_engine(dsn: str, timeout: int = 8) -> Engine:
     size, more = pool_sizes()
-    engine = create_engine(
-        sqlalchemy_url(dsn), pool_pre_ping=True, pool_size=size, max_overflow=more, pool_timeout=10,
-        connect_args={"connect_timeout": timeout, "application_name": "itfactory", "client_encoding": "utf8"},
-    )
+    url = sqlalchemy_url(dsn)
+    args = {"application_name": "itfactory", "client_encoding": "utf8"}
+    if "connect_timeout" not in url.query:  # 2.3b: the address of three servers gives its own, for each server it tries
+        args["connect_timeout"] = timeout
+    engine = create_engine(url, pool_pre_ping=True, pool_size=size, max_overflow=more, pool_timeout=10, connect_args=args)
 
     @event.listens_for(engine, "connect")
     def _utc(connection, _):

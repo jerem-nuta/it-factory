@@ -27,7 +27,11 @@ DOCKER = r"""#!/bin/bash
 case "$*" in
   "compose ps -a -q") echo 0123456789abcdef0123;;
   "compose ps -a --services") printf 'app\ndb\n';;
-  "compose ps -q --status running db") echo 0123456789abcdef0124;;
+  "compose ps -q --status running db") [ -n "$HA3" ] || echo 0123456789abcdef0124;;
+  "compose --profile ha3 ps -q --status running pg") [ -z "$HA3" ] || echo 0123456789abcdef0125;;
+  compose\ --profile\ ha3\ exec\ -T\ pg\ patronictl*) echo "| itf1 | 10.68.40.71 | Leader | running | 3 |"; echo "patronictl ${*:6}";;
+  compose\ --profile\ ha3\ exec\ -T\ etcd\ etcdctl*) echo "https://10.68.40.71:2379 is healthy (etcdctl ${*:7})";;
+  compose\ --profile\ ha3\ exec\ -T\ pg\ psql*) echo " standby | t (Patroni replica: ${*:6:4})";;
   compose\ logs*app)
     echo "2026-12-16T15:00:00Z INFO sign-in alice ok"
     echo "2026-12-16T15:00:01Z ERROR connect postgresql://itfactory:SuperSecret123@db:5432/itfactory failed"
@@ -274,3 +278,17 @@ def test_every_server_when_there_are_several(maint, box):
     assert r.status_code == 200, r.text
     assert json.loads((box.up / "logs" / "requests" / f"{r.json()['id']}.json").read_text())["which"] == "all"
     assert [x["name"] for x in r.json()["servers"]] == ["itf1", "itf2"]
+
+
+def test_with_three_servers_the_zip_has_what_patroni_and_etcd_say(host):
+    host.env["HA3"] = "1"
+    r = run(host, "--out", str(host.tmp / "out.zip"))
+    assert r.returncode == 0, r.stderr
+    files = read(host.tmp / "out.zip")
+    get = lambda end: next(v for k, v in files.items() if k.endswith(end))  # noqa: E731
+    assert "Patroni replica: pg psql -U postgres" in get("database/state.txt")  # the pg container here, as the superuser of its container
+    p = get("database/patroni.txt")
+    assert "| itf1 | 10.68.40.71 | Leader | running | 3 |" in p and "patronictl list -e" in p and "patronictl history" in p
+    e = get("database/etcd.txt")
+    assert "endpoint status --cluster -w table" in e and "endpoint health --cluster" in e and "member list -w table" in e
+    assert "patroni.txt, etcd.txt" in get("README.txt")

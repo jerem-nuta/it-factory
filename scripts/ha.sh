@@ -5,7 +5,8 @@
 #   sudo bash scripts/ha.sh vip-off             take the moving address off this server (the name must point to the server again)
 #   sudo bash scripts/ha.sh servers             2.3b: the servers of IT Factory, as Deployment and recovery shows them
 # 2.3b: Maintenance, Deployment and recovery runs these through the updater (scripts/updater.py, a fixed list):
-#   hostkey IP, key-install, check-key, add IP NAME SITE FINGERPRINT, remove NAME, primary NAME
+#   hostkey IP, key-install, check-key, add IP NAME SITE FINGERPRINT, remove NAME, primary NAME,
+#   add-two IP NAME SITE FINGERPRINT IP NAME SITE FINGERPRINT (three servers: PostgreSQL under Patroni, and etcd)
 # 2.3b: scripts/logs.py --all runs logs-of IP SINCE (the zip of another server, made there by remote-logs)
 # On the other servers this script is /usr/local/sbin/it-factory-ha, run through sudo with the servers' key: ops remote-* only.
 # Point the DNS name of IT Factory, and the syslog of each Prism Central, to the moving address, never to a server:
@@ -16,8 +17,13 @@ CONF=/etc/keepalived/keepalived.conf
 CHECK=/usr/local/libexec/it-factory-vip-check
 SECRET=/etc/it-factory/vip.conf          # root only: the VRRP password and the peers
 die() { echo "$*" >&2; exit 1; }
-get() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2-; }
-set_env() { if grep -qE "^$1=" .env; then sed -i "s#^$1=.*#$1=$2#" .env; else echo "$1=$2" >> .env; fi; }
+get() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }   # empty when not set (never stops the script)
+set_env() {  # KEY VALUE in .env; the value may hold & # \\ (2.3b: the address of the database, with its options)
+  local v
+  v=$(printf '%s' "$2" | sed 's/[&#\\]/\\&/g')
+  if grep -qE "^$1=" .env; then sed -i "s#^$1=.*#$1=$v#" .env; else printf '%s=%s\n' "$1" "$2" >> .env; fi
+}
+unset_env() { sed -i "/^$1=/d" .env; }
 held() { [ -n "$(ip -o -4 addr show to "$1" 2>/dev/null)" ]; }   # this server holds ADDRESS now
 is_v4() { [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] && for o in "${BASH_REMATCH[@]:1}"; do [ "$o" -le 255 ] || return 1; done; }
 
@@ -205,6 +211,7 @@ on_key() {
 on() { on_key "$KEY" "$@"; }
 
 # The servers: init NAME IP SITE | add NAME IP SITE ROLE | role NAME ROLE | drop NAME | get NAME | others | count | list
+#   2.3b, three servers: whois IP | ips | members (name=ip ...) | mode patroni
 hajson() {
   python3 - "$HAJSON" "$@" <<'PY'
 import datetime, json, os, sys
@@ -244,6 +251,17 @@ elif op == "count":
 elif op == "list":
     for x in sv:
         print(f'{x["name"]:12} {x["ip"]:15} {x["role"]:9} {x.get("site", "")}')
+    if d.get("mode") == "patroni":
+        print("PostgreSQL with Patroni and etcd on each server: roles change by themselves; see sudo docker compose exec pg patronictl list")
+elif op == "whois":
+    print(next((x["name"] for x in sv if x["ip"] == a[0]), ""))
+elif op == "ips":
+    print(" ".join(x["ip"] for x in sv))
+elif op == "members":
+    print(" ".join(f'{x["name"]}={x["ip"]}' for x in sv))
+elif op == "mode":
+    d["mode"] = a[0]
+    save()
 PY
 }
 
@@ -331,9 +349,13 @@ check_key() {  # every other server: key sign-in, sudo for this script only, pas
 }
 
 # With the typed password, once: the key for the account, then this script and its sudo rule. Then checked with the key.
-bootstrap() {
-  local ip=$1 pw ask b64 script
-  pw=$(secret pw "password of $HUSER")
+bootstrap() {  # IP [PASSWORD]: without a password, the one-shot file of the page gives it
+  local ip=$1 pw=${2:-} ask b64 script
+  if on "$ip" remote-ping > /dev/null 2>&1; then   # an earlier try left the key and the sudo rule (host key pinned in step 1)
+    echo "The servers' key opens $ip already: its password is not needed."
+    return 0
+  fi
+  [ -n "$pw" ] || pw=$(secret pw "password of $HUSER")
   ask=$(mktemp)
   chmod 700 "$ask"
   # shellcheck disable=SC2016  # the helper prints $HA_PW when ssh asks, so the password is never on a command line
@@ -402,6 +424,7 @@ add() {  # IP NAME SITE FINGERPRINT: a second server, a streaming replica with i
   local ip=$1 name=$2 site=$3 fp=$4 vip mine
   if ! { is_v4 "$ip" && is_name "$name" && is_site "$site" && is_fp "$fp"; }; then die "Give an address, a name, a site and the fingerprint read in the page."; fi
   [ -s "$KEY" ] || die "Make the servers' key first: Deployment and recovery, The servers' SSH key."
+  if ha3; then add_ha3 "$@"; return; fi   # 2.3b: with Patroni, a server joins the others
   me_init
   [ "$(hajson count)" -lt 2 ] || die "There are two servers already. A third one comes with Add two servers (Patroni and etcd)."
   [ "$(hajson get "$name")" = "" ] || die "A server is called $name already."
@@ -443,6 +466,7 @@ remove() {  # NAME: a replica leaves; it keeps its files, its VM is not deleted
   need_root
   local name=$1 got ip role vip mine
   is_name "$name" || die "Not a name."
+  if ha3; then remove_ha3 "$name"; return; fi
   got=$(hajson get "$name")
   [ -n "$got" ] || die "There is no server called $name."
   read -r ip role <<< "$got"
@@ -469,6 +493,7 @@ primary() {  # NAME: a planned switchover; this server stops taking changes, NAM
   need_root
   local name=$1 got ip role vip mine here there lag
   is_name "$name" || die "Not a name."
+  if ha3; then primary_ha3 "$name"; return; fi
   got=$(hajson get "$name")
   [ -n "$got" ] || die "There is no server called $name."
   read -r ip role <<< "$got"
@@ -519,6 +544,655 @@ PY
   echo "RESULT {\"primary\": \"$name\"}"
 }
 
+# ---------- 2.3b: three servers, each with PostgreSQL 18 under Patroni and a member of etcd (scenario 3)
+HADIR=${HA_DIR:-/etc/it-factory/ha}              # root only, read by the containers as group 999: the CA, the certificate of
+                                                   # this server, etcd.yml and patroni.yml (with the PostgreSQL passwords)
+HAPUB=${HA_PUBLIC:-/etc/it-factory/ha-public}    # the CA certificate alone: IT Factory checks with it the PostgreSQL it reaches
+IN=${HA_IN:-/etc/it-factory-ha}                  # HADIR as the containers see it
+PGBIN=${HA_PGBIN:-/usr/lib/postgresql/18/bin}
+PGDATA_HA=${HA_PGDATA:-/var/lib/postgresql/18/patroni}
+PGRUN=${HA_PGRUN:-/var/run/postgresql}
+ETCDDATA=${HA_ETCDDATA:-/var/lib/etcd/data}
+PGLOCALE=${HA_LOCALE:-en_US.utf8}
+PGGID=999                                        # the group postgres of the image (addons/patroni)
+HAPORTS="2379 2380 5432 8008"                    # etcd for clients and between members, PostgreSQL, the REST API of Patroni
+HA_OLD_PROFILES=""                               # Add two servers: what to go back to, if the move into Patroni fails
+HA_OTHERS=()
+ha3() { [[ ",$(get COMPOSE_PROFILES)," == *,ha3,* ]]; }
+dc() { docker compose --profile ha3 "$@"; }      # whatever COMPOSE_PROFILES says yet
+pg_exec() { dc exec -T pg "$@"; }                # a command in the container of PostgreSQL and Patroni here
+etcd_exec() { dc exec -T etcd "$@"; }            # a command in the container of etcd here (ETCDCTL_* are set there)
+
+ha_ca() {  # the CA of the servers and the PostgreSQL passwords, made once by the first server; each server keeps a copy
+  install -d -m 750 -g "$PGGID" "$HADIR"
+  install -d -m 755 "$HAPUB"
+  if [ ! -s "$HADIR/ca.key" ]; then
+    # The extensions in full: Python 3.13 (Patroni) and OpenSSL's strict checks refuse a CA without its key usage.
+    printf '[req]\ndistinguished_name = dn\nx509_extensions = ca\nprompt = no\n[dn]\nCN = IT Factory servers\n[ca]\n%s\n%s\n%s\n%s\n' \
+      'basicConstraints = critical, CA:TRUE, pathlen:0' 'keyUsage = critical, keyCertSign, cRLSign' 'subjectKeyIdentifier = hash' \
+      'authorityKeyIdentifier = keyid:always' > "$HADIR/ca.cnf"
+    (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -config "$HADIR/ca.cnf" \
+      -keyout "$HADIR/ca.key" -out "$HADIR/ca.crt" 2> /dev/null) || die "openssl could not make the CA of the servers."
+    rm -f "$HADIR/ca.cnf"
+    chmod 644 "$HADIR/ca.crt"
+  fi
+  [ -s "$HADIR/passwords" ] || (umask 077; printf 'PG_SUPER=%s\nPG_REPL=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 24)" > "$HADIR/passwords")
+}
+
+ha_issue() {  # NAME IP DIR: server.crt and server.key of one server, for etcd, Patroni and PostgreSQL, as server and as client
+  local name=$1 ip=$2 d=$3
+  printf 'basicConstraints = critical, CA:FALSE\nkeyUsage = critical, digitalSignature\nextendedKeyUsage = serverAuth, clientAuth\nsubjectAltName = IP:%s, DNS:%s\nsubjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid, issuer\n' \
+    "$ip" "$name" > "$d/ext.cnf"
+  if ! (umask 077; openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$name" -keyout "$d/server.key" -out "$d/server.csr" 2> /dev/null) ||
+     ! openssl x509 -req -in "$d/server.csr" -CA "$HADIR/ca.crt" -CAkey "$HADIR/ca.key" -set_serial "0x$(openssl rand -hex 16)" -days 3650 \
+       -extfile "$d/ext.cnf" -out "$d/server.crt" 2> /dev/null; then
+    die "openssl could not make the certificate of $name."
+  fi
+  rm -f "$d/server.csr" "$d/ext.cnf"
+}
+
+ha_etcd_conf() {  # NAME IP STATE MEMBERS...: etcd.yml of one server; MEMBERS are name=address, every member of etcd
+  local name=$1 ip=$2 state=$3 m init=""
+  shift 3
+  for m in "$@"; do init="${init:+$init,}${m%%=*}=https://${m#*=}:2380"; done
+  cat <<YML
+# Written by IT Factory (scripts/ha.sh): the member of etcd on $name. etcd keeps, for Patroni, which PostgreSQL leads.
+name: $name
+data-dir: $ETCDDATA
+listen-peer-urls: https://$ip:2380
+listen-client-urls: https://$ip:2379
+advertise-client-urls: https://$ip:2379
+initial-advertise-peer-urls: https://$ip:2380
+initial-cluster: $init
+initial-cluster-state: $state
+initial-cluster-token: it-factory
+client-transport-security:
+  cert-file: $IN/server.crt
+  key-file: $IN/server.key
+  trusted-ca-file: $IN/ca.crt
+  client-cert-auth: true
+peer-transport-security:
+  cert-file: $IN/server.crt
+  key-file: $IN/server.key
+  trusted-ca-file: $IN/ca.crt
+  client-cert-auth: true
+YML
+}
+
+ha_patroni_conf() {  # NAME IP PRIORITY ADDRESS...: patroni.yml of one server; ADDRESS: every server (passwords from $HADIR/passwords)
+  local name=$1 ip=$2 prio=$3 m hosts="" hba="" PG_SUPER="" PG_REPL=""
+  shift 3
+  # shellcheck source=/dev/null
+  . "$HADIR/passwords"
+  for m in "$@"; do
+    hosts="${hosts:+$hosts,}$m:2379"
+    hba="$hba
+    - hostssl replication replicator $m/32 scram-sha-256
+    - hostssl all postgres $m/32 scram-sha-256"
+  done
+  cat <<YML
+# Written by IT Factory (scripts/ha.sh): PostgreSQL 18 on $name, under Patroni. The same on every server but for its name,
+# its address and its priority; written again by Deployment and recovery when a server is added or removed.
+scope: it-factory
+namespace: /it-factory/
+name: $name
+log:
+  level: INFO
+restapi:
+  listen: $ip:8008
+  connect_address: $ip:8008
+  certfile: $IN/server.crt
+  keyfile: $IN/server.key
+  cafile: $IN/ca.crt
+  verify_client: required
+ctl:
+  certfile: $IN/server.crt
+  keyfile: $IN/server.key
+  cacert: $IN/ca.crt
+etcd3:
+  hosts: $hosts
+  protocol: https
+  cacert: $IN/ca.crt
+  cert: $IN/server.crt
+  key: $IN/server.key
+bootstrap:
+  dcs:
+    ttl: 30
+    loop_wait: 10
+    retry_timeout: 10
+    maximum_lag_on_failover: 1048576
+    synchronous_mode: true
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+      parameters:
+        max_connections: 200
+        password_encryption: scram-sha-256
+        wal_level: replica
+        hot_standby: "on"
+        max_wal_senders: 10
+        max_replication_slots: 10
+        wal_keep_size: 1GB
+        wal_log_hints: "on"
+  initdb:
+    - encoding: UTF8
+    - locale: $PGLOCALE
+    - data-checksums
+postgresql:
+  listen: $ip:5432
+  connect_address: $ip:5432
+  data_dir: $PGDATA_HA
+  bin_dir: $PGBIN
+  pgpass: $PGRUN/pgpass
+  use_unix_socket: true
+  authentication:
+    superuser:
+      username: postgres
+      password: "$PG_SUPER"
+      sslmode: verify-ca
+      sslrootcert: $IN/ca.crt
+    replication:
+      username: replicator
+      password: "$PG_REPL"
+      sslmode: verify-ca
+      sslrootcert: $IN/ca.crt
+  parameters:
+    unix_socket_directories: $PGRUN
+    ssl: "on"
+    ssl_cert_file: $IN/server.crt
+    ssl_key_file: $IN/server.key
+    ssl_ca_file: $IN/ca.crt
+  pg_hba:
+    - local all all trust$hba
+    - hostssl itfactory itfactory samenet scram-sha-256
+tags:
+  failover_priority: $prio
+  nofailover: false
+  noloadbalance: false
+  clonefrom: false
+  nosync: false
+YML
+}
+
+ha_pack() {  # NAME IP PRIORITY STATE MEMBERS...: every file of one server in a new folder, whose path is printed
+  local name=$1 ip=$2 prio=$3 state=$4 d m ips=()
+  shift 4
+  d=$(mktemp -d)
+  ha_issue "$name" "$ip" "$d"
+  for m in "$@"; do ips+=("${m#*=}"); done
+  ha_etcd_conf "$name" "$ip" "$state" "$@" > "$d/etcd.yml"
+  ha_patroni_conf "$name" "$ip" "$prio" "${ips[@]}" > "$d/patroni.yml"
+  cp "$HADIR/ca.crt" "$HADIR/ca.key" "$HADIR/passwords" "$d/"
+  echo "$d"
+}
+
+ha_install() {  # DIR: the files of this server in place; the containers read them as group 999, IT Factory the CA alone
+  local d=$1 f
+  install -d -m 750 -g "$PGGID" "$HADIR"
+  install -d -m 755 "$HAPUB"
+  install -m 644 "$d/ca.crt" "$HADIR/ca.crt"
+  install -m 644 "$d/ca.crt" "$HAPUB/ca.crt"
+  install -m 644 "$d/server.crt" "$HADIR/server.crt"
+  install -m 600 "$d/ca.key" "$HADIR/ca.key"
+  install -m 600 "$d/passwords" "$HADIR/passwords"
+  for f in server.key etcd.yml patroni.yml; do install -m 640 -g "$PGGID" "$d/$f" "$HADIR/$f"; done
+  chcon -R -t container_file_t "$HADIR" "$HAPUB" 2> /dev/null || true
+}
+
+send_ha() { tar -C "$2" -c . | base64 -w0 | on "$1" remote-ha-files "$1"; }  # IP DIR
+
+ha_firewall() {  # IP...: these servers may reach etcd, PostgreSQL and Patroni here; nobody else (firewalld)
+  local ip p
+  systemctl is-active -q firewalld 2> /dev/null || { echo "firewalld does not run on $(hostname -s): nothing to open."; return 0; }
+  for ip in "$@"; do
+    for p in $HAPORTS; do firewall-cmd -q --permanent --add-rich-rule="rule family=ipv4 source address=$ip/32 port port=$p protocol=tcp accept" 2> /dev/null || true; done
+  done
+  firewall-cmd -q --reload
+}
+
+ha_unfirewall() {  # IP: that server may not reach them any more
+  local p
+  systemctl is-active -q firewalld 2> /dev/null || return 0
+  for p in $HAPORTS; do firewall-cmd -q --permanent --remove-rich-rule="rule family=ipv4 source address=$1/32 port port=$p protocol=tcp accept" 2> /dev/null || true; done
+  firewall-cmd -q --reload
+}
+
+ha_fresh() {  # PostgreSQL under Patroni and etcd start from empty volumes here; refused where PostgreSQL takes changes
+  if [ "$(pg_exec psql -X -tA -U postgres -d postgres -c 'SELECT pg_is_in_recovery()' 2> /dev/null)" = f ]; then
+    die "PostgreSQL takes changes on $(hostname -s): its volumes are kept. Make another server the primary first."
+  fi
+  dc rm -sf pg etcd > /dev/null 2>&1 || true
+  docker volume rm -f it-factory_pg18 it-factory_etcd > /dev/null 2>&1 || true   # name: it-factory in docker-compose.yml
+}
+
+etcd_ok() {  # every member of etcd answers, within 3 minutes
+  local _
+  for _ in $(seq 1 60); do etcd_exec etcdctl endpoint health --cluster > /dev/null 2>&1 && return 0; sleep 3; done
+  return 1
+}
+
+pl() { pg_exec patronictl list -f json 2> /dev/null; }   # the members, as Patroni says them (PATRONICTL_CONFIG_FILE is set)
+
+pl_count() {  # STATE: how many members are in that state (running: the leader; streaming: the replicas)
+  pl | python3 -c 'import json, sys; print(sum(1 for m in json.load(sys.stdin) if m.get("State") == sys.argv[1]))' "$1" 2> /dev/null || echo 0
+}
+
+pl_who() {  # ROLE: the member with that role (Leader, Sync Standby), or nothing
+  pl | python3 -c 'import json, sys; print(next((m["Member"] for m in json.load(sys.stdin) if m.get("Role") == sys.argv[1]), ""))' "$1" 2> /dev/null || true
+}
+
+wait_leader() {  # NAME SECONDS: NAME leads, and runs
+  local _
+  for _ in $(seq 1 $(( $2 / 3 ))); do [ "$(pl_who Leader)" = "$1" ] && [ "$(pl_count running)" -ge 1 ] && return 0; sleep 3; done
+  return 1
+}
+
+wait_streaming() {  # N SECONDS: N replicas stream from the leader
+  local _
+  for _ in $(seq 1 $(( $2 / 5 ))); do [ "$(pl_count streaming)" -ge "$1" ] && return 0; sleep 5; done
+  return 1
+}
+
+up_ok() {  # SECONDS: IT Factory answers /health here (its database takes changes)
+  local _ port
+  port=$(get HTTP_PORT)
+  for _ in $(seq 1 $(( $1 / 3 ))); do curl -sf --noproxy '*' -m 3 -o /dev/null "http://127.0.0.1:${port:-80}/health" && return 0; sleep 3; done
+  return 1
+}
+
+move_in() {  # DUMP: the database of IT Factory into the PostgreSQL that leads here: its role, its database, the copy restored
+  { printf '\\set pw %s\n' "$(get DB_PASSWORD)"
+    echo "SELECT 'CREATE ROLE itfactory LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'itfactory') \\gexec"
+    echo "ALTER ROLE itfactory LOGIN PASSWORD :'pw';"
+    echo "GRANT pg_monitor TO itfactory;"
+    echo "DROP DATABASE IF EXISTS itfactory WITH (FORCE);"
+    echo "CREATE DATABASE itfactory OWNER itfactory;"
+  } | pg_exec psql -X -q -U postgres -d postgres -v ON_ERROR_STOP=1 > /dev/null || return 1
+  pg_exec pg_restore -U itfactory -d itfactory --no-owner --exit-on-error < "$1"
+}
+
+dsn() {  # ADDRESS...: the address of the database for IT Factory: every server; it takes the one that takes changes
+  local ip q=""
+  for ip in "$@"; do q="${q}host=$ip:5432&"; done
+  echo "postgresql://itfactory:$(get DB_PASSWORD)@/itfactory?${q}target_session_attrs=read-write&sslmode=verify-ca&sslrootcert=/run/secrets/ha/ca.crt&connect_timeout=4&keepalives_idle=10&keepalives_interval=5&keepalives_count=3&tcp_user_timeout=20000"
+}
+
+profiles_ha3() {  # COMPOSE_PROFILES with ha3 and without builtin-db; ZTF only where its image is built
+  local p out="" ztf
+  ztf=$(get ZTF_IMAGE)
+  for p in $(get COMPOSE_PROFILES | tr ',' ' '); do
+    [ "$p" = builtin-db ] && continue
+    if [ "$p" = ztf ] && ! docker image inspect "${ztf:-it-factory-ztf:2.1.1}" > /dev/null 2>&1; then
+      echo "ZTF stays off on $(hostname -s): its image is not built there (sudo bash scripts/setup-ztf.sh)." >&2
+      continue
+    fi
+    out="${out:+$out,}$p"
+  done
+  [[ ",$out," == *,ha3,* ]] || out="${out:+$out,}ha3"
+  echo "$out"
+}
+
+switch_here() {  # ADDRESS...: IT Factory here uses PostgreSQL under Patroni; the database that came with it stays, stopped
+  set_env DATABASE_URL "$(dsn "$@")"
+  set_env COMPOSE_PROFILES "$(profiles_ha3)"
+  docker compose up -d > /dev/null
+}
+
+back_one() {  # WHY: before IT Factory runs on Patroni, it goes back to its own database here, as it was
+  local ip
+  dc stop pg > /dev/null 2>&1 || true
+  for ip in "${HA_OTHERS[@]}"; do on "$ip" remote-ha-stop > /dev/null 2>&1 || true; done
+  set_env COMPOSE_PROFILES "$HA_OLD_PROFILES"
+  unset_env DATABASE_URL
+  docker compose up -d > /dev/null 2>&1 || true
+  die "$1 IT Factory runs again on its own database here, as before: nothing was lost. The new servers keep their files: Add two servers again, or Remove them."
+}
+
+prio_of() {  # NAME: 3 for the first server of the list, 2 for the second, 1 for the third (Patroni takes over in that order)
+  hajson members | tr ' ' '\n' | awk -F= -v n="$1" '$1 == n {print 4 - NR}'
+}
+
+ha_reconf() {  # the settings of Patroni on every server, for the servers there are now (pg_hba, etcd); Patroni reloads them
+  local m name ip d mine ips
+  mine=$(where "$(get ITFACTORY_VIP)" | awk '{print $2}')
+  read -ra ips <<< "$(hajson ips)"
+  for m in $(hajson members); do
+    name=${m%%=*}
+    ip=${m#*=}
+    d=$(mktemp -d)
+    ha_patroni_conf "$name" "$ip" "$(prio_of "$name")" "${ips[@]}" > "$d/patroni.yml"
+    if [ "$ip" = "$mine" ]; then install -m 640 -g "$PGGID" "$d/patroni.yml" "$HADIR/patroni.yml"
+    else base64 -w0 < "$d/patroni.yml" | on "$ip" remote-ha-conf || echo "$name did not answer: its settings change when it is back (Remove it, then add it again)."; fi
+    rm -rf "$d"
+  done
+  for m in $(hajson members); do   # one by one: a server just removed (or down) does not stop the others from reloading
+    pg_exec patronictl reload it-factory "${m%%=*}" --force > /dev/null 2>&1 || echo "${m%%=*} did not reload its settings now: Patroni reads them when it starts again."
+  done
+}
+
+switch_all() {  # IT Factory on every server uses the servers there are now; this one last (its page answers again in seconds)
+  local ip mine ips
+  mine=$(where "$(get ITFACTORY_VIP)" | awk '{print $2}')
+  read -ra ips <<< "$(hajson ips)"
+  for ip in "${ips[@]}"; do [ "$ip" = "$mine" ] || on "$ip" remote-ha-switch "${ips[@]}" > /dev/null || echo "$ip did not answer: IT Factory there keeps its address of the database."; done
+  switch_here "${ips[@]}"
+}
+
+vip_all() {  # the moving address with every server: this one keeps its priority, the others 100 then 50
+  local ip mine n=0 others=() peers=() vip x
+  vip=$(get ITFACTORY_VIP)
+  mine=$(where "$vip" | awk '{print $2}')
+  for ip in $(hajson ips); do [ "$ip" = "$mine" ] || others+=("$ip"); done
+  HA_PEERS="${others[*]}" vip "$vip" > /dev/null
+  for ip in "${others[@]}"; do
+    n=$((n + 1))
+    peers=("$mine")
+    for x in "${others[@]}"; do [ "$x" = "$ip" ] || peers+=("$x"); done
+    on "$ip" remote-vip "$vip" "$(( n == 1 ? 100 : 50 ))" "${peers[@]}" > /dev/null || echo "$ip did not join the moving address."
+  done
+}
+
+add_two() {  # IP NAME SITE FP IP NAME SITE FP: two servers; the three run PostgreSQL under Patroni, and etcd (scenario 3)
+  need_root
+  local ip2=$1 n2=$2 s2=$3 fp2=$4 ip3=$5 n3=$6 s3=$7 fp3=$8 vip mine me pw pw2 d dump x
+  if ! { is_v4 "$ip2" && is_name "$n2" && is_site "$s2" && is_fp "$fp2" && is_v4 "$ip3" && is_name "$n3" && is_site "$s3" && is_fp "$fp3"; }; then
+    die "Give an address, a name, a site and the fingerprint read in the page, for each of the two servers."
+  fi
+  [ "$ip2" != "$ip3" ] && [ "$n2" != "$n3" ] || die "The two servers need an address and a name each."
+  [ -s "$KEY" ] || die "Make the servers' key first: Deployment and recovery, The servers' SSH key."
+  me_init
+  ! ha3 || die "This server runs Patroni already."
+  [[ ",$(get COMPOSE_PROFILES)," == *,builtin-db,* ]] && [ -z "$(get DATABASE_URL)" ] || die "Add two servers moves the database that comes with IT Factory, and this one uses another PostgreSQL."
+  vip=$(get ITFACTORY_VIP)
+  mine=$(where "$vip" | awk '{print $2}')
+  me=$(hajson whois "$mine")
+  for x in $(hajson members); do  # this server alone, or with the two of an earlier try that went back (still "joining")
+    case "${x%%=*}" in
+      "$me") ;;
+      "$n2" | "$n3") [ "$(hajson get "${x%%=*}" | awk '{print $2}')" = joining ] || die "Add two servers starts from one server. With two, remove the replica first." ;;
+      *) die "Add two servers starts from one server. With two, remove the replica first." ;;
+    esac
+  done
+  [ "$ip2" != "$mine" ] && [ "$ip3" != "$mine" ] && [ "$n2" != "$me" ] && [ "$n3" != "$me" ] || die "$me ($mine) is this server: give two other servers."
+  pw=$(secret pw "password of $HUSER")
+  if [ -f "$SECRETS/${HA_JOB:-none}.pw2" ]; then pw2=$(secret pw2 "password of $HUSER on $n3"); else pw2=$pw; fi
+  steps "Checks the host keys of $n2 and $n3" "Adds the servers' SSH key to both, turns password sign-in off" "Checks both servers, installs Docker and IT Factory there" \
+        "Makes the certificates and the settings of the three" "Builds PostgreSQL with Patroni and etcd on the three" "Opens the ports between the three" \
+        "Starts etcd on the three" "Stops IT Factory here and saves its database (everyone signs in again)" "Starts PostgreSQL with Patroni here, with the database" \
+        "Copies the database to $n2 and $n3" "Starts IT Factory on the three, on Patroni" "Joins the moving address" "Checks it"
+  step 1 "Checks the host keys of $n2 and $n3"
+  pin "$ip2" "$fp2"
+  pin "$ip3" "$fp3"
+  step 2 "Adds the servers' SSH key to both, turns password sign-in off"
+  bootstrap "$ip2" "$pw"
+  bootstrap "$ip3" "$pw2"
+  pw=""
+  pw2=""
+  for x in "$ip2" "$ip3"; do
+    on "$x" remote-harden
+    on "$x" remote-ping > /dev/null || die "The key does not open $x any more: look at /etc/ssh/sshd_config.d/00-it-factory.conf on its console."
+  done
+  step 3 "Checks both servers, installs Docker and IT Factory there"
+  for x in "$ip2" "$ip3"; do
+    on "$x" remote-checks "$vip" ha3
+    on "$x" remote-docker
+    send_code "$x"
+    send_secrets "$x"
+  done
+  hajson add "$n2" "$ip2" "$s2" joining
+  hajson add "$n3" "$ip3" "$s3" joining
+  step 4 "Makes the certificates and the settings of the three"
+  ha_ca
+  d=$(ha_pack "$me" "$mine" 3 new "$me=$mine" "$n2=$ip2" "$n3=$ip3")
+  ha_install "$d"
+  rm -rf "$d"
+  set_env HA_IP "$mine"
+  d=$(ha_pack "$n2" "$ip2" 2 new "$me=$mine" "$n2=$ip2" "$n3=$ip3")
+  send_ha "$ip2" "$d"
+  rm -rf "$d"
+  d=$(ha_pack "$n3" "$ip3" 1 new "$me=$mine" "$n2=$ip2" "$n3=$ip3")
+  send_ha "$ip3" "$d"
+  rm -rf "$d"
+  step 5 "Builds PostgreSQL with Patroni and etcd on the three"
+  dc build -q pg etcd > /dev/null || die "PostgreSQL with Patroni was not built here: see sudo docker compose --profile ha3 build pg. IT Factory was not stopped."
+  on "$ip2" remote-ha-build
+  on "$ip3" remote-ha-build
+  ha_fresh
+  on "$ip2" remote-ha-fresh
+  on "$ip3" remote-ha-fresh
+  step 6 "Opens the ports between the three"
+  ha_firewall "$ip2" "$ip3"
+  on "$ip2" remote-firewall "$mine" "$ip3"
+  on "$ip3" remote-firewall "$mine" "$ip2"
+  step 7 "Starts etcd on the three"
+  dc up -d etcd > /dev/null
+  on "$ip2" remote-etcd-up
+  on "$ip3" remote-etcd-up
+  etcd_ok || die "etcd does not answer on the three servers: Maintenance, Logs, every server. IT Factory was not stopped."
+  step 8 "Stops IT Factory here and saves its database (everyone signs in again)"
+  HA_OLD_PROFILES=$(get COMPOSE_PROFILES)
+  HA_OTHERS=("$ip2" "$ip3")
+  docker compose stop app flows ztf > /dev/null 2>&1 || true
+  dump=$(bash scripts/backup.sh 2> /dev/null | sed -n 's/^Saved: \(.*\) ([0-9]* bytes)$/\1/p')
+  [ -s "$dump" ] || back_one "The copy of the database failed."
+  docker compose stop db > /dev/null
+  step 9 "Starts PostgreSQL with Patroni here, with the database"
+  dc up -d pg > /dev/null || back_one "PostgreSQL with Patroni did not start here."
+  wait_leader "$me" 300 || back_one "Patroni did not lead here within 5 minutes."
+  move_in "$dump" > /dev/null || back_one "The database could not be put into Patroni."
+  step 10 "Copies the database to $n2 and $n3"
+  on "$ip2" remote-pg-up
+  on "$ip3" remote-pg-up
+  wait_streaming 2 900 || back_one "$n2 and $n3 did not copy the database within 15 minutes."
+  step 11 "Starts IT Factory on the three, on Patroni"
+  switch_here "$mine" "$ip2" "$ip3"
+  up_ok 180 || back_one "IT Factory did not answer on Patroni."
+  hajson mode patroni
+  hajson role "$n2" replica
+  hajson role "$n3" replica
+  sync_list
+  on "$ip2" remote-ha-switch "$mine" "$ip2" "$ip3" > /dev/null || echo "IT Factory did not start on $n2: see Maintenance, Logs."
+  on "$ip3" remote-ha-switch "$mine" "$ip2" "$ip3" > /dev/null || echo "IT Factory did not start on $n3: see Maintenance, Logs."
+  step 12 "Joins the moving address"
+  vip_all
+  step 13 "Checks it"
+  on "$ip2" remote-check || true
+  on "$ip3" remote-check || true
+  echo "The three servers run PostgreSQL under Patroni (leader $me, synchronous standby $(pl_who "Sync Standby")). The database that came with IT Factory stays here, stopped, in the volume it-factory_db18."
+  echo "RESULT {\"added\": [\"$n2\", \"$n3\"], \"mode\": \"patroni\"}"
+}
+
+add_ha3() {  # IP NAME SITE FINGERPRINT: a server joins the others (after one was removed): a member of etcd, then a Patroni replica
+  local ip=$1 name=$2 site=$3 fp=$4 vip mine d x
+  me_init
+  [ "$(hajson count)" -lt 3 ] || die "There are three servers already."
+  [ "$(hajson get "$name")" = "" ] || die "A server is called $name already."
+  vip=$(get ITFACTORY_VIP)
+  mine=$(where "$vip" | awk '{print $2}')
+  steps "Checks the host key of $ip" "Adds the servers' SSH key, turns password sign-in off" "Checks the server, installs Docker and IT Factory there" \
+        "Makes its certificate and its settings" "Builds PostgreSQL with Patroni and etcd there" "Opens the ports" "Joins etcd" "Tells the others" \
+        "Copies the database" "Starts IT Factory there" "Joins the moving address" "Checks it"
+  step 1 "Checks the host key of $ip"
+  pin "$ip" "$fp"
+  step 2 "Adds the servers' SSH key, turns password sign-in off"
+  bootstrap "$ip"
+  on "$ip" remote-harden
+  on "$ip" remote-ping > /dev/null || die "The key does not open $ip any more: look at /etc/ssh/sshd_config.d/00-it-factory.conf on its console."
+  step 3 "Checks the server, installs Docker and IT Factory there"
+  on "$ip" remote-checks "$vip" ha3
+  on "$ip" remote-docker
+  send_code "$ip"
+  send_secrets "$ip"
+  step 4 "Makes its certificate and its settings"
+  hajson add "$name" "$ip" "$site" joining
+  # shellcheck disable=SC2046  # the members, one word each
+  d=$(ha_pack "$name" "$ip" "$(prio_of "$name")" existing $(hajson members))
+  send_ha "$ip" "$d"
+  rm -rf "$d"
+  step 5 "Builds PostgreSQL with Patroni and etcd there"
+  on "$ip" remote-ha-build
+  on "$ip" remote-ha-fresh
+  step 6 "Opens the ports"
+  for x in $(hajson ips); do
+    [ "$x" = "$ip" ] && continue
+    if [ "$x" = "$mine" ]; then ha_firewall "$ip"; else on "$x" remote-firewall "$ip" > /dev/null; fi
+  done
+  # shellcheck disable=SC2046
+  on "$ip" remote-firewall $(hajson ips | tr ' ' '\n' | grep -vx "$ip")
+  step 7 "Joins etcd"
+  etcd_exec etcdctl member add "$name" --peer-urls="https://$ip:2380" > /dev/null || die "etcd did not take $name as a member."
+  on "$ip" remote-etcd-up
+  if ! etcd_ok; then   # a member that never starts would leave etcd one failure from stopping: it goes out again
+    x=$(etcd_exec etcdctl member list 2> /dev/null | awk -F', ' -v n="$name" '$3 == n {print $1}')
+    [ -z "$x" ] || etcd_exec etcdctl member remove "$x" > /dev/null 2>&1 || true
+    on "$ip" remote-ha-stop > /dev/null 2>&1 || true
+    die "etcd does not answer with $name, so it was taken out of etcd again: Maintenance, Logs, every server."
+  fi
+  step 8 "Tells the others"
+  ha_reconf
+  step 9 "Copies the database"
+  on "$ip" remote-pg-up
+  wait_streaming "$(( $(hajson count) - 1 ))" 900 || die "$name did not copy the database within 15 minutes: Maintenance, Logs, every server."
+  step 10 "Starts IT Factory there"
+  hajson role "$name" replica
+  sync_list
+  switch_all
+  step 11 "Joins the moving address"
+  vip_all
+  step 12 "Checks it"
+  on "$ip" remote-check || true
+  echo "$name runs PostgreSQL under Patroni with the others."
+  echo "RESULT {\"added\": \"$name\", \"mode\": \"patroni\"}"
+}
+
+remove_ha3() {  # NAME: a server leaves; the others go on. Its VM and its files are kept.
+  local name=$1 got ip role vip mine id
+  got=$(hajson get "$name")
+  [ -n "$got" ] || die "There is no server called $name."
+  read -r ip role <<< "$got"
+  vip=$(get ITFACTORY_VIP)
+  mine=$(where "$vip" | awk '{print $2}')
+  [ "$ip" != "$mine" ] || die "$name holds the moving address and runs this page: on $name, sudo systemctl stop keepalived sends the address to another server, then remove $name from there."
+  [ "$(pl_who Leader)" != "$name" ] || die "PostgreSQL leads on $name now: make another server the primary first."
+  steps "Stops PostgreSQL and etcd on $name" "Takes it out of etcd" "Tells the others" "Leaves the moving address" "Takes the servers' key off it" "Checks it"
+  step 1 "Stops PostgreSQL and etcd on $name"
+  on "$ip" remote-ha-stop || echo "$name did not answer: it is taken out here only. Stop IT Factory on it when it comes back (sudo docker compose down)."
+  step 2 "Takes it out of etcd"
+  id=$(etcd_exec etcdctl member list 2> /dev/null | awk -F', ' -v n="$name" '$3 == n {print $1}')
+  if [ -n "$id" ]; then etcd_exec etcdctl member remove "$id" > /dev/null || die "etcd did not let $name go: see sudo docker compose exec etcd etcdctl member list."; fi
+  hajson drop "$name"
+  step 3 "Tells the others"
+  ha_reconf
+  switch_all
+  sync_list
+  step 4 "Leaves the moving address"
+  vip_all
+  ha_unfirewall "$ip"
+  for x in $(hajson ips); do [ "$x" = "$mine" ] || on "$x" remote-unfirewall "$ip" > /dev/null || true; done
+  on "$ip" remote-leave > /dev/null 2>&1 || true
+  step 5 "Takes the servers' key off it"
+  on "$ip" remote-unkey > /dev/null 2>&1 || echo "The key could not be taken off $ip: it did not answer."
+  ssh-keygen -R "$ip" -f "$KNOWN" > /dev/null 2>&1 || true
+  rm -f "$KNOWN.old"
+  step 6 "Checks it"
+  if [ "$(hajson count)" -lt 3 ]; then echo "$(hajson count) servers left: etcd goes on only while every one of them answers. Add one soon, on another site."; fi
+  echo "RESULT {\"removed\": \"$name\"}"
+}
+
+primary_ha3() {  # NAME: PostgreSQL leads from NAME now; Patroni hands over without losing a change
+  local name=$1 cur sync
+  [ -n "$(hajson get "$name")" ] || die "There is no server called $name."
+  cur=$(pl_who Leader)
+  sync=$(pl_who "Sync Standby")
+  [ -n "$cur" ] || die "Patroni has no leader now: see sudo docker compose exec pg patronictl list."
+  [ "$cur" != "$name" ] || die "PostgreSQL leads on $name already."
+  [ "$name" = "$sync" ] || die "Only the synchronous standby has every change now: $sync. Make $sync the primary, or wait until $name is the synchronous standby."
+  steps "Checks $name" "Hands over to $name" "Checks with /health"
+  step 1 "Checks $name"
+  step 2 "Hands over to $name"
+  pg_exec patronictl switchover it-factory --leader "$cur" --candidate "$name" --force > /dev/null || die "Patroni did not hand over: see sudo docker compose exec pg patronictl list."
+  wait_leader "$name" 120 || die "$name does not lead after 2 minutes: see sudo docker compose exec pg patronictl list."
+  step 3 "Checks with /health"
+  up_ok 90 || die "IT Factory does not answer /health: see Maintenance, Logs."
+  echo "PostgreSQL leads on $name; $cur follows it. IT Factory on every server found it by itself."
+  echo "RESULT {\"primary\": \"$name\", \"mode\": \"patroni\"}"
+}
+
+# ---------- three servers, on the other servers (it-factory-ha, through sudo)
+r_ha_files() {  # IP: the files of this server, one base64 tar on standard input, from the server that adds it
+  local ip=$1 t f
+  is_v4 "$ip" || die "Not an address."
+  t=$(mktemp -d)
+  base64 -d | tar -x -C "$t" --no-same-owner
+  for f in ca.crt ca.key passwords server.crt server.key etcd.yml patroni.yml; do [ -s "$t/$f" ] || { rm -rf "$t"; die "$f is missing."; }; done
+  ha_install "$t"
+  rm -rf "$t"
+  cd /opt/it-factory
+  set_env HA_IP "$ip"
+  echo "The certificate and the settings of etcd and Patroni are on $(hostname -s), root only."
+}
+
+r_ha_conf() {  # the settings of Patroni of this server, base64 on standard input (the servers changed)
+  local t
+  t=$(mktemp)
+  base64 -d > "$t"
+  grep -qx 'scope: it-factory' "$t" || { rm -f "$t"; die "Not the settings of Patroni."; }
+  install -m 640 -g "$PGGID" "$t" "$HADIR/patroni.yml"
+  rm -f "$t"
+}
+
+r_ha_build() {
+  cd /opt/it-factory
+  dc build -q pg etcd > /dev/null
+  docker compose build -q > /dev/null 2>&1 || true
+  bash scripts/install-updater.sh > /dev/null 2>&1 || true
+  echo "PostgreSQL with Patroni, etcd and IT Factory are built on $(hostname -s)."
+}
+
+r_firewall() {  # IP...: these servers may reach etcd, PostgreSQL and Patroni here
+  local x
+  [ $# -ge 1 ] && [ $# -le 3 ] || die "Give the addresses of the other servers."
+  for x in "$@"; do is_v4 "$x" || die "Not an address."; done
+  ha_firewall "$@"
+}
+
+r_unfirewall() { is_v4 "${1:-}" || die "Not an address."; ha_unfirewall "$1"; }
+
+r_etcd_up() { cd /opt/it-factory; dc up -d etcd > /dev/null; echo "etcd runs on $(hostname -s)."; }
+
+r_pg_up() { cd /opt/it-factory; dc up -d pg > /dev/null; echo "PostgreSQL with Patroni starts on $(hostname -s): it copies the database from the leader."; }
+
+r_ha_switch() {  # IP...: IT Factory here uses PostgreSQL under Patroni on these servers
+  local x
+  [ $# -ge 1 ] && [ $# -le 3 ] || die "Give the addresses of the servers."
+  for x in "$@"; do is_v4 "$x" || die "Not an address."; done
+  cd /opt/it-factory
+  switch_here "$@"
+  echo "IT Factory on $(hostname -s) uses PostgreSQL under Patroni."
+}
+
+r_ha_fresh() { cd /opt/it-factory; ha_fresh; echo "PostgreSQL and etcd start from empty volumes on $(hostname -s)."; }
+
+apps() {  # stop|start: IT Factory (app, flows, ztf) on the other servers, while restore.sh replaces the database of all three
+  local ip mine
+  [[ "${1:-}" =~ ^(stop|start)$ ]] || die "Say stop or start."
+  ha3 || return 0
+  mine=$(where "$(get ITFACTORY_VIP)" | awk '{print $2}')
+  for ip in $(hajson ips); do
+    [ "$ip" = "$mine" ] && continue
+    on "$ip" remote-app "$1" || echo "$ip did not answer: IT Factory there is as it was. On it: cd /opt/it-factory && sudo docker compose $([ "$1" = stop ] && echo 'stop app flows ztf' || echo 'up -d')"
+  done
+}
+
+r_app() {  # stop|start: IT Factory here
+  [[ "${1:-}" =~ ^(stop|start)$ ]] || die "Say stop or start."
+  cd /opt/it-factory
+  if [ "$1" = stop ]; then docker compose stop app flows ztf > /dev/null 2>&1 || true; else docker compose up -d > /dev/null; fi
+  echo "IT Factory: $1 on $(hostname -s)."
+}
+
+r_ha_stop() { cd /opt/it-factory; dc stop pg etcd > /dev/null 2>&1 || true; echo "PostgreSQL and etcd are stopped on $(hostname -s)."; }
+
 servers() { if [ -s "$HAJSON" ]; then hajson list; else echo "One server, this one. Deployment and recovery adds others."; fi; }
 
 # ---------- on the other servers, as root through sudo (it-factory-ha)
@@ -543,9 +1217,10 @@ r_harden() {
 }
 
 # shellcheck disable=SC2015  # say always succeeds: A && say ok || say no is one line per check
-r_checks() {  # VIP: what a new server must have, said line by line
-  local vip=$1 bad=0 n mem used=""
+r_checks() {  # VIP [ha3]: what a new server must have, said line by line (ha3: the ports of etcd, PostgreSQL and Patroni too)
+  local vip=$1 bad=0 n mem used="" ports="443 5432 5514"
   is_v4 "$vip" || die "Not an address."
+  case "${2:-}" in "") ;; ha3) ports="$ports 2379 2380 8008";; *) die "Not a kind of server.";; esac
   say() { echo "CHECK $1 $2"; [ "$1" = ok ] || bad=1; }
   # shellcheck source=/dev/null
   . /etc/os-release
@@ -555,8 +1230,8 @@ r_checks() {  # VIP: what a new server must have, said line by line
   if mountpoint -q /data || [ -n "$(free_disk)" ]; then say ok "a disk for /data"; else say no "no empty second disk for /data"; fi
   [[ "$(ip -4 route get "$vip" 2>/dev/null)" != *" via "* ]] && say ok "same subnet as $vip" || say no "$vip is not in the subnet of this server: Keepalived needs it there"
   chronyc tracking > /dev/null 2>&1 && say ok "time in step (chrony)" || say no "chrony does not run: the time of the servers must be in step"
-  for p in 443 5432 5514; do if grep -q . <<< "$(ss -Hltn "sport = :$p" 2>/dev/null)"; then used="$used $p"; fi; done
-  [ -z "$used" ] && say ok "ports 443, 5432 and 5514 free" || say no "ports in use:$used"
+  for p in $ports; do if grep -q . <<< "$(ss -Hltn "sport = :$p" 2>/dev/null)"; then used="$used $p"; fi; done
+  [ -z "$used" ] && say ok "ports ${ports// /, } free" || say no "ports in use:$used"
   dnf -q repolist > /dev/null 2>&1 && say ok "dnf reaches its repositories" || say no "dnf reaches no repository: check the lab mirror"
   [ "$bad" = 0 ] || die "This server is not ready (above). Nothing was installed on it."
 }
@@ -644,11 +1319,13 @@ r_build() {  # the images, so that a failover starts at once; the updater, so th
   echo "The images of IT Factory and of its add-ons are built on $(hostname -s); they start at a failover."
 }
 
-r_vip() {  # VIP PRIORITY PEER: join the moving address
-  local vip=$1 prio=$2 peer=$3
-  is_v4 "$vip" && is_v4 "$peer" && [[ "$prio" =~ ^[0-9]{1,3}$ ]] || die "Not an address or a priority."
+r_vip() {  # VIP PRIORITY PEER [PEER]: join the moving address (2.3b: three servers, two peers)
+  local vip=$1 prio=$2 p
+  shift 2
+  is_v4 "$vip" && [[ "$prio" =~ ^[0-9]{1,3}$ ]] && [ $# -ge 1 ] && [ $# -le 2 ] || die "Not an address or a priority."
+  for p in "$@"; do is_v4 "$p" || die "Not an address or a priority."; done
   cd /opt/it-factory
-  HA_JOIN=1 HA_PRIORITY=$prio HA_PEERS=$peer vip "$vip"
+  HA_JOIN=1 HA_PRIORITY=$prio HA_PEERS="$*" vip "$vip"
 }
 
 r_check() {
@@ -741,17 +1418,18 @@ case "${1:-}" in
   key-install) key_install;;
   check-key) check_key;;
   add) add "${2:-}" "${3:-}" "${4:-}" "${5:-}";;
+  add-two) add_two "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" "${9:-}";;
   remove) remove "${2:-}";;
   primary) primary "${2:-}";;
   remote-ping) echo "ok $(hostname -s), $(sed -n 's/^PRETTY_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/os-release)";;
   remote-harden) r_harden;;
-  remote-checks) r_checks "${2:-}";;
+  remote-checks) r_checks "${2:-}" "${3:-}";;
   remote-docker) r_docker;;
   remote-code) r_code "${2:-}" "${3:-}";;
   remote-secrets) r_secrets;;
   remote-standby) r_standby "${2:-}";;
   remote-build) r_build;;
-  remote-vip) r_vip "${2:-}" "${3:-}" "${4:-}";;
+  remote-vip) shift; r_vip "$@";;
   remote-check) r_check;;
   remote-commit) git -C /opt/it-factory -c safe.directory='*' rev-parse HEAD;;
   remote-promote) r_promote;;
@@ -763,6 +1441,18 @@ case "${1:-}" in
   remote-key) r_key;;
   remote-list) r_list;;
   logs-of) logs_of "${2:-}" "${3:-}";;
+  remote-ha-files) r_ha_files "${2:-}";;
+  remote-ha-conf) r_ha_conf;;
+  remote-ha-build) r_ha_build;;
+  remote-firewall) shift; r_firewall "$@";;
+  remote-unfirewall) r_unfirewall "${2:-}";;
+  remote-etcd-up) r_etcd_up;;
+  remote-pg-up) r_pg_up;;
+  remote-ha-switch) shift; r_ha_switch "$@";;
+  remote-ha-stop) r_ha_stop;;
+  remote-ha-fresh) r_ha_fresh;;
+  apps) apps "${2:-}";;
+  remote-app) r_app "${2:-}";;
   remote-logs) r_logs "${2:-}";;
   *) sed -n '2,11p' "$0"; exit 1;;
 esac

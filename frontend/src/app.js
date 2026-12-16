@@ -13654,7 +13654,12 @@ const HA_ROLE = {
   replica: ['Streaming replica', '#e8f0fb', '#123a6b'],
   joining: ['Joining', '#f1ecea', '#4a3633'],
   sync: ['Patroni replica, synchronous', '#e8f0fb', '#123a6b'],
+  down: ['Not seen now', '#fde8e6', '#7a0f15'],
 };
+const HA_TWO = () => [
+  { ip: '', name: 'itf-2', site: '', hk: null, fp: '', trusted: false, readNote: '' },
+  { ip: '', name: 'itf-3', site: '', hk: null, fp: '', trusted: false, readNote: '' },
+];
 // 2.3b: Maintenance, Logs: one zip of the logs of IT Factory and of its servers, made by the logs service of this server
 // (scripts/logs.py: secrets masked), downloaded here. The same from the shell when the page does not answer.
 const LOG_SINCE = { '1h': 'Last hour', '24h': 'Last 24 hours', '7d': 'Last 7 days' };
@@ -13792,10 +13797,17 @@ class Deployment extends Base {
     shown: '',
     keyNote: '',
     checkJob: null,
+    two: HA_TWO(),
+    twoPw: '',
+    twoPw2: '',
+    twoSame: true,
   };
   componentDidMount() {
     this.load();
     this.timer = setInterval(() => this.tick(), 2000);
+  }
+  setTwo(i, o) {
+    this.setState({ two: this.state.two.map((h, j) => (j === i ? { ...h, ...o } : h)) });
   }
   componentWillUnmount() {
     this.gone = true;
@@ -13829,6 +13841,16 @@ class Deployment extends Base {
         else if (st.state === 'failed') this.setState({ hk: null, readNote: st.error || 'It did not answer.' });
       } catch (e) {
         this.setState({ hk: null, readNote: e.message });
+      }
+    }
+    for (const [i, h] of s.two.entries()) {
+      if (!h.hk) continue;
+      try {
+        const st = await call('GET', '/api/ha/jobs/' + h.hk, undefined, true);
+        if (st.state === 'done') this.setTwo(i, { hk: null, fp: st.fingerprint || '', trusted: false, readNote: st.fingerprint ? '' : 'No host key was read.' });
+        else if (st.state === 'failed') this.setTwo(i, { hk: null, readNote: st.error || 'It did not answer.' });
+      } catch (e) {
+        this.setTwo(i, { hk: null, readNote: e.message });
       }
     }
     if (s.checkJob) {
@@ -13881,16 +13903,22 @@ class Deployment extends Base {
         name: x.name,
         ip: x.ip || 'this server',
         site: x.site || '',
-        role: (HA_ROLE[x.role] || [x.role])[0],
-        border: x.role === 'primary' ? '#0f5c56' : '#9cc9c3',
-        holds: x.role === 'primary' && !!(v.vip && v.vip.address),
+        role: sc === 3 && x.role === 'replica' ? 'Patroni replica' : (HA_ROLE[x.role] || [x.role])[0],
+        border: x.role === 'primary' ? '#0f5c56' : x.role === 'down' ? '#9b1219' : '#9cc9c3',
+        holds: sc === 3 ? x.name === v.here && !!(v.vip && v.vip.here) : x.role === 'primary' && !!(v.vip && v.vip.address),
       })),
       hasRun: !!st,
       runTitle: v.running
         ? v.running.title
         : st
-          ? { add: 'Add a server', remove: 'Remove a server', primary: 'Make it the primary', 'key-install': "Install the servers' key", 'check-key': "Check the servers' key" }[st.op] ||
-            'The last change'
+          ? {
+              add: 'Add a server',
+              'add-two': 'Add two servers',
+              remove: 'Remove a server',
+              primary: 'Make it the primary',
+              'key-install': "Install the servers' key",
+              'check-key': "Check the servers' key",
+            }[st.op] || 'The last change'
           : '',
       runState: !st ? '' : live ? 'Running' : st.state === 'done' ? 'Done' : 'Failed',
       runBg: !st ? '' : live ? '#e8f0fb' : st.state === 'done' ? '#e6f6ee' : '#fde8e6',
@@ -13932,15 +13960,60 @@ class Deployment extends Base {
           border: sc === 3 ? '#0f5c56' : '#d5e4e2',
           text: 'Three full Docker VMs, PostgreSQL 18 with Patroni and etcd on each, synchronous. A site can be lost: the others go on, the tasks are taken over.',
           cost: 'Data lost: none. Back in: about 30 seconds, by itself.',
-          hasButton: false,
-          note: 'Add two servers comes later in 2.3b.',
+          hasButton: sc === 1,
+          button: 'Add two servers',
+          cant: busy || !v.key || !(v.vip && v.vip.address),
+          go: () => this.setState({ dlg: 'two', two: HA_TWO(), twoPw: '', twoPw2: '', twoSame: true }),
+          note:
+            sc === 1 && !v.key
+              ? "Make the servers' key first, below."
+              : sc === 2
+                ? 'From two servers: remove the replica first (Servers, Remove), then Add two servers. Its VM can be one of the two.'
+                : '',
         },
       ],
       dlgAdd: s.dlg === 'add',
+      dlgTwo: s.dlg === 'two',
+      twoHosts: s.two.map((h, i) => ({
+        title: (i === 0 ? 'The second server' : 'The third server') + (h.name ? ': ' + h.name : ''),
+        idIp: 'ha2-ip-' + i,
+        idName: 'ha2-name-' + i,
+        idSite: 'ha2-site-' + i,
+        ip: h.ip,
+        name: h.name,
+        site: h.site,
+        onIp: (e) => this.setTwo(i, { ip: e.target.value.trim().slice(0, 15), fp: '', trusted: false }),
+        onName: (e) => this.setTwo(i, { name: e.target.value.trim().toLowerCase().slice(0, 32) }),
+        onSite: (e) => this.setTwo(i, { site: e.target.value.slice(0, 60) }),
+        read: () => this.ask('POST', '/api/ha/hostkey', { ip: h.ip }, (r) => this.setTwo(i, { hk: r.id, fp: '', trusted: false, readNote: 'Connecting to ' + h.ip + '…' })),
+        cantRead: !h.ip || !!h.hk || !v.ready,
+        readNote: h.readNote,
+        hasFp: !!h.fp,
+        fp: h.fp,
+        fpBg: h.trusted ? '#e6f6ee' : '#fff1d6',
+        notTrusted: !h.trusted,
+        trusted: h.trusted,
+        trust: () => this.setTwo(i, { trusted: true }),
+      })),
+      twoPw: s.twoPw,
+      onTwoPw: (e) => this.setState({ twoPw: e.target.value.slice(0, 1000) }),
+      twoSame: s.twoSame,
+      onTwoSame: (e) => this.setState({ twoSame: e.target.checked, twoPw2: '' }),
+      twoOther: !s.twoSame,
+      twoPw2: s.twoPw2,
+      onTwoPw2: (e) => this.setState({ twoPw2: e.target.value.slice(0, 1000) }),
+      twoName1: s.two[0].name || 'the second server',
+      twoName2: s.two[1].name || 'the third server',
+      addTwo: () =>
+        this.ask('POST', '/api/ha/servers/two', { servers: s.two.map((h) => ({ ip: h.ip, name: h.name, site: h.site, fp: h.fp })), password: s.twoPw, password2: s.twoSame ? '' : s.twoPw2 }, (r) => {
+          this.setState({ dlg: null, job: r.id, st: null, twoPw: '', twoPw2: '', v: r });
+          toast('Asked: the updater of this server adds ' + s.two[0].name + ' and ' + s.two[1].name + '. Follow it here or in Running tasks.');
+        }),
+      cantTwo: !s.two.every((h) => h.trusted && h.name) || !s.twoPw || (!s.twoSame && !s.twoPw2) || busy,
       dlgPrimary: s.dlg === 'primary',
       dlgRemove: s.dlg === 'remove',
       dlgName: s.name,
-      closeDlg: () => this.setState({ dlg: null, add: { ...this.state.add, pw: '' } }),
+      closeDlg: () => this.setState({ dlg: null, add: { ...this.state.add, pw: '' }, twoPw: '', twoPw2: '' }),
       user: v.user,
       addIp: a.ip,
       onIp: (e) => up({ ip: e.target.value.trim().slice(0, 15) }) || this.setState({ fp: '', trusted: false }),
@@ -13972,7 +14045,7 @@ class Deployment extends Base {
       cantRemove: s.rm.trim() !== s.name || busy,
       doRemove: () => this.ask('POST', '/api/ha/servers/' + s.name + '/remove', { confirm: s.rm.trim() }, (r) => this.setState({ dlg: null, job: r.id, st: null, v: r, rm: '' })),
       rows: v.servers.map((x) => {
-        const r = HA_ROLE[x.role] || [x.role, '#f1ecea', '#4a3633'];
+        const r = sc === 3 && x.role === 'replica' ? ['Patroni replica', '#e8f0fb', '#123a6b'] : HA_ROLE[x.role] || [x.role, '#f1ecea', '#4a3633'];
         return {
           name: x.name,
           ip: x.ip || '',
@@ -13982,7 +14055,7 @@ class Deployment extends Base {
           fg: r[2],
           lag: lagText(x),
           busy,
-          canPrimary: x.role === 'replica',
+          canPrimary: sc === 3 ? x.role === 'sync' : x.role === 'replica',
           primaryLabel: 'Make ' + x.name + ' the primary',
           primary: () => this.setState({ dlg: 'primary', name: x.name }),
           canRemove: !x.alone && x.role !== 'primary' && x.role !== 'joining',

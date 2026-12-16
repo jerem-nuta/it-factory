@@ -134,3 +134,61 @@ def test_make_it_the_primary_and_remove(maint, box):
     a = audit()
     assert any("Primary changed itf-2" in x for x in a) and any("Server not removed itf-2 itf-2 did not answer" in x for x in a)
     assert maint.get("/api/ha/jobs/0123456789abcdef").status_code == 404
+
+
+def two(ip2="10.68.40.72", ip3="10.68.40.73", **more):
+    return {"servers": [{"ip": ip2, "name": "itf-2", "site": "Lyon DC2", "fp": FP}, {"ip": ip3, "name": "itf-3", "site": "Witness", "fp": FP}],
+            "password": "S3cret-pw!", **more}
+
+
+def test_add_two_servers_from_one(maint, box):
+    assert maint.post("/api/ha/servers/two", json=two()).status_code == 409  # the servers' key first
+    make_key(maint, box)
+    maint.get("/api/ha")
+    assert maint.post("/api/ha/servers/two", json=two(ip3="10.68.40.72")).status_code == 400  # an address each
+    assert maint.post("/api/ha/servers/two", json={**two(), "servers": [two()["servers"][0], {**two()["servers"][1], "fp": "x"}]}).status_code == 400
+    r = maint.post("/api/ha/servers/two", json=two(password2="Other-pw!"))
+    assert r.status_code == 200, r.text
+    job = r.json()["id"]
+    assert request(box, job) == {"id": job, "action": "ha", "op": "add-two", "by": "emergency@local",
+                                 "args": ["10.68.40.72", "itf-2", "Lyon DC2", FP, "10.68.40.73", "itf-3", "Witness", FP]}
+    assert (box.sec / f"{job}.pw").read_text() == "S3cret-pw!" and (box.sec / f"{job}.pw2").read_text() == "Other-pw!"
+    assert (box.sec / f"{job}.pw2").stat().st_mode & 0o777 == 0o600
+    assert "S3cret-pw!" not in json.dumps(request(box, job)) and not sql("SELECT 1 FROM setting WHERE value::text LIKE '%S3cret%' OR value::text LIKE '%Other-pw%'")
+    assert "emergency@local Servers being added itf-2, itf-3 10.68.40.72, Lyon DC2; 10.68.40.73, Witness" in audit()
+    assert maint.post("/api/ha/servers/two", json=two()).status_code == 409  # one op at a time
+    finish(box, job, state="failed", error="itf-3 did not copy the database within 15 minutes.")
+    maint.get("/api/ha")
+    assert [x for x in audit() if " Two servers not added " in x][-1].endswith(
+        "Two servers not added itf-2, itf-3 10.68.40.72, Lyon DC2; 10.68.40.73, Witness itf-3 did not copy the database within 15 minutes.")
+    # a second try: the two that try left as "joining" are the ones added again; a real replica is refused
+    box.hello(ha={"servers": [TWO["servers"][0], {**TWO["servers"][1], "name": "itf-2", "role": "joining"}]})
+    r = maint.post("/api/ha/servers/two", json=two())
+    assert r.status_code == 200, r.text
+    assert not (box.sec / f"{r.json()['id']}.pw2").exists()  # the same password for both
+    finish(box, r.json()["id"])
+    box.hello(ha=TWO)
+    r = maint.post("/api/ha/servers/two", json=two())
+    assert r.status_code == 409 and "remove the replica first" in r.json()["error"]
+
+
+def test_three_servers_show_the_roles_patroni_gives_now(maint, box):
+    """Under Patroni the leader is the server IT Factory's connection reaches; here, the test database at 127.0.0.1."""
+    make_key(maint, box)
+    maint.get("/api/ha")
+    three = {"mode": "patroni", "servers": [{"name": "itf-1", "ip": "10.68.40.71", "site": "A", "role": "primary"},
+                                            {"name": "itf-2", "ip": "127.0.0.1", "site": "B", "role": "replica"},
+                                            {"name": "itf-3", "ip": "10.68.40.73", "site": "C", "role": "replica"}]}
+    box.hello(ha=three)
+    v = maint.get("/api/ha").json()
+    assert v["scenario"] == 3 and [(x["name"], x["role"]) for x in v["servers"]] == [("itf-1", "down"), ("itf-2", "primary"), ("itf-3", "down")]
+    r = maint.post("/api/ha/servers/itf-3/primary")
+    assert r.status_code == 409 and "Only the synchronous standby" in r.json()["error"]
+    assert maint.post("/api/ha/servers/itf-2/remove", json={"confirm": "itf-2"}).status_code == 409  # it leads now
+    assert maint.post("/api/ha/servers/two", json=two()).status_code == 409  # three servers already
+    r = maint.post("/api/ha/servers/itf-1/remove", json={"confirm": "itf-1"})  # lost: removed, then one added on another site
+    assert r.status_code == 200, r.text
+    finish(box, r.json()["id"])
+    box.hello(ha={**three, "servers": three["servers"][1:]})
+    r = maint.post("/api/ha/servers", json={"ip": "10.68.40.74", "name": "itf-4", "site": "D", "fp": FP, "password": "pw"})
+    assert r.status_code == 200 and request(box, r.json()["id"])["op"] == "add"

@@ -18,7 +18,7 @@ CURL=(curl -s --noproxy '*' -m 10 --resolve "$HOST:$HTTPS:127.0.0.1" --resolve "
 REPL=$(cat /etc/it-factory/replication/role 2>/dev/null); STANDBY=$(grep -E '^ROLE=' /etc/it-factory/standby.conf 2>/dev/null | cut -d= -f2)
 if [ "$REPL" = standby ] || [ "$STANDBY" = receiver ]; then
   echo "INFO    this is a standby server: IT Factory stays stopped here until sudo bash scripts/standby.sh failover"
-  H=$(docker compose ps --format '{{.Health}}' db 2>/dev/null); [ "$H" = healthy ] && say "container db is healthy" ok || say "container db is healthy" no "${H:-not running}"
+  if [[ ",$(get COMPOSE_PROFILES)," != *,ha3,* ]]; then H=$(docker compose ps --format '{{.Health}}' db 2>/dev/null); [ "$H" = healthy ] && say "container db is healthy" ok || say "container db is healthy" no "${H:-not running}"; fi
   if [ "$REPL" = standby ]; then
     R=$(docker compose exec -T db psql -U itfactory -d itfactory -Atc "SELECT status FROM pg_stat_wal_receiver" 2>/dev/null)
     [ "$R" = streaming ] && say "this server receives the changes of server A" ok || say "this server receives the changes of server A" no "${R:-not receiving}. See: sudo bash scripts/replica.sh status"
@@ -47,7 +47,7 @@ if [ "$REPL" = primary ] && [ -n "$DBC" ]; then
   R=$(grep -cvE '^\s*(#|$)|^(local|host\s+all\s+all\s+127\.0\.0\.1/32\s+trust)|^host\s+all\s+itfactory\s|^hostssl\s+replication\s+replicator\s' /etc/it-factory/replication/pg_hba.conf 2>/dev/null)
   [ "$R" = 0 ] && say "only IT Factory and server B may connect to the database" ok || say "only IT Factory and server B may connect to the database" no "check /etc/it-factory/replication/pg_hba.conf"
   DBC=""   # the checks of an internal-only database do not apply here
-else
+elif [[ ",$(get COMPOSE_PROFILES)," != *,ha3,* ]]; then   # three servers: see their own checks below
   R=$(docker compose port db 5432 2>/dev/null); [ -z "$R" ] || [ "$R" = ":0" ] && say "the database is not reachable from the network" ok || say "the database is not reachable from the network" no "$R"
 fi
 if [ -n "$DBC" ] && [ "$REPL" != promoted ]; then
@@ -100,6 +100,43 @@ if [ -n "$(docker compose ps -q app 2>/dev/null)" ]; then
   done < <(docker compose exec -T app python -m itfactory ha-status 2>/dev/null)
   R=$(docker compose exec -T app python -c "import urllib.request,json;print(json.load(urllib.request.urlopen('http://127.0.0.1:8080/health'))['status'])" 2>/dev/null)
   [ "$R" = ok ] && say "/health says ok (what Keepalived and HAProxy ask)" ok || say "/health says ok (what Keepalived and HAProxy ask)" no "${R:-no answer}"
+fi
+# 2.3b: three servers, each with PostgreSQL under Patroni and a member of etcd (DEPLOYMENT.md, Part 5)
+if [[ ",$PROF," == *",ha3,"* ]]; then
+  N=$(python3 -c 'import json; print(len(json.load(open("/etc/it-factory/ha.json"))["servers"]))' 2>/dev/null || echo 0)
+  PL=$(docker compose --profile ha3 exec -T pg patronictl list -f json 2>/dev/null)
+  while IFS=$'\t' read -r ST WHAT WHY; do
+    case "$ST" in ok) say "$WHAT" ok;; no) say "$WHAT" no "$WHY";; esac
+  done < <(PL="$PL" python3 - "$N" << 'PY'
+import json, os, sys
+n = int(sys.argv[1])
+try:
+    ms = json.loads(os.environ.get("PL") or "[]")
+except ValueError:
+    ms = []
+see = "sudo docker compose --profile ha3 exec pg patronictl list"
+lead = [m["Member"] for m in ms if m.get("Role") == "Leader" and m.get("State") == "running"]
+streaming = [m["Member"] for m in ms if m.get("State") == "streaming"]
+sync = [m["Member"] for m in ms if m.get("Role") == "Sync Standby"]
+def line(good, what, why):
+    print("ok" if good else "no", what, why, sep="\t")
+line(lead, f"Patroni: PostgreSQL takes changes on {lead[0] if lead else 'no server'}", f"no leader. See: {see}")
+line(n > 1 and len(streaming) >= n - 1, f"Patroni: the other servers copy every change ({len(streaming)} of {max(n - 1, 0)})", f"See: {see}")
+line(sync, f"Patroni: {sync[0] if sync else 'no server'} is the synchronous standby, with every change", "none: a failover now could lose the last changes")
+PY
+)
+  R=$(docker compose --profile ha3 exec -T etcd etcdctl endpoint health --cluster 2>&1 | grep -c ' is healthy')
+  [ "$N" -gt 0 ] && [ "${R:-0}" -ge "$N" ] && say "etcd: every member answers ($R of $N)" ok || say "etcd: every member answers (${R:-0} of $N)" no "etcd goes on while most members answer. See: sudo docker compose --profile ha3 exec etcd etcdctl endpoint health --cluster"
+  R=$(get DATABASE_URL | grep -o 'host=[0-9.]*' | sort | tr '\n' ' ')
+  WANT=$(python3 -c 'import json; print(" ".join(sorted("host=" + s["ip"] for s in json.load(open("/etc/it-factory/ha.json"))["servers"])))' 2>/dev/null)
+  [ -n "$WANT" ] && [ "${R% }" = "$WANT" ] && say "IT Factory here tries every server for its database" ok || say "IT Factory here tries every server for its database" no "DATABASE_URL has ${R:-no server}: Deployment and recovery, Check every server"
+  if systemctl is-active -q firewalld 2>/dev/null; then
+    OPEN=" $(firewall-cmd --list-ports 2>/dev/null) "; R=""
+    for P in 2379 2380 5432 8008; do [[ "$OPEN" == *" $P/tcp "* ]] && R="$R $P"; done
+    [ -z "$R" ] && say "only the other servers reach PostgreSQL, etcd and Patroni here" ok || say "only the other servers reach PostgreSQL, etcd and Patroni here" no "open to everyone:$R. Close them: sudo firewall-cmd --permanent --remove-port=5432/tcp (and the others), then sudo firewall-cmd --reload"
+  else
+    say "firewalld runs" no "PostgreSQL, etcd and Patroni answer every address that reaches this server (they still ask for TLS and passwords). Turn it on: sudo systemctl enable --now firewalld, then Deployment and recovery, Check every server"
+  fi
 fi
 # 2.3: the moving address (scripts/ha.sh vip)
 VIP=$(get ITFACTORY_VIP)

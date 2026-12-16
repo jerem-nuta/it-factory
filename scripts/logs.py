@@ -314,10 +314,18 @@ SQL = [
 
 
 def database(out) -> list[str]:
+    args = [x for q in SQL for x in ("-c", q)]
+    ha3 = ["docker", "compose", "--profile", "ha3", "exec", "-T"]
+    if (ok(["docker", "compose", "--profile", "ha3", "ps", "-q", "--status", "running", "pg"], 30) or "").strip():
+        # 2.3b, three servers: PostgreSQL under Patroni here (the leader or a replica), what Patroni and etcd say
+        out.text("database/state.txt", sh([*ha3, "pg", "psql", "-U", "postgres", "-d", "itfactory", "-X", "-P", "pager=off", *args], 120))
+        out.text("database/patroni.txt", sh([*ha3, "pg", "patronictl", "list", "-e"], 60) + "\n" + sh([*ha3, "pg", "patronictl", "history"], 60))
+        out.text("database/etcd.txt", "\n".join(sh([*ha3, "etcd", "etcdctl", *a], 60) for a in (["endpoint", "status", "--cluster", "-w", "table"],
+                                                                                         ["endpoint", "health", "--cluster"], ["member", "list", "-w", "table"])))
+        return []
     if not (ok(["docker", "compose", "ps", "-q", "--status", "running", "db"], 30) or "").strip():
         out.text("database/state.txt", "The built-in database does not run on this server (stopped, or IT Factory uses its own PostgreSQL).\n")
         return []
-    args = [x for q in SQL for x in ("-c", q)]
     out.text("database/state.txt", sh(["docker", "compose", "exec", "-T", "db", "psql", "-U", "itfactory", "-d", "itfactory", "-X", "-P", "pager=off", *args], 120))
     return []
 
@@ -416,6 +424,7 @@ def readme(me: str, since: str, by: str, servers: list[str], missed: list[str], 
         "  system/             IT Factory's services (updater, logs, backup), Docker, Keepalived, errors, SELinux, network, firewall",
         "  it-factory/         the settings (.env, secrets masked), the servers, the updates, the code (Git), the backups",
         "  database/state.txt  replication, size, connections, the version of the tables, what runs now",
+        "  database/patroni.txt, etcd.txt  with three servers: the members, who leads, the failovers, the health of etcd",
     ]
     if missed:
         lines += ["", "Not in this zip:", *(f"  {m}" for m in missed)]
