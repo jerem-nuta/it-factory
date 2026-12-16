@@ -24,7 +24,7 @@ from .core import put_setting
 from .tables import RelayFile, Task, now
 
 log = logging.getLogger("itfactory")
-KINDS = ("update", "addon")
+KINDS = ("update", "addon", "ha")  # 2.3b: ha, the ops of Deployment and recovery
 END = {"checked": "done", "done": "done", "refused": "failed", "failed": "failed", "rolledback": "failed"}
 EVERY = 3  # seconds between two looks
 LOCK = threading.Lock()
@@ -107,7 +107,8 @@ def tick() -> None:
                 x.state, x.ended = END[st["state"]], now()
                 x.detail = (st.get("error") or st.get("version") or st.get("state", ""))[:600]
         hello = _read("updater.json")
-        put_setting(s, f"updater:{me}"[:64], {"ready": ready(), "at": now().isoformat(timespec="seconds"), **({k: hello.get(k) for k in ("updater", "signers", "app", "profiles")} if hello else {})})
+        said = {k: hello.get(k) for k in ("updater", "signers", "app", "profiles", "ha", "vip", "secrets")} if hello else {}  # 2.3b: ha, vip, secrets
+        put_setting(s, f"updater:{me}"[:64], {"ready": ready(), "at": now().isoformat(timespec="seconds"), **said})
         s.commit()
 
 

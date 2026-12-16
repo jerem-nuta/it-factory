@@ -74,7 +74,7 @@ def test_every_address_is_in_one_list():
     managers = {k for k, r in API.items() if needs(r, workflows.manager)}
     maints = {k for k, r in API.items() if needs(r, core.maint)}  # 2.3: the Maintenance view
     assert managers == MANAGERS
-    assert {k.split(" ")[1].split("/")[2] for k in maints} == {"updates", "addons", "flows-settings", "replication", "db", "maintenance", "maint-admins", "local-accounts"}
+    assert {k.split(" ")[1].split("/")[2] for k in maints} == {"updates", "addons", "flows-settings", "replication", "db", "maintenance", "maint-admins", "local-accounts", "ha"}  # ha: 2.3b
     assert set(API) - admins - managers - maints - OPEN == USERS
 
 

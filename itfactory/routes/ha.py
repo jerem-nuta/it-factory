@@ -1,0 +1,290 @@
+"""2.3b: Deployment and recovery: the servers of IT Factory, the moving address, and what happens if one is lost.
+
+Maintenance admins only. The page asks; the updater of this server (the one that holds the moving address and served the
+page) does the work with scripts/ha.sh, from its fixed list. A typed password and the servers' key cross over as one-shot
+files in config.SECRETS_DIR (tmpfs), read once by ha.sh: never in the database, a task, Activity or a status file.
+
+The servers' key (it-factory-servers, ed25519) is made here and kept sealed in the setting "ha_key"; a maintenance admin
+may show it (Activity). A new key waits in "ha_key_new" until the updater has put it on every server.
+"""
+
+import base64
+import hashlib
+import ipaddress
+import os
+import re
+import secrets
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import select, text
+
+from .. import config, pki, relay, tasks
+from ..core import Ctx, Stop, get_setting, maint, put_setting, secret_setting
+from ..tables import Setting, Task, now
+from . import updates
+
+router = APIRouter()
+KEY, NEW_KEY, JOBS = "ha_key", "ha_key_new", "ha_jobs"
+NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+SITE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .,()'-]{0,59}$")
+FP = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
+JOB = re.compile(r"^[a-f0-9]{16}$")
+QUICK = {"hostkey", "check-key"}  # they may run while another op runs
+WORDS = {"key-install": ("Servers' key installed", "Servers' key not installed"), "add": ("Server added", "Server not added"),
+         "remove": ("Server removed", "Server not removed"), "primary": ("Primary changed", "Primary not changed"),
+         "check-key": ("Servers' key checked", "Servers' key checked")}
+
+
+def _hello() -> dict:
+    return updates._read("updater.json", {})
+
+
+def can_ask() -> str:
+    """Why the updater of this server cannot take an op now, or ""."""
+    if not updates.ready():
+        return "The updater is not installed on this server: see Maintenance, Updates."
+    h = _hello()
+    try:
+        old = int(str(h.get("updater", "0"))) < 3
+    except ValueError:
+        old = True
+    if old or not h.get("secrets"):
+        return "The updater of this server is older than 2.3b: run sudo bash scripts/install-updater.sh again, then sudo docker compose up -d."
+    if not os.access(config.SECRETS_DIR, os.W_OK):
+        return f"IT Factory cannot write in {config.SECRETS_DIR}: run sudo bash scripts/install-updater.sh again, then sudo docker compose up -d."
+    return ""
+
+
+def fingerprint(pub: str) -> str:
+    """SHA256:… of an OpenSSH public key, as ssh-keygen -l says it."""
+    blob = base64.b64decode(pub.split()[1])
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+
+
+def _servers() -> list[dict]:
+    servers = (_hello().get("ha") or {}).get("servers") or []
+    return servers or [{"name": tasks.me(), "ip": "", "site": "", "role": "primary", "added": "", "alone": True}]
+
+
+def _lag(c: Ctx) -> dict:
+    """How far behind each replica is, in bytes, from the primary's database (pg_monitor or the owner of the built-in one)."""
+    try:
+        rows = c.s.execute(text("SELECT host(client_addr), state, pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) FROM pg_stat_replication")).all()
+    except Exception:  # noqa: BLE001  not allowed, or not PostgreSQL 10+: no lag shown
+        c.s.rollback()
+        return {}
+    return {str(ip): {"state": st, "bytes": int(b or 0)} for ip, st, b in rows if ip}
+
+
+def _ends(c: Ctx) -> None:
+    """Each op that ended since: once in Activity; a new key that is installed becomes the servers' key."""
+    jobs = get_setting(c.s, JOBS)
+    changed = False
+    for job, j in jobs.items():
+        if j.get("logged"):
+            continue
+        st = relay.status(c.s, job) or {}
+        if st.get("state") not in ("done", "failed"):
+            continue
+        ok = st["state"] == "done"
+        if j["op"] == "key-install":
+            new = get_setting(c.s, NEW_KEY)
+            if ok and new.get("pub"):
+                put_setting(c.s, KEY, new, secret_setting(c.s, NEW_KEY))
+            if (row := c.s.get(Setting, NEW_KEY)) is not None:
+                c.s.delete(row)
+        if j["op"] in WORDS:
+            args = j.get("args") or []
+            target = args[1] if j["op"] == "add" and len(args) > 1 else args[0] if args else ""
+            detail = (", ".join(args[0:1] + args[2:3]) if j["op"] == "add" else "") + ("" if ok else (" " if j["op"] == "add" else "") + str(st.get("error", ""))[:300])
+            c.audit(WORDS[j["op"]][0 if ok else 1], target, detail.strip())
+        j["logged"], changed = True, True
+    if changed:
+        put_setting(c.s, JOBS, jobs)
+        c.s.commit()
+
+
+def _busy(c: Ctx) -> Task | None:
+    return c.s.scalar(select(Task).where(Task.kind == "ha", Task.state.in_(("queued", "running"))).order_by(Task.started.desc()).limit(1))
+
+
+def _ask(c: Ctx, op: str, args: list[str], title: str, secret: str | None = None, ext: str = "pw") -> str:
+    """Hand one op to the updater of this server. A secret goes in a one-shot file, never in the request."""
+    why = can_ask()
+    if why:
+        raise Stop(503, why)
+    if op not in QUICK and (x := _busy(c)) is not None and x.args and (x.args.get("request") or {}).get("op") not in QUICK:
+        raise Stop(409, f"{x.title} is running: wait for its end (Running tasks).")
+    job = secrets.token_hex(8)
+    if secret is not None:
+        fd = os.open(os.path.join(config.SECRETS_DIR, f"{job}.{ext}"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secret)
+    relay.ask(c.s, tasks.me(), "ha", job, {"id": job, "action": "ha", "op": op, "args": args, "by": c.me}, title, c.me, c.name)
+    jobs = get_setting(c.s, JOBS)
+    put_setting(c.s, JOBS, {**dict(list(jobs.items())[-29:]), job: {"op": op, "args": args, "by": c.me, "logged": op == "hostkey"}})
+    return job
+
+
+def view(c: Ctx) -> dict:
+    """What the page shows."""
+    _ends(c)
+    h = _hello()
+    servers, k, new, lag = _servers(), get_setting(c.s, KEY), get_setting(c.s, NEW_KEY), _lag(c)
+    for x in servers:
+        if x.get("ip") in lag:
+            x["lag"] = lag[x["ip"]]
+    n = len([x for x in servers if not x.get("alone")])
+    running = _busy(c)
+    jobs = get_setting(c.s, JOBS)
+    last = [{"id": j, "op": v["op"], "args": v.get("args", []), "state": (relay.status(c.s, j) or {}).get("state", "waiting")} for j, v in list(jobs.items())[-8:]]
+    return {"ready": not can_ask(), "why": can_ask(), "here": tasks.me(), "vip": h.get("vip") or {}, "servers": servers,
+            "scenario": 1 if n < 2 else 2 if n == 2 else 3, "user": "sysadmin", "origin": str(h.get("origin") or "")[:300],
+            "key": {x: k.get(x) for x in ("pub", "fp", "at", "by")} if k.get("pub") else None, "newKey": bool(new.get("pub")),
+            "running": {"id": running.id, "title": running.title} if running else None, "jobs": last}
+
+
+@router.get("/api/ha")
+def ha(c: Ctx = Depends(maint)):
+    """Deployment and recovery: GET /api/ha. Maintenance admins only."""
+    return view(c)
+
+
+@router.post("/api/ha/key")
+def make_key(c: Ctx = Depends(maint)):
+    """Make the servers' key, or a new one: POST /api/ha/key. Maintenance admins only.
+
+    It is sealed here, then the updater puts it root-only on this server and, when servers were added, replaces the old
+    one on each after checking the new one there. Activity: "Servers' key made", then "Servers' key installed".
+    """
+    private, pub = pki.ssh_key("ed25519", "it-factory-servers")
+    fp = fingerprint(pub)
+    job = _ask(c, "key-install", [], "Install the servers' key", secret=private, ext="key")
+    put_setting(c.s, NEW_KEY, {"pub": pub, "fp": fp, "at": now().isoformat(timespec="seconds"), "by": c.name or c.me}, private)
+    c.audit("Servers' key made", "it-factory-servers", fp)
+    c.s.commit()
+    return {"id": job, **view(c)}
+
+
+@router.post("/api/ha/key/show")
+def show_key(c: Ctx = Depends(maint)):
+    """The private servers' key, to keep it or to reach a server by hand: POST /api/ha/key/show. Activity: "Servers' key shown"."""
+    k = get_setting(c.s, KEY)
+    if not k.get("pub"):
+        raise Stop(404, "There is no servers' key yet.")
+    c.audit("Servers' key shown", "it-factory-servers", k.get("fp", ""))
+    c.s.commit()
+    return {"private": secret_setting(c.s, KEY), "pub": k["pub"]}
+
+
+class HostIn(BaseModel):
+    """What the browser sends to POST /api/ha/hostkey."""
+    ip: str = Field(max_length=15)
+
+
+def _ip(ip: str) -> str:
+    try:
+        return str(ipaddress.IPv4Address(ip.strip()))
+    except ValueError:
+        raise Stop(400, f"{ip[:15]} is not an IPv4 address.") from None
+
+
+@router.post("/api/ha/hostkey")
+def hostkey(body: HostIn, c: Ctx = Depends(maint)):
+    """Read the host key of a new server, for the person to compare with its console: POST /api/ha/hostkey."""
+    ip = _ip(body.ip)
+    job = _ask(c, "hostkey", [ip], f"Read the host key of {ip}")
+    c.s.commit()
+    return {"id": job}
+
+
+class ServerIn(BaseModel):
+    """What the browser sends to POST /api/ha/servers. The password is used once by the updater and kept nowhere."""
+    ip: str = Field(max_length=15)
+    name: str = Field(max_length=32)
+    site: str = Field("", max_length=60)
+    fp: str = Field(max_length=60)
+    password: str = Field(min_length=1, max_length=1000)
+
+
+@router.post("/api/ha/servers")
+def add_server(body: ServerIn, c: Ctx = Depends(maint)):
+    """Add one server, a streaming replica (scenario 2): POST /api/ha/servers. Maintenance admins only.
+
+    Activity: "Server being added", then "Server added" or "Server not added" with the reason.
+    """
+    ip, name, site = _ip(body.ip), body.name.strip(), body.site.strip() or "Other site"
+    if not NAME.match(name):
+        raise Stop(400, "The name: small letters, digits and dashes, such as itf-2.")
+    if not SITE.match(site):
+        raise Stop(400, "The site: letters, digits, spaces and . , ( ) ' - only, such as Lyon DC2.")
+    if not FP.match(body.fp):
+        raise Stop(400, "Read its host key first, and compare it with the console of the VM.")
+    if not get_setting(c.s, KEY).get("pub"):
+        raise Stop(409, "Make the servers' key first.")
+    servers = [x for x in _servers() if not x.get("alone")]
+    if len(servers) >= 2:
+        raise Stop(409, "There are two servers already. A third one comes with Add two servers (Patroni and etcd).")
+    if any(x["name"] == name or x["ip"] == ip for x in servers):
+        raise Stop(409, f"{name} or {ip} is one of the servers already.")
+    job = _ask(c, "add", [ip, name, site, body.fp], f"Add {name} ({ip})", secret=body.password)
+    c.audit("Server being added", name, f"{ip}, {site}")
+    c.s.commit()
+    return {"id": job, **view(c)}
+
+
+def _known(name: str) -> dict:
+    x = next((x for x in _servers() if x["name"] == name and not x.get("alone")), None)
+    if x is None:
+        raise Stop(404, f"There is no server called {name[:32]}.")
+    return x
+
+
+@router.post("/api/ha/servers/{name}/primary")
+def make_primary(name: str, c: Ctx = Depends(maint)):
+    """Make a replica the primary, a planned switchover: POST /api/ha/servers/{name}/primary. Maintenance admins only."""
+    x = _known(name)
+    if x["role"] != "replica":
+        raise Stop(409, f"{name} is not a replica now.")
+    job = _ask(c, "primary", [name], f"Make {name} the primary")
+    c.audit("Primary change asked", name)
+    c.s.commit()
+    return {"id": job, **view(c)}
+
+
+class RemoveIn(BaseModel):
+    """What the browser sends to POST /api/ha/servers/{name}/remove: the name, typed to confirm."""
+    confirm: str = Field(max_length=32)
+
+
+@router.post("/api/ha/servers/{name}/remove")
+def remove_server(name: str, body: RemoveIn, c: Ctx = Depends(maint)):
+    """Remove a server: POST /api/ha/servers/{name}/remove. Its VM is not deleted. Maintenance admins only."""
+    x = _known(name)
+    if body.confirm.strip() != name:
+        raise Stop(400, f"Type {name} to confirm.")
+    if x["role"] == "primary":
+        raise Stop(409, f"{name} is the primary. Make another server the primary first.")
+    job = _ask(c, "remove", [name], f"Remove {name}")
+    c.audit("Server removal asked", name)
+    c.s.commit()
+    return {"id": job, **view(c)}
+
+
+@router.post("/api/ha/check-key")
+def check_key(c: Ctx = Depends(maint)):
+    """Check the servers' key on every server: POST /api/ha/check-key. Maintenance admins only."""
+    job = _ask(c, "check-key", [], "Check the servers' key on every server")
+    c.s.commit()
+    return {"id": job}
+
+
+@router.get("/api/ha/jobs/{job_id}")
+def job(job_id: str, c: Ctx = Depends(maint)):
+    """One op: GET /api/ha/jobs/{job_id}. Maintenance admins only."""
+    if not JOB.match(job_id) or job_id not in get_setting(c.s, JOBS):
+        raise Stop(404, "There is no such job.")
+    _ends(c)
+    st = relay.status(c.s, job_id) or {"id": job_id, "state": "waiting"}
+    return {k: v for k, v in st.items() if k in ("id", "op", "state", "steps", "lines", "fingerprint", "result", "error", "started", "ended", "startedAt", "endedAt")}

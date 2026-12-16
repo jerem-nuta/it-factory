@@ -30,7 +30,7 @@ RELAY = ("update", "addon")  # run by the updater of a server, outside the app: 
 RELAY_LEASE = dt.timedelta(minutes=95)  # the updater stops a job after 80 minutes; an install restarts the app itself  # finished jobs kept for the panel and for the time left of the next ones
 LIVE = ("queued", "running")
 WORDS = {"scan": "Scan", "prism": "Prism reading", "automation": "Automation", "autotest": "Automation test", "deploy": "Cluster deployment",
-         "subnetprism": "Create in Prism", "s3": "Export to S3", "update": "Update", "addon": "Add-on"}
+         "subnetprism": "Create in Prism", "s3": "Export to S3", "update": "Update", "addon": "Add-on", "ha": "Deployment and recovery"}
 HANDLERS: dict = {}  # kind: fn(row) called once by the server that finds the job lost; registered by each module
 STOPPABLE = {"scan", "prism", "automation", "deploy"}  # the kinds that look at "Stop after this step"
 

@@ -160,7 +160,8 @@ def hello() -> None:
     write(f"{U}/updater.json", {"updater": VERSION, "signers": signers(), "at": now(), "app": APP,
                                 "profiles": [p for p in e.pop("COMPOSE_PROFILES", "").split(",") if p], "env": e,
                                 "vip": {"address": vip, "here": holds(vip)} if vip else {},
-                                "ha": read("/etc/it-factory/ha.json", {}), "secrets": os.path.isdir(SECRETS)})
+                                "ha": read("/etc/it-factory/ha.json", {}), "secrets": os.path.isdir(SECRETS),
+                                "origin": git("config", "--get", "remote.origin.url", check=False).stdout.strip()[:300]})
 
 
 def ha_ok(op, args) -> bool:

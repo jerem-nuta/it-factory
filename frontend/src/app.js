@@ -42,6 +42,7 @@ const RED = [
   'Activity',
 ];
 const TITLES = {
+  Deployment: 'Deployment and recovery',
   FirstStart: 'First start',
   MaintAdmins: 'Maintenance admins',
   MaintLocked: 'Maintenance',
@@ -13646,6 +13647,276 @@ class FirstStart extends Base {
     };
   }
 }
+// 2.3b: Deployment and recovery (Maintenance): the servers, the moving address, the servers' key; each action is a request for the updater.
+const HA_ROLE = {
+  primary: ['Primary: takes changes', '#e6f6ee', '#07452f'],
+  replica: ['Streaming replica', '#e8f0fb', '#123a6b'],
+  joining: ['Joining', '#f1ecea', '#4a3633'],
+  sync: ['Patroni replica, synchronous', '#e8f0fb', '#123a6b'],
+};
+class Deployment extends Base {
+  state = {
+    v: null,
+    dlg: null,
+    name: '',
+    add: { ip: '', name: 'itf-2', site: '', pw: '' },
+    hk: null,
+    fp: '',
+    trusted: false,
+    readNote: '',
+    addNote: '',
+    rm: '',
+    job: null,
+    st: null,
+    shown: '',
+    keyNote: '',
+    checkJob: null,
+  };
+  componentDidMount() {
+    this.load();
+    this.timer = setInterval(() => this.tick(), 2000);
+  }
+  componentWillUnmount() {
+    this.gone = true;
+    clearInterval(this.timer);
+  }
+  async load() {
+    try {
+      const v = await call('GET', '/api/ha', undefined, true);
+      if (this.gone) return;
+      const job = v.running ? v.running.id : this.state.job;
+      this.setState({ v, job });
+      if (job) this.follow(job);
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  async follow(job) {
+    try {
+      const st = await call('GET', '/api/ha/jobs/' + job, undefined, true);
+      if (!this.gone) this.setState({ st });
+    } catch (e) {
+      /* gone: the page says it at the next read */
+    }
+  }
+  async tick() {
+    const s = this.state;
+    if (s.hk) {
+      try {
+        const st = await call('GET', '/api/ha/jobs/' + s.hk, undefined, true);
+        if (st.state === 'done') this.setState({ hk: null, fp: st.fingerprint || '', trusted: false, readNote: st.fingerprint ? '' : 'No host key was read.' });
+        else if (st.state === 'failed') this.setState({ hk: null, readNote: st.error || 'It did not answer.' });
+      } catch (e) {
+        this.setState({ hk: null, readNote: e.message });
+      }
+    }
+    if (s.checkJob) {
+      try {
+        const st = await call('GET', '/api/ha/jobs/' + s.checkJob, undefined, true);
+        if (st.state === 'done' || st.state === 'failed') this.setState({ checkJob: null, keyNote: (st.lines || []).join(' · ') || st.error || 'Checked.' });
+      } catch (e) {
+        this.setState({ checkJob: null });
+      }
+    }
+    if ((s.v && s.v.running) || (s.st && ['running', 'waiting', 'queued'].includes(s.st.state))) this.load();
+  }
+  async ask(method, path, body, after) {
+    try {
+      const r = await call(method, path, body);
+      after && after(r);
+      return r;
+    } catch (e) {
+      toast(e.message);
+      return null;
+    }
+  }
+  renderVals() {
+    const s = this.state,
+      v = s.v || { servers: [], scenario: 1, key: null, vip: {}, ready: true, why: '', user: 'sysadmin', running: null };
+    const pri = v.servers.find((x) => x.role === 'primary') || { name: v.here || 'this server', ip: '' };
+    const sc = v.scenario,
+      busy = !!v.running || !v.ready;
+    const st = s.st;
+    const live = st && ['running', 'waiting', 'queued'].includes(st.state);
+    const a = s.add,
+      up = (o) => this.setState({ add: { ...this.state.add, ...o }, addNote: '' });
+    const scen =
+      sc === 1
+        ? ['One server: recovery from the last export', '#fff1d6', '#5c3b00']
+        : sc === 2
+          ? ['Two servers: a quick restart on the other', '#e6f6ee', '#07452f']
+          : ['Three servers: a site can be lost', '#e6f6ee', '#07452f'];
+    const lagText = (x) => (x.lag ? (x.lag.bytes ? Math.round(x.lag.bytes / 1024) + ' KB behind' : 'Not behind') : x.role === 'replica' ? 'Not seen now' : '');
+    return {
+      title: 'Deployment and recovery',
+      subtitle: 'The servers of IT Factory, the address everyone uses, and what happens if one is lost. Maintenance admins only.',
+      notReady: !!v.why,
+      why: v.why,
+      scenText: scen[0],
+      scenBg: scen[1],
+      scenFg: scen[2],
+      vipAddress: (v.vip && v.vip.address) || 'no moving address yet: sudo bash scripts/ha.sh vip ADDRESS',
+      nodes: v.servers.map((x) => ({
+        name: x.name,
+        ip: x.ip || 'this server',
+        site: x.site || '',
+        role: (HA_ROLE[x.role] || [x.role])[0],
+        border: x.role === 'primary' ? '#0f5c56' : '#9cc9c3',
+        holds: x.role === 'primary' && !!(v.vip && v.vip.address),
+      })),
+      hasRun: !!st,
+      runTitle: v.running
+        ? v.running.title
+        : st
+          ? { add: 'Add a server', remove: 'Remove a server', primary: 'Make it the primary', 'key-install': "Install the servers' key", 'check-key': "Check the servers' key" }[st.op] ||
+            'The last change'
+          : '',
+      runState: !st ? '' : live ? 'Running' : st.state === 'done' ? 'Done' : 'Failed',
+      runBg: !st ? '' : live ? '#e8f0fb' : st.state === 'done' ? '#e6f6ee' : '#fde8e6',
+      runFg: !st ? '' : live ? '#123a6b' : st.state === 'done' ? '#07452f' : '#7a0f15',
+      runSteps: ((st && st.steps) || []).map((r, i) => ({
+        label: r.label,
+        mark: r.state === 'done' ? '✓' : r.state === 'failed' ? '✗' : String(i + 1),
+        bg: r.state === 'done' ? '#1f7a4d' : r.state === 'failed' ? '#9b1219' : r.state === 'run' ? '#0f5c56' : '#e3eeec',
+        fg: r.state ? '#ffffff' : '#10201f',
+        said: r.state === 'done' ? ', done' : r.state === 'run' ? ', running' : r.state === 'failed' ? ', failed' : '',
+      })),
+      hasLines: !!(st && st.lines && st.lines.length),
+      runLines: st && st.lines ? st.lines.slice(-6).join('\n') : '',
+      runError: st && st.state === 'failed' ? st.error || 'It stopped.' : '',
+      ways: [
+        {
+          title: '1. A new VM from the last export',
+          now: sc === 1,
+          border: sc === 1 ? '#0f5c56' : '#d5e4e2',
+          text: 'One server. If it is lost: a new VM with the same version, then rebuild.sh restores the last export from Nutanix Objects.',
+          cost: 'Data lost: back to the last export. Back in: about 30 minutes.',
+          hasButton: false,
+        },
+        {
+          title: '2. Two servers',
+          now: sc === 2,
+          border: sc === 2 ? '#0f5c56' : '#d5e4e2',
+          text: 'A streaming replica on another site, its add-ons ready, in the moving address as backup. Failover: Make it the primary here, or one command on it.',
+          cost: 'Data lost: seconds at most. Back in: about 2 minutes.',
+          hasButton: sc === 1,
+          button: 'Add one server',
+          cant: busy || !v.key || !(v.vip && v.vip.address),
+          go: () => this.setState({ dlg: 'add', add: { ip: '', name: 'itf-2', site: '', pw: '' }, fp: '', trusted: false, hk: null, readNote: '', addNote: '' }),
+          note: sc === 1 && !v.key ? "Make the servers' key first, below." : '',
+        },
+        {
+          title: '3. Three servers',
+          now: sc === 3,
+          border: sc === 3 ? '#0f5c56' : '#d5e4e2',
+          text: 'Three full Docker VMs, PostgreSQL 18 with Patroni and etcd on each, synchronous. A site can be lost: the others go on, the tasks are taken over.',
+          cost: 'Data lost: none. Back in: about 30 seconds, by itself.',
+          hasButton: false,
+          note: 'Add two servers comes later in 2.3b.',
+        },
+      ],
+      dlgAdd: s.dlg === 'add',
+      dlgPrimary: s.dlg === 'primary',
+      dlgRemove: s.dlg === 'remove',
+      dlgName: s.name,
+      closeDlg: () => this.setState({ dlg: null, add: { ...this.state.add, pw: '' } }),
+      user: v.user,
+      addIp: a.ip,
+      onIp: (e) => up({ ip: e.target.value.trim().slice(0, 15) }) || this.setState({ fp: '', trusted: false }),
+      addName: a.name,
+      onName: (e) => up({ name: e.target.value.trim().toLowerCase().slice(0, 32) }),
+      addSite: a.site,
+      onSite: (e) => up({ site: e.target.value.slice(0, 60) }),
+      addPw: a.pw,
+      onPw: (e) => up({ pw: e.target.value.slice(0, 1000) }),
+      readKey: () => this.ask('POST', '/api/ha/hostkey', { ip: a.ip }, (r) => this.setState({ hk: r.id, fp: '', trusted: false, readNote: 'Connecting to ' + a.ip + '…' })),
+      cantRead: !a.ip || !!s.hk || !v.ready,
+      readNote: s.readNote,
+      hasFp: !!s.fp,
+      fp: s.fp,
+      fpBg: s.trusted ? '#e6f6ee' : '#fff1d6',
+      fpNotTrusted: !s.trusted,
+      fpTrusted: s.trusted,
+      trust: () => this.setState({ trusted: true }),
+      addIt: () =>
+        this.ask('POST', '/api/ha/servers', { ip: a.ip, name: a.name, site: a.site, fp: s.fp, password: a.pw }, (r) => {
+          this.setState({ dlg: null, job: r.id, st: null, add: { ...this.state.add, pw: '' }, v: r });
+          toast('Asked: the updater of this server adds ' + a.name + '. Follow it here or in Running tasks.');
+        }),
+      cantAdd: !s.trusted || !a.pw || !a.name || busy,
+      addNote: s.addNote,
+      doPrimary: () => this.ask('POST', '/api/ha/servers/' + s.name + '/primary', undefined, (r) => this.setState({ dlg: null, job: r.id, st: null, v: r })),
+      rmTyped: s.rm,
+      onRm: (e) => this.setState({ rm: e.target.value }),
+      cantRemove: s.rm.trim() !== s.name || busy,
+      doRemove: () => this.ask('POST', '/api/ha/servers/' + s.name + '/remove', { confirm: s.rm.trim() }, (r) => this.setState({ dlg: null, job: r.id, st: null, v: r, rm: '' })),
+      rows: v.servers.map((x) => {
+        const r = HA_ROLE[x.role] || [x.role, '#f1ecea', '#4a3633'];
+        return {
+          name: x.name,
+          ip: x.ip || '',
+          site: x.site || '',
+          role: r[0],
+          bg: r[1],
+          fg: r[2],
+          lag: lagText(x),
+          busy,
+          canPrimary: x.role === 'replica',
+          primaryLabel: 'Make ' + x.name + ' the primary',
+          primary: () => this.setState({ dlg: 'primary', name: x.name }),
+          canRemove: !x.alone && x.role !== 'primary' && x.role !== 'joining',
+          removeLabel: 'Remove ' + x.name,
+          remove: () => this.setState({ dlg: 'remove', name: x.name, rm: '' }),
+        };
+      }),
+      hasKey: !!v.key,
+      keyState: v.newKey ? 'A new key is being installed' : v.key ? 'Made' : 'Not made yet',
+      keyBg: v.key && !v.newKey ? '#e6f6ee' : '#fff1d6',
+      keyFg: v.key && !v.newKey ? '#07452f' : '#5c3b00',
+      keyFp: v.key ? v.key.fp : '',
+      keyMade: v.key
+        ? (v.key.at ? new Date(v.key.at).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') + (v.key.by ? ', by ' + v.key.by : '')
+        : '',
+      keyPub: v.key ? v.key.pub : '',
+      makeKeyText: v.key ? 'Make a new key' : "Make the servers' key",
+      cantKey: busy || v.newKey,
+      makeKey: () =>
+        this.ask('POST', '/api/ha/key', undefined, (r) =>
+          this.setState({
+            job: r.id,
+            st: null,
+            v: r,
+            keyNote: v.key ? 'A new key is made: it goes on every server, is checked there, then the old one is removed.' : 'Made: the updater puts it on this server, root only.',
+          }),
+        ),
+      cantCheck: !!s.checkJob || !v.ready,
+      checkKey: () => this.ask('POST', '/api/ha/check-key', undefined, (r) => this.setState({ checkJob: r.id, keyNote: 'Checking each server…' })),
+      showText: s.shown ? 'Hide the private key' : 'Show the private key',
+      showKey: () => (s.shown ? this.setState({ shown: '' }) : this.ask('POST', '/api/ha/key/show', undefined, (r) => this.setState({ shown: r.private }))),
+      shown: s.shown,
+      keyNote: s.keyNote,
+      lostTitle: 'If ' + pri.name + ' is lost today',
+      lostText:
+        sc === 1
+          ? 'Make a VM like it (Rocky Linux 10, 4 vCPU, 16 GB, a second disk for /data) with the same address' + (pri.ip ? ' ' + pri.ip : '') + ', then on it:'
+          : sc === 2
+            ? 'Make the other server the primary: here (Make it the primary), or on it:'
+            : 'Nothing to do: Patroni promotes the next one within 30 seconds, Keepalived moves the address, and the tasks of the lost server are taken over. Then remove it here, and add one on another site.',
+      lostCmd:
+        sc === 1
+          ? 'sudo dnf -y install git\nsudo git clone ' + (v.origin || 'git@gitlab.myhomelab.local:jerem/it-factory.git') + ' /opt/it-factory\ncd /opt/it-factory\nsudo bash scripts/rebuild.sh'
+          : sc === 2
+            ? 'cd /opt/it-factory\nsudo bash scripts/standby.sh failover'
+            : '',
+      lostAfter:
+        sc === 1
+          ? 'rebuild.sh asks for the master key, the Objects bucket and the export password, restores the last export, takes the moving address and starts the add-ons.'
+          : sc === 2
+            ? 'It checks first that its IT Factory can open the database (the same version), then promotes it; the moving address follows.'
+            : '',
+    };
+  }
+}
 class Monitoring extends Base {
   state = { d: null, period: 'day', sy: null, test: null, note: '', show: '', sure: '', busy: false, sv: null };
   componentDidMount() {
@@ -18405,6 +18676,7 @@ class Replication extends Base {
 }
 
 const PAGES = {
+  Deployment,
   FirstStart,
   MaintAdmins,
   MaintLocked,
