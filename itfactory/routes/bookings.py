@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from ..core import Ctx, Stop, admin, get_setting, put_setting, signed_in
-from ..tables import Booking, Element, now
+from ..tables import Booking, ClusterDef, Element, now
 
 router = APIRouter(prefix="/api")
 KIND = "AHV cluster"
@@ -57,18 +57,23 @@ def note(x: Booking, what: str) -> None:
 
 def everything(c: Ctx) -> dict:
     """For everyone signed in: the shared calendar. Clusters by name here, as a restricted cluster is not in a user's components."""
+    from . import clusterdeploy  # 2.2: clusters to deploy; imported here, as it imports this module
     s, cfg = c.s, settings(c.s)
     ahv = {e.id: e for e in s.scalars(select(Element).where(Element.kind == KIND))}
     rows = list(s.scalars(select(Booking).order_by(Booking.start, Booking.at)))
     used = {i for x in rows for i in x.clusters}
     shown = [i for i in ahv if (cfg["clusters"].get(i) or {}).get("on") or i in used or c.is_admin]
+    dv = clusterdeploy.view(c)
+    defs = {d["id"]: d for d in dv["defs"]}
     return {
         "clusters": sorted(({"id": i, "name": ahv[i].name, "desc": ahv[i].descr if c.is_admin else "", "on": bool((cfg["clusters"].get(i) or {}).get("on")),
-                             "note": (cfg["clusters"].get(i) or {}).get("note", "")} for i in shown), key=lambda x: x["name"].lower()),
-        "maxDays": cfg["maxDays"], "opts": cfg["opts"], "today": today().isoformat(),
+                             "note": (cfg["clusters"].get(i) or {}).get("note", "")} for i in shown), key=lambda x: x["name"].lower())
+                    + [{"id": d["id"], "name": d["name"], "desc": d["where"], "on": not d["kept"], "def": True,
+                        "note": f"To deploy: {d['n']} nodes {d['model']}, AOS {d['aos']}, AHV {d['ahv']}".replace("  ", " ")} for d in dv["defs"]],
+        "maxDays": cfg["maxDays"], "opts": cfg["opts"], "today": today().isoformat(), "deploy": dv,
         "list": [{"id": x.id, "who": x.who, "whoName": x.who_name or x.who, "cl": x.clusters, "start": x.start.isoformat(), "end": x.end.isoformat(), "what": x.what,
                   "size": x.size, "cpu": x.cpu, "mem": x.mem, "disk": x.disk, "net": x.net, "netText": x.net_text, "rep": x.rep, "after": x.after, "why": x.why,
-                  "st": x.st, "reason": x.reason, "log": history(x)} for x in rows],
+                  "st": x.st, "reason": x.reason, "log": history(x)} | ({"dep": clusterdeploy.dep_summary(x)} if (x.clusters or [""])[0] in defs else {}) for x in rows],
     }
 
 
@@ -105,6 +110,22 @@ def ask(body: BookingIn, c: Ctx = Depends(signed_in)):
     s, cfg = c.s, settings(c.s)
     if len(set(body.cl)) != len(body.cl):
         raise Stop(400, "Choose one or two different clusters.")
+    d = s.get(ClusterDef, body.cl[0])
+    if d is not None or any(s.get(ClusterDef, i) for i in body.cl[1:]):  # 2.2: a cluster to deploy, booked alone
+        if d is None or len(body.cl) != 1:
+            raise Stop(400, "A cluster to deploy is booked alone.")
+        if body.start < today():
+            raise Stop(400, "The start date is in the past.")
+        if body.end < body.start:
+            raise Stop(400, "The end date is before the start date.")
+        if body.what not in cfg["opts"]:
+            raise Stop(400, "Choose what you will deploy in the list.")
+        why = " ".join(body.why.split())
+        if len(why) < 20:
+            raise Stop(400, "Say why, in a sentence or two (at least 20 characters).")
+        from . import clusterdeploy
+        x = clusterdeploy.book(c, d, body.start, body.end, body.what, why, cfg["maxDays"])
+        return c.done(id=x.id, st=x.st)
     for i in body.cl:
         e = s.get(Element, i)
         if not e or e.kind != KIND or not (cfg["clusters"].get(i) or {}).get("on"):
@@ -201,6 +222,10 @@ def cancel(booking_id: str, c: Ctx = Depends(signed_in)):
         raise Stop(403, "Only the person who asked, or an admin, cancels a booking.")
     if x.st not in LIVE or x.start <= today():
         raise Stop(400, "Only a booking that has not started can be cancelled. Give the clusters back instead.")
+    from .. import deploycl
+    dep = deploycl.dep_of(x)
+    if deploycl.running(dep) or deploycl.deployed(dep):
+        raise Stop(409, "The cluster is deployed for this booking: an admin ends the booking (re-image or destroy).")
     x.st = "cancelled"
     note(x, f"cancelled by {c.name}")
     c.audit("Cluster booking cancelled", name_of(c.s, x.clusters), f"{x.who_name}, {x.start.isoformat()} to {x.end.isoformat()}")

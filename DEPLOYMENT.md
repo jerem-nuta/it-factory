@@ -1,6 +1,6 @@
 # IT Factory: deployment, testing and migrations
 
-Version 2.2, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. This application was called **Adminbox** until 2.1, and Strongbox until 1.0c: 2.2 is IT Factory everywhere, from the screens to the folders on the server (`/opt/it-factory`, `/etc/it-factory`), the database, the images and the metrics. A new server is installed fresh, as below; to bring an Adminbox server over, install IT Factory on a new server, then [import the Adminbox data](#from-adminbox-21-to-it-factory-22-a-new-server). New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server sized for 5 Prism Centrals and 10,000 VMs, [Flow logs](#step-28-flow-logs-optional) (the hit logs of Flow Network Security, received over syslog, for VM traffic), and [ZTF for cluster deployment](#step-29-ztf-for-cluster-deployment-optional), both as add-ons off by default. Three new migrations: 0015 changes the name Adminbox to IT Factory where it was stored, 0016 adds the two tables of traffic totals, 0017 adds free and stretched subnets for [Ask for a subnet](#step-31-ask-for-a-subnet-optional). What came with each version is in README.md.
+Version 2.2, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. IT Factory 2.2 is installed new, on an empty server, as below. New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server sized for 5 Prism Centrals and 10,000 VMs, [Flow logs](#step-28-flow-logs-optional) (the hit logs of Flow Network Security, received over syslog, for VM traffic), and [ZTF for cluster deployment](#step-29-ztf-for-cluster-deployment-optional), both as add-ons off by default. [Ask for a subnet](#step-31-ask-for-a-subnet-optional), [AD passwords](#step-32-ad-passwords-optional) and [Clusters to deploy](#step-33-clusters-to-deploy-optional). What came with each version is in README.md.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -241,7 +241,7 @@ Your PC needs its own SSH key in GitLab first: see [Your PC's key](#your-pcs-key
 | `Permission denied (publickey)` | Your SSH key is not in GitLab. Add it there, in your preferences |
 | `rejected ... (fetch first)` | The project is not empty, usually because GitLab created a README. See [Start a new GitLab project](#start-a-new-gitlab-project) |
 
-> **Do not push into an older project with other commits,** such as the Strongbox project of the test versions. Git would mix both histories. Use a new empty project, and keep the old one or delete it ([Delete](#delete)).
+> **Do not push into an older project with other commits.** Git would mix both histories. Use a new empty project, and keep the old one or delete it ([Delete](#delete)).
 
 The master key, the `.env` file and the backups can never be pushed by mistake: `.gitignore` excludes them.
 
@@ -809,6 +809,8 @@ Changing a licence without typing a serial number keeps the one it has: the list
 
 Every booking, answer, cancellation and change of the settings is written in **Activity**. The justification, the network details, the reason of a refusal and the names are encrypted in the database.
 
+From 2.2, people also book clusters that IT Factory deploys for them, in the tab **Clusters to deploy**: see [step 33](#step-33-clusters-to-deploy-optional).
+
 ## Step 23. IT demands (optional)
 
 **Where:** your browser, as an admin: **Administration, IT demand forms**. From 1.9. Everyone signed in sees **IT demands** in the menu, under **Cluster booking**.
@@ -923,6 +925,8 @@ What is kept: totals by hour and pair of addresses, port, protocol, action and p
 
 From 2.2. Cluster booking can deploy a booked cluster with the Zero Touch Framework (ZTF 2.1.1). It runs in the container `it-factory-ztf`, next to IT Factory.
 
+ZTF 2.1.1 cannot destroy a cluster (its Foundation Central resource has no delete): at the end of a booking, IT Factory destroys it from a CVM, for every method ([step 33](#step-33-clusters-to-deploy-optional)).
+
 **Where:** the server, in `/opt/it-factory`. The first time, it needs GitHub and the image registries of ZTF's Dockerfile (Docker Hub and ghcr.io); without them, see below.
 
 ```bash
@@ -1001,6 +1005,81 @@ IT Factory first looks for a subnet with the same VLAN on that cluster: if there
 When the subnet is not used any more, **Release** puts it back to free: only once no address is taken in it and Prism shows no VM in it.
 
 **Check:** sign in as a user, ask for a subnet, approve it as a manager, then give it as the team: the subnet shows **Given** in **Free subnets**. With step 31.5: **In Prism** says **Created** for each cluster, and Prism Central lists the subnet on each cluster (**Network & Security, Subnets**).
+
+## Step 32. AD passwords (optional)
+
+From 2.2. **Where:** your browser, as an admin: **Administration**, **Directories**, **AD passwords**. Only with an Active Directory (step 7).
+
+1. Tick what you want:
+   - **Warn before the password ends**, and from how many days (14 by default). Everyone then sees a banner on every page, red in the last 3 days, with **Change it now** and **Remind me tomorrow**.
+   - **Change an expired password at sign-in.** When AD says the password has expired or must be changed at next logon, the sign-in page asks for a new one instead of refusing. AD checks its own rules.
+   - **My AD password, for everyone.** Under each person's name: the current password, the new one twice. The other sessions of that person are signed out.
+2. Press **Save**, then **Check now**. It shows LDAPS, the password rules of the domain (length, complexity, history, ages) and its PDC.
+
+A locked or disabled account is refused at sign-in with AD's reason. **Activity** says `AD password changed`, `AD password changed at sign-in`, `Sign-in: new password needed` or `Sign-in refused`. A typed password is never kept and never written in a log.
+
+Not in this version: resetting an AD password through an IT demand, and the rotation of vault accounts in AD. They come later.
+
+**Check:** in AD, tick **User must change password at next logon** on a test account, then sign in with it: IT Factory asks for a new password, then signs you in.
+
+## Step 33. Clusters to deploy (optional)
+
+From 2.2. People book a cluster that does not exist yet: a block of nodes and its addresses. An admin deploys it for them, then ends the booking: the cluster is re-imaged, destroyed or kept.
+
+**Where:** your browser, as an admin; then the image server of the lab.
+
+**33.1 The images.** Put the AOS package and the AHV ISO in a folder of a web server of the lab, served in https, such as `https://naboo.emeagso2026.local/nutanix/`. Next to each file, a `.sha256` file: Foundation Central then checks what it downloads. On that server:
+
+```bash
+read -rp "Folder of the images on the web server: " DIR
+cd "$DIR" && for f in *.tar.gz *.iso; do sha256sum "$f" > "$f.sha256"; done && ls -l *.sha256
+```
+
+With a Foundation VM, upload the same two files into Foundation itself (its page, **AOS** and **Hypervisor**).
+
+**33.2 The methods.** **Administration**, **Cluster deployment**, **Methods**:
+
+- **Foundation VM:** its address, such as `http://foundation01.emeagso2026.local:8000`. Foundation 5.x has no https: the IPMI passwords cross the lab network in clear. Keep the Foundation VM on the VLAN of the IPMI.
+- **Foundation Central on:** the Prism Central where Foundation Central is on. It needs its address of Prism (its page, **Versions from Prism**). **As:** a vault account that opens without approval and may use Foundation Central.
+- **Images from:** the folder of 33.1.
+- **ZTF registers each cluster to its Prism Central:** only with ZTF (step 29).
+
+Press **Save**, then **Check before running**. IT Factory must reach: the Foundation VM on port 8000, Prism Central on 9440, the image server on 443, the IPMI of the nodes on 443, the new clusters on 9440 and their CVMs on 22.
+
+**33.3 A cluster that can be booked.** **Add a cluster**, then:
+
+- its name (small letters, digits and dashes), site, model, 3 or 4 nodes of one block, the block serial;
+- AOS and AHV: their versions, and their file names as in 33.1;
+- **How it is deployed**: Foundation VM, Foundation Central API or Zero Touch Framework;
+- the subnet of the hosts and CVMs, in Network with its gateway. The ports of the nodes carry its VLAN untagged;
+- the first address of the hosts, of the CVMs and of the IPMI (the next nodes take the next ones), the VIP and the DSIP;
+- the password of admin: **A new one at each deployment** (recommended), or always one vault account;
+- IPMI: the user, and the same vault account on every node, or one per node. A password typed there once becomes a sealed vault account `ipmi-<node>`. Tick **After deployment, give each node a new IPMI password** to change them through Redfish;
+- DNS and NTP servers, the domain, and its Prism Central.
+
+Press **Add it**. Its addresses are taken in Network under the names of its parts (`bk-paris-01-1`, `bk-paris-01-1-cvm`...), so nobody takes them.
+
+With Foundation Central or ZTF, each node must first call home to Foundation Central: Foundation Central lists it, **Available**.
+
+**33.4 Book, deploy, end.**
+
+1. **A person:** **Cluster booking**, **Clusters to deploy**, **Book it**: the dates, what for, and why. It is never shared: dates that cross another booking of it are refused.
+2. **An admin:** **Deploy it** on its card. Untick a node that does not answer (3 at least), press **Check before running**, then **Deploy**. Each step shows while it goes on: the imaging (60 to 90 minutes), Prism Element, admin changed from its default password, the data services IP, the new IPMI passwords, then the cluster in **Components** and **Environments**. The password of admin goes into the vault as `<cluster>-admin` (admins only) and into **My secrets** of the person who booked.
+3. **At the end, an admin:** **End the booking** on its card:
+   - **Re-image it** (type its name). With a Foundation VM, the nodes are imaged again through IPMI. With Foundation Central and ZTF, the cluster is first destroyed from its first CVM, then imaged again once its nodes are back in Foundation Central.
+   - **Destroy the cluster** (type its name). On its first CVM, as `nutanix`: the VMs are turned off, then `cluster stop`, then `cluster destroy`.
+   - **Keep it**: it stays in Components as a cluster of the lab, and is offered no more. Its password of admin changes.
+
+   After a re-image or a destroy, the cluster leaves Components and the vault, and its addresses are held again for the next booking.
+
+**Activity** says `Cluster deployment started`, `Cluster deployed` or `Cluster deployment failed`, `Cluster booking end started`, then `Cluster re-imaged`, `Cluster destroyed` or `Cluster kept`. No password is in a step, in Activity or in a log. The certificates of the BMCs and of each new Prism Element are self-signed: IT Factory keeps the one it sees first, and refuses another one later.
+
+Not in this version:
+- the passwords of `nutanix` on the CVMs and of `root` on AHV stay the default ones: change them by hand. To destroy a cluster, IT Factory uses the vault account `<cluster>-nutanix` if you made one, else the default password;
+- a runner VM for ZTF over SSH: ZTF runs in the container only;
+- registering the cluster with a Foundation VM or the Foundation Central API: register it by hand.
+
+**Check:** the first time, follow it on a block you can re-image. These calls were tested against stand-ins of Foundation, Foundation Central, Prism Element, Redfish and a CVM, not against your nodes.
 
 Deployment is finished. Go to Part 2.
 
@@ -1302,50 +1381,6 @@ When all four pass, the page shows what is new. Press **Install 1.5b**. The upda
 
 **On the server,** the folder follows: `sudo git -C /opt/it-factory log --oneline -1` shows the new version. Versions installed with `git pull` appear as **With git pull** on the page. To remove the updater: `sudo bash scripts/install-updater.sh --remove`. On Kubernetes, the page is not used: update with `helm upgrade` ([Migration 3](#migration-3-to-kubernetes)).
 
-## From Adminbox 2.1 to IT Factory 2.2: a new server
-
-IT Factory 2.2 goes on a new server, installed with Part 1 (steps 1 to 5). The Adminbox server keeps running until the new one is checked. Its data comes over in one backup, with its master key: the data stays encrypted with that key, which becomes the key of the new server. The Adminbox server must run 2.0 or later (2.1 is best). An older Strongbox 1.0c goes through Adminbox first, with the guide of Adminbox 2.1.
-
-**1. On the Adminbox server:** make a backup, and send it with the master key to the new server (your user there needs `sudo`):
-
-```bash
-cd /opt/adminbox
-sudo bash scripts/backup.sh
-F=$(sudo ls -t /opt/adminbox/backups/ | grep -m1 '\.dump$')
-sudo install -m 600 -o "$USER" "/opt/adminbox/backups/$F" "/tmp/$F"
-sudo install -m 600 -o "$USER" /etc/adminbox/master.key /tmp/adminbox-master.key
-read -rp "Address of the new IT Factory server: " NEW
-scp "/tmp/$F" /tmp/adminbox-master.key "$NEW:/tmp/" && rm -f "/tmp/$F" /tmp/adminbox-master.key && echo "Sent: $F"
-```
-
-**2. On the IT Factory server:** import it, check, then remove the copies:
-
-```bash
-cd /opt/it-factory
-F=$(ls -t /tmp/adminbox-*.dump | head -1)
-sudo bash scripts/import-adminbox.sh "$F" /tmp/adminbox-master.key
-sudo bash scripts/check.sh
-sudo shred -u "$F" /tmp/adminbox-master.key
-```
-
-The import asks you to type `yes`, replaces what IT Factory holds, puts the Adminbox key in place (the key made by `setup.sh` stays next to it, as `master.key.before-import`), and starts IT Factory, which updates the database from 0014 to 0016 and shows **IT Factory** where **Adminbox** was the name (a name an admin chose is kept). Everyone signs in again; Active Directory, its groups (such as `GG-Adminbox-Admins`) and the rights given to them come over unchanged.
-
-**3. In IT Factory**, as an admin:
-
-- **General settings, Name**: the address there is still the Adminbox one, and it wins over `.env`. Type the address of the new server ([step 25](#step-25-change-the-address-of-it-factory)).
-- **Administration, Replication**: this server has its own copy name; set up standby, replica or S3 exports again if you used them ([Part 5](#part-5-replication-and-copies)).
-- **Logs and monitoring**: syslog and the `/metrics` token come over; a token that begins with `abx_` keeps working. Point Prometheus at the new address.
-- Updates from the browser: install the updater ([Once: set it up](#once-set-it-up)). Your signing key stays the same: `sign-update.sh` still finds `~/.ssh/adminbox-release` when there is no `it-factory-release`.
-
-**4. Then the Adminbox server:** keep it stopped for a while, its data intact, before you delete it:
-
-```bash
-cd /opt/adminbox
-sudo docker compose down
-```
-
-`down` without `-v` keeps its database volume. To start it again: `sudo docker compose up -d`.
-
 ## Go back to the old version
 
 An update installed from the browser is undone from the same page ([above](#install-updates-from-the-browser)). After a `git pull`, use the backup made just before the update. What people changed since is lost.
@@ -1362,8 +1397,6 @@ sudo bash scripts/check.sh
 ```
 
 Later, to follow the new versions again: `sudo git checkout main`.
-
-Going back from IT Factory 2.2 to Adminbox 2.1 is not possible this way: 2.1 has other folders, volumes and names. That is why 2.2 goes on a new server and the Adminbox server is kept until IT Factory is checked ([From Adminbox 2.1 to IT Factory 2.2](#from-adminbox-21-to-it-factory-22-a-new-server)).
 
 If you forget the restore, nothing breaks: IT Factory refuses to start, and its log says that the database was upgraded by a newer version.
 
@@ -1782,28 +1815,12 @@ git push -uf origin main
 
 Turn **Allowed to force push** off again. More than one line: stop, and do not force anything: it would delete those commits.
 
-**Never pull an older project into a new one,** such as the Strongbox project of the test versions. Git mixes both histories into one merge commit. If it happened, put `main` back on the version and push it again, with force push allowed for a minute:
+**Never pull an older project into a new one.** Git mixes both histories into one merge commit. If it happened, put `main` back on the version and push it again, with force push allowed for a minute:
 
 ```bash
 git reset --hard v1.0d
 git push -f origin main
 ```
-
-## Rename the projects to it-factory (2.2)
-
-Once, for the new name. GitLab and GitHub keep the history, the tags and the keys of the project; GitHub also sends the old address to the new one.
-
-1. **GitLab:** in the project `jerem/adminbox`, **Settings, General**: **Project name** `it-factory`, **Save changes**; then **Advanced, Change path**: `it-factory`, **Change path**.
-2. **GitHub:** in `jerem-nuta/adminbox`, **Settings**, **Repository name** `it-factory`, **Rename**.
-3. **On your PC**, in your folder of the code: every remote that ends with `/adminbox` or `/adminbox.git` now ends with `/it-factory`:
-
-```bash
-for r in $(git remote); do u=$(git remote get-url "$r"); n=$(printf '%s' "$u" | sed -E 's#/adminbox(\.git)?$#/it-factory\1#'); [ "$n" != "$u" ] && git remote set-url "$r" "$n" && echo "$r: $n"; done
-git fetch --all --tags
-git remote -v
-```
-
-The last line lists only `…/it-factory.git` addresses. The folder on your PC can keep its name. The new server clones `jerem/it-factory` ([step 3](#step-3-copy-the-code-to-the-server)); the old server keeps working with the old address until you stop it (GitLab answers it for a while, GitHub always).
 
 ## Keep the copies in step
 
@@ -1907,8 +1924,6 @@ sudo docker compose logs --tail 50 app
 | `You are not allowed to force push code to a protected branch` | Allow force push for a minute, as in [Start a new GitLab project](#start-a-new-gitlab-project) |
 | `ssh` or `git` asks for a password for `git@gitlab…` | GitLab refused the key. See [When GitLab asks for a password](#when-gitlab-asks-for-a-password) |
 | `git status` or `git pull` lists `scripts/*.sh` as changed, and `git diff` shows only `old mode 100755` / `new mode 100644` | Windows cannot keep the "executable" flag. `git config core.filemode false` in your folder. Packages from 1.0e on come with it |
-| `from-strongbox.sh`: `This key does not open this Strongbox database` | Give the key of the same Strongbox: `sudo OLD_KEY=/root/strongbox-master.key bash scripts/from-strongbox.sh` |
-| `from-strongbox.sh`: `already readable by IT Factory` | The data was already brought over. Nothing was changed |
 | `getcwd: cannot access parent directories` | Your shell is in a folder that was deleted. Run `cd /` and start again |
 | **Administration, Updates** says **Not installed** | Do [Install updates from the browser](#install-updates-from-the-browser). On Kubernetes, update with Helm instead |
 | Updates: `It is not an IT Factory update` | Upload the `-signed.bundle` made by `sign-update.sh`, not the `-update.bundle` I send |

@@ -13,9 +13,10 @@ import json
 import pathlib
 
 from conftest import DIR, Browser, sql
+import test_2_2_cluster_deploy as cd
 from test_2_2_free_subnets import FakePrism
 
-from itfactory import prismnet, web
+from itfactory import deploycl, prismnet, web
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "itfactory" / "demo"
 RIGHTS = {f"{DIR}|Admins": "Admin", f"{DIR}|Users": "User", f"{DIR}|Network": "Manager"}
@@ -146,7 +147,23 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
     u("POST", "/api/demands", {"form": fw, "answers": {"src": "Lab VMs", "dst": "harbor.emeagso2026.local", "port": 443, "why": "Pull images from Harbor during the NKP tests."}})
     ok(carol.post(f"/api/demands/{d1}/approve", json={}))
     a("PUT", "/api/syslog", {"on": True, "host": "siem.emeagso2026.local", "port": 6514, "proto": "tls", "fac": "local4", "what": "all"})
-    return {"subnets": [x["id"] for x in admin.state()["subnets"]], "clusters": [ids["anna"], ids["vortigern"]], "dir": DIR, "ask": d2}
+    # 2.2, Cluster booking with deployment: two clusters to deploy; Bob's deployed through a stand-in Foundation VM, Carol's to deploy
+    build = a("POST", "/api/subnets", {"name": "build-210", "cidr": "10.210.0.0/24", "gw": "10.210.0.1", "vlan": "210", "envs": ["Lab"], "ranges": []})["id"]
+    a("POST", "/api/subnets", {"name": "ipmi-61", "cidr": "10.68.61.0/24", "gw": "10.68.61.1", "vlan": "61", "envs": ["Lab"], "ranges": []})
+    ipmi = acc({"name": "ipmi-bk-paris", "desc": "IPMI of the blocks people book", "passwords": {"": cd.IPMI_PW}})
+    fc = acc({"name": "svc-prism-rw", "desc": "Foundation Central on pc-workload1", "passwords": {"": cd.FC_PW}})
+    a("PUT", "/api/deploy-settings", {"fvm": "http://foundation01.emeagso2026.local:8000", "fc": pcs["pc-workload1"], "fcAcc": fc, "img": "https://naboo.emeagso2026.local/nutanix/"})
+    common = {"where": "Paris · DC1", "aos": "7.3", "ahv": "10.3", "aosFile": cd.AOS, "ahvFile": cd.AHV, "subnet": build, "ipmiUser": "ADMIN", "ipmiMode": "same", "ipmiAcc": ipmi,
+              "adm": "gen", "pc": pcs["pc-workload1"], "dns": ["10.68.40.11", "10.68.40.12"], "ntp": ["10.68.40.11"], "domain": "emeagso2026.local"}
+    k1 = a("POST", "/api/cluster-defs", {**common, "name": "bk-paris-01", "model": "NX-3060-G8", "n": 3, "meth": "fnd", "serial": cd.SERIAL, "host0": "10.210.0.41",
+                                         "cvm0": "10.210.0.45", "ipmi0": "10.68.61.61", "vip": "10.210.0.52", "dsip": "10.210.0.53"})["id"]
+    k2 = a("POST", "/api/cluster-defs", {**common, "name": "bk-paris-02", "model": "NX-1065-G9", "n": 4, "meth": "fc", "serial": "24SM7D110021", "host0": "10.210.0.141",
+                                         "cvm0": "10.210.0.145", "ipmi0": "10.68.61.161", "vip": "10.210.0.152", "dsip": "10.210.0.153"})["id"]
+    why = "NKP 2.16 with three workers, for the data team's Kafka tests."
+    b1 = u("POST", "/api/bookings", {"cl": [k1], "start": str(today), "end": str(today + dt.timedelta(days=6)), "what": opts[0], "why": why})["id"]
+    ok(carol.post("/api/bookings", json={"cl": [k2], "start": str(today + dt.timedelta(days=3)), "end": str(today + dt.timedelta(days=10)), "what": opts[0], "why": why}))
+    a("POST", f"/api/bookings/{b1}/deploy", {"on": [True, True, True]})
+    return {"subnets": [x["id"] for x in admin.state()["subnets"]], "clusters": [ids["anna"], ids["vortigern"]], "dir": DIR, "ask": d2, "booked": b1}
 
 
 GETS_ADMIN = ["/api/public", "/api/state", "/api/monitor?period=day", "/api/monitor?period=week", "/api/monitor/dashboard.json", "/api/updates", "/api/replication",
@@ -181,15 +198,28 @@ def test_make_demo(admin, user, carol, monkeypatch):
     monkeypatch.setattr(prismnet, "sleep", lambda s: None)
     monkeypatch.setattr(prismnet, "_http", FakePrism({"anna", "vortigern"}))
     monkeypatch.setattr(web, "check_target", lambda url: None)  # the sample names are not in any DNS
+    lab = cd.FakeLab()  # 2.2: the Foundation VM, Prism Element, the BMCs, stand-ins under the names of the lab
+    names = [("foundation01.emeagso2026.local", "foundation01.lab.test"), ("naboo.emeagso2026.local", "naboo.lab.test"), ("https://pc-workload1.emeagso2026.local:9440", cd.PC_URL)]
+    def renamed(c, m, url, auth, body=None, headers=None):
+        for x, y in names:
+            url = url.replace(x, y)
+        return lab(c, m, url, auth, body, headers)
+    monkeypatch.setattr(deploycl, "_http", renamed)
+    for k, v in (("INLINE", True), ("sleep", lambda s: None), ("peer_pem", lab.pem), ("probe", lab.probe), ("ssh", lab.ssh), ("_target", lambda url, http_ok=False: None)):
+        monkeypatch.setattr(deploycl, k, v)
     ids = seed(admin, user, carol)
-    more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]]
+    more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]] + [f"/api/bookings/{ids['booked']}/run"]
     data = {"admin": record(admin, GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"]) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more)}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     for role, rec in data.items():
+        body = rec.get("GET /api/state", {}).get("body") or {}
+        if body.get("db"):  # the database of the tests, whatever its name here: the demo shows the built-in one of a server
+            body["db"] = {"host": "db", "kind": "Built in, on Docker", "name": "itfactory", "port": "5432"}
         # the test client signs in from "testclient": a lab address reads better
         text = json.dumps({"_recorded": at, **rec}, ensure_ascii=False, sort_keys=True, indent=0).replace('"testclient"', '"10.68.40.50"')
-        for secret in ("Demo-Runner-Passw0rd-1", "Demo-Harbor-Passw0rd-2", "Demo-Backup-Passw0rd-3", "Demo-Viewer-Passw0rd-4"):
+        assert "strongbox" not in text.lower(), f"an old name is in the {role} recording"
+        for secret in ("Demo-Runner-Passw0rd-1", "Demo-Harbor-Passw0rd-2", "Demo-Backup-Passw0rd-3", "Demo-Viewer-Passw0rd-4", cd.IPMI_PW, cd.FC_PW, lab.pe_pw):
             assert secret not in text, f"a password of the sample vault is in the {role} recording"
         (OUT / f"{role}.json").write_text(text + "\n", encoding="utf-8")
     bad = [f"{role}: {k} answered {v['status']}" for role, rec in data.items() for k, v in rec.items() if v["status"] != 200]

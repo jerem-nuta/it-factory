@@ -1,6 +1,6 @@
 # IT Factory architecture, in TOGAF views
 
-Version 2.2 (in progress), 15 December 2026. Called Adminbox until 2.1. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.2 (in progress), 15 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "IT Factory design register" in Claude, kept up to date with each version.
 
@@ -153,6 +153,8 @@ flowchart TB
   DW[Demo window: demo.js = demo-shim.js + app.js] -->|GET /api/demo, once| W
   DW -.->|every other call answered in the browser| DW
   ZT -->|Foundation Central, Prism Central, IPMI| NX[Nutanix nodes and clusters]
+  W --> DC[deploycl.py: deploy a booked cluster, end its booking, in a thread] -->|Foundation VM, Foundation Central, Redfish, Prism Element, SSH to a CVM| NX
+  DC --> ZC
 ```
 
 **Interfaces.** One REST API under `/api`, used only by the pages (a header proves the call comes from them); every route says who may call it in its docstring and is listed in `tests/test_rights.py`. Sign-in through the directory, or SAML and OpenID Connect. Outgoing: the directory, Prism (read), API forms (a person's own call), syslog, Prometheus reads `/metrics`. Every outgoing HTTPS call trusts only the certificate authorities published in Certificates, never the system's list; an admin reads what a server sends (`POST /api/certificates/inspect`, reading trusts nothing) and publishes one of its CAs after comparing its SHA-256 fingerprint (`POST /api/certificates/trust`, a server's own certificate is refused).
@@ -308,9 +310,9 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 
 | Decision | Why |
 |---|---|
-| Adminbox is IT Factory everywhere (screens, package `itfactory`, paths `it-factory`, PostgreSQL `itfactory`, images, chart, metrics, units), and a new server imports an Adminbox one (`scripts/import-adminbox.sh`) rather than an update in place | Jerem asked for the new name everywhere and redeploys on a new environment; renaming folders, volumes and units under a running server is the riskiest kind of update |
-| The label that derives the keys stays `adminbox`; Adminbox backup files and `abx_` tokens still open | A new label would leave every sealed value unreadable; the name on screens does not need it |
-| Migration 0015 changes only the stored name "Adminbox"; a name an admin chose is kept | The name is a setting people may have changed on purpose |
+| IT Factory everywhere (screens, package `itfactory`, paths `it-factory`, PostgreSQL `itfactory`, images, chart, metrics, units); 2.2 is installed new, with no import | Jerem, 15 and 16 December: one name, and a new server on his lab and on his company lab |
+| The label that derives the keys is `it-factory`; no backup file, token or key of an older name is read | Nothing is imported (Jerem, 16 December): code kept only for old data would be code to keep safe for nothing |
+| Migration 0015 stays in the chain as written | A migration already written is never changed: every database goes through the same steps |
 | VM traffic comes from syslog (Security Policy Hitlogs), not from the API | Jerem, 15 December: Prism Central 7.6 has no public API for its flows yet |
 | The flow receiver is its own container (the IT Factory image, another command), on the database network, without the master key | It must listen on a published port all day; a fault there never stops the web application, and it can read no secret |
 | The receiver checks the senders itself | Docker publishes ports past firewalld: a zone rule would not hold |
@@ -331,3 +333,12 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | What the form asks for the choice is kept in clear (`demand.ask`: environment, sites, clusters, machines); what people wrote stays in the encrypted answers | The team's list of fits is computed from it; cluster names and counts are not secret, the text people write may be |
 | PostgreSQL is sized with `ALTER SYSTEM`, not with options of its command | The streaming replica sets its own command in an override; settings kept with the data reach the replica too |
 | Each tuning change keeps the file it replaces, and `tune-rocky.sh undo` puts them back | Every change on the server has its undo, as in the development course |
+| AD passwords: Change (delete the old value, add the new one in `unicodePwd`) with the person's own password, never the read-only account's rights; reset and rotation through an account of their own, limited to OUs, never on members of protected groups | AD checks the current password and its own rules on a Change; a reset needs a delegated right, which the read-only account must never have |
+| An expired password (AD codes 532 and 773) is changed at sign-in only when an admin turns it on; otherwise the sign-in says to change it in Windows | Some sites want every change to go through Windows |
+| A cluster to deploy is a definition (`cluster_def`): one block, its addresses held in Network under the names of its parts; a booking of it is never shared | The addresses must stay free between bookings; a deployed cluster belongs to one person for the dates |
+| The method is set per cluster: Foundation VM (`/foundation/image_nodes`), Foundation Central API (`/api/fc/v1`), or ZTF (`fc_v1_imaging`) | Jerem, 15 December; Foundation Central images without IPMI, the Foundation VM through IPMI |
+| The end of a booking destroys the cluster from its first CVM over SSH (`cluster stop`, `cluster destroy`), for every method | ZTF 2.1.1 cannot delete what `fc_v1_imaging` made, and Foundation Central's DELETE removes only its own entry |
+| The certificates of the BMCs and of each new Prism Element, and the SSH key of the CVM, are kept as first seen; a later different one is refused | They are self-signed; checking them against the first one seen keeps the passwords away from another machine |
+| Every run is a thread whose steps are saved at once in the booking (encrypted); a run silent for 15 minutes is shown as stopped by a restart | Imaging takes hours; the page follows it, and a restart of IT Factory never leaves a run said to be going on |
+| The new password of admin goes into the vault (`<cluster>-admin`, admins only) and into My secrets of who booked; it changes again when the cluster is kept | The person gets the cluster without seeing other secrets; the booking really ends |
+| The passwords of `nutanix` and `root`, ZTF on a runner VM over SSH, and the registration with a Foundation VM or Foundation Central stay by hand in 2.2 | Not checked against real nodes yet; each is a later step |

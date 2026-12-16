@@ -73,3 +73,8 @@ def log(job_id: str, start: int = 0) -> dict:
 def stop(job_id: str) -> dict:
     """Stop a running job (ztf is told to stop; what it already did stays done)."""
     return _call("POST", f"/jobs/{job_id}/stop", {})
+
+
+def forget(cluster: str) -> dict:
+    """Remove the ZTF state of a cluster, at the end of its booking: the next deployment starts from nothing."""
+    return _call("POST", f"/state/{cluster}/forget", {})

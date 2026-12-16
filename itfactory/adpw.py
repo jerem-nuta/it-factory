@@ -127,13 +127,13 @@ def find_account(conn, d: dr.Directory, name: str) -> dict | None:
     name = name.strip()
     if "=" in name and "," in name:
         try:
-            conn.search(name, "(&(objectCategory=person)(objectClass=user))", BASE, attributes=["sAMAccountName", "cn", "adminCount", "objectSid", "userAccountControl"])
+            conn.search(name, "(&(objectCategory=person)(objectClass=user))", BASE, attributes=["sAMAccountName", "cn", "adminCount", "objectSid", "userAccountControl", "lockoutTime"])
         except LDAPNoSuchObjectResult:
             return None
     else:
         safe = escape_filter_chars(name.partition("@")[0] if name.lower().endswith("@" + d.name.lower()) else name)
         conn.search(d.base, f"(&(objectCategory=person)(objectClass=user)(|(sAMAccountName={safe})(userPrincipalName={safe})))", SUBTREE,
-                    attributes=["sAMAccountName", "cn", "adminCount", "objectSid", "userAccountControl"], size_limit=2)
+                    attributes=["sAMAccountName", "cn", "adminCount", "objectSid", "userAccountControl", "lockoutTime"], size_limit=2)
     found = [r for r in conn.response or [] if r.get("type") == "searchResEntry"]
     return found[0] if len(found) == 1 else None
 

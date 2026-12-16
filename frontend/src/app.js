@@ -11,6 +11,7 @@ import { LevelMap } from './levels.js';
 const h = React.createElement;
 const RED = [
   'AdPasswords',
+  'ClusterDeploy',
   'DemandForms',
   'FreeSubnets',
   'ClusterNet',
@@ -47,6 +48,7 @@ const TITLES = {
   MyText: 'Text size and font',
   MyAdPassword: 'My AD password',
   AdPasswords: 'AD passwords',
+  ClusterDeploy: 'Cluster deployment',
   ClusterNet: 'Network of the nodes',
   Bookings: 'Cluster booking',
   Licences: 'Licences',
@@ -12239,7 +12241,16 @@ class AdPasswords extends Base {
       saved = JSON.stringify(this.body()) === this.first;
     return {
       noAd: !(a.dirs || []).length,
-      feats: F.map(([k, t, h_, g]) => ({ t, h: h_, on: s.f[k], tag: g[0], tagBg: g[1], tagFg: g[2], toggle: () => this.setState({ f: { ...s.f, [k]: !s.f[k] } }) })),
+      feats: F.filter(([k]) => k !== 'reset' && k !== 'rot').map(([k, t, h_, g]) => ({
+        // reset and rotation: the next part of 2.2
+        t,
+        h: h_,
+        on: s.f[k],
+        tag: g[0],
+        tagBg: g[1],
+        tagFg: g[2],
+        toggle: () => this.setState({ f: { ...s.f, [k]: !s.f[k] } }),
+      })),
       warn: s.warn,
       onWarn: (e) => this.setState({ warn: e.target.value.replace(/\D/g, '').slice(0, 2) }),
       approve: s.approve,
@@ -12272,6 +12283,333 @@ class AdPasswords extends Base {
       }),
       cantSave: saved,
       save: () => this.save(),
+    };
+  }
+}
+
+// ---------- 2.2: Cluster deployment (Administration): the methods, and the clusters people book and an admin deploys
+const CD_ST = {
+  free: ['Free', '#dff3e4', '#14532d'],
+  booked: ['Booked, to deploy', '#e3e9ff', '#10237a'],
+  deploying: ['Being deployed', '#e3e9ff', '#10237a'],
+  ready: ['Ready', '#dff3e4', '#14532d'],
+  failed: ['Deployment failed', '#fde8e6', '#7a0f15'],
+  ending: ['Ending', '#fff4d6', '#4a2f00'],
+  over: ['Booking over: end it', '#fff4d6', '#4a2f00'],
+  kept: ['Kept as a lab cluster', '#eef1f8', '#55607f'],
+};
+const CD_HINT = {
+  fnd: 'The cluster only; register it to its Prism Central by hand. The nodes are imaged through their IPMI.',
+  fc: 'The cluster only, through Foundation Central: its nodes must be known to it. Register it by hand.',
+  ztf: 'The cluster through Foundation Central, then registered to its Prism Central when Methods says so.',
+};
+const CD_KEYS = [
+  'name',
+  'where',
+  'model',
+  'n',
+  'aos',
+  'ahv',
+  'aosFile',
+  'ahvFile',
+  'meth',
+  'serial',
+  'subnet',
+  'host0',
+  'cvm0',
+  'ipmi0',
+  'vip',
+  'dsip',
+  'ipmiUser',
+  'ipmiMode',
+  'ipmiAcc',
+  'ipmiPer',
+  'ipmiNew',
+  'ipmiRotate',
+  'adm',
+  'admAcc',
+  'pc',
+  'dns',
+  'ntp',
+  'domain',
+];
+const cdLines = (rows) =>
+  (rows || []).map((l) => ({
+    k: l.k,
+    t: l.t,
+    word: l.ok ? (l.warn ? 'Warning: ' : 'OK: ') : 'Failed: ',
+    m: l.ok ? (l.warn ? '!' : '✓') : '✕',
+    c: l.ok ? (l.warn ? '#6b4300' : '#14532d') : '#7a1712',
+  }));
+const ipPlus = (ip, k) => (/^(\d{1,3}\.){3}\d{1,3}$/.test(String(ip || '').trim()) ? n2ip(ip2n(String(ip).trim()) + k) : '');
+const cdDefs = () => (BK() && BK().deploy) || { defs: [], meth: {}, cfg: {} };
+class ClusterDeploy extends Base {
+  state = { m: null, chk: null, busy: false, f: null, del: '' };
+  base() {
+    const c = cdDefs().cfg || {};
+    return { fvm: c.fvm || '', fc: c.fc || '', fcAcc: c.fcAcc || '', img: c.img || '', reg: !!c.reg };
+  }
+  blank() {
+    return {
+      id: '',
+      name: '',
+      where: '',
+      model: '',
+      n: 3,
+      aos: '',
+      ahv: '',
+      aosFile: '',
+      ahvFile: '',
+      meth: 'fnd',
+      serial: '',
+      subnet: '',
+      host0: '',
+      cvm0: '',
+      ipmi0: '',
+      vip: '',
+      dsip: '',
+      ipmiUser: 'ADMIN',
+      ipmiMode: 'same',
+      ipmiAcc: '',
+      ipmiPer: ['', '', '', ''],
+      ipmiNew: ['', '', '', ''],
+      ipmiRotate: false,
+      adm: 'gen',
+      admAcc: '',
+      pc: '',
+      dns: '',
+      ntp: '',
+      domain: '',
+      err: '',
+    };
+  }
+  fromDef(d) {
+    return {
+      ...this.blank(),
+      ...d,
+      subnet: d.subnetId,
+      ipmiPer: (d.ipmiPer || []).concat(['', '', '', '']).slice(0, 4),
+      ipmiNew: ['', '', '', ''],
+      dns: (d.dns || []).join(' '),
+      ntp: (d.ntp || []).join(' '),
+      err: '',
+    };
+  }
+  async saveDef() {
+    const f = this.state.f,
+      words = (v) => v.split(/[\s,]+/).filter(Boolean),
+      n = +f.n,
+      body = Object.fromEntries(CD_KEYS.map((k) => [k, f[k]]));
+    Object.assign(body, { n, dns: words(f.dns), ntp: words(f.ntp), ipmiPer: f.ipmiPer.slice(0, n), ipmiNew: f.ipmiNew.slice(0, n).map((x, k) => (f.ipmiPer[k] === 'new' ? x : '')) });
+    this.setState({ busy: true });
+    try {
+      const d = await call(f.id ? 'PUT' : 'POST', '/api/cluster-defs' + (f.id ? '/' + f.id : ''), body);
+      if (d.state) set(d.state);
+      toast(f.id ? f.name + ' saved' : f.name + ' added: its addresses are held in Network');
+      this.setState({ f: null, busy: false });
+    } catch (e) {
+      this.setState({ busy: false, f: { ...this.state.f, err: e.message } });
+    }
+  }
+  async check() {
+    this.setState({ busy: true, chk: null });
+    try {
+      const r = await call('POST', '/api/deploy-settings/check');
+      this.setState({ busy: false, chk: r.lines });
+    } catch (e) {
+      this.setState({ busy: false, chk: [{ k: 'Check', ok: false, t: e.message }] });
+    }
+  }
+  renderVals() {
+    const s = this.state,
+      dv = cdDefs(),
+      m = s.m || this.base(),
+      saved = JSON.stringify(m) === JSON.stringify(this.base()),
+      upM = (o) => this.setState({ m: { ...m, ...o }, chk: null }),
+      pcs = S.elements.filter((e) => e.kind === 'Prism Central').map((e) => ({ id: e.id, name: e.name })),
+      accs = S.accounts.filter((a) => !a.approval).map((a) => ({ id: a.id, name: a.name })),
+      used = (k) =>
+        dv.defs
+          .filter((d) => d.meth === k)
+          .map((d) => d.name)
+          .join(', ') || 'no cluster yet';
+    return {
+      pcs,
+      accs,
+      busy: s.busy,
+      m: {
+        fvm: m.fvm,
+        onFvm: (e) => upM({ fvm: e.target.value.trim() }),
+        fc: m.fc,
+        onFc: (e) => upM({ fc: e.target.value }),
+        pcs,
+        fcAcc: m.fcAcc,
+        onFcAcc: (e) => upM({ fcAcc: e.target.value }),
+        accs,
+        img: m.img,
+        onImg: (e) => upM({ img: e.target.value.trim() }),
+        reg: m.reg,
+        onReg: (e) => upM({ reg: e.target.checked }),
+        usedFnd: used('fnd'),
+        usedFc: used('fc') + (used('ztf') !== 'no cluster yet' ? '; with ZTF: ' + used('ztf') : ''),
+        usedZtf: used('ztf'),
+        check: () => this.check(),
+        cantCheck: !saved || s.busy,
+        save: async () => {
+          if (await act('PUT', '/api/deploy-settings', m, 'Methods saved')) this.setState({ m: null });
+        },
+        cantSave: saved || s.busy,
+        hasChk: !!s.chk,
+        chk: cdLines(s.chk),
+      },
+      add: () => this.setState({ f: this.blank(), del: '' }),
+      hasDefs: dv.defs.length > 0,
+      noDefs: !dv.defs.length,
+      defs: dv.defs.map((d) => {
+        const [st, bg, fg] = CD_ST[d.st] || CD_ST.free,
+          b = d.booking ? BK().list.find((x) => x.id === d.booking) : null,
+          n = d.nodes,
+          z = n[n.length - 1],
+          end = (a, k) => a + '–' + z[k].split('.').pop(),
+          confirm = s.del === d.id;
+        return {
+          name: d.name,
+          where: d.where || '',
+          nodes: d.n + ' × ' + (d.model || 'node') + ', block ' + d.serial,
+          vers: 'AOS ' + d.aos + ', AHV ' + d.ahv + ', RF' + d.rf,
+          vip: d.vip,
+          parts: 'hosts ' + end(n[0].host, 'host') + ' · CVMs ' + end(n[0].cvm, 'cvm') + ' · IPMI ' + end(n[0].ipmi, 'ipmi') + ' · DSIP ' + d.dsip + ' · VLAN ' + (d.vlan || '?'),
+          meth: dv.meth[d.meth] || d.meth,
+          st,
+          stBg: bg,
+          stFg: fg,
+          who: b ? b.whoName + ', ' + isoText(b.start) + ' to ' + isoText(b.end) : '',
+          canEdit: d.st === 'free',
+          edit: () => {
+            this.setState({ f: this.fromDef(d), del: '' });
+            window.scrollTo(0, document.body.scrollHeight);
+          },
+          canDelete: d.st === 'free' || d.st === 'kept',
+          delLabel: confirm ? 'Click again to delete' : 'Delete',
+          delAria: (confirm ? 'Confirm: delete ' : 'Delete ') + d.name,
+          del: async () => {
+            if (!confirm) return this.setState({ del: d.id });
+            await act('DELETE', '/api/cluster-defs/' + d.id, undefined, d.name + ' deleted');
+            this.setState({ del: '' });
+          },
+          busy: d.st === 'free' || d.st === 'kept' ? '' : 'Booked: change it once its booking is over',
+        };
+      }),
+      f: s.f ? this.formVals(s.f) : { on: false },
+    };
+  }
+  formVals(f) {
+    const up = (o) => this.setState({ f: { ...this.state.f, ...o, err: '' } }),
+      val = (k) => (e) => up({ [k]: e.target.value }),
+      ip = (k) => (e) => up({ [k]: e.target.value.replace(/[^\d.]/g, '').slice(0, 15) }),
+      n = +f.n,
+      nm = f.name || 'name',
+      rows = [];
+    for (let k = 0; k < n; k++) {
+      const node = nm + '-' + (k + 1);
+      rows.push({
+        name: node,
+        pos: 'ABCD'[k],
+        ipmi: ipPlus(f.ipmi0, k) || '?',
+        host: ipPlus(f.host0, k) || '?',
+        cvm: ipPlus(f.cvm0, k) || '?',
+        acc: f.ipmiPer[k] || '',
+        typing: f.ipmiPer[k] === 'new',
+        pw: f.ipmiNew[k] || '',
+        accAria: 'IPMI account of ' + node,
+        pwAria: 'IPMI password of ' + node + ', typed once',
+        onAcc: (e) => {
+          const p = [...this.state.f.ipmiPer];
+          p[k] = e.target.value;
+          up({ ipmiPer: p });
+        },
+        onPw: (e) => {
+          const p = [...this.state.f.ipmiNew];
+          p[k] = e.target.value;
+          up({ ipmiNew: p });
+        },
+      });
+    }
+    const subs = S.subnets.filter((x) => x.gw).map((x) => ({ id: x.id, name: x.name + ' · ' + x.cidr + (x.vlan ? ' · VLAN ' + x.vlan : '') })),
+      need = [f.name, f.aosFile, f.ahvFile, f.serial, f.subnet, f.host0, f.cvm0, f.ipmi0, f.vip, f.dsip, f.dns, f.ntp].every((x) => String(x || '').trim());
+    return {
+      on: true,
+      title: f.id ? 'Edit ' + f.name : 'Add a cluster that can be booked',
+      name: f.name,
+      onName: (e) =>
+        up({
+          name: e.target.value
+            .toLowerCase()
+            .replace(/[^a-z0-9-]/g, '')
+            .slice(0, 40),
+        }),
+      name1: nm + '-1',
+      cvm1: nm + '-1-cvm',
+      where: f.where,
+      onWhere: val('where'),
+      model: f.model,
+      onModel: val('model'),
+      n: String(n),
+      onN: (e) => up({ n: +e.target.value }),
+      serial: f.serial,
+      onSerial: (e) => up({ serial: e.target.value.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) }),
+      aos: f.aos,
+      onAos: val('aos'),
+      aosFile: f.aosFile,
+      onAosFile: (e) => up({ aosFile: e.target.value.trim() }),
+      ahv: f.ahv,
+      onAhv: val('ahv'),
+      ahvFile: f.ahvFile,
+      onAhvFile: (e) => up({ ahvFile: e.target.value.trim() }),
+      meths: ['fnd', 'fc', 'ztf'].map((k) => ({ name: cdDefs().meth[k] || k, hint: CD_HINT[k], on: f.meth === k, pick: () => up({ meth: k }) })),
+      subnet: f.subnet,
+      onSubnet: val('subnet'),
+      subs,
+      host0: f.host0,
+      onHost0: ip('host0'),
+      cvm0: f.cvm0,
+      onCvm0: ip('cvm0'),
+      ipmi0: f.ipmi0,
+      onIpmi0: ip('ipmi0'),
+      vip: f.vip,
+      onVip: ip('vip'),
+      dsip: f.dsip,
+      onDsip: ip('dsip'),
+      admGen: f.adm === 'gen',
+      admAcc: f.adm === 'acc',
+      onAdmGen: () => up({ adm: 'gen' }),
+      onAdmAcc: () => up({ adm: 'acc' }),
+      admAccId: f.admAcc,
+      onAdmAccId: val('admAcc'),
+      ipmiUser: f.ipmiUser,
+      onIpmiUser: val('ipmiUser'),
+      same: f.ipmiMode === 'same',
+      perNode: f.ipmiMode === 'node',
+      onSame: () => up({ ipmiMode: 'same' }),
+      onPerNode: () => up({ ipmiMode: 'node' }),
+      ipmiAcc: f.ipmiAcc,
+      onIpmiAcc: val('ipmiAcc'),
+      rotate: f.ipmiRotate,
+      onRotate: (e) => up({ ipmiRotate: e.target.checked }),
+      rows,
+      dns: f.dns,
+      onDns: val('dns'),
+      ntp: f.ntp,
+      onNtp: val('ntp'),
+      domain: f.domain,
+      onDomain: (e) => up({ domain: e.target.value.trim().toLowerCase() }),
+      pc: f.pc,
+      onPc: val('pc'),
+      err: f.err || '',
+      cantSave: !need || this.state.busy,
+      saveLabel: this.state.busy ? 'Saving' : f.id ? 'Save' : 'Add it',
+      save: () => this.saveDef(),
+      cancel: () => this.setState({ f: null }),
     };
   }
 }
@@ -13481,6 +13819,16 @@ function bkStatus(b) {
   if (b.st === 'wait') return ['Waiting for an admin', '#fff4d6', '#4a2f00'];
   if (b.st === 'refused') return ['Refused', '#fde8e6', '#7a0f15'];
   if (b.st === 'cancelled') return ['Cancelled', '#eef1f8', '#55607f'];
+  const d = b.dep; // 2.2: a cluster to deploy
+  if (d) {
+    const r = d.run || {};
+    if (d.running) return r.what === 'deploy' ? ['Being deployed', '#e3e9ff', '#10237a'] : ['Ending', '#fff4d6', '#4a2f00'];
+    if (d.ended) return ['Ended', '#eef1f8', '#55607f'];
+    if (d.made) return b.end < t ? ['Over: to end', '#fff4d6', '#4a2f00'] : ['Ready', '#e6f6ee', '#07452f'];
+    if (r.what === 'deploy' && r.state === 'failed') return ['Deployment failed', '#fde8e6', '#7a0f15'];
+    if (b.end < t) return ['Ended', '#eef1f8', '#55607f'];
+    return ['Booked, to deploy', '#e3e9ff', '#10237a'];
+  }
   if (b.end < t) return ['Ended', '#eef1f8', '#55607f'];
   if (b.start <= t) return ['In use', '#e6f6ee', '#07452f'];
   return ['Booked', '#e3e9ff', '#10237a'];
@@ -13491,7 +13839,46 @@ const bkLog = (l) => dateText(new Date(l[0]).getTime()) + ': ' + l[1];
 const bkWaiting = () => (S.role === 'Admin' ? BK().list.filter((b) => b.st === 'wait' && b.who !== me() && b.end >= bkToday()).length : 0);
 let bkTimer = null;
 class Bookings extends Base {
-  state = { tab: 'cal', w: 0, open: null, form: null, reason: '', cDel: false, newOpt: '', cfg: null, busy: false, cal: null, calM: 0, typed: {} };
+  state = { tab: 'cal', w: 0, open: null, form: null, reason: '', cDel: false, newOpt: '', cfg: null, busy: false, cal: null, calM: 0, typed: {}, dp: null };
+  componentWillUnmount() {
+    clearTimeout(this.runT);
+  }
+  newForm(def) {
+    return {
+      cl: def ? [def] : [],
+      def: def || '',
+      start: isoDay(dayN(1)),
+      end: isoDay(dayN(5)),
+      what: BK().opts[0] || 'Other',
+      size: 'whole',
+      cpu: '',
+      mem: '',
+      disk: '',
+      net: def ? 'none' : 'vlan',
+      netText: '',
+      rep: false,
+      after: 'clean',
+      why: '',
+    };
+  }
+  // 2.2: the run of a cluster to deploy, read again every 3 seconds while it goes on
+  async readRun(id, quiet) {
+    clearTimeout(this.runT);
+    let r;
+    try {
+      r = await call('GET', '/api/bookings/' + id + '/run');
+    } catch (e) {
+      return;
+    }
+    const was = this.state.dp && this.state.dp.id === id && this.state.dp.running;
+    if (this.state.open !== id) return;
+    this.setState({ dp: { ...(this.state.dp && this.state.dp.id === id ? this.state.dp : {}), id, ...r } });
+    if (r.running) this.runT = setTimeout(() => this.readRun(id, true), 3000);
+    else if (was || !quiet) {
+      await load();
+      if (was) toast(r.run.state === 'ok' ? 'Done: ' + (r.run.text || '') : 'Stopped: ' + (r.run.text || ''));
+    }
+  }
   renderVals() {
     const s = this.state,
       admin = S.role === 'Admin',
@@ -13501,6 +13888,7 @@ class Bookings extends Base {
       ['cal', 'Calendar'],
       ['mine', 'My bookings'],
     ]
+      .concat(cdDefs().defs.length ? [['deploy', 'Clusters to deploy']] : [])
       .concat(
         admin
           ? [
@@ -13511,38 +13899,18 @@ class Bookings extends Base {
       )
       .map(([k, name]) => {
         const on = s.tab === k && !s.open && !s.form;
-        return { name, on, bg: on ? '#ffffff' : 'transparent', fw: on ? 600 : 500, pick: () => this.setState({ tab: k, open: null, form: null, cfg: null, cal: null, typed: {} }) };
+        return { name, on, bg: on ? '#ffffff' : 'transparent', fw: on ? 600 : 500, pick: () => this.setState({ tab: k, open: null, form: null, cfg: null, cal: null, typed: {}, dp: null }) };
       });
     const mineWait = BK().list.filter((b) => b.who === me() && b.st === 'wait' && b.end >= bkToday()).length;
     const out = {
       subtitle: 'Ask for one or two Nutanix clusters for a few days. When nobody else has them, they are yours at once; when the dates cross another booking, an admin answers.',
       tabs,
-      add: guard(() =>
-        this.setState({
-          form: {
-            cl: [],
-            start: isoDay(dayN(1)),
-            end: isoDay(dayN(5)),
-            what: BK().opts[0] || 'Other',
-            size: 'whole',
-            cpu: '',
-            mem: '',
-            disk: '',
-            net: 'vlan',
-            netText: '',
-            rep: false,
-            after: 'clean',
-            why: '',
-          },
-          open: null,
-          cal: null,
-          typed: {},
-        }),
-      ),
+      add: guard(() => this.setState({ form: this.newForm(''), open: null, cal: null, typed: {} })),
       myNote: mineWait && !s.form && !s.open ? 'You have ' + (mineWait === 1 ? 'a booking' : mineWait + ' bookings') + ' waiting for an admin, because the dates cross another booking.' : '',
       tCal: !s.open && !s.form && s.tab === 'cal',
       tMine: !s.open && !s.form && s.tab === 'mine',
       tWait: admin && !s.open && !s.form && s.tab === 'wait',
+      tDeploy: !s.open && !s.form && s.tab === 'deploy',
       tClusters: admin && !s.open && !s.form && s.tab === 'clusters',
       tForm: !!s.form,
       tOne: !!s.open && !s.form,
@@ -13585,9 +13953,44 @@ class Bookings extends Base {
       Object.assign(out, { waits: w.map(cardOf), noWait: w.length ? '' : 'Nothing to answer.' });
     }
     if (out.tClusters) Object.assign(out, this.clusterVals());
+    if (out.tDeploy) Object.assign(out, this.deployVals(guard, admin));
     if (out.tForm) Object.assign(out, this.formVals(guard));
     if (out.tOne) Object.assign(out, this.oneVals(guard, admin));
     return out;
+  }
+  deployVals(guard, admin) {
+    const dv = cdDefs();
+    const cards = dv.defs.map((d) => {
+      const [st, bg, fg] = CD_ST[d.st] || CD_ST.free,
+        b = d.booking ? BK().list.find((x) => x.id === d.booking) : null,
+        n = d.nodes,
+        z = n[n.length - 1],
+        open = () => {
+          this.setState({ open: b.id, reason: '', cDel: false, dp: null });
+          this.readRun(b.id, true);
+        };
+      return {
+        name: d.name,
+        st,
+        stBg: bg,
+        stFg: fg,
+        sub: [d.where, d.n + ' nodes' + (d.model ? ' ' + d.model : ''), 'AOS ' + d.aos + ', AHV ' + d.ahv].filter(Boolean).join(' · ') + (admin && d.meth ? ' · ' + dv.meth[d.meth] : ''),
+        addr: 'VIP ' + d.vip + ' · DSIP ' + d.dsip + ' · hosts ' + n[0].host + '–' + z.host.split('.').pop() + ' · VLAN ' + (d.vlan || '?'),
+        next: b ? (b.who === me() ? 'Your booking: ' : b.whoName + ': ') + isoText(b.start) + ' to ' + isoText(b.end) : '',
+        canBook: !d.kept,
+        book: guard(() => this.setState({ form: this.newForm(d.id), open: null, cal: null, typed: {} })),
+        canOpen: !!b && (admin || b.who === me()),
+        open,
+        openLabel: admin && d.st === 'booked' ? 'Deploy it' : admin && (d.st === 'ready' || d.st === 'over') ? 'End the booking' : 'Open the booking',
+      };
+    });
+    return {
+      defCards: cards,
+      deployLead: admin
+        ? 'Clusters defined in Administration, Cluster deployment, each deployed by its own method. Open a booking to deploy the cluster, then to end the booking.'
+        : 'Clusters with their nodes and addresses ready. Book one: an admin deploys it for you, then you get its address, and its admin password in My secrets. At the end it is re-imaged: keep nothing on it.',
+      noDefs: cards.length ? '' : 'No cluster to deploy yet.',
+    };
   }
   calVals() {
     const s = this.state,
@@ -13669,7 +14072,9 @@ class Bookings extends Base {
       up = (o) => this.setState({ form: { ...this.state.form, ...o } }),
       t = bkToday(),
       max = BK().maxDays;
-    const open = BK().clusters.filter((c) => c.on);
+    const open = BK().clusters.filter((c) => c.on && !c.def),
+      isDef = !!f.def,
+      dd = isDef ? cdDefs().defs.find((x) => x.id === f.def) : null;
     const pick = open.map((c) => {
       const on = f.cl.includes(c.id),
         busy = BK()
@@ -13702,9 +14107,11 @@ class Bookings extends Base {
               ? 'A booking is at most ' + nOf(max, 'day', 'days') + '. Ask again for what comes next.'
               : f.size === 'part' && !(+f.cpu || +f.mem || +f.disk)
                 ? 'Say how much of the cluster: CPU cores, memory or storage.'
-                : why.length < 20
-                  ? 'Say why, in a sentence or two (at least 20 characters).'
-                  : '';
+                : isDef && cx.length
+                  ? 'These dates cross another booking of ' + (dd ? dd.name : 'this cluster') + ': choose other dates.'
+                  : why.length < 20
+                    ? 'Say why, in a sentence or two (at least 20 characters).'
+                    : '';
     const nextFree = () => {
       const len = bkDays(b) - 1;
       let st = f.start < t ? t : f.start;
@@ -13726,6 +14133,12 @@ class Bookings extends Base {
     ];
     return {
       pick,
+      formTitle: isDef ? 'Book ' + (dd ? dd.name : 'a cluster to deploy') : 'Book one or two clusters',
+      isDef,
+      notDef: !isDef,
+      defName: dd ? dd.name + ': ' + dd.n + ' nodes' + (dd.model ? ' ' + dd.model : '') + ', AOS ' + dd.aos + ', AHV ' + dd.ahv + ', VIP ' + dd.vip : '',
+      defInfo:
+        'An admin deploys it for you before the first day, in about 90 minutes. Then you get its address, and its admin password in My secrets. Nobody shares it with you. At the end an admin re-images it: keep nothing on it.',
       fStart: dateField(this, 'start', 'Start date', f.start, (v) => up({ start: v })),
       fEnd: dateField(this, 'end', 'End date', f.end, (v) => up({ end: v })),
       daysText: n > 0 ? nOf(n, 'day', 'days') + ', ends in the evening of the end date.' : '',
@@ -13759,11 +14172,13 @@ class Bookings extends Base {
       whyLeft: 500 - f.why.length + ' characters left',
       hasClash: cx.length > 0,
       clashes: cx.map(bkClashText),
-      clashTitle: 'These dates cross ' + (cx.length === 1 ? 'another booking' : cx.length + ' other bookings') + ': your booking will wait for an admin.',
+      clashTitle: isDef
+        ? 'These dates cross another booking of this cluster: choose other dates.'
+        : 'These dates cross ' + (cx.length === 1 ? 'another booking' : cx.length + ' other bookings') + ': your booking will wait for an admin.',
       nextFree,
       fErr: err,
       cantSend: !!err || s.busy,
-      sendLabel: cx.length ? 'Ask an admin' : 'Book',
+      sendLabel: cx.length && !isDef ? 'Ask an admin' : 'Book',
       closeForm: () => this.setState({ form: null, cal: null, typed: {} }),
       send: guard(async () => {
         if (err || this.state.busy) return;
@@ -13787,7 +14202,13 @@ class Bookings extends Base {
         if (!d) return;
         const nb = BK().list.find((x) => x.id === d.id);
         this.setState({ form: null, open: d.id, cal: null, typed: {} });
-        toast(d.st === 'wait' ? 'Sent: an admin answers' : 'Booked: ' + (nb ? bkTitle(nb) : 'the clusters') + (f.cl.length > 1 ? ' are' : ' is') + ' yours from ' + isoText(f.start));
+        toast(
+          isDef
+            ? 'Booked: an admin deploys ' + (dd ? dd.name : 'it') + ' for you before ' + isoText(f.start)
+            : d.st === 'wait'
+              ? 'Sent: an admin answers'
+              : 'Booked: ' + (nb ? bkTitle(nb) : 'the clusters') + (f.cl.length > 1 ? ' are' : ' is') + ' yours from ' + isoText(f.start),
+        );
       }),
     };
   }
@@ -13814,7 +14235,24 @@ class Bookings extends Base {
       ])
       .concat(b.reason ? [['Reason of the refusal', b.reason]] : []);
     const post = (path, body, ok) => act('POST', '/api/bookings/' + b.id + '/' + path, body, ok);
+    const dd = b.dep ? cdDefs().defs.find((x) => x.id === b.cl[0]) : null;
+    if (dd) {
+      // 2.2: a cluster to deploy: what it is instead of how much and which network
+      facts.splice(
+        2,
+        facts.length - 2,
+        ['Deployment', b.what],
+        ['Cluster', dd.n + ' nodes' + (dd.model ? ' ' + dd.model : '') + ', AOS ' + dd.aos + ', AHV ' + dd.ahv + (dd.where ? ', ' + dd.where : '')],
+        ['Addresses', 'Prism Element https://' + dd.vip + ':9440 · DSIP ' + dd.dsip + ' · VLAN ' + (dd.vlan || '?')],
+        ['Justification', b.why],
+      );
+      if (this.reading !== b.id) {
+        this.reading = b.id;
+        setTimeout(() => this.readRun(b.id, true), 0);
+      }
+    }
     return {
+      dp: dd ? this.dpVals(b, dd, guard, admin) : { on: false },
       o: {
         title: bkTitle(b),
         st,
@@ -13827,9 +14265,13 @@ class Bookings extends Base {
         log: b.log.map(bkLog),
         canAnswer: admin && b.st === 'wait' && !mine && b.end >= t,
         canEnd: mine && b.st === 'booked' && b.start <= t && b.end >= t,
-        canCancel: (mine || admin) && live && b.start > t,
+        canCancel: (mine || admin) && live && b.start > t && !(b.dep && (b.dep.made || b.dep.running)),
       },
-      back: () => this.setState({ open: null }),
+      back: () => {
+        clearTimeout(this.runT);
+        this.reading = null;
+        this.setState({ open: null, dp: null });
+      },
       reason: s.reason,
       onReason: (e) => this.setState({ reason: e.target.value.slice(0, 200) }),
       cantRefuse: !s.reason.trim(),
@@ -13845,6 +14287,114 @@ class Bookings extends Base {
         if (!s.cDel) return this.setState({ cDel: true });
         await post('cancel', undefined, 'Booking cancelled');
         this.setState({ cDel: false });
+      }),
+    };
+  }
+  // 2.2: deploy a cluster for its booking, follow the run, end the booking
+  dpVals(b, d, guard, admin) {
+    const s = this.state,
+      x = s.dp && s.dp.id === b.id ? s.dp : { id: b.id },
+      dep = b.dep,
+      running = x.running !== undefined ? x.running : dep.running,
+      made = x.made !== undefined ? x.made : dep.made,
+      ended = x.ended !== undefined ? x.ended : dep.ended,
+      r = x.run || null,
+      t = bkToday(),
+      on = x.on || d.nodes.map(() => true),
+      up = (o) => this.setState({ dp: { ...x, ...o } }),
+      how = x.how || 'reimage',
+      typed = x.typed || '';
+    const STEP = { ok: ['✓', '#14532d', 'Done: '], bad: ['✕', '#7a1712', 'Failed: '], warn: ['!', '#6b4300', 'To do by hand: '], run: ['…', '#2346e8', 'Going on: '] };
+    const WHAT = { deploy: 'Deployment', destroy: 'Destroy', reimage: 'Re-image', keep: 'Keep it' };
+    const okRun = r && r.state === 'ok',
+      badRun = r && (r.state === 'failed' || r.state === 'stopped');
+    const canDeploy = admin && b.st === 'booked' && !made && !running && !ended && b.end >= t;
+    const checked = x.chk && x.chkFor === JSON.stringify(on),
+      chkOk = checked && x.chk.every((l) => l.ok),
+      n = on.filter(Boolean).length;
+    const HOWS = [
+      [
+        'reimage',
+        'Re-image it',
+        'For the next booking. ' +
+          (d.meth === 'fnd' ? 'The Foundation VM images the nodes again through IPMI' : 'The cluster is destroyed from its first CVM, then Foundation Central images the nodes again') +
+          ': AOS ' +
+          d.aos +
+          ' and AHV ' +
+          d.ahv +
+          ', nothing left on them. About 60 to 90 minutes.',
+      ],
+      ['destroy', 'Destroy the cluster', 'Quicker: cluster stop and cluster destroy on its first CVM. The nodes keep their images, without a cluster; the next deployment images them anyway.'],
+      ['keep', 'Keep it', 'It stays as a cluster of the lab, in Components, and is no longer offered for booking. Its admin password changes, so the booking ends for ' + b.whoName + '.'],
+    ];
+    return {
+      on: true,
+      name: d.name,
+      title:
+        made && !running ? d.name + ' is deployed' : running ? WHAT[(r && r.what) || 'deploy'] + ' of ' + d.name + ', going on' : ended ? d.name + ': the booking is over' : 'Deployment of ' + d.name,
+      ready:
+        made && !running
+          ? 'Prism Element: https://' +
+            d.vip +
+            ':9440, as admin. ' +
+            (b.who === me()
+              ? 'Its password is in My secrets, as ' + d.name + ' admin.'
+              : 'Its password is in My secrets of ' + b.whoName + (admin ? ', and in the vault as ' + d.name + '-admin.' : '.'))
+          : '',
+      wait: !admin && !made && !running && !ended && b.st === 'booked' ? 'An admin deploys it before the first day. This page shows each step while it goes on.' : '',
+      canDeploy,
+      how: 'With ' + ((cdDefs().meth || {})[d.meth] || d.meth) + '. Check before running reads each node and the servers, and changes nothing.',
+      nodes: d.nodes.map((nd, i) => ({
+        id: 'dp-n-' + i,
+        name: nd.name,
+        pos: nd.pos,
+        on: on[i],
+        sub: 'IPMI ' + nd.ipmi + ' · host ' + nd.host + ' · CVM ' + nd.cvm,
+        toggle: () => up({ on: on.map((v, j) => (j === i ? !v : v)) }),
+      })),
+      busy: !!x.busy,
+      checkLabel: x.busy === 'check' ? 'Checking' : 'Check before running',
+      check: async () => {
+        up({ busy: 'check', chk: null });
+        try {
+          const res = await call('POST', '/api/bookings/' + b.id + '/deploy/check', { on });
+          this.setState({ dp: { ...this.state.dp, busy: '', chk: res.lines, chkFor: JSON.stringify(on) } });
+        } catch (e) {
+          this.setState({ dp: { ...this.state.dp, busy: '', chk: [{ k: 'Check', ok: false, t: e.message }], chkFor: JSON.stringify(on) } });
+        }
+      },
+      cantDeploy: !chkOk || n < 3 || !!x.busy,
+      deployHint: n < 3 ? 'Tick at least 3 nodes.' : !checked ? 'Check before running first.' : !chkOk ? 'Fix what failed, then check again.' : 'Checked again just before anything is sent.',
+      deploy: guard(async () => {
+        up({ busy: 'deploy' });
+        const res = await act('POST', '/api/bookings/' + b.id + '/deploy', { on }, 'Deployment started: follow it here');
+        this.setState({ dp: { ...this.state.dp, busy: '', chk: null } });
+        if (res) this.readRun(b.id, true);
+      }),
+      hasChk: canDeploy && !!x.chk,
+      chk: cdLines(x.chk),
+      hasRun: !!(r && r.steps && r.steps.length),
+      runTitle: r ? (WHAT[r.what] || r.what) + ', by ' + r.by + ', started ' + dateText(new Date(r.at).getTime()) : '',
+      steps: ((r && r.steps) || []).map((st) => {
+        const [m, c, word] = STEP[st.st] || STEP.run;
+        return { k: st.k, t: st.t, m, c, word: st.st === 'run' && !running ? 'Stopped: ' : word };
+      }),
+      runText: r && !running ? r.text || '' : '',
+      runBg: okRun ? '#e6f6ee' : badRun ? '#fde8e6' : '#eef1f8',
+      runFg: okRun ? '#07452f' : badRun ? '#7a0f15' : '#101a3a',
+      canEnd: admin && made && !running,
+      hows: HOWS.map(([k, name, hint]) => ({ id: 'dp-h-' + k, name, hint, on: how === k, pick: () => up({ how: k }) })),
+      needTyped: how !== 'keep',
+      typedLabel: 'Type ' + d.name + ' to confirm: its VMs and data are lost',
+      typed,
+      onTyped: (e) => up({ typed: e.target.value }),
+      endLabel: { reimage: 'Re-image it', destroy: 'Destroy the cluster', keep: 'Keep it' }[how],
+      cantEnd: (how !== 'keep' && typed.trim() !== d.name) || !!x.busy,
+      finish: guard(async () => {
+        up({ busy: 'end' });
+        const res = await act('POST', '/api/bookings/' + b.id + '/finish', { how, typed: typed.trim() }, 'Started: follow it here');
+        this.setState({ dp: { ...this.state.dp, busy: '', typed: '' } });
+        if (res) this.readRun(b.id, true);
       }),
     };
   }
@@ -16919,6 +17469,7 @@ const PAGES = {
   MyText,
   MyAdPassword,
   AdPasswords,
+  ClusterDeploy,
   ClusterNet,
   Bookings,
   Licences,

@@ -31,6 +31,7 @@ USERS = {
     "POST /api/subnet-requests", "GET /api/demands/{demand_id}/subnets", "POST /api/demands/{demand_id}/subnet", "POST /api/demands/{demand_id}/subnet/prism",
     # 2.2, AD passwords: my own, when an admin turned it on (checked inside)
     "GET /api/me/ad-password", "POST /api/me/ad-password",
+    "GET /api/bookings/{booking_id}/run",  # 2.2: the run of a cluster to deploy, for who booked it (checked inside) and admins
 }
 MANAGERS = {  # people in a group with the Manager right, whether they are admins or users
     "PUT /api/projects/{project_id}/critical", "PUT /api/projects/{project_id}/firm", "POST /api/due-requests/{request_id}/approve",

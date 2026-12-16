@@ -625,9 +625,55 @@ class Booking(Base):
     log: Mapped[str] = mapped_column(Sealed("booking.log"), default="[]")  # [[ISO time, what happened], ...]
     at: Mapped[dt.datetime] = When()
     changed: Mapped[dt.datetime] = When()
+    # 2.2, a cluster to deploy (clusters holds one ClusterDef id): its runs and what they made, as JSON, encrypted; no password.
+    # {"runs": [{"what": "deploy" | "reimage" | "destroy" | "keep", "state": "running" | "ok" | "failed", "steps": [...], ...}],
+    #  "cluster": component id, "acc": vault account id, "secret": personal secret id, "fc": imaged cluster uuid, "pins": {...}, "ended": how}
+    dep: Mapped[str | None] = mapped_column(Sealed("booking.dep"))
 
 
-CONTENT += [Booking]
+class ClusterDef(Base):
+    """2.2: a cluster that can be booked, then deployed by an admin (Administration, Cluster deployment).
+
+    Its nodes (one block, positions A to D) and its addresses, held in Network under the names of its parts while it is
+    not deployed, so that nobody takes them. Passwords are vault accounts: only their ids are here.
+    """
+    __tablename__ = "cluster_def"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(40), unique=True)  # the cluster's name, and of its parts: <name>-1, <name>-1-cvm
+    where: Mapped[str] = mapped_column(String(80), default="")  # the site, such as Paris · DC1
+    model: Mapped[str] = mapped_column(String(40), default="")
+    n: Mapped[int] = mapped_column(Integer, default=3)  # nodes
+    rf: Mapped[int] = mapped_column(Integer, default=2)
+    aos: Mapped[str] = mapped_column(String(30), default="")  # versions, as shown
+    ahv: Mapped[str] = mapped_column(String(30), default="")
+    aos_file: Mapped[str] = mapped_column(String(200), default="")  # the AOS package and the AHV ISO, as named on the image server
+    ahv_file: Mapped[str] = mapped_column(String(200), default="")
+    meth: Mapped[str] = mapped_column(String(3), default="fnd")  # fnd (Foundation VM), fc (Foundation Central API), ztf
+    serial: Mapped[str] = mapped_column(String(40), default="")  # the block serial
+    subnet_id: Mapped[str] = mapped_column(String(32), default="")  # the subnet of the hosts, CVMs, VIP and DSIP; no foreign key, as for components
+    host0: Mapped[str] = mapped_column(String(15), default="")  # first address of each kind; the next nodes take the next ones
+    cvm0: Mapped[str] = mapped_column(String(15), default="")
+    ipmi0: Mapped[str] = mapped_column(String(15), default="")
+    vip: Mapped[str] = mapped_column(String(15), default="")
+    dsip: Mapped[str] = mapped_column(String(15), default="")
+    ipmi_user: Mapped[str] = mapped_column(String(32), default="ADMIN")
+    ipmi_mode: Mapped[str] = mapped_column(String(4), default="same")  # same (one vault account) or node (one per node)
+    ipmi_acc: Mapped[str] = mapped_column(String(32), default="")
+    ipmi_per: Mapped[list] = mapped_column(Json, default=list)  # vault account ids, one per node
+    ipmi_rotate: Mapped[bool] = mapped_column(Boolean, default=False)  # a new IPMI password on each node after deployment
+    adm: Mapped[str] = mapped_column(String(3), default="gen")  # gen: a new admin password at each deployment; acc: always adm_acc
+    adm_acc: Mapped[str] = mapped_column(String(32), default="")
+    pc: Mapped[str] = mapped_column(String(32), default="")  # the Prism Central it is registered to, with ZTF
+    dns: Mapped[list] = mapped_column(Json, default=list)
+    ntp: Mapped[list] = mapped_column(Json, default=list)
+    domain: Mapped[str] = mapped_column(String(200), default="")
+    kept: Mapped[bool] = mapped_column(Boolean, default=False)  # kept as a cluster of the lab at the end of a booking: offered no more
+    pins: Mapped[dict] = mapped_column(Json, default=dict)  # certificates of the BMCs as first seen: {"10.0.0.61": "sha256 hex"}
+    at: Mapped[dt.datetime] = When()
+    changed: Mapped[dt.datetime] = When()
+
+
+CONTENT += [ClusterDef, Booking]
 
 
 # ---------- IT demands

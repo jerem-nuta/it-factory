@@ -144,7 +144,7 @@ def public(job: dict) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    """The HTTP API: /health, /jobs, /jobs/<id>, /jobs/<id>/log, /jobs/<id>/stop."""
+    """The HTTP API: /health, /jobs, /jobs/<id>, /jobs/<id>/log, /jobs/<id>/stop, /state/<cluster>/forget."""
     server_version = "it-factory-ztf"
     sys_version = ""
 
@@ -195,6 +195,16 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         if n > MAX_BODY:
             return self.answer(413, {"error": "1 MB at most."})
+        forget = re.fullmatch(r"/state/([^/]+)/forget", self.path)
+        if forget:  # the end of a booking: the next deployment of this cluster starts from an empty state
+            name = forget.group(1)
+            if not CLUSTER.match(name):
+                return self.answer(400, {"error": "cluster: letters, digits, dot, dash and underscore, 63 at most."})
+            with lock:
+                if any(j["cluster"] == name and j["state"] in ("queued", "running") for j in jobs.values()):
+                    return self.answer(409, {"error": f"A job for {name} is running: wait for its end."})
+                shutil.rmtree(os.path.join(STATE, name), ignore_errors=True)
+            return self.answer(200, {"ok": True, "cluster": name})
         stop = re.fullmatch(r"/jobs/([0-9a-f-]{36})/stop", self.path)
         if stop:
             with lock:
