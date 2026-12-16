@@ -37,7 +37,7 @@ wait_db() {
 
 primary() {
   builtin || die "Streaming replication here is for the built-in database. With your own PostgreSQL, use its replication (Patroni): DEPLOYMENT.md, Part 5."
-  docker compose ps -q db | grep -q . || die "Start IT Factory first: sudo docker compose up -d"
+  [ -n "$(docker compose ps -q db)" ] || die "Start IT Factory first: sudo docker compose up -d"
   [ "$(role)" = standby ] && die "This server is a standby. Run this on server A."
   read -rp "Address of server B (its IP address): " B
   ip_ok "$B" || die "$B is not an IP address."
@@ -49,7 +49,7 @@ primary() {
   [ -n "$NET" ] || die "The network it-factory_database was not found. Start IT Factory first."
 
   install -d -m 755 "$DIR"
-  if [ ! -s "$DIR/server.key" ] || ! openssl x509 -in "$DIR/server.crt" -noout -ext subjectAltName 2>/dev/null | grep -q "IP Address:$A$"; then
+  if [ ! -s "$DIR/server.key" ] || ! grep -q "IP Address:$A$" <<< "$(openssl x509 -in "$DIR/server.crt" -noout -ext subjectAltName 2>/dev/null)"; then
     # The certificate of this server for replication only. Server B checks it (verify-full): nobody can stand in for A.
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj "/CN=it-factory-replication" \
       -addext "subjectAltName=IP:$A" -keyout "$DIR/server.key" -out "$DIR/server.crt" 2>/dev/null

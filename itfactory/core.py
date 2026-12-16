@@ -96,6 +96,14 @@ class Ctx:
         return self.role == "Admin"
 
     @property
+    def is_maint(self) -> bool:
+        """2.3: a maintenance admin: the emergency account, a named local account, or a member of the maintenance group signed in with a phone code."""
+        if not hasattr(self, "_maint"):
+            p = self.row.person
+            self._maint = p == EMERGENCY or is_local(p) or (bool(self.row.code) and in_maint_group(self.s, self.row.dir_id, self.groups))
+        return self._maint
+
+    @property
     def is_manager(self) -> bool:
         """In a directory group that has the Manager right: marks projects critical and changes their due date.
 
@@ -142,10 +150,30 @@ def count(s: DbSession, person: str, way: str, result: str, ip: str) -> None:
     s.execute(q.on_conflict_do_update(index_elements=["person", "way", "result"], set_={"n": SignInCount.n + 1, "last": q.excluded.last, "ip": q.excluded.ip}))
 
 
+def maint_group(s: DbSession) -> dict:
+    """2.3: the directory group whose members are maintenance admins: {"dir", "name"}, or {} before one is chosen."""
+    g = get_setting(s, "maintgroup")
+    return g if g.get("dir") and g.get("name") else {}
+
+
+def in_maint_group(s: DbSession, dir_id: str, groups: list[str]) -> bool:
+    g = maint_group(s)
+    return bool(g) and g["dir"] == dir_id and g["name"].lower() in {x.partition("|")[2].lower() for x in groups if x.startswith(dir_id + "|")}
+
+
+def is_local(person: str) -> bool:
+    """A named local account (jeremie@local), not the emergency account."""
+    return person.endswith("@local") and person != EMERGENCY
+
+
 def role_for(s: DbSession, person: str, dir_id: str, groups: list[str]) -> str | None:
     """Admin, User, or None when this person may no longer come in. Looked up again at every request."""
     if person == EMERGENCY:
         return "Admin" if get_setting(s, "emergency", {"on": False}).get("on") else None
+    if is_local(person):  # 2.3: a named local account works as the emergency account does, with a name and a phone code
+        from .tables import LocalAccount
+        a = s.get(LocalAccount, person.removesuffix("@local"))
+        return "Admin" if a is not None and a.on else None
     directory = s.get(Directory, dir_id)
     if directory is None or not directory.on:
         return None
@@ -155,13 +183,15 @@ def role_for(s: DbSession, person: str, dir_id: str, groups: list[str]) -> str |
         from .access import teams_of
         if teams_of(s, [g for g in groups if g.startswith(dir_id + "|")]):
             rights = {"User"}  # being in a team also gives the User right
+    if not rights and in_maint_group(s, dir_id, groups):
+        rights = {"User"}  # 2.3: the maintenance group alone lets its members sign in
     return "Admin" if "Admin" in rights else "User" if rights else None
 
 
-def start_session(s: DbSession, response: Response, request: Request, person: str, name: str, dir_id: str, groups: list[str]) -> None:
+def start_session(s: DbSession, response: Response, request: Request, person: str, name: str, dir_id: str, groups: list[str], code: bool = False) -> None:
     token = secrets.token_urlsafe(32)
     s.execute(delete(Session).where(Session.created < now() - dt.timedelta(hours=config.SESSION_MAX_HOURS)))
-    s.add(Session(token=crypto.box().token_hash(token), person=person, name=name[:200], dir_id=dir_id, groups=groups))
+    s.add(Session(token=crypto.box().token_hash(token), person=person, name=name[:200], dir_id=dir_id, groups=groups, code=code))
     if person != EMERGENCY:
         p = s.get(Person, person)
         if p is None:
@@ -225,6 +255,15 @@ def signed_in(request: Request):
 def admin(c: Ctx = Depends(signed_in)) -> Ctx:
     if not c.is_admin:
         raise Stop(403, "Only an admin can do this.")
+    return c
+
+
+def maint(c: Ctx = Depends(signed_in)) -> Ctx:
+    """2.3: the pages of the Maintenance view. Checked on every address, not only in the menu; a refusal is written in Activity."""
+    if not c.is_maint:
+        c.audit("Maintenance page refused", f"{c.request.method} {c.request.url.path}"[:200], "not a maintenance admin" if c.is_admin else "not an admin")
+        c.s.commit()
+        raise Stop(403, "This page is for maintenance admins.", maint=False)
     return c
 
 

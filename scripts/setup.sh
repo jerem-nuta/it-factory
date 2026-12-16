@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # First installation on this server. It never replaces a key or a password that already exists.
-#   sudo bash scripts/setup.sh it-factory.myhomelab.local
+#   sudo bash scripts/setup.sh it-factory.myhomelab.local 10.68.40.70
+# 2.3: the second word is the moving address of IT Factory (a free address of this server's subnet), held by Keepalived:
+# the DNS name points to it, never to a server, so that servers can be added or lost later without changing the name.
+# Without it, IT Factory answers on this server's own address; scripts/ha.sh vip adds it later.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -33,4 +36,10 @@ fi
 chmod 600 .env
 # 2.2: where the add-ons keep their tokens (scripts/setup-ztf.sh). IT Factory reads it, read only.
 install -d -m 755 /etc/it-factory/addons
-docker compose config --quiet && echo "Ready.       Next: sudo docker compose up -d --build"
+VIP="${2:-}"
+if [ -z "$VIP" ] && [ -z "$(grep -E '^ITFACTORY_VIP=' .env | cut -d= -f2-)" ] && [ -t 0 ]; then
+  read -rp "Moving address of IT Factory, a free address of this subnet, such as 10.68.40.70 (Enter: none for now): " VIP
+fi
+docker compose config --quiet
+if [ -n "$VIP" ]; then bash scripts/ha.sh vip "$VIP"; fi
+echo "Ready.       Next: sudo docker compose up -d --build"

@@ -16,7 +16,7 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from .. import config, crypto, db, dbmove, directory, net, pki, sso, state, web
-from ..core import Ctx, Stop, admin, general, get_setting, moving, put_setting, record
+from ..core import Ctx, Stop, admin, general, get_setting, maint, moving, put_setting, record
 from ..net import Refused
 from ..tables import Audit, Directory, GroupRight, Session, new_id, now
 from .sign_in import open_directory
@@ -310,7 +310,7 @@ class Maint(BaseModel):
 
 
 @router.put("/maintenance")
-def set_maintenance(body: Maint, c: Ctx = Depends(admin)):
+def set_maintenance(body: Maint, c: Ctx = Depends(maint)):
     """Set maintenance: PUT /api/maintenance. Admins only."""
     from ..core import MAINT_TEXT, maintenance
     was = maintenance(c.s)
@@ -361,13 +361,13 @@ MOVE = ("Stop changes", "Copy everything", "Compare both copies", "Switch to the
 
 
 @router.post("/db/check")
-def check_database(body: Target, c: Ctx = Depends(admin)):
+def check_database(body: Target, c: Ctx = Depends(maint)):
     """Check database: POST /api/db/check. Admins only."""
     return {"steps": dbmove.check(_dsn(c, body), body.enc != "none")}
 
 
 @router.post("/db/move")
-def move_database(body: Target, c: Ctx = Depends(admin)):
+def move_database(body: Target, c: Ctx = Depends(maint)):
     """Move database: POST /api/db/move. Admins only."""
     dsn, who, ip = _dsn(c, body), c.me, (c.request.client.host if c.request.client else "")
     if not all(x["ok"] for x in dbmove.check(dsn, body.enc != "none")):
@@ -422,13 +422,13 @@ def _move(dsn: str, who: str, ip: str, label: str) -> None:
 
 
 @router.get("/db/job")
-def job(c: Ctx = Depends(admin)):
+def job(c: Ctx = Depends(maint)):
     """Job: GET /api/db/job. Admins only."""
     return {"steps": Job.steps, "state": Job.state, "error": Job.error}
 
 
 @router.post("/db/back")
-def go_back(c: Ctx = Depends(admin)):
+def go_back(c: Ctx = Depends(maint)):
     """Use the previous database again. What changed since the move stays in the new one."""
     dsn = db.previous_dsn()
     if not dsn:
@@ -445,7 +445,7 @@ def go_back(c: Ctx = Depends(admin)):
 
 
 @router.post("/db/forget")
-def forget(c: Ctx = Depends(admin)):
+def forget(c: Ctx = Depends(maint)):
     """Forget: POST /api/db/forget. Admins only.
 
     Activity: "Previous database forgotten".
@@ -461,7 +461,7 @@ class BackupIn(BaseModel):
 
 
 @router.post("/db/backup")
-def backup(body: BackupIn, c: Ctx = Depends(admin)):
+def backup(body: BackupIn, c: Ctx = Depends(maint)):
     """Backup: POST /api/db/backup. Admins only.
 
     Activity: "Backup downloaded".
@@ -474,7 +474,7 @@ def backup(body: BackupIn, c: Ctx = Depends(admin)):
 
 
 @router.post("/db/restore")
-def restore(file: UploadFile = File(), password: str = Form(), c: Ctx = Depends(admin)):
+def restore(file: UploadFile = File(), password: str = Form(), c: Ctx = Depends(maint)):
     """Restore: POST /api/db/restore. Admins only."""
     data = file.file.read(500_000_000)
     who, ip = c.me, (c.request.client.host if c.request.client else "")

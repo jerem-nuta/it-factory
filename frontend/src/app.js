@@ -10,8 +10,9 @@ import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hid
 import { LevelMap } from './levels.js';
 import { RunView, NeedView, TalkView, ClusterPage, VmPage, capLines } from './views22.js';
 const h = React.createElement;
+// 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
+const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Maintenance'];
 const RED = [
-  'Addons',
   'AdPasswords',
   'ClusterDeploy',
   'DemandForms',
@@ -23,7 +24,6 @@ const RED = [
   'ClusterNew',
   'Categories',
   'Types',
-  'Updates',
   'SubnetImport',
   'Teams',
   'CompAdmin',
@@ -31,9 +31,6 @@ const RED = [
   'Export',
   'NetAdmin',
   'SubnetEdit',
-  'Maintenance',
-  'Database',
-  'Replication',
   'General',
   'Settings',
   'Connection',
@@ -43,6 +40,8 @@ const RED = [
   'Activity',
 ];
 const TITLES = {
+  MaintAdmins: 'Maintenance admins',
+  MaintLocked: 'Maintenance',
   Demands: 'IT demands',
   SubnetAsk: 'Ask for a subnet',
   FreeSubnets: 'Free subnets',
@@ -1034,7 +1033,8 @@ class Base extends React.Component {
       isAdmin: S.role === 'Admin',
       codeMenu: !!S.code && S.code.rule !== 'no' && S.code.here,
       adMenu: !!(S.adpw && S.adpw.mine),
-      roleLabel: S.me.emergency ? 'Admin, emergency account' : S.role,
+      roleLabel: S.me.emergency ? 'Admin, emergency account' : S.me.local ? 'Admin, local account' : S.role,
+      mvOn: !!(S.mv && S.mv.on), // 2.3: the link to the Maintenance view
       userName: S.me.name,
       version: S.pub.version ? 'Version ' + S.pub.version : '',
       waiting: (S.role === 'Admin' && n) || '',
@@ -1362,7 +1362,7 @@ class Login extends Base {
       msgOnly: !hasForm && !!s.error,
       canEm: S.pub.emergency && S.pub.dirs.length > 0 && !s.newPw,
       toEm: () => this.setState({ em: !s.em, error: '', user: '', pass: '' }),
-      emLabel: s.em ? 'Sign in with your own account' : 'Use the emergency account',
+      emLabel: s.em ? 'Sign in with your own account' : 'Use a local account', // 2.3: emergency, or a named one such as jeremie
     };
   }
 }
@@ -11871,6 +11871,115 @@ class NameList extends Base {
   }
 }
 // ---------- Administration, Updates: the updater service of the server checks, installs and goes back; this page asks and watches
+// 2.3: Maintenance, Maintenance admins: the directory group of the Maintenance view, and the named local accounts
+class MaintAdmins extends Base {
+  state = { v: null, dir: '', name: '', newName: '', shown: '', shownName: '', busy: false };
+  componentDidMount() {
+    this.load();
+  }
+  componentWillUnmount() {
+    this.gone = true;
+  }
+  async load() {
+    try {
+      const v = await call('GET', '/api/maint-admins');
+      if (!this.gone) this.setState({ v, dir: (v.group && v.group.dir) || (v.dirs[0] && v.dirs[0].id) || '', name: (v.group && v.group.name) || '' });
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+  renderVals() {
+    const s = this.state,
+      v = s.v || { dirs: [], locals: [], group: {}, me: '' },
+      d = v.dirs.find((x) => x.id === s.dir) || { groups: [] };
+    const g = v.group || {};
+    const changed = s.name.trim() && (s.name.trim() !== g.name || s.dir !== g.dir);
+    const locals = [
+      {
+        name: 'emergency@local',
+        note: 'The emergency account: no phone code, by design',
+        code: 'never',
+        last: v.emergencyLast ? dateText(new Date(v.emergencyLast).getTime()) : 'never',
+        canRemove: false,
+      },
+    ].concat(
+      v.locals.map((a) => ({
+        name: a.name,
+        note: 'Named local account, added by ' + (a.by || '?'),
+        code: a.code ? 'set' : 'at its first sign-in',
+        last: a.last ? dateText(new Date(a.last).getTime()) : 'never',
+        canRemove: a.name !== v.me,
+        removeAria: 'Remove ' + a.name,
+        remove: async () => {
+          if (!window.confirm('Remove ' + a.name + '? Its sessions end and its phone code goes.')) return;
+          try {
+            const nv = await call('DELETE', '/api/local-accounts/' + encodeURIComponent(a.name));
+            this.setState({ v: nv });
+            toast(a.name + ' removed');
+          } catch (e) {
+            toast(e.message);
+          }
+        },
+      })),
+    );
+    return {
+      groupNow: g.name ? 'Today: ' + g.name + ' in ' + ((v.dirs.find((x) => x.id === g.dir) || {}).name || '?') + '.' : 'No group yet: only the local accounts are maintenance admins.',
+      dirs: v.dirs,
+      dir: s.dir,
+      onDir: (e) => this.setState({ dir: e.target.value }),
+      name: s.name,
+      onName: (e) => this.setState({ name: e.target.value }),
+      seen: d.groups,
+      cantSave: !changed || s.busy,
+      saveGroup: async () => {
+        this.setState({ busy: true });
+        try {
+          const nv = await call('PUT', '/api/maint-admins', { dir: s.dir, name: s.name.trim() });
+          this.setState({ v: nv, busy: false });
+          toast('Saved: ' + s.name.trim() + ' sees the Maintenance view');
+        } catch (e) {
+          this.setState({ busy: false });
+          toast(e.message);
+        }
+      },
+      locals,
+      newName: s.newName,
+      onNew: (e) => this.setState({ newName: e.target.value.toLowerCase() }),
+      cantAdd: !/^[a-z][a-z0-9.-]{1,30}(@local)?$/.test(s.newName.trim()) || s.busy,
+      addLocal: async () => {
+        try {
+          const r = await call('POST', '/api/local-accounts', { name: s.newName.trim() });
+          this.setState({ v: r, newName: '', shown: r.password, shownName: r.name });
+        } catch (e) {
+          toast(e.message);
+        }
+      },
+      shown: s.shown,
+      shownName: s.shownName,
+      copyShown: () => copyText(s.shown, 'The password'),
+      hideShown: () => this.setState({ shown: '', shownName: '' }),
+    };
+  }
+}
+// 2.3: the address of a Maintenance page, for someone outside the Maintenance view
+class MaintLocked extends Base {
+  componentDidMount() {
+    call('GET', '/api/maint-admins').catch(() => {}); // the server writes the refusal in Activity
+  }
+  renderVals() {
+    const need = !!(S.mv && S.mv.needCode);
+    return {
+      why: need
+        ? 'You are in the group of maintenance admins, but you signed in without your phone code. Sign in again: the code is asked, then the Maintenance view opens.'
+        : S.role === 'Admin'
+          ? 'You are an admin, but not a maintenance admin. Deployment and recovery, Updates, Add-ons, Replication, Database and Maintenance mode are in the Maintenance view, for the directory group that maintenance admins choose and for local accounts.'
+          : 'This page is in the Maintenance view, for maintenance admins.',
+      backTo: S.role === 'Admin' ? 'Settings' : 'Main',
+      needCode: need,
+      signOut,
+    };
+  }
+}
 class Updates extends Base {
   state = { info: null, job: null, st: null, file: '', warn: '', away: false, busy: false, upErr: '' };
   componentDidMount() {
@@ -17921,6 +18030,8 @@ class Replication extends Base {
 }
 
 const PAGES = {
+  MaintAdmins,
+  MaintLocked,
   Addons,
   Demands,
   SubnetAsk,
@@ -18162,6 +18273,7 @@ class App extends React.Component {
         if (c && c.part && !S.unfold.includes(c.part)) S.unfold = S.unfold.concat(c.part);
       }
     }
+    if (S.ready && MAINT_PAGES.includes(p) && PAGES[p] && !(S.mv && S.mv.on)) return 'MaintLocked';
     return !S.ready ? (p === 'Code' && S.pending ? 'Code' : 'Login') : !PAGES[p] || p === 'Login' || (S.role === 'User' && RED.includes(p)) ? 'Main' : p;
   }
   async componentDidMount() {
@@ -18230,7 +18342,8 @@ class App extends React.Component {
             h('strong', null, admin ? 'Maintenance is on. ' : 'Read only. '),
             admin ? (m.mode === 'closed' ? 'Users see the maintenance page.' : 'Users can look but not change anything.') : m.msg + ' ' + endText(m.until),
           ),
-          admin &&
+          S.mv &&
+            S.mv.on && // 2.3: Maintenance mode is in the Maintenance view
             p !== 'Maintenance' &&
             p !== 'Database' &&
             h('button', { type: 'button', onClick: () => act('PUT', '/api/maintenance', { on: false, mode: m.mode, msg: m.msg }, 'Maintenance is off') }, 'Turn off'),

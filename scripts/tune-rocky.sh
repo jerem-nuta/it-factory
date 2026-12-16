@@ -38,7 +38,7 @@ check() {
   [ "$disk_gb" -ge 40 ] && say "40 GB free or more for Docker and the database ($root: $disk_gb GB)" ok || say "40 GB free for $root" no "$disk_gb GB: a second disk of 100 GB, XFS, on /data"
   [ "$(findmnt -no FSTYPE --target "$root" 2>/dev/null)" = xfs ] && say "$root is on XFS" ok || say "$root is on XFS" no "$(findmnt -no FSTYPE --target "$root" 2>/dev/null)"
   if [[ "$root" == /data/* ]]; then
-    systemctl show docker -p RequiresMountsFor --value 2>/dev/null | grep -qw /data && say "Docker waits for /data (it never starts on an empty folder)" ok || say "Docker waits for /data" no "missing /etc/systemd/system/docker.service.d/it-factory-data.conf: step 1.0"
+    grep -qw /data <<< "$(systemctl show docker -p RequiresMountsFor --value 2>/dev/null)" && say "Docker waits for /data (it never starts on an empty folder)" ok || say "Docker waits for /data" no "missing /etc/systemd/system/docker.service.d/it-factory-data.conf: step 1.0"
   fi
   sys_gb=$(df -BG --output=avail / 2>/dev/null | tail -1 | tr -dc 0-9) || true; sys_gb=${sys_gb:-0}
   [ "$sys_gb" -ge 5 ] && say "5 GB free or more on the system disk, for the backups and the logs (/: $sys_gb GB)" ok || say "5 GB free on the system disk" no "$sys_gb GB: copy the old backups off, then delete them"

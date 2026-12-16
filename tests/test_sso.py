@@ -88,7 +88,7 @@ def test_saml(anyone, sign):
     i, relay = begin(anyone)
     r = finish(anyone, answer(i, sign=sign), relay)
     assert r.status_code == 303 and r.headers["location"] == "/#Main", message(r)
-    assert anyone.state()["me"] == {"id": "zoe@authentik", "name": "Zoé Test", "emergency": False} and anyone.state()["role"] == "User"
+    assert anyone.state()["me"] == {"id": "zoe@authentik", "name": "Zoé Test", "emergency": False, "local": False} and anyone.state()["role"] == "User"
     assert any("zoe@authentik Signed in Authentik User" in x for x in audit())
 
 

@@ -101,6 +101,16 @@ if [ -n "$(docker compose ps -q app 2>/dev/null)" ]; then
   R=$(docker compose exec -T app python -c "import urllib.request,json;print(json.load(urllib.request.urlopen('http://127.0.0.1:8080/health'))['status'])" 2>/dev/null)
   [ "$R" = ok ] && say "/health says ok (what Keepalived and HAProxy ask)" ok || say "/health says ok (what Keepalived and HAProxy ask)" no "${R:-no answer}"
 fi
+# 2.3: the moving address (scripts/ha.sh vip)
+VIP=$(get ITFACTORY_VIP)
+if [ -n "$VIP" ]; then
+  systemctl is-active -q keepalived && say "Keepalived keeps the moving address $VIP" ok || say "Keepalived keeps the moving address $VIP" no "it is stopped: sudo systemctl start keepalived"
+  if [ -n "$(ip -o -4 addr show to "$VIP" 2>/dev/null)" ]; then echo "INFO    this server holds the moving address $VIP"; else echo "INFO    another server holds the moving address $VIP (or none: sudo bash scripts/ha.sh status)"; fi
+  R=$(getent hosts "$HOST" | awk '{print $1}' | head -1)
+  [ "$R" = "$VIP" ] && say "the name $HOST points to the moving address" ok || say "the name $HOST points to the moving address" no "it gives ${R:-nothing}: point it to $VIP"
+else
+  echo "INFO    no moving address: people reach IT Factory at this server's own address (sudo bash scripts/ha.sh vip 10.68.40.70)"
+fi
 # The updater is optional: without it, updates are installed with git pull (DEPLOYMENT.md, Part 3).
 if systemctl is-enabled it-factory-updater.path >/dev/null 2>&1; then
   [ -f /var/lib/it-factory-updates/updater.json ] && [ -s /etc/it-factory/update-signers ] && say "the updater is ready" ok || say "the updater is ready" no "run: sudo bash scripts/install-updater.sh"

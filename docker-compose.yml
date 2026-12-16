@@ -21,6 +21,7 @@ services:
       ITFACTORY_PLATFORM: docker
       ITFACTORY_COPY_NAME: ${ITFACTORY_COPY_NAME:-it-factory}  # 2.0: the name of this copy in Administration, Replication (two servers: one name each)
       ITFACTORY_ZTF_URL: http://ztf:8790  # 2.2: the ZTF container, when COMPOSE_PROFILES has "ztf"
+      ITFACTORY_VIP: ${ITFACTORY_VIP:-}  # 2.3: the moving address (scripts/ha.sh vip), shown in Deployment and recovery
       HTTP_PORT: ${HTTP_PORT:-80}
       HTTPS_PORT: ${HTTPS_PORT:-443}
       TZ: ${TZ:-Europe/Paris}

@@ -20,10 +20,10 @@ def updater_here(box):
     (box / "updater.json").write_text(json.dumps({"updater": "1", "signers": ["jerem@dev01 (SHA256:abc)"]}))
 
 
-def test_without_the_updater_nothing_can_be_sent(admin, box):
-    st = admin.get("/api/updates").json()
+def test_without_the_updater_nothing_can_be_sent(maint, box):
+    st = maint.get("/api/updates").json()
     assert st["ready"] is False and st["version"] == __version__
-    assert admin.post("/api/updates", files={"file": ("a.bundle", b"x")}).status_code == 503
+    assert maint.post("/api/updates", files={"file": ("a.bundle", b"x")}).status_code == 503
 
 
 def test_only_admins(user, box):
@@ -32,21 +32,21 @@ def test_only_admins(user, box):
     assert user.post("/api/updates", files={"file": ("a.bundle", b"x")}).status_code == 403
 
 
-def test_upload_check_install_back(admin, box):
+def test_upload_check_install_back(maint, box):
     updater_here(box)
-    st = admin.get("/api/updates").json()
+    st = maint.get("/api/updates").json()
     assert st["ready"] and st["signers"] == ["jerem@dev01 (SHA256:abc)"] and st["history"] == []
-    job = admin.post("/api/updates", files={"file": ("it-factory-1.0g-signed.bundle", b"bundle bytes")}).json()["id"]
+    job = maint.post("/api/updates", files={"file": ("it-factory-1.0g-signed.bundle", b"bundle bytes")}).json()["id"]
     assert (box / "inbox" / f"{job}.bundle").read_bytes() == b"bundle bytes"
-    assert json.loads((box / "requests" / f"{job}.json").read_text()) == {"id": job, "action": "check", "by": "alice@lab.test"}
-    assert admin.get(f"/api/updates/{job}").json()["state"] == "waiting"
-    assert admin.post(f"/api/updates/{job}/install").status_code == 409  # not checked yet
+    assert json.loads((box / "requests" / f"{job}.json").read_text()) == {"id": job, "action": "check", "by": "emergency@local"}
+    assert maint.get(f"/api/updates/{job}").json()["state"] == "waiting"
+    assert maint.post(f"/api/updates/{job}/install").status_code == 409  # not checked yet
     (box / "status" / f"{job}.json").write_text(json.dumps({"id": job, "state": "checked", "version": "1.0g"}))
-    assert admin.post(f"/api/updates/{job}/install").status_code == 200
+    assert maint.post(f"/api/updates/{job}/install").status_code == 200
     assert json.loads((box / "requests" / f"{job}.json").read_text())["action"] == "install"
     assert any("Update asked" in a for a in audit())
-    assert admin.post("/api/updates/back").status_code == 409  # nothing installed through the page yet
+    assert maint.post("/api/updates/back").status_code == 409  # nothing installed through the page yet
     (box / "history.json").write_text(json.dumps([{"ver": "1.0g", "prev": "x", "backup": "backups/b.dump"}]))
-    back = admin.post("/api/updates/back").json()["id"]
+    back = maint.post("/api/updates/back").json()["id"]
     assert json.loads((box / "requests" / f"{back}.json").read_text())["action"] == "back"
-    assert admin.get("/api/updates/../../etc").status_code == 404 and admin.get("/api/updates/zz").status_code == 404
+    assert maint.get("/api/updates/../../etc").status_code == 404 and maint.get("/api/updates/zz").status_code == 404

@@ -59,7 +59,7 @@ def needs(route, what, seen=None):
 
 
 def fill(path):
-    for name in ("task_id", "account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id", "team_id", "ask_id", "project_id", "link_id", "file_id"):
+    for name in ("task_id", "name", "job_id", "account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id", "team_id", "ask_id", "project_id", "link_id", "file_id"):
         path = path.replace("{%s}" % name, "0" * 16)
     return path.replace("{ip}", "10.0.0.1").replace("{part}", "cert")
 
@@ -72,8 +72,19 @@ def test_every_address_is_in_one_list():
     from itfactory.routes import workflows
     admins = {k for k, r in API.items() if needs(r, core.admin)}
     managers = {k for k, r in API.items() if needs(r, workflows.manager)}
+    maints = {k for k, r in API.items() if needs(r, core.maint)}  # 2.3: the Maintenance view
     assert managers == MANAGERS
-    assert set(API) - admins - managers - OPEN == USERS
+    assert {k.split(" ")[1].split("/")[2] for k in maints} == {"updates", "addons", "addons", "flows-settings", "replication", "db", "maintenance", "maint-admins", "local-accounts"}
+    assert set(API) - admins - managers - maints - OPEN == USERS
+
+
+def test_maintenance_addresses_refuse_admins_and_users(admin, user):
+    for name, route in API.items():
+        if needs(route, core.maint):
+            method, path = name.split(" ")
+            for b in (admin, user):
+                r = b.request(method, fill(path), json={} if method != "GET" else None)
+                assert r.status_code == 403 and r.json().get("maint") is False, (name, r.status_code, r.text[:200])
 
 
 @pytest.mark.parametrize("name", sorted(set(API) - OPEN))

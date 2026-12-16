@@ -8,12 +8,12 @@ import zoneinfo
 from sqlalchemy import func, select
 
 from . import __version__, access, config, db, net, replication, scanner
-from .core import Ctx, general, get_setting, maintenance, rules
+from .core import EMERGENCY, Ctx, general, get_setting, in_maint_group, is_local, maintenance, rules
 from .routes import names as name_lists
 from .routes import adpasswords, bookings, demands, freesubnets, licences, network, vpcs
 from .routes.codes import my_code
 from .routes.look import look, look_admin
-from .tables import (AccessRequest, Account, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
+from .tables import (AccessRequest, Account, LocalAccount, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
                      DueRequest, Element, GroupRight, IpAddress, Person, PersonalSecret, Project, ProjectFile, ProjectLink, ProjectLog,
                      ProjectRequest, ProjectRequestFile, Server, Subnet, Team)
 
@@ -227,7 +227,9 @@ def build(c: Ctx) -> dict:
     models = s.execute(select(ApiModel.id, ApiModel.name, ApiModel.ver, ApiModel.titles).order_by(func.lower(ApiModel.name))).all()
     titles = {m.id: m.titles for m in models}
     out = {
-        "me": {"id": c.me, "name": c.name, "emergency": c.row.dir_id == "local"},
+        "me": {"id": c.me, "name": c.name, "emergency": c.me == EMERGENCY, "local": is_local(c.me)},
+        # 2.3: the Maintenance view; a member of its group signed in without a phone code is told to sign in again
+        "mv": {"on": c.is_maint, "needCode": not c.is_maint and in_maint_group(s, c.row.dir_id, c.groups)},
         "code": my_code(c),
         "rules": rules(s),
         "role": c.role, "app": g["name"], "envNames": config.ENVIRONMENTS,
@@ -286,4 +288,5 @@ def public(s) -> dict:
     e = get_setting(s, "emergency", {"on": False})
     return {"app": general(s)["name"], "version": __version__, "maint": {"on": m["on"], "mode": m["mode"], "msg": m["msg"], "until": m["until"]},
             "dirs": [{"id": d.id, "name": d.name, "type": d.type} for d in s.scalars(select(Directory).where(Directory.on).order_by(Directory.created))],
-            "emergency": bool(e.get("on")), "look": look(s)}
+            # 2.3: the sign-in page offers the local accounts when the emergency account is on, or a named local account exists
+            "emergency": bool(e.get("on")) or bool(s.scalar(select(func.count()).select_from(LocalAccount).where(LocalAccount.on))), "look": look(s)}

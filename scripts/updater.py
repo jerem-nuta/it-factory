@@ -123,7 +123,7 @@ def signers() -> list[str]:
     return out
 
 
-SHOWN = ("COMPOSE_PROFILES", "FLOWS_ADDRESS", "FLOWS_PORT", "ZTF_IMAGE", "ZTF_BASE_IMAGE")  # never a password of .env
+SHOWN = ("COMPOSE_PROFILES", "FLOWS_ADDRESS", "FLOWS_PORT", "ZTF_IMAGE", "ZTF_BASE_IMAGE", "ITFACTORY_VIP")  # never a password of .env
 
 
 def env() -> dict:
@@ -143,8 +143,19 @@ def env() -> dict:
 def hello() -> None:
     """Tell IT Factory the updater is here, which keys may sign, and which add-ons are on."""
     e = env()
+    vip = e.get("ITFACTORY_VIP", "")
     write(f"{U}/updater.json", {"updater": VERSION, "signers": signers(), "at": now(), "app": APP,
-                                "profiles": [p for p in e.pop("COMPOSE_PROFILES", "").split(",") if p], "env": e})
+                                "profiles": [p for p in e.pop("COMPOSE_PROFILES", "").split(",") if p], "env": e,
+                                "vip": {"address": vip, "here": holds(vip)} if vip else {}})
+
+
+def holds(address: str) -> bool:
+    """2.3: whether this server holds the moving address now (the app in its container cannot see the host's addresses)."""
+    try:
+        out = subprocess.run(["ip", "-o", "-4", "addr", "show", "to", address], capture_output=True, text=True, timeout=5).stdout  # noqa: S603, S607  fixed command
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return bool(out.strip())
 
 
 def addon(job: str, by: str, name: str, turn: str) -> None:

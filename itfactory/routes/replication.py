@@ -1,4 +1,4 @@
-"""Administration, Replication (2.0). Admins only.
+"""Administration, Replication (2.0). Maintenance admins only.
 
 The copies of the app, the streaming replica, the standby from backups, and the encrypted export to S3.
 See replication.py for the four designs.
@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from .. import replication
-from ..core import Ctx, Stop, admin, get_setting, put_setting
+from ..core import Ctx, Stop, get_setting, maint, put_setting
 from ..net import Refused
 from ..tables import now
 
@@ -29,8 +29,8 @@ def view(c: Ctx) -> dict:
 
 
 @router.get("/replication")
-def status(c: Ctx = Depends(admin)):
-    """What the Replication page shows: copies, streaming replica, standby, S3 export. Admins only."""
+def status(c: Ctx = Depends(maint)):
+    """What the Replication page shows: copies, streaming replica, standby, S3 export. Maintenance admins only."""
     return view(c)
 
 
@@ -67,7 +67,7 @@ def _settings(c: Ctx, body: S3In) -> tuple[dict, dict]:
 
 
 @router.put("/replication/s3")
-def save_s3(body: S3In, c: Ctx = Depends(admin)):
+def save_s3(body: S3In, c: Ctx = Depends(maint)):
     """Save the S3 export settings. Activity: "S3 export settings changed" (never the keys)."""
     new, sec = _settings(c, body)
     put_setting(c.s, "s3", new, json.dumps(sec))
@@ -77,8 +77,8 @@ def save_s3(body: S3In, c: Ctx = Depends(admin)):
 
 
 @router.post("/replication/s3/test")
-def test_s3(c: Ctx = Depends(admin)):
-    """Write a small file in the bucket, list it, delete it: proves the address, the keys and the rights. Admins only."""
+def test_s3(c: Ctx = Depends(maint)):
+    """Write a small file in the bucket, list it, delete it: proves the address, the keys and the rights. Maintenance admins only."""
     cfg, _ = replication.s3_settings(c.s)
     try:
         b = replication.bucket(c.s)
@@ -97,7 +97,7 @@ def test_s3(c: Ctx = Depends(admin)):
 
 
 @router.post("/replication/s3/export")
-def export(c: Ctx = Depends(admin)):
+def export(c: Ctx = Depends(maint)):
     """Send an export now. Activity: "Export sent to S3" or "Export to S3 failed"."""
     who, ip = c.me, c.request.client.host if c.request.client else ""
     c.s.commit()
@@ -110,8 +110,8 @@ def export(c: Ctx = Depends(admin)):
 
 
 @router.post("/replication/s3/list")
-def listing(c: Ctx = Depends(admin)):
-    """The exports in the bucket, newest first. Admins only."""
+def listing(c: Ctx = Depends(maint)):
+    """The exports in the bucket, newest first. Maintenance admins only."""
     cfg, _ = replication.s3_settings(c.s)
     try:
         objs = replication.bucket(c.s).list(replication.prefix(cfg) + "it-factory-")

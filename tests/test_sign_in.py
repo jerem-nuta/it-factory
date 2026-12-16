@@ -9,7 +9,8 @@ def test_right_password(anyone):
     assert r.status_code == 200 and r.json() == {"role": "User"}
     cookie = r.headers["set-cookie"].lower()
     assert "httponly" in cookie and "secure" in cookie and "samesite=lax" in cookie
-    assert anyone.state()["me"] == {"id": f"bob@{DOMAIN}", "name": "Bob User", "emergency": False}
+    assert anyone.state()["me"] == {"id": f"bob@{DOMAIN}", "name": "Bob User", "emergency": False, "local": False}
+    assert anyone.state()["mv"] == {"on": False, "needCode": False}
 
 
 def test_wrong_password_and_unknown_person_look_the_same(anyone):
@@ -112,14 +113,15 @@ def test_security_headers_and_redirect(anyone):
     assert anyone.get("http://it-factory.test/health").status_code == 200
 
 
-def test_maintenance(user, admin):
-    assert admin.put("/api/maintenance", json={"on": True, "mode": "ro", "msg": "Soon"}).status_code == 200
+def test_maintenance(user, admin, maint):
+    assert admin.put("/api/maintenance", json={"on": True, "mode": "ro", "msg": "Soon"}).status_code == 403  # 2.3: the Maintenance view
+    assert maint.put("/api/maintenance", json={"on": True, "mode": "ro", "msg": "Soon"}).status_code == 200
     assert user.get("/api/state").status_code == 200
     assert user.post("/api/secrets", json={"kind": "password", "name": "x", "value": "y"}).status_code == 423
-    admin.put("/api/maintenance", json={"on": True, "mode": "closed", "msg": "Closed"})
+    maint.put("/api/maintenance", json={"on": True, "mode": "closed", "msg": "Closed"})
     r = user.get("/api/state")
     assert r.status_code == 503 and r.json()["closed"]["msg"] == "Closed" and admin.get("/api/state").status_code == 200
-    admin.put("/api/maintenance", json={"on": False})
+    maint.put("/api/maintenance", json={"on": False})
     assert user.get("/api/state").status_code == 200
 
 

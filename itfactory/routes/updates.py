@@ -12,7 +12,7 @@ import secrets
 from fastapi import APIRouter, Depends, File, UploadFile
 
 from .. import __version__, config, relay, tasks
-from ..core import Ctx, Stop, admin
+from ..core import Ctx, Stop, maint
 
 router = APIRouter(prefix="/api")
 MAX = 100 * 1024 * 1024
@@ -69,8 +69,8 @@ def _job(job_id: str, s=None) -> dict:
 
 
 @router.get("/updates")
-def updates(c: Ctx = Depends(admin)):
-    """Updates: GET /api/updates. Admins only."""
+def updates(c: Ctx = Depends(maint)):
+    """Updates: GET /api/updates. Maintenance admins only."""
     hello = _read("updater.json", {})
     jobs = []
     try:
@@ -84,8 +84,8 @@ def updates(c: Ctx = Depends(admin)):
 
 
 @router.post("/updates")
-def upload(file: UploadFile = File(), server: str | None = None, c: Ctx = Depends(admin)):
-    """Upload: POST /api/updates. Admins only.
+def upload(file: UploadFile = File(), server: str | None = None, c: Ctx = Depends(maint)):
+    """Upload: POST /api/updates. Maintenance admins only.
 
     Activity: "Update file sent to check".
     """
@@ -101,14 +101,14 @@ def upload(file: UploadFile = File(), server: str | None = None, c: Ctx = Depend
 
 
 @router.get("/updates/{job_id}")
-def job(job_id: str, c: Ctx = Depends(admin)):
-    """Job: GET /api/updates/{job_id}. Admins only. 2.3: also a job of another server, from its task."""
+def job(job_id: str, c: Ctx = Depends(maint)):
+    """Job: GET /api/updates/{job_id}. Maintenance admins only. 2.3: also a job of another server, from its task."""
     return _job(job_id, c.s)
 
 
 @router.post("/updates/{job_id}/install")
-def install(job_id: str, c: Ctx = Depends(admin)):
-    """Install: POST /api/updates/{job_id}/install. Admins only. On the server that checked the file.
+def install(job_id: str, c: Ctx = Depends(maint)):
+    """Install: POST /api/updates/{job_id}/install. Maintenance admins only. On the server that checked the file.
 
     Activity: "Update asked".
     """
@@ -123,8 +123,8 @@ def install(job_id: str, c: Ctx = Depends(admin)):
 
 
 @router.post("/updates/back")
-def go_back(server: str | None = None, c: Ctx = Depends(admin)):
-    """Go back: POST /api/updates/back. Admins only.
+def go_back(server: str | None = None, c: Ctx = Depends(maint)):
+    """Go back: POST /api/updates/back. Maintenance admins only.
 
     Activity: "Going back asked".
     """

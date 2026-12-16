@@ -7,6 +7,7 @@ what only reads (scans, Prism readings) and says where the rest stopped (automat
 import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -18,6 +19,8 @@ from test_2_2_cluster_deploy import book, dl, new_def, run  # noqa: F401  dl is 
 
 from itfactory import automation, db, deploycl, relay, scanner, tasks
 from itfactory.tables import Task
+
+BASH = shutil.which("bash") or "/bin/bash"
 
 
 def age(task_id: str, minutes: int = 4, server: str | None = None) -> None:
@@ -309,7 +312,7 @@ def test_pool_sizes_come_from_the_environment(monkeypatch):
 
 # ---------- requests for the updater of one server
 
-def test_a_request_for_another_servers_updater_goes_through_the_database(admin, tmp_path, monkeypatch):
+def test_a_request_for_another_servers_updater_goes_through_the_database(maint, tmp_path, monkeypatch):
     from itfactory import config
     one, two = tmp_path / "itf-1", tmp_path / "itf-2"
     for box in (one, two):
@@ -322,32 +325,32 @@ def test_a_request_for_another_servers_updater_goes_through_the_database(admin, 
     relay.tick()  # itf-2 says its updater is ready
     me["name"] = "itf-1"
     monkeypatch.setattr(config, "UPDATES_DIR", str(one))
-    assert admin.post("/api/updates?server=itf-9", files={"file": ("x.bundle", b"x")}).status_code == 404
-    r = admin.post("/api/updates?server=itf-2", files={"file": ("it-factory-2.3a-signed.bundle", b"bundle bytes")})
+    assert maint.post("/api/updates?server=itf-9", files={"file": ("x.bundle", b"x")}).status_code == 404
+    r = maint.post("/api/updates?server=itf-2", files={"file": ("it-factory-2.3a-signed.bundle", b"bundle bytes")})
     assert r.status_code == 200, r.text
     job = r.json()["id"]
-    assert list((one / "requests").iterdir()) == [] and admin.get(f"/api/updates/{job}").json()["state"] == "waiting"
+    assert list((one / "requests").iterdir()) == [] and maint.get(f"/api/updates/{job}").json()["state"] == "waiting"
     assert sql("SELECT length(data) FROM relay_file")[0][0] == 12
-    assert set(admin.get("/api/updates").json()["servers"]) == {"itf-2"}
+    assert set(maint.get("/api/updates").json()["servers"]) == {"itf-2"}
     me["name"] = "itf-2"  # the app of itf-2, a few seconds later
     monkeypatch.setattr(config, "UPDATES_DIR", str(two))
     relay.tick()
     assert (two / "inbox" / f"{job}.bundle").read_bytes() == b"bundle bytes" and sql("SELECT count(*) FROM relay_file")[0][0] == 0
-    assert json.loads((two / "requests" / f"{job}.json").read_text()) == {"id": job, "action": "check", "by": "alice@lab.test"}
+    assert json.loads((two / "requests" / f"{job}.json").read_text()) == {"id": job, "action": "check", "by": "emergency@local"}
     (two / "status" / f"{job}.json").write_text(json.dumps({"id": job, "state": "checked", "version": "2.3a", "checks": []}))
     relay.tick()
     me["name"] = "itf-1"
     monkeypatch.setattr(config, "UPDATES_DIR", str(one))
-    st = admin.get(f"/api/updates/{job}").json()
+    st = maint.get(f"/api/updates/{job}").json()
     assert st["state"] == "checked" and st["version"] == "2.3a"
-    assert admin.post(f"/api/updates/{job}/install").status_code == 200  # on the server that checked it
+    assert maint.post(f"/api/updates/{job}/install").status_code == 200  # on the server that checked it
     assert task(job)["server"] == "itf-2" and task(job)["state"] == "queued" and task(job)["title"] == "Install 2.3a on itf-2"
     assert list((one / "requests").iterdir()) == []
 
 
 # ---------- Flow logs: one status per receiver
 
-def test_flow_log_receivers_report_apart_and_the_pages_add_them_up(admin):
+def test_flow_log_receivers_report_apart_and_the_pages_add_them_up(admin, maint):
     from itfactory import flows
     from itfactory.tables import now
     for name, lines, ip in (("itf-1", 10, "10.68.40.61"), ("itf-2", 5, "10.68.40.62")):
@@ -356,7 +359,7 @@ def test_flow_log_receivers_report_apart_and_the_pages_add_them_up(admin):
         for _ in range(lines):
             r.line(ip, b"src=10.0.0.1 dst=10.0.0.2 dport=443 proto=6 action=ALLOW policy=p1", "tcp")
         flows.save(r.take(), r.status(), now(), server=name)
-    fl = admin.get("/api/addons").json()["flows"]["status"]
+    fl = maint.get("/api/addons").json()["flows"]["status"]
     assert fl["lines"] == 15 and set(fl["senders"]) == {"10.68.40.61", "10.68.40.62"} and [x["server"] for x in fl["receivers"]] == ["itf-1", "itf-2"]
     m = admin.get("/metrics").text if admin.get("/metrics").status_code == 200 else ""
     assert m == "" or 'receiver="itf-2"' in m
@@ -399,3 +402,82 @@ def test_the_panel_reading_by_itself_does_not_keep_a_session_open(user):
     assert sql("SELECT used FROM session")[0][0] == before  # 15 minutes without anyone working still signs out
     assert user.get("/api/tasks").status_code == 200
     assert sql("SELECT used FROM session")[0][0] > before
+
+
+# ---------- the Maintenance view
+
+def test_the_maintenance_pages_are_for_maintenance_admins_only(admin, user, maint, anyone):
+    from conftest import DIR, Browser
+    for b, code in ((user, 403), (admin, 403), (maint, 200)):
+        assert b.get("/api/updates").status_code == code and b.get("/api/addons").status_code == code and b.get("/api/replication").status_code == code
+        assert b.get("/api/maint-admins").status_code == code
+    r = admin.get("/api/updates")
+    assert r.json() == {"error": "This page is for maintenance admins.", "maint": False}
+    assert any("Maintenance page refused" in a and "GET /api/updates" in a and "not a maintenance admin" in a for a in audit())
+    assert admin.state()["mv"] == {"on": False, "needCode": False} and maint.state()["mv"]["on"]
+    # Groups and rights never gives it
+    assert admin.put("/api/rights", json={"map": {f"{DIR}|Admins": "Admin", f"{DIR}|Network": "Maintenance"}}).status_code == 400
+    # the group: chosen by a maintenance admin; an AD member needs a phone code at each sign-in
+    assert maint.put("/api/maint-admins", json={"dir": DIR, "name": "Network"}).status_code == 200
+    assert any("Maintenance group changed" in a and "Network" in a for a in audit())
+    carol = Browser()
+    r = carol.login("carol")
+    assert r.status_code == 200 and r.json()["code"] == "setup"  # carol (Users, Network) must make a phone code now
+    old = Browser()
+    sql("UPDATE setting SET value = '{}'::jsonb WHERE key = 'maintgroup'")
+    assert old.login("carol").status_code == 200 and old.get("/api/updates").status_code == 403
+    sql("UPDATE setting SET value = :v WHERE key = 'maintgroup'", v=json.dumps({"dir": DIR, "name": "Network"}))
+    assert old.state()["mv"] == {"on": False, "needCode": True}  # signed in without a code: sign in again
+    assert old.get("/api/updates").status_code == 403
+
+
+def test_named_local_accounts(maint, admin, anyone):
+    from conftest import Browser
+    from itfactory import totp
+    assert admin.post("/api/local-accounts", json={"name": "jeremie"}).status_code == 403
+    assert maint.post("/api/local-accounts", json={"name": "Not a name!"}).status_code == 400
+    r = maint.post("/api/local-accounts", json={"name": "jeremie"})
+    assert r.status_code == 200 and r.json()["name"] == "jeremie@local"
+    pw = r.json()["password"]
+    assert maint.post("/api/local-accounts", json={"name": "jeremie@local"}).status_code == 409
+    assert pw not in json.dumps(sql("SELECT hash FROM local_account")[0][0])
+    b = Browser()
+    assert b.post("/api/login", json={"dir": "local", "user": "jeremie", "password": "wrong"}).status_code == 401
+    r = b.post("/api/login", json={"dir": "local", "user": "jeremie@local", "password": pw})
+    assert r.status_code == 200 and r.json()["code"] == "setup"  # a phone code, always
+    secret = r.json()["key"]
+    r = b.post("/api/login/code", json={"code": totp.code_at(secret, totp.step_now())})
+    assert r.status_code == 200, r.text
+    st = b.state()
+    assert st["me"] == {"id": "jeremie@local", "name": "jeremie (local account)", "emergency": False, "local": True} and st["mv"]["on"]
+    assert b.get("/api/updates").status_code == 200
+    v = maint.get("/api/maint-admins").json()
+    assert [(x["name"], x["code"]) for x in v["locals"]] == [("jeremie@local", True)]
+    assert b.delete("/api/local-accounts/jeremie").status_code == 409  # not your own
+    assert maint.delete("/api/local-accounts/jeremie@local").status_code == 200
+    assert b.get("/api/state").status_code == 401 and sql("SELECT count(*) FROM person_code WHERE person = :p", p="jeremie@local") == [(0,)]
+    assert any("Local account added" in a for a in audit()) and any("Local account removed" in a for a in audit())
+
+
+def test_the_maintenance_group_cannot_lock_out_who_changes_it(maint):
+    from conftest import DIR
+    r = maint.put("/api/maint-admins", json={"dir": DIR, "name": "Admins"})
+    assert r.status_code == 200 and r.json()["group"] == {"dir": DIR, "name": "Admins"}
+
+
+# ---------- the moving address
+
+def test_the_keepalived_file_of_the_moving_address():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = subprocess.run([BASH, f"{root}/scripts/ha.sh", "conf", "10.68.40.70", "24", "ens3", "10.68.40.71", "150", "abcd1234", "80", "10.68.40.72", "10.68.40.73"],
+                         capture_output=True, text=True, check=True).stdout
+    assert "virtual_router_id 71" in out and "10.68.40.70/24 dev ens3" in out and "unicast_src_ip 10.68.40.71" in out
+    assert "        10.68.40.72\n        10.68.40.73\n" in out and "nopreempt" in out and "state BACKUP" in out
+    assert 'script "/usr/local/libexec/it-factory-vip-check 80"' in out and "enable_script_security" in out
+    one = subprocess.run([BASH, f"{root}/scripts/ha.sh", "conf", "10.68.40.70", "24", "ens3", "10.68.40.71", "150", "abcd1234", "80"], capture_output=True, text=True, check=True).stdout
+    assert "unicast" not in one.replace("# one server", "") and "no peer yet" in one  # one server: it holds the address alone
+    vr = subprocess.run([BASH, f"{root}/scripts/ha.sh", "conf", "10.68.40.70", "24", "ens3", "10.68.40.71", "150", "abcd1234", "80"], capture_output=True, text=True, check=True,
+                        env={**os.environ, "VIP_VRID": "201"}).stdout
+    assert "virtual_router_id 201" in vr
+    r = subprocess.run([BASH, f"{root}/scripts/ha.sh"], capture_output=True, text=True)
+    assert r.returncode == 1 and "sudo bash scripts/ha.sh vip 10.68.40.70" in r.stdout

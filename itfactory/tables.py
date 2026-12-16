@@ -73,6 +73,7 @@ class Session(Base):
     groups: Mapped[list] = mapped_column(Json, default=list)  # "dir_id|group"
     created: Mapped[dt.datetime] = When()
     used: Mapped[dt.datetime] = When()
+    code: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))  # 2.3: this sign-in passed a phone code
 
 
 class LoginAttempt(Base):
@@ -833,3 +834,20 @@ class RelayFile(Base):
 
 
 TEMPORARY += [RelayFile]
+
+
+class LocalAccount(Base):
+    """2.3: a named local account (jeremie@local): a maintenance admin who signs in without the directory, with a phone code.
+
+    For when Active Directory is down, like the emergency account, but with a name and a phone code. The password is a
+    hash (argon2); the code is the person_code of name@local.
+    """
+    __tablename__ = "local_account"
+    name: Mapped[str] = mapped_column(String(32), primary_key=True)  # the part before @local
+    hash: Mapped[str] = mapped_column(String(200))
+    on: Mapped[bool] = mapped_column(Boolean, default=True)
+    by: Mapped[str] = mapped_column(Name(), default="")
+    at: Mapped[dt.datetime] = When()
+
+
+CONTENT += [LocalAccount]

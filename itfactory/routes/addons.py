@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, text
 
 from .. import config, flows, tasks, ztf
-from ..core import Ctx, Stop, admin, get_setting, put_setting, record
+from ..core import Ctx, Stop, get_setting, maint, put_setting, record
 from ..tables import ClusterDef, Element, Task
 from . import updates
 
@@ -135,8 +135,8 @@ class FlowsIn(BaseModel):
 
 
 @router.put("/flows-settings")
-def flows_settings(body: FlowsIn, c: Ctx = Depends(admin)):
-    """Flow logs: PUT /api/flows-settings. Admins only. The receiver takes it within a minute.
+def flows_settings(body: FlowsIn, c: Ctx = Depends(maint)):
+    """Flow logs: PUT /api/flows-settings. Maintenance admins only. The receiver takes it within a minute.
 
     Activity: "Flow logs changed".
     """
@@ -191,8 +191,8 @@ def view(c: Ctx) -> dict:
 
 
 @router.get("/addons")
-def addons(c: Ctx = Depends(admin)):
-    """Add-ons: GET /api/addons. Admins only."""
+def addons(c: Ctx = Depends(maint)):
+    """Add-ons: GET /api/addons. Maintenance admins only."""
     return view(c)
 
 
@@ -203,8 +203,8 @@ class TurnIn(BaseModel):
 
 
 @router.post("/addons/{name}")
-def turn(name: str, body: TurnIn, c: Ctx = Depends(admin)):
-    """Turn an add-on on or off: POST /api/addons/{name}. Admins only. The updater runs its setup script.
+def turn(name: str, body: TurnIn, c: Ctx = Depends(maint)):
+    """Turn an add-on on or off: POST /api/addons/{name}. Maintenance admins only. The updater runs its setup script.
 
     Activity: "Add-on asked", then "Add-on turned on", "Add-on turned off" or "Add-on not changed".
     """
@@ -232,8 +232,8 @@ def turn(name: str, body: TurnIn, c: Ctx = Depends(admin)):
 
 
 @router.get("/addons/jobs/{job_id}")
-def job(job_id: str, c: Ctx = Depends(admin)):
-    """One add-on job: GET /api/addons/jobs/{job_id}. Admins only."""
+def job(job_id: str, c: Ctx = Depends(maint)):
+    """One add-on job: GET /api/addons/jobs/{job_id}. Maintenance admins only."""
     saved = get_setting(c.s, SETTING)
     j = next((x for x in saved.values() if isinstance(x, dict) and x.get("id") == job_id), None)
     st = _job(j, c.s)

@@ -107,6 +107,12 @@ def user():
 
 
 @pytest.fixture
+def maint():
+    """2.3: a maintenance admin: the emergency account (a local account, no phone code)."""
+    return _as("emergency")
+
+
+@pytest.fixture
 def carol():
     return _as("carol")
 

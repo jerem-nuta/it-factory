@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete
 
 from .. import config, crypto, db, directory, sso, state, totp, web
-from ..core import (EMERGENCY, Ctx, Stop, check_caller, client_ip, count, failed, find_session, general, get_setting, put_setting, record, role_for, rules,
+from ..core import (EMERGENCY, Ctx, Stop, check_caller, client_ip, count, failed, find_session, general, get_setting, in_maint_group, put_setting, record, role_for, rules,
                     signed_in, start_session, succeeded, wait_before)
 from ..tables import Directory, PendingSignIn, PersonCode, SsoState, now
 from . import adpasswords
@@ -62,7 +62,7 @@ def login(body: Login, request: Request, response: Response):
         d = None if body.dir == "local" else s.get(Directory, body.dir)
         if body.dir != "local" and (d is None or not d.on or d.type not in (directory.AD, directory.LDAP)):
             raise Stop(400, "Choose a directory.")
-        where = d.name if d else "emergency account"
+        where = d.name if d else "emergency account" if user.lower().removesuffix("@local") == "emergency" else "local account"
         bare = user.lower().rpartition("\\")[2].removesuffix("@" + (d.name.lower() if d else "local"))
         name = f"{body.dir}|{bare}"
         way, typed = (WAYS[d.type], f"{bare}@{d.name.lower()}") if d else ("emergency", EMERGENCY)
@@ -72,7 +72,17 @@ def login(body: Login, request: Request, response: Response):
             s.commit()
             raise Stop(429, f"Too many wrong passwords. Try again in {wait} minute{'s' if wait > 1 else ''}.")
         found = None
-        if d is None:
+        if d is None and bare != "emergency":  # 2.3: a named local account
+            from ..tables import LocalAccount
+            a = s.get(LocalAccount, bare[:32])
+            way, typed = "local", f"{bare[:32]}@local"
+            try:
+                ok = a is not None and a.on and hasher.verify(a.hash, body.password)
+            except (VerificationError, InvalidHashError):
+                ok = False
+            if ok:
+                found = {"id": typed, "name": f"{bare[:32]} (local account)", "groups": []}
+        elif d is None:
             e = get_setting(s, "emergency", {"on": False, "hash": ""})
             try:
                 ok = bool(e.get("hash")) and hasher.verify(e["hash"], body.password)
@@ -125,7 +135,7 @@ def _go_on(s, request: Request, response: Response, found: dict, dir_id: str, d,
         raise Stop(403, NO_RIGHT)
     if d is not None and d.type == directory.AD:
         adpasswords.remember_end(s, found["id"], found.get("ends"))  # 2.2: for the banner before the password ends
-    need = code_needed(s, found["id"], role, way)
+    need = code_needed(s, found["id"], role, way, in_maint_group(s, dir_id, groups))
     if need:
         # The password was right; the name stays counted until the code is right too.
         token = secrets.token_urlsafe(32)
@@ -142,7 +152,7 @@ def _go_on(s, request: Request, response: Response, found: dict, dir_id: str, d,
         return out
     succeeded(s, name)
     start_session(s, response, request, found["id"], found["name"], dir_id, groups)
-    record(s, found["id"], ip, "Emergency sign-in" if d is None else "Signed in", where, role + (", notice accepted" if notice else ""))
+    record(s, found["id"], ip, "Emergency sign-in" if found["id"] == EMERGENCY else "Signed in", where, role + (", notice accepted" if notice else ""))
     count(s, found["id"], way, "ok", ip)
     s.commit()
     return {"role": role}
@@ -218,15 +228,17 @@ def login_new_password(body: NewPasswordIn, request: Request, response: Response
         return _go_on(s, request, response, found, body.dir, d, name, ip, typed, way, where, notice)
 
 
-def code_needed(s, person: str, role: str, way: str) -> str:
+def code_needed(s, person: str, role: str, way: str, person_in_maint: bool = False) -> str:
     """"ask" for the phone code, "setup" to make one now, or "" for none.
 
     Never for the emergency account (it must work when all else fails), nor after Authentik or another provider: it asks its own.
     """
+    mine = s.get(PersonCode, person)
+    if way == "local" or (way in ("ad", "ldap") and person_in_maint):  # 2.3: maintenance admins always give a phone code
+        return "ask" if mine is not None and mine.on else "setup"
     rule = rules(s)["mfa"]
     if way not in ("ad", "ldap") or rule == "no":
         return ""
-    mine = s.get(PersonCode, person)
     if mine is not None and mine.on:
         return "ask"
     return "setup" if rule == "all" or (rule == "admin" and role == "Admin") else ""
@@ -302,7 +314,7 @@ def login_code(body: CodeIn, request: Request, response: Response):
             raise Stop(401, "Too many wrong codes. Enter your password again." if last else "Wrong code. Check the time on your phone, and try the next code.", again=last)
         succeeded(s, p.attempt)
         s.delete(p)
-        start_session(s, response, request, p.person, p.name, p.dir_id, p.groups)
+        start_session(s, response, request, p.person, p.name, p.dir_id, p.groups, code=True)
         record(s, p.person, ip, "Signed in", where, f"{role}, {how}")
         count(s, p.person, p.way, "ok", ip)
         s.commit()

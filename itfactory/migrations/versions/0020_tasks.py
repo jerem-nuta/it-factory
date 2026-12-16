@@ -1,4 +1,6 @@
-"""2.3: long jobs kept in the database, with a lease, so several servers share them safely.
+"""2.3: long jobs kept in the database, with a lease, so several servers share them safely; the Maintenance view.
+
+Also session.code (the sign-in passed a phone code) and local_account (named local accounts of maintenance admins).
 
 Adds the tables task and relay_file (update files on their way to one server): a 2.2 database opens unchanged.
 Their rows are temporary (not in backups or moves).
@@ -41,6 +43,15 @@ def upgrade() -> None:
     )
     op.create_index('task_state_beat', 'task', ['state', 'beat'])
     op.create_index('task_kind_ref', 'task', ['kind', 'ref'])
+    op.add_column('session', sa.Column('code', sa.Boolean(), nullable=False, server_default=sa.false()))
+    op.create_table(
+        'local_account',
+        sa.Column('name', sa.String(32), primary_key=True),
+        sa.Column('hash', sa.String(200), nullable=False),
+        sa.Column('on', sa.Boolean(), nullable=False),
+        sa.Column('by', sa.Text(), nullable=False),
+        sa.Column('at', sa.DateTime(timezone=True), nullable=False),
+    )
     op.create_table(
         'relay_file',
         sa.Column('id', sa.String(32), primary_key=True),
@@ -50,5 +61,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_table('local_account')
+    op.drop_column('session', 'code')
     op.drop_table('relay_file')
     op.drop_table('task')

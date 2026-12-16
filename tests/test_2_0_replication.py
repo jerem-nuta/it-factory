@@ -115,46 +115,46 @@ def settings(o, **more):
             "password": PASSWORD, "every": 24, "at": "02", "keep": 2} | more
 
 
-def test_s3_settings_are_checked_and_secrets_never_shown(admin, user, objects):
+def test_s3_settings_are_checked_and_secrets_never_shown(maint, user, objects):
     assert user.get("/api/replication").status_code == 403
     assert user.put("/api/replication/s3", json=settings(objects)).status_code == 403
-    assert "https" in admin.put("/api/replication/s3", json=settings(objects, endpoint="http://objects.lab")).json()["error"]
-    assert "bucket name" in admin.put("/api/replication/s3", json=settings(objects, bucket="A_b")).json()["error"]
-    assert "12 characters" in admin.put("/api/replication/s3", json=settings(objects, password="short")).json()["error"]
-    assert "export password" in admin.put("/api/replication/s3", json=settings(objects, password="")).json()["error"]
-    r = admin.put("/api/replication/s3", json=settings(objects))
+    assert "https" in maint.put("/api/replication/s3", json=settings(objects, endpoint="http://objects.lab")).json()["error"]
+    assert "bucket name" in maint.put("/api/replication/s3", json=settings(objects, bucket="A_b")).json()["error"]
+    assert "12 characters" in maint.put("/api/replication/s3", json=settings(objects, password="short")).json()["error"]
+    assert "export password" in maint.put("/api/replication/s3", json=settings(objects, password="")).json()["error"]
+    r = maint.put("/api/replication/s3", json=settings(objects))
     assert r.status_code == 200, r.text
-    v = admin.get("/api/replication").json()["s3"]
+    v = maint.get("/api/replication").json()["s3"]
     assert v["hasSecret"] and v["hasPassword"] and v["bucket"] == "it-factory-lab" and v["next"] and "secret" not in v and "password" not in v
     # saving again without retyping the keys keeps them
-    assert admin.put("/api/replication/s3", json=settings(objects, secret="", password="", keep=3)).status_code == 200
-    assert admin.get("/api/replication").json()["s3"]["hasSecret"] and admin.get("/api/replication").json()["s3"]["keep"] == 3
+    assert maint.put("/api/replication/s3", json=settings(objects, secret="", password="", keep=3)).status_code == 200
+    assert maint.get("/api/replication").json()["s3"]["hasSecret"] and maint.get("/api/replication").json()["s3"]["keep"] == 3
     log = "\n".join(audit())
     assert "S3 export settings changed" in log and SECRET not in log and PASSWORD not in log
-    assert SECRET not in str(admin.state()) and PASSWORD not in str(admin.state())
+    assert SECRET not in str(maint.state()) and PASSWORD not in str(maint.state())
 
 
-def test_test_the_bucket_then_export_keep_and_restore(admin, objects):
-    assert admin.post("/api/certificates/trust", json={"pem": objects["root"]}).status_code == 200
-    admin.put("/api/replication/s3", json=settings(objects, secret="wrong-secret"))
-    assert "secret key is wrong" in admin.post("/api/replication/s3/test").json()["error"]
+def test_test_the_bucket_then_export_keep_and_restore(maint, objects):
+    assert maint.post("/api/certificates/trust", json={"pem": objects["root"]}).status_code == 200
+    maint.put("/api/replication/s3", json=settings(objects, secret="wrong-secret"))
+    assert "secret key is wrong" in maint.post("/api/replication/s3/test").json()["error"]
     objects["bad"] = 0  # that one was refused on purpose; every call from here on must be signed right
-    admin.put("/api/replication/s3", json=settings(objects))
-    r = admin.post("/api/replication/s3/test")
+    maint.put("/api/replication/s3", json=settings(objects))
+    r = maint.post("/api/replication/s3/test")
     assert r.status_code == 200, r.text
     assert objects["store"] == {} and [c[0] for c in objects["calls"][-3:]] == ["PUT", "GET", "DELETE"]
 
     keys = []
     for _ in range(3):
-        r = admin.post("/api/replication/s3/export")
+        r = maint.post("/api/replication/s3/export")
         assert r.status_code == 200, r.text
         keys.append(r.json()["key"])
         objects["store"][keys[-1]] = (objects["store"][keys[-1]][0], objects["store"][keys[-1]][1] - dt.timedelta(minutes=10 - len(keys)))  # in order
     assert all(k.startswith("lab/it-factory-") and k.endswith(".itfactory") for k in keys)
     assert sorted(objects["store"]) == sorted(keys[1:])  # keep 2: the oldest was deleted
-    listed = admin.post("/api/replication/s3/list").json()["objects"]
+    listed = maint.post("/api/replication/s3/list").json()["objects"]
     assert [o["key"] for o in listed] == [keys[2], keys[1]]
-    v = admin.get("/api/replication").json()["s3"]
+    v = maint.get("/api/replication").json()["s3"]
     assert v["lastKey"] == keys[2] and v["lastSize"] > 0 and v["lastErr"] == ""
     assert objects["bad"] == 0
     assert "Export sent to S3" in "\n".join(audit())
@@ -168,17 +168,17 @@ def test_test_the_bucket_then_export_keep_and_restore(admin, objects):
     assert counts["setting"] >= 1
 
 
-def test_a_failed_export_says_why(admin, objects):
-    admin.post("/api/certificates/trust", json={"pem": objects["root"]})
-    admin.put("/api/replication/s3", json=settings(objects, bucket="no-such-bucket"))
-    assert "does not exist" in admin.post("/api/replication/s3/export").json()["error"]
-    v = admin.get("/api/replication").json()["s3"]
+def test_a_failed_export_says_why(maint, objects):
+    maint.post("/api/certificates/trust", json={"pem": objects["root"]})
+    maint.put("/api/replication/s3", json=settings(objects, bucket="no-such-bucket"))
+    assert "does not exist" in maint.post("/api/replication/s3/export").json()["error"]
+    v = maint.get("/api/replication").json()["s3"]
     assert "does not exist" in v["lastErr"] and v["lastTry"]
     assert "Export to S3 failed" in "\n".join(audit())
 
 
-def test_the_schedule_takes_each_slot_once(admin, objects):
-    admin.put("/api/replication/s3", json=settings(objects, every=6, at="00"))
+def test_the_schedule_takes_each_slot_once(maint, objects):
+    maint.put("/api/replication/s3", json=settings(objects, every=6, at="00"))
     t = dt.datetime(2026, 12, 14, 7, 1, tzinfo=dt.timezone.utc)
     with db.session() as s:
         assert replication.due(s, t)
@@ -187,12 +187,12 @@ def test_the_schedule_takes_each_slot_once(admin, objects):
         assert not replication.due(s, t + dt.timedelta(minutes=1))  # the same slot: another copy of IT Factory gets False
         assert replication.due(s, t + dt.timedelta(hours=6))
         s.commit()
-    admin.put("/api/replication/s3", json=settings(objects, on=False))
+    maint.put("/api/replication/s3", json=settings(objects, on=False))
     with db.session() as s:
         assert not replication.due(s, t + dt.timedelta(days=2))
 
 
-def test_copies_of_the_app_say_they_are_alive(admin, monkeypatch):
+def test_copies_of_the_app_say_they_are_alive(maint, monkeypatch):
     t = dt.datetime.now(dt.timezone.utc)
     with db.session() as s:
         replication.heartbeat(s, t)
@@ -203,16 +203,16 @@ def test_copies_of_the_app_say_they_are_alive(admin, monkeypatch):
         replication.heartbeat(s, t - dt.timedelta(minutes=10))
         s.commit()
     monkeypatch.undo()
-    cs = admin.state()["copies"]
+    cs = maint.state()["copies"]
     assert [(x["name"] == replication.me(), x["alive"]) for x in cs if x["me"]] == [(True, True)]
     other = next(x for x in cs if x["name"] == "it-factory-b")
     assert other["v"] == "1.9b" and not other["alive"]
 
 
-def test_streaming_and_standby_status(admin):
-    st = admin.get("/api/replication").json()["streaming"]
+def test_streaming_and_standby_status(maint):
+    st = maint.get("/api/replication").json()["streaming"]
     assert st["role"] in ("alone", "primary") and st["replicas"] == []
     cli.standby_note(argparse.Namespace(ok=True, to="it-factory-b.emeagso2026.local", mode="restore", detail="it-factory-2026-12-14-0200.dump restored"))
-    sb = admin.get("/api/replication").json()["standby"]
+    sb = maint.get("/api/replication").json()["standby"]
     assert sb["ok"] and sb["to"] == "it-factory-b.emeagso2026.local" and "restored" in sb["detail"]
     assert "Standby copy sent" in "\n".join(audit())
