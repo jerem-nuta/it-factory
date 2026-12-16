@@ -155,7 +155,7 @@ class Receiver:
         return out
 
     def status(self) -> dict:
-        """What Administration, Flow logs and /metrics show: counters, senders, the last lines not understood."""
+        """What Administration, Add-ons and /metrics show: counters, senders, the last lines not understood."""
         return {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "since": self.since.isoformat(timespec="seconds"),
                 "lines": self.n["lines"], "bad": self.n["bad"], "others": self.n["others"], "lastOther": self.last_other, "off": self.n["off"],
                 "folded": self.n["folded"], "rate": self.rate, "peak": self.peak, "peakAt": self.peak_at, "senders": self.senders,

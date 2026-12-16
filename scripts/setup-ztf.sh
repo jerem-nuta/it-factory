@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # ZTF for cluster deployment (2.2): build the image it-factory-ztf and turn on the Compose profile "ztf".
+# Administration, Add-ons runs this same script, through the updater.
 #   sudo bash scripts/setup-ztf.sh          build ZTF 2.1.1 from its GitHub tag, then start it
 #   sudo bash scripts/setup-ztf.sh off      stop it and take "ztf" out of COMPOSE_PROFILES (its state volume stays)
 # Without Internet: set ZTF_BASE_IMAGE in .env to a copy of the ZTF runtime image kept in Harbor, such as
@@ -66,5 +67,5 @@ for _ in $(seq 1 20); do
   sleep 3
 done
 docker compose exec -T ztf python -c "import json, urllib.request; print(json.load(urllib.request.urlopen('http://127.0.0.1:8790/health', timeout=4)))"
-echo "ZTF is on. In IT Factory: Administration, Cluster deployment, Zero Touch Framework, Check before running."
+echo "ZTF is on. In IT Factory: Administration, Cluster deployment, Check before running."
 echo "To keep the image in Harbor for other servers: docker tag $BASE naboo.emeagso2026.local/it-factory/ztf:${ZTF_TAG#v} && docker push naboo.emeagso2026.local/it-factory/ztf:${ZTF_TAG#v}"

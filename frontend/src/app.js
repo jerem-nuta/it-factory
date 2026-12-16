@@ -10,6 +10,7 @@ import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hid
 import { LevelMap } from './levels.js';
 const h = React.createElement;
 const RED = [
+  'Addons',
   'AdPasswords',
   'ClusterDeploy',
   'DemandForms',
@@ -49,6 +50,7 @@ const TITLES = {
   MyAdPassword: 'My AD password',
   AdPasswords: 'AD passwords',
   ClusterDeploy: 'Cluster deployment',
+  Addons: 'Add-ons',
   ClusterNet: 'Network of the nodes',
   Bookings: 'Cluster booking',
   Licences: 'Licences',
@@ -12343,6 +12345,270 @@ const cdLines = (rows) =>
   }));
 const ipPlus = (ip, k) => (/^(\d{1,3}\.){3}\d{1,3}$/.test(String(ip || '').trim()) ? n2ip(ip2n(String(ip).trim()) + k) : '');
 const cdDefs = () => (BK() && BK().deploy) || { defs: [], meth: {}, cfg: {} };
+// ---------- Administration, Add-ons (2.2): Flow logs and ZTF turned on or off through the updater; the setting of Flow logs
+const AO_PILL = {
+  on: ['On', '#dff3e4', '#14532d'],
+  quiet: ['On, not reporting', '#fff4d6', '#4a2f00'],
+  down: ['On, not answering', '#fde8e6', '#7a0f15'],
+  off: ['Off', '#eef1f8', '#55607f'],
+  busy: ['Being changed', '#e3e9ff', '#10237a'],
+};
+const AO_NAME = { flows: 'Flow logs', ztf: 'ZTF' };
+const aoNum = (n) => Number(n || 0).toLocaleString('en-US');
+const aoIp = (x) => /^(\d{1,3}\.){3}\d{1,3}$/.test(x) || /^[0-9a-f:]+$/i.test(x);
+// a time of the updater (UTC, ISO), in the words of this browser: "at 08:28", or "on 16 December at 08:28"
+const aoWhen = (iso, old) => {
+  const d = new Date(iso || '');
+  if (isNaN(d)) return old ? 'at ' + old : '';
+  const t = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? 'at ' + t : 'on ' + d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) + ' at ' + t;
+};
+const aoSize = (b) => (b >= 1073741824 ? Math.round(b / 107374182.4) / 10 + ' GB' : b >= 1048576 ? Math.round(b / 104857.6) / 10 + ' MB' : Math.round(b / 1024) + ' kB');
+class Addons extends Base {
+  state = { v: null, err: '', f: null, fErr: '', busy: false };
+  componentDidMount() {
+    this.load();
+  }
+  componentWillUnmount() {
+    clearTimeout(this.timer);
+    this.gone = true;
+  }
+  async load() {
+    try {
+      const v = await call('GET', '/api/addons');
+      if (this.gone) return;
+      this.setState({ v, err: '' });
+      if (v.busy && v.jobs[v.busy]) this.watch(v.jobs[v.busy].id);
+    } catch (e) {
+      if (!this.gone) this.setState({ err: e.message });
+    }
+  }
+  // the job of the updater, every 2 seconds until it ends; then the whole page again
+  watch(id) {
+    clearTimeout(this.timer);
+    const tick = async () => {
+      if (this.gone) return;
+      try {
+        const st = await call('GET', '/api/addons/jobs/' + id);
+        const v = this.state.v;
+        if (v && st.addon) this.setState({ v: { ...v, jobs: { ...v.jobs, [st.addon]: st } } });
+        if (st.state === 'running' || (st.state === 'waiting' && !st.late)) this.timer = setTimeout(tick, 2000);
+        else this.load();
+      } catch (e) {
+        this.timer = setTimeout(tick, 4000);
+      }
+    };
+    tick();
+  }
+  async turn(name, how) {
+    this.setState({ busy: true });
+    const r = await act('POST', '/api/addons/' + name, { turn: how }, AO_NAME[name] + ': turning ' + how + ' asked');
+    if (this.gone) return;
+    const real = !!(r && r.flows); // the demo answers a change with a note, not with the page
+    this.setState({ busy: false, ...(real ? { v: r } : {}) });
+    if (real) this.watch(r.id);
+  }
+  // the form of Flow logs, from the saved setting: Prism Centrals ticked when all their addresses are taken
+  base() {
+    const v = this.state.v,
+      c = v.flows.cfg,
+      allow = c.allow || [],
+      mine = new Set(v.flows.pcs.flatMap((p) => p.ips));
+    return {
+      on: !!c.on,
+      tcp: !!c.tcp,
+      udp: !!c.udp,
+      pcs: Object.fromEntries(v.flows.pcs.map((p) => [p.id, p.ips.length > 0 && p.ips.every((ip) => allow.includes(ip))])),
+      others: allow.filter((ip) => !mine.has(ip) || !v.flows.pcs.some((p) => p.ips.includes(ip) && p.ips.every((x) => allow.includes(x)))).join(' '),
+      vm: String(c.vm),
+      day: String(c.day),
+    };
+  }
+  async saveFlows(f) {
+    const v = this.state.v,
+      others = f.others.split(/[\s,;]+/).filter(Boolean),
+      bad = others.filter((x) => !aoIp(x)),
+      n = (x) => (/^\d+$/.test(x) ? +x : NaN);
+    if (bad.length) return this.setState({ fErr: bad.join(', ') + (bad.length > 1 ? ' are not addresses.' : ' is not an address.') });
+    if (!f.tcp && !f.udp) return this.setState({ fErr: 'Tick TCP, UDP or both.' });
+    if (!(n(f.vm) >= 1 && n(f.vm) <= 31)) return this.setState({ fErr: 'Detail per VM: 1 to 31 days.' });
+    if (!(n(f.day) >= 7 && n(f.day) <= 400)) return this.setState({ fErr: 'Totals per day: 7 to 400 days.' });
+    const allow = [...new Set([...v.flows.pcs.filter((p) => f.pcs[p.id]).flatMap((p) => p.ips), ...others])];
+    this.setState({ busy: true, fErr: '' });
+    try {
+      const r = await call('PUT', '/api/flows-settings', { on: f.on, tcp: f.tcp, udp: f.udp, allow, vm: n(f.vm), day: n(f.day) });
+      if (r && r.flows) toast('Flow logs saved: the receiver takes them within a minute');
+      this.setState({ ...(r && r.flows ? { v: r } : {}), f: null, busy: false });
+    } catch (e) {
+      this.setState({ busy: false, fErr: e.message });
+    }
+  }
+  job(k) {
+    const st = (this.state.v.jobs || {})[k];
+    if (!st) return { has: false };
+    const what = 'Turning ' + AO_NAME[k] + ' ' + st.turn,
+      lines = (st.lines || []).slice(-40).join('\n'),
+      running = st.state === 'running',
+      waiting = st.state === 'waiting',
+      ok = st.state === 'done';
+    return {
+      has: true,
+      title: waiting
+        ? what + (st.late ? ': the updater has not picked it up in 2 minutes' : ': waiting for the updater')
+        : running
+          ? what + ': running since ' + aoWhen(st.startedAt, st.started).replace(/^at |^on /, '')
+          : ok
+            ? AO_NAME[k] + ' turned ' + st.turn + ' ' + aoWhen(st.endedAt, st.ended) + (st.by ? ', asked by ' + short(st.by) : '')
+            : what + ' failed ' + aoWhen(st.endedAt, st.ended) + '. ' + (st.error || 'What the script printed says why.'),
+      hint:
+        waiting && st.late
+          ? 'Is its service on? On the server:'
+          : running
+            ? k === 'ztf' && st.turn === 'on'
+              ? 'The first build takes 10 to 20 minutes. You can leave this page.'
+              : 'The last lines of the script, as they come.'
+            : '',
+      late: waiting && !!st.late,
+      bg: ok ? '#eef7f0' : st.state === 'failed' ? '#fde8e6' : '#f8f0ef',
+      open: (running || st.state === 'failed') && !!lines,
+      closed: ok && !!lines,
+      lines,
+      aria: 'What the script printed',
+    };
+  }
+  renderVals() {
+    const s = this.state,
+      v = s.v;
+    if (!v) return { cantAsk: false, err: s.err, fl: { pcs: [], stats: [], rows: [], job: {} }, zt: { job: {} }, mon: {}, reload: () => this.load() };
+    const app = v.app || '/opt/it-factory',
+      fv = v.flows,
+      zv = v.ztf,
+      f = s.f || this.base(),
+      up = (o) => this.setState({ f: { ...f, ...o }, fErr: '' }),
+      changed = !!s.f && JSON.stringify(s.f) !== JSON.stringify(this.base()),
+      st = fv.status,
+      names = Object.fromEntries(fv.pcs.flatMap((p) => p.ips.map((ip) => [ip, p.name]))),
+      allow = fv.cfg.allow || [],
+      ago = (sec) => (sec < 90 ? Math.round(sec) + ' seconds ago' : sec < 5400 ? Math.round(sec / 60) + ' minutes ago' : Math.round(sec / 3600) + ' hours ago'),
+      busyNow = !!v.busy || s.busy,
+      turnOf = (k, on) => ({
+        name: AO_NAME[k],
+        showOn: v.can && !on,
+        showOff: v.can && on,
+        turnOn: () => this.turn(k, 'on'),
+        turnOff: () => this.turn(k, 'off'),
+        cantTurn: busyNow,
+      }),
+      pillOf = (k) => {
+        const [pill, pillBg, pillFg] = AO_PILL[k];
+        return { pill, pillBg, pillFg };
+      },
+      flState = v.busy === 'flows' ? 'busy' : !fv.on ? 'off' : fv.reporting ? 'on' : 'quiet',
+      ztState = v.busy === 'ztf' ? 'busy' : !zv.on ? 'off' : zv.health ? 'on' : 'down',
+      transport = [fv.cfg.tcp && 'TCP', fv.cfg.udp && 'UDP'].filter(Boolean).join(' and ') || 'none',
+      rows = [...new Set([...allow, ...Object.keys((st && st.senders) || {})])].map((ip) => {
+        const x = ((st && st.senders) || {})[ip];
+        return {
+          name: names[ip] || 'Another address',
+          ip,
+          last: x ? agoText(x.last) : st ? 'Nothing received' : '–',
+          hint: !x && st ? 'Set its syslog server: the steps are below.' : '',
+          n: x ? aoNum(x.n) : '–',
+          bad: x ? aoNum(x.bad) : '–',
+        };
+      });
+    return {
+      cantAsk: !v.can,
+      why: v.why,
+      install: 'cd ' + app + '\nsudo bash scripts/install-updater.sh',
+      err: s.err,
+      reload: () => this.load(),
+      fl: {
+        ...pillOf(flState),
+        ...turnOf('flows', fv.on),
+        job: this.job('flows'),
+        listen: fv.on ? 'The container listens on ' + (fv.address || 'the address of the server') + ', port ' + fv.port + ', TCP and UDP. It takes lines by ' + transport + '.' : '',
+        rcv: f.on,
+        onRcv: (e) => up({ on: e.target.checked }),
+        tcp: f.tcp,
+        onTcp: (e) => up({ tcp: e.target.checked }),
+        udp: f.udp,
+        onUdp: (e) => up({ udp: e.target.checked }),
+        pcs: fv.pcs.map((p) => ({
+          name: p.name,
+          ips: p.ips.length ? p.ips.join(', ') : 'No address in Components: give it under Other addresses.',
+          on: !!f.pcs[p.id],
+          cant: !p.ips.length,
+          pick: (e) => up({ pcs: { ...f.pcs, [p.id]: e.target.checked } }),
+        })),
+        noPcs: !fv.pcs.length,
+        others: f.others,
+        onOthers: (e) => up({ others: e.target.value }),
+        vm: f.vm,
+        onVm: (e) => up({ vm: e.target.value.trim() }),
+        day: f.day,
+        onDay: (e) => up({ day: e.target.value.trim() }),
+        size: 'Kept now: ' + aoSize(fv.size || 0) + '. At 10,000 VMs, about 250 MB with 14 and 90 days.',
+        err: s.fErr,
+        save: () => this.saveFlows(f),
+        cantSave: !changed || s.busy,
+        changed,
+        undo: () => this.setState({ f: null, fErr: '' }),
+        report: !st
+          ? fv.on
+            ? 'The receiver has not reported yet: it does once a minute, once it reads the database.'
+            : 'Nothing received yet: turn Flow logs on.'
+          : 'Last report ' +
+            ago(fv.age) +
+            (fv.reporting ? '.' : ': the receiver has stopped reporting. Is the container on?') +
+            ' Counted since ' +
+            new Date(st.since).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) +
+            '.',
+        hasStats: !!st,
+        stats: st
+          ? [
+              {
+                k: 'Lines a second',
+                v: String(st.rate),
+                hint: 'Peak ' + st.peak + (st.peakAt ? ' at ' + new Date(st.peakAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ''),
+              },
+              { k: 'Lines read', v: aoNum(st.lines), hint: 'Each read, counted and forgotten' },
+              { k: 'Not understood', v: aoNum(st.bad), hint: 'The last ones are below' },
+              { k: 'From other addresses', v: aoNum(st.others), hint: st.lastOther ? 'Last from ' + st.lastOther : 'Dropped and counted' },
+              { k: 'Dropped while off', v: aoNum(st.off), hint: 'Receive off, or its transport unticked' },
+            ].concat(st.folded ? [{ k: 'Folded', v: aoNum(st.folded), hint: 'Past 100,000 totals in a minute' }] : [])
+          : [],
+        hasRows: rows.length > 0,
+        rows,
+        hasSamples: !!(st && st.samples && st.samples.length),
+        samples: st && st.samples ? st.samples.join('\n') : '',
+        address: fv.address || 'the address of this server',
+        port: fv.port,
+        transport: fv.cfg.tcp ? 'TCP' : 'UDP',
+        hand: 'cd ' + app + '\nsudo bash scripts/setup-flows.sh\n# or, to turn it off:\nsudo bash scripts/setup-flows.sh off',
+      },
+      zt: {
+        ...pillOf(ztState),
+        ...turnOf('ztf', zv.on),
+        job: this.job('ztf'),
+        health: zv.health
+          ? 'ZTF answers: ' + (zv.health.ztf || 'version not shown') + '. ' + (zv.health.running ? zv.health.running + ' job' + (zv.health.running > 1 ? 's' : '') + ' running.' : 'No job running.')
+          : zv.on
+            ? 'ZTF does not answer: ' + zv.why
+            : 'Off: clusters deployed with ZTF cannot be deployed or ended.',
+        warn: zv.on && !zv.token ? 'The token IT Factory gives ZTF is missing on this server: turn ZTF on again.' : '',
+        source: zv.base ? 'Built from ' + zv.base + ', kept in your registry (ZTF_BASE_IMAGE in .env).' : zv.image ? 'Image ' + zv.image + ', built from GitHub.' : '',
+        github: !zv.base && !zv.on,
+        used: zv.used.length ? 'Clusters deployed with ZTF: ' + zv.used.join(', ') + '.' : 'No cluster that can be booked is deployed with ZTF yet (Administration, Cluster deployment).',
+        hand: 'cd ' + app + '\nsudo bash scripts/setup-ztf.sh\n# or, to turn it off:\nsudo bash scripts/setup-ztf.sh off',
+      },
+      mon: {
+        ...pillOf(v.monitoring ? 'on' : 'off'),
+        hand: 'cd ' + app + '\nsudo bash scripts/setup-monitoring.sh',
+      },
+    };
+  }
+}
 class ClusterDeploy extends Base {
   state = { m: null, chk: null, busy: false, f: null, del: '' };
   base() {
@@ -17462,6 +17728,7 @@ class Replication extends Base {
 }
 
 const PAGES = {
+  Addons,
   Demands,
   SubnetAsk,
   FreeSubnets,

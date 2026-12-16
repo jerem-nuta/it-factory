@@ -2,9 +2,9 @@
 # Flow logs (2.2): turn on the receiver of the hit logs of Flow Network Security (the Compose profile "flows").
 #   sudo bash scripts/setup-flows.sh        turn it on: port 5514, TCP and UDP, on the address of this server
 #   sudo bash scripts/setup-flows.sh off    stop it (the totals already kept stay in the database)
-# Docker publishes the port itself, past firewalld: the receiver itself reads only the Prism Central addresses
-# ticked in Administration, Flow logs (or given with: python -m itfactory flows-settings --allow ...), and drops
-# and counts the others. Prefer TCP: a UDP line lost on the way is never known.
+# Administration, Add-ons runs this same script, through the updater. Docker publishes the port itself, past
+# firewalld: the receiver itself reads only the Prism Central addresses ticked in Administration, Add-ons, Flow logs,
+# and drops and counts the others. Prefer TCP: a UDP line lost on the way is never known.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f .env ] || { echo "Run scripts/setup.sh first." >&2; exit 1; }
@@ -44,8 +44,7 @@ docker compose exec -T app python -m itfactory flows-settings
 cat <<EOF
 
 The receiver listens on $ADDRESS port $PORT (TCP and UDP).
-1. Tell it which Prism Centrals to read (their addresses), for example:
-     sudo docker compose exec app python -m itfactory flows-settings --allow 10.68.40.53 10.68.253.59
+1. In IT Factory, Administration, Add-ons, Flow logs: tick the Prism Centrals it reads, then Save.
 2. In each Prism Central, as an admin: Prism Central Settings, Syslog Server, + Configure Syslog Server:
      server name it-factory-flows, IP address $ADDRESS, port $PORT, transport TCP.
    Then Data Sources, Edit: tick Security Policy Hitlogs, level Informational. Save.

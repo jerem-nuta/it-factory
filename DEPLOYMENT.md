@@ -890,36 +890,26 @@ The manager sees what the automation will call before approving. The team sees e
 
 From 2.2. Prism Central sends the hit logs of its Flow Network Security policies over syslog; the container `it-factory-flows` counts them, and VM traffic on the Dependency map comes from these totals (Prism Central has no API for its flows yet).
 
-**Where:** the server, in `/opt/it-factory`, then each Prism Central.
+**Where:** IT Factory, **Administration, Add-ons**, then each Prism Central. The page needs the updater of the server, the one of [Install updates from the browser](#install-updates-from-the-browser): if the page says it cannot do it yet, run on the server `cd /opt/it-factory` and `sudo bash scripts/install-updater.sh` (without a signing key yet, it still installs the updater, and says no key may sign updates yet).
 
-**28.1 Turn the receiver on.** It listens on port 5514, TCP and UDP, on the address of the server:
+**28.1 Turn the receiver on.** In **Administration, Add-ons**, **Flow logs**, click **Turn on**. The updater runs `scripts/setup-flows.sh` on the server, and the page shows what it prints. The receiver listens on port 5514, TCP and UDP, on the address of the server; the page shows that address.
 
-```bash
-cd /opt/it-factory
-sudo bash scripts/setup-flows.sh
-```
+**28.2 Tell it which Prism Centrals to read.** Under **Take lines only from**, tick each Prism Central of Components. A Prism Central of three VMs sends from each VM: give the addresses of its VMs under **Other addresses** when Components has only its virtual IP. **Save**. Lines from any other address are dropped and counted: Docker publishes the port past firewalld, so this list is the check. The receiver reads the setting again each minute.
 
-It ends with the address and port to give Prism Central.
+**28.3 In each Prism Central**, as an admin: **Prism Central Settings**, **Syslog Server**, **+ Configure Syslog Server**: server name `it-factory-flows`, the IP address shown on the page, port `5514`, transport **TCP**. Then **Data Sources**, **Edit**: tick **Security Policy Hitlogs**, level **Informational**, **Save**. Prism Central also offers UDP and RELP; none has TLS, so the lines stay inside the lab. Then turn on the **policy hit logs** of each security policy; an AppType with no policy gets one in **Monitor**: it blocks nothing and logs what it sees.
 
-**28.2 Tell it which Prism Centrals to read.** Lines from any other address are dropped and counted: Docker publishes the port past firewalld, so this list is the check. Type the addresses of your Prism Centrals when asked:
+**Check:** after two minutes, click **Read again** under **Health**. The page shows the last minute: lines a second, lines not understood, lines from other addresses, and each Prism Central with its last line. On the server, `sudo bash scripts/check.sh` shows `OK      Flow logs: the receiver counts`.
+
+What is kept: totals by hour and pair of addresses, port, protocol, action and policy, 14 days (**Detail per VM**, 1 to 31), and by day, 90 days (**Totals per day**, 7 to 400). Never the lines. A line it cannot read is counted, and the last five, cut to 300 characters, are shown under **The last lines not understood** until the next minute, to fix the reader. `/metrics` has `itfactory_flows_lines_total`, `itfactory_flows_unreadable_total`, `itfactory_flows_dropped_total` and `itfactory_flows_lines_per_second`. The totals are neither in backups nor in moves: they start again from the next hit logs. To turn it off: **Turn off** on the same page.
+
+**On the server instead** (the page shows the same): `cd /opt/it-factory`, then `sudo bash scripts/setup-flows.sh` or `sudo bash scripts/setup-flows.sh off`. The list of Prism Centrals can also be given there:
 
 ```bash
 read -rp "Addresses of your Prism Centrals, separated by spaces: " PCS
 sudo docker compose exec app python -m itfactory flows-settings --allow $PCS
 ```
 
-**28.3 In each Prism Central**, as an admin: **Prism Central Settings**, **Syslog Server**, **+ Configure Syslog Server**: server name `it-factory-flows`, the IP address of this server, port `5514`, transport **TCP**. Then **Data Sources**, **Edit**: tick **Security Policy Hitlogs**, level **Informational**, **Save**. Prism Central also offers UDP and RELP; none has TLS, so the lines stay inside the lab. Then turn on the **policy hit logs** of each security policy; an AppType with no policy gets one in **Monitor**: it blocks nothing and logs what it sees.
-
-**Check:** after two minutes,
-
-```bash
-sudo docker compose exec app python -m itfactory flows-settings
-sudo bash scripts/check.sh
-```
-
-The first command shows the last minute: lines a second, lines not understood, and each Prism Central with its last line. `check.sh` shows `OK      Flow logs: the receiver counts`.
-
-What is kept: totals by hour and pair of addresses, port, protocol, action and policy, 14 days (`--vm` changes it, 1 to 31), and by day, 90 days (`--day`, 7 to 400). Never the lines. A line it cannot read is counted, and the last five, cut to 300 characters, stay in the setting `flows_status` until the next minute, to fix the reader. `/metrics` has `itfactory_flows_lines_total`, `itfactory_flows_unreadable_total`, `itfactory_flows_dropped_total` and `itfactory_flows_lines_per_second`. The totals are neither in backups nor in moves: they start again from the next hit logs. To turn it off: `sudo bash scripts/setup-flows.sh off`.
+**Activity** says `Add-on asked`, then `Add-on turned on` or `Add-on not changed` with the last line the script printed, and `Flow logs changed` with what was saved.
 
 ## Step 29. ZTF for cluster deployment (optional)
 
@@ -927,14 +917,9 @@ From 2.2. Cluster booking can deploy a booked cluster with the Zero Touch Framew
 
 ZTF 2.1.1 cannot destroy a cluster (its Foundation Central resource has no delete): at the end of a booking, IT Factory destroys it from a CVM, for every method ([step 33](#step-33-clusters-to-deploy-optional)).
 
-**Where:** the server, in `/opt/it-factory`. The first time, it needs GitHub and the image registries of ZTF's Dockerfile (Docker Hub and ghcr.io); without them, see below.
+**Where:** IT Factory, **Administration, Add-ons**, **ZTF, for cluster deployment**, **Turn on**, with the updater as in step 28. The first time, the build needs GitHub and the image registries of ZTF's Dockerfile (Docker Hub and ghcr.io): the page says so, in yellow, until `ZTF_BASE_IMAGE` is set (below). The build takes 10 to 20 minutes; you can leave the page, and come back to see the end.
 
-```bash
-cd /opt/it-factory
-sudo bash scripts/setup-ztf.sh
-```
-
-It builds ZTF from its tag `v2.1.1` (target `runtime` of its own Dockerfile), adds the job server of IT Factory, makes a token in `/etc/it-factory/addons/ztf.token`, and starts the container. It ends with `{'ok': True, 'ztf': 'ztf, version 2.1.1', 'running': 0}` or close to it.
+It builds ZTF from its tag `v2.1.1` (target `runtime` of its own Dockerfile), adds the job server of IT Factory, makes a token in `/etc/it-factory/addons/ztf.token`, and starts the container. The page then says `ZTF answers: ztf, version 2.1.1. No job running.` or close to it. ZTF is not turned off while one of its jobs runs.
 
 **Without Internet:** build the image once on a machine that has it, keep it in Harbor, and give its address in `.env`:
 
@@ -944,11 +929,15 @@ docker build --target runtime -t naboo.emeagso2026.local/it-factory/ztf:2.1.1 ze
 docker push naboo.emeagso2026.local/it-factory/ztf:2.1.1
 ```
 
-Then on the server: `echo 'ZTF_BASE_IMAGE=naboo.emeagso2026.local/it-factory/ztf:2.1.1' | sudo tee -a /opt/it-factory/.env` and `sudo bash scripts/setup-ztf.sh`.
+Then on the server: `echo 'ZTF_BASE_IMAGE=naboo.emeagso2026.local/it-factory/ztf:2.1.1' | sudo tee -a /opt/it-factory/.env`, and **Turn on** in the page. The page shows the image it is built from.
+
+**On the server instead:** `cd /opt/it-factory`, then `sudo bash scripts/setup-ztf.sh` or `sudo bash scripts/setup-ztf.sh off`.
 
 How it is protected: the container never gets the Docker socket and publishes no port. IT Factory gives it each job on the internal network `it-factory_addons`, with the token. The passwords of a run come with the job: `input.yml` only names them (`{var.ipmi_password}`), the job server writes them in a variables file in `/run/ztf`, which is memory, and deletes it when ZTF ends; the log shows them as `••••••`. A password written in the files themselves is refused. Each cluster keeps its ZTF state in the volume `it-factory_ztf_state`, so the destroy at the end of a booking finds what apply made. One job at a time per cluster; a job stops after 6 hours.
 
-**Check:** `sudo bash scripts/check.sh` shows `OK      ZTF: the job server answers`, `OK      ZTF has no access to Docker`, `OK      ZTF publishes no port` and `OK      the ZTF token is read only`. To turn it off: `sudo bash scripts/setup-ztf.sh off` (the state volume stays).
+How the page turns an add-on on or off: IT Factory writes a request in the folder it shares with the updater, as for an update. The updater, root on the server, runs only the setup script of that add-on (`scripts/setup-flows.sh` or `scripts/setup-ztf.sh`, with `off` or nothing), never a command typed in the page, and stops it after 80 minutes. It shows IT Factory only `COMPOSE_PROFILES`, `FLOWS_ADDRESS`, `FLOWS_PORT`, `ZTF_IMAGE` and `ZTF_BASE_IMAGE` of `.env`, never a password.
+
+**Check:** `sudo bash scripts/check.sh` shows `OK      ZTF: the job server answers`, `OK      ZTF has no access to Docker`, `OK      ZTF publishes no port` and `OK      the ZTF token is read only`. Turned off, the state volume stays: the clusters it made can still be destroyed after turning it on again.
 
 ## Step 30. Show IT Factory: the demo (optional)
 

@@ -16,7 +16,7 @@ from conftest import DIR, Browser, sql
 import test_2_2_cluster_deploy as cd
 from test_2_2_free_subnets import FakePrism
 
-from itfactory import deploycl, prismnet, web
+from itfactory import config, deploycl, flows, prismnet, web, ztf
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "itfactory" / "demo"
 RIGHTS = {f"{DIR}|Admins": "Admin", f"{DIR}|Users": "User", f"{DIR}|Network": "Manager"}
@@ -167,7 +167,38 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
 
 
 GETS_ADMIN = ["/api/public", "/api/state", "/api/monitor?period=day", "/api/monitor?period=week", "/api/monitor/dashboard.json", "/api/updates", "/api/replication",
-              "/api/db/job", "/api/scans", "/api/prism-subnets", "/api/audit?q=", "/api/free-subnets/suggest"]
+              "/api/db/job", "/api/scans", "/api/prism-subnets", "/api/audit?q=", "/api/free-subnets/suggest", "/api/addons"]
+
+
+def addons(admin, box: pathlib.Path, monkeypatch) -> None:
+    """2.2, Administration, Add-ons: the updater of the server, Flow logs on and reporting, ZTF on from a copy in Harbor."""
+    for d in ("inbox", "requests", "status"):
+        (box / d).mkdir()
+    (box / "updater.json").write_text(json.dumps({"updater": "2", "signers": ["it-factory-release (SHA256:3fJk2v9QmW7cR1tYb8LhN0aZp4sUe6xGdKo5iTq)"], "app": "/opt/it-factory",
+                                                  "profiles": ["builtin-db", "flows", "ztf"],
+                                                  "env": {"FLOWS_ADDRESS": "10.68.40.40", "FLOWS_PORT": "5514", "ZTF_IMAGE": "it-factory-ztf:2.1.1",
+                                                          "ZTF_BASE_IMAGE": "naboo.emeagso2026.local/it-factory/ztf:2.1.1"}}))
+    (box / "ztf.token").write_text("demo")
+    monkeypatch.setattr(config, "UPDATES_DIR", str(box))
+    monkeypatch.setattr(ztf, "TOKEN_FILE", str(box / "ztf.token"))
+    monkeypatch.setattr(ztf, "health", lambda: {"ok": True, "ztf": "ztf, version 2.1.1", "running": 0})
+    job = ok(admin.post("/api/addons/flows", json={"turn": "on"}))["id"]
+    (box / "requests" / f"{job}.json").unlink()
+    at = dt.datetime.now(dt.timezone.utc)
+    lines = [" Container it-factory-flows-1  Created", " Container it-factory-flows-1  Started", "", "The receiver listens on 10.68.40.40 port 5514 (TCP and UDP)."]
+    (box / "status" / f"{job}.json").write_text(json.dumps({"id": job, "action": "addon", "addon": "flows", "turn": "on", "by": "alice@lab.test", "state": "done", "rc": 0,
+                                                            "startedAt": (at - dt.timedelta(minutes=6)).isoformat(timespec="seconds"),
+                                                            "endedAt": (at - dt.timedelta(minutes=5)).isoformat(timespec="seconds"), "lines": lines}))
+    pcs = ["10.68.40.100", "10.68.40.101"]
+    ok(admin.put("/api/flows-settings", json={"on": True, "tcp": True, "udp": False, "allow": pcs, "vm": 14, "day": 90}))
+    r = flows.Receiver()
+    r.settings({"allow": pcs})
+    for i in range(2400):
+        r.line(pcs[i % 3 == 0], f"src=10.68.50.{i % 30 + 10} dst=10.68.40.{20 + i % 2} dport={(443, 5432)[i % 2]} proto=6 action=ALLOW policy=app-tier".encode(), "tcp")
+    r.line(pcs[0], b"<14>1 2026-12-16T09:41:02Z pc-workload1 flowd - - - Flow service heartbeat seq=1182", "tcp")
+    r.line("10.68.40.99", b"src=10.68.50.9 dst=10.68.40.20 dport=22 proto=6 action=DROP", "udp")
+    r.minute_lines = 2400
+    flows.save(r.take(), r.status(), at)
 GETS_USER = ["/api/public", "/api/state"]
 # The test directory is a stand-in with no LDAP server behind it: its two answers are written here, as a real one gives them.
 GROUP_LIST = [("Admins", 2), ("Users", 14), ("Network", 3), ("Platform", 4), ("Security", 2)]
@@ -193,7 +224,7 @@ def record(b: Browser, paths: list[str]) -> dict:
     return out
 
 
-def test_make_demo(admin, user, carol, monkeypatch):
+def test_make_demo(admin, user, carol, monkeypatch, tmp_path):
     monkeypatch.setattr(prismnet, "INLINE", True)
     monkeypatch.setattr(prismnet, "sleep", lambda s: None)
     monkeypatch.setattr(prismnet, "_http", FakePrism({"anna", "vortigern"}))
@@ -208,6 +239,7 @@ def test_make_demo(admin, user, carol, monkeypatch):
     for k, v in (("INLINE", True), ("sleep", lambda s: None), ("peer_pem", lab.pem), ("probe", lab.probe), ("ssh", lab.ssh), ("_target", lambda url, http_ok=False: None)):
         monkeypatch.setattr(deploycl, k, v)
     ids = seed(admin, user, carol)
+    addons(admin, tmp_path, monkeypatch)
     more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]] + [f"/api/bookings/{ids['booked']}/run"]
     data = {"admin": record(admin, GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"]) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more)}
     OUT.mkdir(exist_ok=True)

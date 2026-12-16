@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """The IT Factory updater: installs a signed update chosen in Administration, Updates, and goes back when asked or when it fails.
 
+From 2.2 it also turns the add-ons on and off, as asked in Administration, Add-ons: only the actions of ADDONS, a fixed list of
+the setup scripts of the add-ons, never a command typed in the page.
+
 It runs on the server as root, started by systemd when IT Factory leaves a request in /var/lib/it-factory-updates/requests.
 IT Factory itself cannot change its own files: its container is read-only. This program only ever installs code from a Git tag
 signed by a key listed in /etc/it-factory/update-signers, and that continues from the version in use.
@@ -15,12 +18,21 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 CONF = os.environ.get("ITFACTORY_UPDATER_CONF", "/etc/it-factory/updater.conf")
-VERSION = "1"
+VERSION = "2"  # 2: add-ons (2.2)
 ID = re.compile(r"^[a-f0-9]{16}$")
 TAG = re.compile(r"^refs/tags/(release-([0-9]+\.[0-9]+[a-z]?))$")
+# 2.2: the add-ons an admin turns on and off in Administration, Add-ons. Nothing else is ever run for them.
+ADDONS = {
+    ("flows", "on"): ["bash", "scripts/setup-flows.sh"],
+    ("flows", "off"): ["bash", "scripts/setup-flows.sh", "off"],
+    ("ztf", "on"): ["bash", "scripts/setup-ztf.sh"],
+    ("ztf", "off"): ["bash", "scripts/setup-ztf.sh", "off"],
+}
+ADDON_MAX = 80 * 60  # building ZTF the first time takes 10 to 20 minutes; a stuck build is stopped (the service allows 90)
 
 
 def conf() -> dict:
@@ -42,6 +54,11 @@ APP, U = C["app_dir"], C["updates_dir"]
 
 def now() -> str:
     return dt.datetime.now().strftime("%m/%d/%Y %H:%M")
+
+
+def utc() -> str:
+    """The same moment for the page of the add-ons, which shows it in the time of the browser."""
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
 def run(cmd: list[str], check=True, **kw) -> subprocess.CompletedProcess:
@@ -106,9 +123,54 @@ def signers() -> list[str]:
     return out
 
 
+SHOWN = ("COMPOSE_PROFILES", "FLOWS_ADDRESS", "FLOWS_PORT", "ZTF_IMAGE", "ZTF_BASE_IMAGE")  # never a password of .env
+
+
+def env() -> dict:
+    """The lines of the .env of IT Factory that Administration, Add-ons shows."""
+    out = {}
+    try:
+        with open(f"{APP}/.env") as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k in SHOWN:
+                    out[k] = v.strip().strip('"')[:200]
+    except OSError:
+        pass
+    return out
+
+
 def hello() -> None:
-    """Tell IT Factory the updater is here, and which keys may sign."""
-    write(f"{U}/updater.json", {"updater": VERSION, "signers": signers(), "at": now(), "app": APP})
+    """Tell IT Factory the updater is here, which keys may sign, and which add-ons are on."""
+    e = env()
+    write(f"{U}/updater.json", {"updater": VERSION, "signers": signers(), "at": now(), "app": APP,
+                                "profiles": [p for p in e.pop("COMPOSE_PROFILES", "").split(",") if p], "env": e})
+
+
+def addon(job: str, by: str, name: str, turn: str) -> None:
+    """Run the setup script of one add-on, saying each line it prints on the page as it goes."""
+    path = f"{U}/status/{job}.json"
+    st = {"id": job, "action": "addon", "addon": name, "turn": turn, "by": by, "state": "running", "started": now(), "startedAt": utc(), "lines": []}
+    write(path, st)
+    p = subprocess.Popen(ADDONS[(name, turn)], cwd=APP, stdin=subprocess.DEVNULL,  # noqa: S603  a fixed list
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    timer = threading.Timer(ADDON_MAX, p.kill)
+    timer.start()
+    said = time.time()
+    try:
+        for line in p.stdout:
+            st["lines"] = (st["lines"] + [line.rstrip()[:300]])[-80:]
+            if time.time() - said > 2:
+                write(path, st)
+                said = time.time()
+        rc = p.wait()
+    finally:
+        timer.cancel()
+    st |= {"state": "done" if rc == 0 else "failed", "rc": rc, "ended": now(), "endedAt": utc()}
+    if rc and rc < 0:
+        st["lines"].append(f"Stopped after {ADDON_MAX // 60} minutes.")
+    write(path, st)
+    hello()
 
 
 # ---------- checks
@@ -331,13 +393,17 @@ def main() -> int:
         except OSError:
             pass
         job, action, by = str(req.get("id", "")), req.get("action"), str(req.get("by", ""))[:320]
-        if not ID.match(job) or action not in ("check", "install", "back"):
+        if not ID.match(job) or action not in ("check", "install", "back", "addon"):
+            continue
+        if action == "addon" and not (isinstance(req.get("addon"), str) and isinstance(req.get("turn"), str) and (req["addon"], req["turn"]) in ADDONS):
             continue
         try:
             if action == "check":
                 write(f"{U}/status/{job}.json", check(job))
             elif action == "install":
                 install(job, by)
+            elif action == "addon":
+                addon(job, by, req["addon"], req["turn"])
             else:
                 back(job, by)
         except Exception as e:  # noqa: BLE001 - always leave an answer for the page

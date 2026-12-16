@@ -33,12 +33,12 @@ def ready() -> bool:
     return os.path.exists(os.path.join(u, "updater.json")) and all(os.access(os.path.join(u, d), os.W_OK) for d in ("inbox", "requests"))
 
 
-def _ask(c: Ctx, job: str, action: str) -> None:
+def _ask(c: Ctx, job: str, action: str, **more) -> None:
     if not ready():
         raise Stop(503, "The updater is not installed on this server. See Administration, Updates.")
     path = os.path.join(config.UPDATES_DIR, "requests", job + ".json")
     with open(path + ".part", "w") as f:
-        json.dump({"id": job, "action": action, "by": c.me}, f)
+        json.dump({"id": job, "action": action, "by": c.me, **more}, f)
     os.replace(path + ".part", path)
 
 

@@ -35,12 +35,12 @@ EOF
 chmod 600 /etc/it-factory/updater.conf
 cat > /etc/systemd/system/it-factory-updater.service <<'EOF'
 [Unit]
-Description=IT Factory updater: installs the signed updates chosen in Administration, Updates
+Description=IT Factory updater: installs the signed updates chosen in Administration, Updates, and turns the add-ons on or off
 After=docker.service
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /usr/local/sbin/it-factory-updater
-TimeoutStartSec=30min
+TimeoutStartSec=90min
 EOF
 cat > /etc/systemd/system/it-factory-updater.path <<EOF
 [Unit]
