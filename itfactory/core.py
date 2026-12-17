@@ -118,6 +118,18 @@ class Ctx:
         return self._business
 
     @property
+    def is_security(self) -> bool:
+        """2.4a: in a directory group with the Security right: every rule in Security, without being admin (decision 10, agreed 17 December).
+
+        It comes on top of User; a group with only this right gives the User right to sign in.
+        """
+        if not hasattr(self, "_security"):
+            names = [g.partition("|")[2].lower() for g in self.groups if g.startswith(self.row.dir_id + "|")]
+            self._security = bool(names) and bool(self.s.scalar(select(func.count()).select_from(GroupRight).where(
+                GroupRight.dir_id == self.row.dir_id, GroupRight.right == "Security", func.lower(GroupRight.name).in_(names))))
+        return self._security
+
+    @property
     def is_manager(self) -> bool:
         """In a directory group that has the Manager right: marks projects critical and changes their due date.
 

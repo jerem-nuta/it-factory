@@ -13,6 +13,7 @@ import { WorldMap } from './world.js';
 import { PlacesEditor } from './places.js';
 import { DrView } from './dr.js';
 import { StorageView, BackupsView } from './stores.js';
+import { SecurityView } from './security.js';
 import { NdbSetup } from './ndb.js';
 import { BusinessView } from './business.js';
 import { BreakGlassView } from './breakglass.js';
@@ -53,6 +54,7 @@ const RED = [
   'Activity',
 ];
 const TITLES = {
+  Security: 'Security',
   Places: 'Places and links',
   CheckFile: 'Check a file',
   BreakGlass: 'Break-glass export',
@@ -13417,6 +13419,12 @@ class Business extends Base {
     return { bizView: h(BusinessView, { key: 'biz', call, toast, envs: S.envNames }) };
   }
 }
+// 2.4a: Security, for everyone (cut for each person by the server: itfactory/security.py)
+class Security extends Base {
+  renderVals() {
+    return { securityView: h(SecurityView, { key: 'security', call, toast }) };
+  }
+}
 // 2.3c: Storage, and Backup and replication, for everyone (cut for each person by the server)
 class Storage extends Base {
   renderVals() {
@@ -18998,6 +19006,7 @@ class Replication extends Base {
 }
 
 const PAGES = {
+  Security,
   Places,
   CheckFile,
   BreakGlass,

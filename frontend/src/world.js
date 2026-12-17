@@ -236,7 +236,7 @@ function Wires({ root, edges, dep, moving }) {
           p.label,
         ),
       );
-    if (moving && !p.faint)
+    if (moving && !p.faint && !p.still)
       out.push(h('circle', { key: i + ':d', className: 'wm-dot', r: 3, fill: 'var(--m-sel)' }, h('animateMotion', { dur: 2.4 + (i % 3) * 0.4 + 's', repeatCount: 'indefinite', path: d(0) })));
   });
   const el = root.current;
@@ -1389,3 +1389,5 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
     goto ? h(GoTo, { call, close: () => setGoto(false), pick }) : null,
   );
 }
+// 2.4a: the Security map draws its lines the same way, with the same colours (src/security.js)
+export { Wires, icon as mapIcon, theme0 };

@@ -67,6 +67,31 @@ ADMIN_NEW = [("FirstStart", "First start", '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/
              ("CheckFile", "Check a file", '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14l2 2 4-4"/>', "Places")]
 
 
+# 2.4a: new pages of the main menu, each after an existing entry (the sample of 17 December: Security after the Dependency map)
+MAIN_NEW = [("Security", "Security", '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/>', "DepMap")]
+MAIN_A = ("display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; text-decoration: none; color: #b6c2cf; "
+          "background: {bg}; font-weight: {fw}")
+MAIN_NAV = re.compile(r'(<nav aria-label="Main"[^>]*>)(.*?)(</nav>)', re.S)
+
+
+def main_nav(t: str, stem: str) -> str:
+    """The main menu of a page of everyone, with the new pages of 2.4 after their entry (once)."""
+    m = MAIN_NAV.search(t)
+    if not m:
+        return t
+    body = m.group(2)
+    for h, lab, icon, after in MAIN_NEW:
+        if f'<a href="{h}"' in body or not (PAGES / f"{h}.html").exists():
+            continue
+        cur = h == stem
+        style = MAIN_A.format(bg="rgba(255,255,255,0.16)" if cur else "transparent", fw=600 if cur else 500)
+        link = f'<a href="{h}"' + (' aria-current="page"' if cur else "") + f' style="{style}">{SVG.format(icon)}{lab}</a>'
+        k = body.find(f'<a href="{after}"')
+        end = body.find("</a>", k) + len("</a>") if k >= 0 else len(body)
+        body = body[:end] + "\n" + link + body[end:]
+    return t[:m.start(2)] + body + t[m.end(2):]
+
+
 def admin_nav(items, cur: str) -> str:
     """The menu of Administration, without the pages that moved to Maintenance, with the new pages of 2.3."""
     keep = [x for x in items if x[0] not in {h for h, _ in MAINT} | {h for h, *_ in ADMIN_NEW}]
@@ -109,6 +134,7 @@ def main() -> None:
         t = p.read_text()
         before = t
         t = strip_switches(t)
+        t = main_nav(t, p.stem)  # 2.4a: every page with the main menu (EditAccount has it without the switch to Administration)
         if NAV.search(t):  # a page of Administration or of Maintenance
             cur = current(t) or p.stem
             if p.stem in names:

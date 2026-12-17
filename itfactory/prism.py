@@ -33,6 +33,10 @@ the Prism Central, its AHV clusters, their nodes and CVMs. Each version keeps wh
     GET /PrismGateway/services/rest/v2.0/protection_domains?proxyClusterUuid={cluster}   the protection domains of each Prism
                                                              Element, passed on by Prism Central: their VMs, schedule, remote sites
     and, in the answer of the VMs already read: each VM's categories, disks, host and the subnet of each of its cards.
+2.4a, for Security (security.py), still GET only:
+    GET /api/microseg/v4.0/config/policies                   the Flow security policies, every rule in full (2.3c kept a short form)
+    GET /api/microseg/v4.0/config/address-groups             the address groups rules point at: their subnets and ranges
+    GET /api/microseg/v4.0/config/service-groups             the service groups rules point at: their ports
 Each part is tolerant: a Prism that refuses one keeps the others. A part not answered leaves what was kept before as it is.
 """
 
@@ -41,6 +45,7 @@ import datetime as dt
 import ipaddress
 import re
 import threading
+import time
 
 import httpx
 from sqlalchemy import select, update
@@ -140,11 +145,13 @@ def read(url: str, login: str, password: str, cas: str, deep: bool = False) -> d
     web.check_target(url)
     base = url.rstrip("/")
     auth = httpx.BasicAuth(login, password)
+    t0, calls = time.monotonic(), [0]  # 2.4a: how long a reading took and how many calls it made, for Security, Sources
     try:
         with web.client(cas, timeout=30) as c:
             hook = _ON_CALL.get()
 
             def get(path, body=None):
+                calls[0] += 1
                 if hook:
                     hook(path)
                 return fetch(c, base, path, auth, body) if body is not None else fetch(c, base, path, auth)
@@ -152,7 +159,7 @@ def read(url: str, login: str, password: str, cas: str, deep: bool = False) -> d
             if st == 401:
                 raise Refused("Prism refused the user name or the password.")
             if st == 200:
-                return _v4(get, deep)
+                return _v4(get, deep) | {"took": round(time.monotonic() - t0, 1), "calls": calls[0]}
             st, body = get("/PrismGateway/services/rest/v2.0/cluster")
             if st == 401:
                 raise Refused("Prism refused the user name or the password.")
@@ -489,11 +496,42 @@ def _secpols(get) -> list[dict]:
                 continue
             rules.append({"t": kind, "src": [str(g) for g in sp.get("srcCategoryReferences") or []], "dst": [str(g) for g in sp.get("destCategoryReferences") or []],
                           "net": [n for n in (_subnet(sp.get("srcSubnet")), _subnet(sp.get("destSubnet"))) if n],
-                          "all": "ALL" in (sp.get("srcAllowSpec"), sp.get("destAllowSpec")), "in": bool(sp.get("srcCategoryReferences") or sp.get("srcSubnet") or sp.get("srcAllowSpec")),
-                          "act": str(sp.get("securedGroupAction") or ""), "ports": _ports(sp)})
+                          "all": "ALL" in (sp.get("srcAllowSpec"), sp.get("destAllowSpec")), "in": _inbound(sp),
+                          "act": str(sp.get("securedGroupAction") or ""), "ports": _ports(sp),
+                          # 2.4a, for Security: the part of the secured group the rule is for, each end apart, and the groups it names
+                          "sec": [str(g) for g in sp.get("securedGroupCategoryReferences") or [] if g],
+                          "snet": _subnet(sp.get("srcSubnet")), "dnet": _subnet(sp.get("destSubnet")),
+                          "sall": sp.get("srcAllowSpec") == "ALL", "dall": sp.get("destAllowSpec") == "ALL",
+                          "sag": [str(g) for g in sp.get("srcAddressGroupReferences") or [] if g], "dag": [str(g) for g in sp.get("destAddressGroupReferences") or [] if g],
+                          "svc": [str(g) for g in sp.get("serviceGroupReferences") or [] if g]})
         out.append({"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:80], "type": str(x.get("type") or ""), "state": str(x.get("state") or ""),
                     "secured": sorted(secured)[:20], "rules": rules[:60], "hits": bool(x.get("isHitlogEnabled"))})
     return out
+
+
+def _inbound(sp: dict) -> bool:
+    """An application rule that names where traffic comes from is inbound; one that names where it goes is outbound."""
+    return bool(sp.get("srcCategoryReferences") or sp.get("srcSubnet") or sp.get("srcAllowSpec") == "ALL" or sp.get("srcAddressGroupReferences"))
+
+
+def _nets(x: dict) -> list[str]:
+    """2.4a: the subnets and ranges of an address group: "10.68.0.0/16", "10.0.0.1-10.0.0.9"."""
+    out = [n for n in (_subnet(a) for a in x.get("ipv4Addresses") or []) if n]
+    for r in x.get("ipRanges") or []:
+        a, b = (_ip(r.get("startIp")), _ip(r.get("endIp"))) if isinstance(r, dict) else ("", "")
+        if a and b:
+            out.append(f"{a}-{b}")
+    return out[:64]
+
+
+def _addrgroups(get) -> list[dict]:
+    """2.4a: the address groups of Flow: name and the addresses they hold."""
+    return [{"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:120], "nets": _nets(x)} for x in _pages(get, "/api/microseg/v4.0/config/address-groups")]
+
+
+def _svcgroups(get) -> list[dict]:
+    """2.4a: the service groups of Flow: name and ports, as "TCP 443"."""
+    return [{"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:120], "ports": _ports(x)} for x in _pages(get, "/api/microseg/v4.0/config/service-groups")]
 
 
 def _rps(get) -> dict[str, dict]:
@@ -575,7 +613,9 @@ def inventory(get, cluster_ids: list[str]) -> dict:
     return {"subnets": _try(_subnets, get), "vms": vms, "containers": containers, "vgs": _try(_vgs, get), "stats": _try(_stats, get, cluster_ids),
             "cats": cats, "pps": _try(_policies, get), "pds": _all_pds(get, cluster_ids), "vpcs": _try(_vpcs, get),
             # 2.3c: for the map of the whole company, Backup and replication, and Disaster recovery
-            "secpols": _try(_secpols, get), "rps": _try(_rps, get), "plans": _try(_plans, get)}
+            "secpols": _try(_secpols, get), "rps": _try(_rps, get), "plans": _try(_plans, get),
+            # 2.4a: for Security
+            "agroups": _try(_addrgroups, get), "sgroups": _try(_svcgroups, get)}
 
 
 def _v2(c: dict, hosts: list) -> dict:
@@ -871,6 +911,8 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
             put_setting(s, pc_key(part, pc), {"at": when, "pc": pc.name, k: kept})
     if got.get("secpols") is not None:
         words.append(f"{len(got['secpols'])} security polic{'y' if len(got['secpols']) == 1 else 'ies'}")
+        from . import security  # 2.4a: every rule in full, in the security model, and what changed since the last reading
+        security.keep_flow(s, pc, got, targets, when)
     if got.get("plans") is not None:
         words.append(f"{len(got['plans'])} recovery plan(s)")
     if conts is not None:
@@ -916,6 +958,8 @@ def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[s
         raise Refused(str(x)) from None
     lines = apply(s, e, got)
     record(s, who, ip, "Versions read from Prism", e.name, "; ".join(lines) or "no change")
+    for name, detail in s.info.pop("security", []):  # 2.4a: what the Flow rules changed since the last reading
+        record(s, who, ip, "Security rules changed", name, detail)
     if deep:
         res = prism_import.run(prism_import.Auto(s, who), e, got, pick={x["id"] or x["name"] for x in got["clusters"]}, only_new=True)
         done = [f"{r['as'] or r['name']}: " + "; ".join(r["changes"]) for r in res if r["done"]]
@@ -947,7 +991,8 @@ PARTS = [("/config/clusters", "the clusters"), ("/config/hosts", "the nodes"), (
          ("/lifecycle/", "the versions (LCM)"), ("/vmm/", "the VMs"), ("/iam/", "the owners"), ("/nutanix/v3/vms", "the projects"),
          ("storage-containers", "the storage containers"), ("volume-groups", "the volume groups"), ("/stats/clusters", "the usage of the clusters"),
          ("/categories", "the categories"), ("protection-policies", "the protection policies"), ("protection_domains", "the protection domains"),
-         ("/subnets", "the subnets"), ("/vpcs", "the VPCs"), ("PrismGateway", "the cluster (Prism Element)")]
+         ("/subnets", "the subnets"), ("/vpcs", "the VPCs"), ("PrismGateway", "the cluster (Prism Element)"),
+         ("/microseg/", "the security policies"), ("recovery-points", "the recovery points"), ("recovery_plans", "the recovery plans")]
 _ON_CALL: contextvars.ContextVar = contextvars.ContextVar("prism call", default=None)
 
 

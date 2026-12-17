@@ -939,3 +939,107 @@ class DrRequest(Base):
 
 
 CONTENT += [DrRequest]
+
+
+# ---------- 2.4a: Security, the protections read from each source
+
+class SecSource(Base):
+    """Where Security reads (Jerem, 17 December 14:06): a Prism Central for Nutanix Flow in 2.4a; Kubernetes clusters in 2.4c.
+
+    One row a source; its policies, rules, groups, members and workloads are replaced at each reading that brings them, and what
+    changed goes to sec_change. No foreign keys, as for parts: copies load rows in any order.
+    """
+    __tablename__ = "sec_source"
+    __table_args__ = (Index("sec_source_ref", "kind", "ref"),)
+    id: Mapped[str] = Id()
+    kind: Mapped[str] = mapped_column(String(12))  # flow
+    ref: Mapped[str] = mapped_column(String(32), default="")  # the component read: the Prism Central
+    name: Mapped[str] = mapped_column(String(80))
+    at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # the last reading that brought its rules
+    took: Mapped[float | None] = mapped_column(Float)  # seconds the whole reading took
+    calls: Mapped[int | None] = mapped_column(Integer)  # calls the whole reading made
+    found: Mapped[dict] = mapped_column(Json, default=dict)  # {"policies", "rules", "agroups", "sgroups", "workloads"}
+    meta: Mapped[dict] = mapped_column(Json, default=dict)
+
+
+class SecPolicy(Base):
+    """A security policy of a source, such as a Flow application policy: what it secures and how it is set."""
+    __tablename__ = "sec_policy"
+    __table_args__ = (Index("sec_policy_source", "source"),)
+    id: Mapped[str] = Id()
+    source: Mapped[str] = mapped_column(String(32))
+    ext: Mapped[str] = mapped_column(String(64), default="")  # its own id in the source
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(12))  # application, isolation, quarantine
+    mode: Mapped[str] = mapped_column(String(10))  # enforced, monitor, saved
+    secures: Mapped[list] = mapped_column(Json, default=list)  # the groups it secures, by name: ["AppType: Shop"]
+    meta: Mapped[dict] = mapped_column(Json, default=dict)  # {"hits": hit logs on}
+    first: Mapped[dt.datetime] = When()  # first seen
+    since: Mapped[dt.datetime] = When()  # since when it is in this mode
+    changed: Mapped[dt.datetime] = When()  # the last change seen
+
+
+class SecRule(Base):
+    """One rule of a policy. Each end is a list of {"k": "cat" | "net" | "addr" | "any", "v": its name}; ports as "TCP 443", or "any"."""
+    __tablename__ = "sec_rule"
+    __table_args__ = (Index("sec_rule_policy", "policy"), Index("sec_rule_source", "source"))
+    id: Mapped[str] = Id()
+    policy: Mapped[str] = mapped_column(String(32))
+    source: Mapped[str] = mapped_column(String(32))
+    n: Mapped[int] = mapped_column(Integer, default=0)  # its place in the policy
+    dir: Mapped[str] = mapped_column(String(10))  # in, out, within, isolation
+    tier: Mapped[list] = mapped_column(Json, default=list)  # the part of what the policy secures it applies to, such as ["AppTier: Web"]; empty: all of it
+    src: Mapped[list] = mapped_column(Json, default=list)
+    dst: Mapped[list] = mapped_column(Json, default=list)
+    ports: Mapped[list] = mapped_column(Json, default=list)
+    action: Mapped[str] = mapped_column(String(6), default="allow")  # allow, deny
+    meta: Mapped[dict] = mapped_column(Json, default=dict)  # {"svc": the service groups it names}
+
+
+class SecGroup(Base):
+    """What a rule points at: a category (its VMs are its members), an address group or a service group."""
+    __tablename__ = "sec_group"
+    __table_args__ = (Index("sec_group_source", "source"),)
+    id: Mapped[str] = Id()
+    source: Mapped[str] = mapped_column(String(32))
+    ext: Mapped[str] = mapped_column(String(64), default="")
+    kind: Mapped[str] = mapped_column(String(10))  # category, address, service
+    name: Mapped[str] = mapped_column(String(160))
+    items: Mapped[list] = mapped_column(Json, default=list)  # address: ["10.68.0.0/16", "10.0.0.1-10.0.0.9"]; service: ["TCP 443"]
+
+
+class SecMember(Base):
+    """A workload in a category group: which VMs a rule on "AppType: Shop" reaches."""
+    __tablename__ = "sec_member"
+    grp: Mapped[str] = mapped_column(String(32), primary_key=True)
+    wl: Mapped[str] = mapped_column(String(32), primary_key=True)
+    source: Mapped[str] = mapped_column(String(32), index=True)
+
+
+class SecWorkload(Base):
+    """A VM a source protects, with its addresses and its categories, as the source read them."""
+    __tablename__ = "sec_workload"
+    __table_args__ = (Index("sec_workload_source", "source"),)
+    id: Mapped[str] = Id()
+    source: Mapped[str] = mapped_column(String(32))
+    ext: Mapped[str] = mapped_column(String(64), default="")  # the VM's uuid
+    kind: Mapped[str] = mapped_column(String(10), default="vm")
+    name: Mapped[str] = mapped_column(String(120))
+    addrs: Mapped[list] = mapped_column(Json, default=list)
+    labels: Mapped[list] = mapped_column(Json, default=list)  # its categories: ["AppType: Shop", "AppTier: Web"]
+    cluster: Mapped[str] = mapped_column(String(32), default="")  # the cluster component it runs on, when IT Factory has it
+
+
+class SecChange(Base):
+    """What a reading found added, removed or changed. Also in Activity: Security rules changed."""
+    __tablename__ = "sec_change"
+    __table_args__ = (Index("sec_change_at", "at"),)
+    id: Mapped[str] = Id()
+    source: Mapped[str] = mapped_column(String(32))
+    at: Mapped[dt.datetime] = When()
+    policy: Mapped[str] = mapped_column(String(120), default="")
+    what: Mapped[str] = mapped_column(Sealed("sec_change.what"), default="")
+    level: Mapped[str] = mapped_column(String(5), default="info")  # info, warn (open to any address, a policy back to Monitor), bad (any address to an admin port)
+
+
+CONTENT += [SecSource, SecPolicy, SecRule, SecGroup, SecMember, SecWorkload, SecChange]
