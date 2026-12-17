@@ -297,6 +297,31 @@ def two_three(admin, maint) -> None:
                        by="alice@lab.test", by_name="Alice Admin", see="admin", detail=detail, started=started, beat=now_ if live else started,
                        ended=None if live else now_ - dt.timedelta(minutes=ago)))
         s.commit()
+def two_three_c(admin, maint) -> dict:
+    """2.3c: places and lines for the map of the whole company, components placed, Disaster recovery set; the addresses the new pages read."""
+    from test_2_3c_map import places_body
+    ok(admin.put("/api/places", json=places_body({})))
+    st = admin.state()
+    p = {x["name"]: x["id"] for x in st["places"]["places"]}
+    els = {e["name"]: e["id"] for e in st["elements"]}
+    rows = [{"id": els["anna"], "place": p["DC1"]}, {"id": els["vortigern"], "place": p["DC2"]}, {"id": els["tor-a"], "place": p["B12"], "u": 40, "uh": 1},
+            {"id": els["tor-b"], "place": p["B12"], "u": 41, "uh": 1}, {"id": els["orders-db"], "place": p["DC1"]}, {"id": els["orders-web"], "place": p["DC1"]},
+            {"id": els["reports"], "place": p["DC2"]}]
+    ok(admin.put("/api/places/where", json={"rows": rows}))
+    acc = next(a["id"] for a in st["accounts"] if a["name"] == "svc-prism-net")  # writes recovery plans after an approval
+    ok(admin.put("/api/dr/settings", json={"acc": acc, "testBase": 3000}))
+    world = ok(admin.get("/api/map/world"))
+    region = next((r["id"] for r in world.get("regions", []) if r.get("name") == "EMEA"), "")
+    gets = [f"/api/map/region?id={region}", f"/api/map/site?id={p['DC1']}&view=logical", f"/api/map/site?id={p['DC1']}&view=physical", f"/api/map/rack?id={p['B12']}",
+            f"/api/map/focus?ref=c:{els['orders-web']}&depth=1", f"/api/map/talk?id={region}&by=site", "/api/map/find?q=web", "/api/map/world"]
+    vm = next((h["ref"] for h in ok(admin.get("/api/map/find?q=web")).get("hits", []) if str(h.get("ref", "")).startswith("v:")), "")
+    if vm:
+        gets.append(f"/api/map/focus?ref={vm}&depth=1")
+    # a user sees a site only where they have something: the world, Go to and their pages
+    return {"admin": gets + ["/api/dr", "/api/storage", "/api/backups"], "user": ["/api/map/world", "/api/map/find?q=web", "/api/dr", "/api/storage", "/api/backups"],
+            "maint": ["/api/break-glass"]}
+
+
 # The test directory is a stand-in with no LDAP server behind it: its two answers are written here, as a real one gives them.
 GROUP_LIST = [("Admins", 2), ("Users", 14), ("Network", 3), ("Platform", 4), ("Security", 2)]
 
@@ -341,9 +366,10 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     vm_pages = inventory(admin) + ["/api/traffic", "/api/vms/find?q=web", "/api/vms/find?q=10.68"]  # 10.68: every VM, filtered in the browser
     more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]] + [f"/api/bookings/{ids['booked']}/run"] + vm_pages
     two_three(admin, maint)
-    adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"]
-    data = {"admin": record(admin, adm) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more),
-            "maint": record(maint, adm + GETS_MAINT) | directory_answers(ids["dir"])}
+    c23 = two_three_c(admin, maint)
+    adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"]
+    data = {"admin": record(admin, adm) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more + c23["user"]),
+            "maint": record(maint, adm + GETS_MAINT + c23["maint"]) | directory_answers(ids["dir"])}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     for role, rec in data.items():

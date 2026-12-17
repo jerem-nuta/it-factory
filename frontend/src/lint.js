@@ -29,7 +29,7 @@ export function useLint(call, kind, text, wait = 500) {
 }
 
 export function LintList({ r, onFix, what }) {
-  if (!r) return null;
+  if (!r || !Array.isArray(r.problems)) return null;
   const errs = r.problems.filter((p) => p.level === 'error').length;
   const warns = r.problems.length - errs;
   const head = r.ok

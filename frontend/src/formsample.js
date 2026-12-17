@@ -245,7 +245,7 @@ export function FormFromSample({ call, toast, accounts, curlRead, onDone, onCanc
     setBusy(true);
     try {
       const r = await call('POST', '/api/demand-forms/automation/preview', { fields, auto: { on: true, when: 'team', steps: [stepOf()] }, answers: answers() });
-      const c = r.calls[0] || { text: '', error: 'Nothing to send.' };
+      const c = (r.calls || [])[0] || { text: '', error: 'Nothing to send here.' };
       if (c.error) throw Error(c.error);
       const [head, ...rest] = c.text.split('\n\n');
       const first = head.split('\n')[0];

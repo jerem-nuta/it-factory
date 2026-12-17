@@ -78,8 +78,13 @@ window.fetch = async (input, o = {}) => {
     note('Demo: a sample value, not a real password.');
     return answer(200, { value: 'demo-only-not-a-real-password' });
   }
+  if (path === '/api/lint') {
+    // 2.3c: the checks of what people paste run on a server
+    note('Demo: the checks run on a real IT Factory. Nothing is checked here.');
+    return answer(200, { kind: 'auto', ok: true, problems: [], more: 0, fixed: '', data: null });
+  }
   note('Demo: this change is not saved. Nothing leaves this window.');
-  if (/\/(key|csr|backup)$/.test(path)) return answer(200, 'Demo: no file here, nothing was made.', 'text/plain');
+  if (/\/(key|csr|backup|break-glass)$/.test(path)) return answer(200, 'Demo: no file here, nothing was made.', 'text/plain');
   return answer(200, { ok: true, id: 'demo' + Date.now().toString(36), jobs: [], steps: [], groups: [] });
 };
 

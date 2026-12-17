@@ -63,7 +63,7 @@ export function BreakGlassView({ call, toast, download, onMade }) {
     setBusy(true);
     try {
       const r = await call('POST', '/api/break-glass', { ids, master, password: f.password, again: f.again, emergency: f.emergency, code: f.code.replace(/\s/g, '') });
-      download(r.name, r.blob);
+      if (r.blob && r.name) download(r.name, r.blob); // the demo makes no file
       setF({ password: '', again: '', emergency: '', code: '' });
       toast('Made. Open it once now with its password, then keep it offline.');
       await load();
