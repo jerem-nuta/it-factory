@@ -42,7 +42,7 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.orm import object_session
 
-from . import apiforms, crypto, db, tasks, web
+from . import apiforms, crypto, db, lint, tasks, web
 from .core import Stop, put_setting, record, secret_setting
 from .net import Refused
 from .tables import Account, AccountPassword, ApiModel, Demand, Element, Project, Server, Setting, Subnet, Task, Team, now
@@ -95,9 +95,12 @@ def placeholders(text: str) -> list[tuple[str, str]]:
     return [(m[1], m[2] or "") for m in PH.finditer(text or "")]
 
 
-def _check_refs(where: str, text: str, fields: dict, kept: dict[str, set]) -> None:
+def _check_refs(where: str, text: str, fields: dict, kept: dict[str, set], vault: bool = False) -> None:
     for name, part in placeholders(text):
-        if name == "demand":
+        if name == "vault":  # 2.3c: {{vault.password}}, the password of the step's vault account, in a body or a header
+            if not vault or part != "password":
+                raise Refused(f"{where}: {{{{vault.{part}}}}} is only {{{{vault.password}}}}, in a body or a header, with a vault account to sign in.")
+        elif name == "demand":
             if part not in DEMAND_ATTRS:
                 raise Refused(f"{where}: {{{{demand.{part}}}}} does not exist. Use one of " + ", ".join("demand." + a for a in DEMAND_ATTRS) + ".")
         elif STEP_ID.match(name):
@@ -114,14 +117,26 @@ def _check_refs(where: str, text: str, fields: dict, kept: dict[str, set]) -> No
         raise Refused(f"{where}: a placeholder is not closed or not valid. Write it as {{{{field}}}} or {{{{field.part}}}}.")
 
 
+def _filled(text: str) -> str:
+    """The text with each placeholder as 1 and spaces, so that lines and columns stay where they are."""
+    return PH.sub(lambda m: "1" + " " * (len(m.group(0)) - 1), text)
+
+
 def _json_template(where: str, text: str) -> None:
-    """A JSON body with placeholders must be JSON once filled."""
+    """A JSON body with placeholders must be JSON once filled. 2.3c: strict, as Check what people paste (lint.py)."""
     if not (text or "").strip():
         return
-    try:
-        json.loads(PH.sub("1", text))
-    except ValueError as e:
-        raise Refused(f"{where} is not valid JSON: {e.msg}, line {e.lineno}.") from None
+    problems, _ = lint.check_json(_filled(text))
+    if problems:
+        p = problems[0]
+        raise Refused(f"{where} is not valid JSON: line {p['line']}, column {p['col']}: {p['msg']}")
+
+
+def _no_secret(where: str, text: str) -> None:
+    """2.3c: a password, a token or a private key typed in a step is refused: the sign-in comes from the vault."""
+    p = next((x for x in lint.secrets(text or "") if x["level"] == "error"), None)
+    if p:
+        raise Refused(f"{where}, line {p['line']}: {p['msg']}")
 
 
 def clean(auto: dict | None, fields: list[dict], s=None, strict: bool = False) -> dict:
@@ -203,11 +218,13 @@ def clean(auto: dict | None, fields: list[dict], s=None, strict: bool = False) -
                     raise Refused(f"{where}: the header {k} cannot be set here" + (": the sign-in comes from the vault account." if k.lower() in ("authorization", "cookie") else "."))
                 if re.search(r"[\r\n]", v):
                     raise Refused(f"{where}: a header is on one line.")
-                _check_refs(f"{where}, header {k}", v, inputs, kept)
+                _check_refs(f"{where}, header {k}", v, inputs, kept, vault=auth != "none")
                 heads.append({"k": k, "v": v})
             body = str(st.get("body", ""))[:20000]
-            _check_refs(f"{where}, body", body, inputs, kept)
+            _check_refs(f"{where}, body", body, inputs, kept, vault=auth != "none")
             _json_template(f"{where}, body", body)
+            for part, text in [("path", path), ("body", body)] + [(f"header {h['k']}", f"{h['k']}: {h['v']}") for h in heads]:
+                _no_secret(f"{where}, {part}", text)
             x |= {"method": method, "path": path, "headers": heads, "body": body}
         x["dry"] = _dry(x | {"dry": st.get("dry")})
         try:
@@ -370,11 +387,16 @@ def _entity(s, data: str, v: str) -> dict:
     return {"name": v}
 
 
-def fill(text: str, values: dict, kept: dict, how: str) -> str:
-    """Put the values in a text. how: "path" (each value URL-encoded), "json" (inside a JSON body), "line" (a header)."""
+def fill(text: str, values: dict, kept: dict, how: str, password: str = "") -> str:
+    """Put the values in a text. how: "path" (each value URL-encoded), "json" (inside a JSON body), "line" (a header).
+
+    password: for {{vault.password}} (2.3c), the password of the step's vault account; masked in what is kept.
+    """
     def one(m):
         name, part = m[1], m[2] or ""
-        if STEP_ID.match(name):
+        if name == "vault" and part == "password" and how != "path":
+            v = password
+        elif STEP_ID.match(name):
             v = kept.get(name, {}).get(part)
             if v is None:
                 raise Refused(f"{{{{{name}.{part}}}}}: the earlier step gave no such value.")
@@ -434,8 +456,8 @@ def _request(s, st: dict, values: dict, kept: dict, password: str) -> dict:
         return {"method": "POST", "url": built["url"], "headers": built["headers"], "body": built["body"], "text": _mask(built["text"], password)}
     if st["how"] == "http":
         url = st["base"] + fill(st["path"], values, kept, "path")
-        heads = {h["k"]: fill(h["v"], values, kept, "line") for h in st.get("headers", [])}
-        raw = fill(st.get("body", ""), values, kept, "json").strip()
+        heads = {h["k"]: fill(h["v"], values, kept, "line", password) for h in st.get("headers", [])}
+        raw = fill(st.get("body", ""), values, kept, "json", password).strip()
         try:
             body = json.loads(raw) if raw else None
         except ValueError as e:

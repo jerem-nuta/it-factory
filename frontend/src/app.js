@@ -16,12 +16,15 @@ import { StorageView, BackupsView } from './stores.js';
 import { NdbSetup } from './ndb.js';
 import { BusinessView } from './business.js';
 import { BreakGlassView } from './breakglass.js';
+import { LintNote, lintFirst, filled, CheckView } from './lint.js';
+import { FormFromSample } from './formsample.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
 const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'BreakGlass', 'Maintenance', 'Logs'];
 const RED = [
   'FirstStart',
   'Places',
+  'CheckFile',
   'AdPasswords',
   'ClusterDeploy',
   'DemandForms',
@@ -51,6 +54,7 @@ const RED = [
 ];
 const TITLES = {
   Places: 'Places and links',
+  CheckFile: 'Check a file',
   BreakGlass: 'Break-glass export',
   Business: 'Business view',
   Storage: 'Storage',
@@ -10806,6 +10810,8 @@ class FormEdit extends Base {
         });
       } catch (x) {
         this.setState({ mErr: x.message, mRead: null, ...more });
+        // 2.3c: where it goes wrong, in plain words (Check what people paste)
+        lintFirst(call, /^\s*[{[]/.test(t) ? 'json' : 'yaml', t).then((w) => w && this.state.mErr === x.message && this.setState({ mErr: x.message + ' ' + w }));
       }
     };
     return {
@@ -13389,6 +13395,12 @@ class Recovery extends Base {
     return { drView: h(DrView, { key: 'dr', call, me: me(), accounts: S.accounts || [], toast }) };
   }
 }
+// 2.3c: Check a file (Administration): the checks of what people paste, for any file
+class CheckFile extends Base {
+  renderVals() {
+    return { checkView: h(CheckView, { key: 'ck', call }) };
+  }
+}
 // 2.3c: the break-glass export, on the Maintenance view
 class BreakGlass extends Base {
   renderVals() {
@@ -15163,6 +15175,7 @@ class Vpcs extends Base {
       onImSrc: (e) => this.setState({ imSrc: e.target.value, imRead: null, imErr: '' }),
       imText: s.imText,
       onImText: (e) => this.setState({ imText: e.target.value, imRead: null }),
+      imLint: h(LintNote, { key: 'iml', call, kind: 'json', text: s.imText, what: 'The answer' }), // 2.3c: checked as typed
       imHelp:
         s.imSrc === 'pc'
           ? 'GET /api/networking/v4.0/config/vpcs, /subnets and /floating-ips of Prism Central, together.'
@@ -18309,9 +18322,11 @@ class DemandForms extends Base {
           addHeader: () => upS(i, { headers: (st.headers || []).concat({ k: '', v: '' }) }),
           body: st.body,
           onBody: (e) => upS(i, { body: e.target.value }),
+          bodyLint: h(LintNote, { key: 'bl' + i, call, kind: 'json', text: filled(st.body), what: 'The body' }), // 2.3c: the placeholders count as values
           curl: pasted,
           onCurl: (e) => this.setState({ curl: { ...this.state.curl, [i]: e.target.value } }),
           noCurl: !pasted.trim(),
+          curlLint: h(LintNote, { key: 'cl' + i, call, kind: 'json', text: (pasted.trim() && !curlRead(pasted).error && curlRead(pasted).body) || '', what: 'The body in it' }),
           readCurl: () => {
             const c = curlRead(pasted);
             if (c.error) return toast(c.error);
@@ -18503,6 +18518,18 @@ class DemandForms extends Base {
         tList: true,
         noManager: !adm.managers,
         newForm: () => this.edit(demBlank()),
+        newSample: () => this.setState({ sample: !this.state.sample }), // 2.3c: New form from a sample
+        sampleBox: this.state.sample
+          ? h(FormFromSample, {
+              key: 'sample',
+              call,
+              toast,
+              curlRead,
+              accounts: S.accounts.map((x) => ({ id: x.id, name: x.name })),
+              onCancel: () => this.setState({ sample: false }),
+              onDone: (f) => (this.setState({ sample: false }), this.edit(f)),
+            })
+          : null,
         hasOffers: offers.length > 0,
         noForms: !adm.forms.length,
         offers: offers.map((o) => {
@@ -18972,6 +18999,7 @@ class Replication extends Base {
 
 const PAGES = {
   Places,
+  CheckFile,
   BreakGlass,
   Business,
   Storage,

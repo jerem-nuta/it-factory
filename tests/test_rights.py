@@ -41,6 +41,7 @@ USERS = {
     "GET /api/dr", "POST /api/dr/requests", "POST /api/dr/requests/{request_id}/cancel", "POST /api/dr/out",
     "GET /api/storage", "GET /api/backups",  # 2.3c: Storage, Backup and replication, cut for each person inside
     "GET /api/business", "POST /api/business/requests",  # 2.3c: the Business view, for the members of the business group (checked inside)
+    "POST /api/lint",  # 2.3c: Check what people paste, as they type
 }
 MANAGERS = {  # people in a group with the Manager right, whether they are admins or users
     "PUT /api/projects/{project_id}/critical", "PUT /api/projects/{project_id}/firm", "POST /api/due-requests/{request_id}/approve",
