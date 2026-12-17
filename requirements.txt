@@ -34,8 +34,10 @@ PyJWT==2.15.1
 PyNaCl==1.6.2
 python-multipart==0.0.34
 python3-saml==1.16.0
+pyvmomi==8.0.3.0.1  # 2.4a: reading vCenter (vSphere Web Services API, read only); a source package: setuptools in the mirror too
 PyYAML==6.0.5  # 2.3c: Check what people paste (safe load only)
 shellcheck-py==0.12.0.1  # 2.3c: ShellCheck in the image, as a wheel
+six==1.17.0  # 2.4a: needed by pyvmomi
 SQLAlchemy==2.1.10
 starlette==1.10.0
 typing-inspection==0.4.5

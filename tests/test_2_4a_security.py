@@ -248,3 +248,22 @@ def test_users_reach_sources_only_with_the_security_right(admin, user, lab):
     assert user.get("/api/security/policies/" + "0" * 16).status_code == 404
     st = user.get("/api/security/map").json()
     assert st["start"] is True and st["full"] is False and [x["name"] for x in st["vms"]] == ["db-01"]  # bob's own VM, nothing else
+
+
+def test_a_2_3c_database_opens_with_its_data_and_security_fills_at_the_next_reading(admin, user, lab):
+    from alembic import command
+    from sqlalchemy import inspect
+    from itfactory import db
+    pc = read(admin, lab)
+    before, before_user = admin.state(), user.state()
+    engine = db.db.engine
+    with engine.begin() as c:
+        command.downgrade(db._alembic(c), "0023")
+    assert db.revision(engine) == "0023" and "sec_policy" not in inspect(engine).get_table_names()
+    db.migrate(engine)
+    assert db.revision(engine) == db.newest_revision() == "0024"
+    assert admin.state()["elements"] == before["elements"] and user.state()["elements"] == before_user["elements"]
+    assert admin.get("/api/security/map").json()["read"] is False  # empty until the next reading
+    assert admin.post(f"/api/components/{pc}/prism/read").json()["ok"]
+    assert len(admin.get("/api/security/protections").json()["policies"]) == 4
+    assert not [x for x in admin.get("/api/security/sources").json()["changes"]]  # a first reading again: no change to say

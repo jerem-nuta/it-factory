@@ -11,29 +11,29 @@
 "status": 200,
 "type": "application/json"
 },
-"GET /api/bookings/3fadee048ccab1ec/run": {
+"GET /api/bookings/c4fc6a1d239abad9/run": {
 "body": {
 "ended": "",
 "log": [
 [
-"2026-12-17T09:49:34+00:00",
+"2026-12-17T16:10:01+00:00",
 "asked by Bob User, booked at once; an admin deploys it"
 ],
 [
-"2026-12-17T09:49:34+00:00",
+"2026-12-17T16:10:01+00:00",
 "deployment started by Alice Admin"
 ],
 [
-"2026-12-17T09:49:34+00:00",
+"2026-12-17T16:10:01+00:00",
 "cluster deployed (Alice Admin)"
 ]
 ],
 "made": true,
 "run": {
-"at": "2026-12-17T09:49:34+00:00",
+"at": "2026-12-17T16:10:01+00:00",
 "by": "Alice Admin",
 "canContinue": false,
-"end": "2026-12-17T09:49:34+00:00",
+"end": "2026-12-17T16:10:01+00:00",
 "state": "ok",
 "steps": [
 {
@@ -54,7 +54,7 @@
 {
 "k": "Prism Element",
 "st": "ok",
-"t": "https://10.210.0.52:9440 answers; its certificate SHA-256 b85481ec14a8c1fe… is kept"
+"t": "https://10.210.0.52:9440 answers; its certificate SHA-256 159e1763a24657ec… is kept"
 },
 {
 "k": "admin",
@@ -77,7 +77,7 @@
 "t": "bk-paris-01 added to Components and Environments, with its ways in. Register it to its Prism Central by hand"
 }
 ],
-"task": "c55a9ef76c7040b8",
+"task": "c23be1e4a25c1b82",
 "text": "bk-paris-01 is ready at https://10.210.0.52:9440 for Bob User",
 "what": "deploy"
 },
@@ -86,1138 +86,9 @@
 "status": 200,
 "type": "application/json"
 },
-"GET /api/clusters/4ddcfc5b529184aa/vms": {
+"GET /api/clusters/32470ae7058911c5/vms": {
 "body": {
-"at": "2026-12-17T09:49+00:00",
-"pc": "pc-workload1",
-"vms": [
-{
-"cats": [
-"AppType: Web",
-"Environment: Production"
-],
-"cpu": 4,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-]
-],
-"h": "AHV",
-"host": "anna-n1",
-"id": "vm-web-01",
-"ips": [
-"10.68.50.11"
-],
-"mem": 17179869184,
-"n": "web-01",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.11"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "claire.martin@emeagso2026.local",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-},
-{
-"cats": [
-"AppType: Web",
-"Environment: Production"
-],
-"cpu": 4,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-]
-],
-"h": "AHV",
-"host": "anna-n2",
-"id": "vm-web-02",
-"ips": [
-"10.68.50.12"
-],
-"mem": 17179869184,
-"n": "web-02",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.12"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "claire.martin@emeagso2026.local",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-},
-{
-"cats": [
-"AppType: Web",
-"Environment: Production"
-],
-"cpu": 4,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-]
-],
-"h": "AHV",
-"host": "anna-n3",
-"id": "vm-web-03",
-"ips": [
-"10.68.50.13"
-],
-"mem": 17179869184,
-"n": "web-03",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.13"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "claire.martin@emeagso2026.local",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-},
-{
-"cats": [
-"AppType: Web",
-"Environment: Production"
-],
-"cpu": 4,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-]
-],
-"h": "AHV",
-"host": "anna-n1",
-"id": "vm-web-04",
-"ips": [
-"10.68.50.14"
-],
-"mem": 17179869184,
-"n": "web-04",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.14"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "claire.martin@emeagso2026.local",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-},
-{
-"cats": [
-"AppType: Database",
-"Environment: Production"
-],
-"cpu": 8,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-],
-[
-"scsi.1",
-536870912000,
-"default-container",
-""
-],
-[
-"scsi.9",
-0,
-"",
-"orders-db-logs"
-]
-],
-"h": "AHV",
-"host": "anna-n2",
-"id": "vm-orders-db-01",
-"ips": [
-"10.68.50.21"
-],
-"mem": 68719476736,
-"n": "orders-db-01",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.21"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-},
-{
-"cats": [
-"AppType: Database",
-"Environment: Production"
-],
-"cpu": 8,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-],
-[
-"scsi.1",
-536870912000,
-"default-container",
-""
-]
-],
-"h": "AHV",
-"host": "anna-n3",
-"id": "vm-orders-db-02",
-"ips": [
-"10.68.50.22"
-],
-"mem": 68719476736,
-"n": "orders-db-02",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.22"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-}
-]
-},
-"status": 200,
-"type": "application/json"
-},
-"GET /api/clusters/4ddcfc5b529184aa/vms/vm-orders-db-01": {
-"body": {
-"at": "2026-12-17T09:49+00:00",
-"cluster": {
-"id": "4ddcfc5b529184aa",
-"kind": "AHV cluster",
-"name": "anna"
-},
-"flows": [
-{
-"act": "ALLOW",
-"app": "Web",
-"cl": "4ddcfc5b529184aa",
-"dir": "in",
-"ip": "10.68.50.11",
-"kind": "vm",
-"n": 1800,
-"name": "web-01",
-"p": "TCP 5432",
-"pol": "app-tier",
-"vm": "vm-web-01"
-},
-{
-"act": "ALLOW",
-"app": "Web",
-"cl": "4ddcfc5b529184aa",
-"dir": "in",
-"ip": "10.68.50.12",
-"kind": "vm",
-"n": 1500,
-"name": "web-02",
-"p": "TCP 5432",
-"pol": "app-tier",
-"vm": "vm-web-02"
-},
-{
-"act": "ALLOW",
-"app": "DNS service",
-"cl": "9fdc3670a1f252ad",
-"dir": "out",
-"ip": "10.68.40.11",
-"kind": "component",
-"n": 120,
-"name": "DNS",
-"p": "TCP 53",
-"pol": "app-tier",
-"vm": ""
-},
-{
-"act": "DROP",
-"app": "",
-"cl": "",
-"dir": "in",
-"ip": "10.68.40.99",
-"kind": "",
-"n": 9,
-"name": "",
-"p": "TCP 22",
-"pol": "quarantine",
-"vm": ""
-}
-],
-"flowsOn": true,
-"hours": 24,
-"pc": {
-"id": "6309e0d5a432be17",
-"name": "pc-workload1"
-},
-"prot": [
-{
-"how": "every 1 hour, to vortigern",
-"kind": "Protection domain",
-"name": "pd-orders-db"
-}
-],
-"protRead": true,
-"subnets": [
-{
-"as": "lab-vms",
-"cidr": "10.68.50.0/24",
-"how": "Static, or from a DHCP server",
-"ip": "10.68.50.21",
-"nic": "card 1",
-"subnet": {
-"id": "6f5ff7e17d48c5f1",
-"name": "Lab VMs"
-},
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"vgs": [
-{
-"disks": 2,
-"name": "orders-db-logs",
-"size": 214748364800
-}
-],
-"vm": {
-"cats": [
-"AppType: Database",
-"Environment: Production"
-],
-"cpu": 8,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-],
-[
-"scsi.1",
-536870912000,
-"default-container",
-""
-],
-[
-"scsi.9",
-0,
-"",
-"orders-db-logs"
-]
-],
-"h": "AHV",
-"host": "anna-n2",
-"id": "vm-orders-db-01",
-"ips": [
-"10.68.50.21"
-],
-"mem": 68719476736,
-"n": "orders-db-01",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.21"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-}
-},
-"status": 200,
-"type": "application/json"
-},
-"GET /api/clusters/4ddcfc5b529184aa/vms/vm-orders-db-02": {
-"body": {
-"at": "2026-12-17T09:49+00:00",
-"cluster": {
-"id": "4ddcfc5b529184aa",
-"kind": "AHV cluster",
-"name": "anna"
-},
-"flows": [
-{
-"act": "ALLOW",
-"app": "Web",
-"cl": "4ddcfc5b529184aa",
-"dir": "in",
-"ip": "10.68.50.13",
-"kind": "vm",
-"n": 900,
-"name": "web-03",
-"p": "TCP 5432",
-"pol": "app-tier",
-"vm": "vm-web-03"
-},
-{
-"act": "ALLOW",
-"app": "Reports",
-"cl": "5d10b5dafd8beaa4",
-"dir": "in",
-"ip": "10.68.50.41",
-"kind": "vm",
-"n": 60,
-"name": "reports-01",
-"p": "TCP 5432",
-"pol": "app-tier",
-"vm": "vm-reports-01"
-}
-],
-"flowsOn": true,
-"hours": 24,
-"pc": {
-"id": "6309e0d5a432be17",
-"name": "pc-workload1"
-},
-"prot": [
-{
-"how": "every 1 hour, to vortigern",
-"kind": "Protection domain",
-"name": "pd-orders-db"
-}
-],
-"protRead": true,
-"subnets": [
-{
-"as": "lab-vms",
-"cidr": "10.68.50.0/24",
-"how": "Static, or from a DHCP server",
-"ip": "10.68.50.22",
-"nic": "card 1",
-"subnet": {
-"id": "6f5ff7e17d48c5f1",
-"name": "Lab VMs"
-},
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"vgs": [],
-"vm": {
-"cats": [
-"AppType: Database",
-"Environment: Production"
-],
-"cpu": 8,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-],
-[
-"scsi.1",
-536870912000,
-"default-container",
-""
-]
-],
-"h": "AHV",
-"host": "anna-n3",
-"id": "vm-orders-db-02",
-"ips": [
-"10.68.50.22"
-],
-"mem": 68719476736,
-"n": "orders-db-02",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.22"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-}
-},
-"status": 200,
-"type": "application/json"
-},
-"GET /api/clusters/4ddcfc5b529184aa/vms/vm-web-01": {
-"body": {
-"at": "2026-12-17T09:49+00:00",
-"cluster": {
-"id": "4ddcfc5b529184aa",
-"kind": "AHV cluster",
-"name": "anna"
-},
-"flows": [
-{
-"act": "ALLOW",
-"app": "Kafka",
-"cl": "5d10b5dafd8beaa4",
-"dir": "out",
-"ip": "10.68.50.31",
-"kind": "vm",
-"n": 3100,
-"name": "kafka-01",
-"p": "TCP 9092",
-"pol": "app-tier",
-"vm": "vm-kafka-01"
-},
-{
-"act": "ALLOW",
-"app": "Database",
-"cl": "4ddcfc5b529184aa",
-"dir": "out",
-"ip": "10.68.50.21",
-"kind": "vm",
-"n": 1800,
-"name": "orders-db-01",
-"p": "TCP 5432",
-"pol": "app-tier",
-"vm": "vm-orders-db-01"
-},
-{
-"act": "ALLOW",
-"app": "Web",
-"cl": "4ddcfc5b529184aa",
-"dir": "in",
-"ip": "10.68.50.14",
-"kind": "vm",
-"n": 700,
-"name": "web-04",
-"p": "TCP 443",
-"pol": "app-tier",
-"vm": "vm-web-04"
-},
-{
-"act": "ALLOW",
-"app": "DNS service",
-"cl": "9fdc3670a1f252ad",
-"dir": "out",
-"ip": "10.68.40.11",
-"kind": "component",
-"n": 600,
-"name": "DNS",
-"p": "TCP 53",
-"pol": "app-tier",
-"vm": ""
-},
-{
-"act": "ALLOW",
-"app": "Application",
-"cl": "652838074f13a8cf",
-"dir": "out",
-"ip": "10.68.40.20",
-"kind": "component",
-"n": 240,
-"name": "gitlab",
-"p": "TCP 443",
-"pol": "app-tier",
-"vm": ""
-},
-{
-"act": "ALLOW",
-"app": "Container registry",
-"cl": "4f06c58c9f278ba9",
-"dir": "out",
-"ip": "10.68.40.21",
-"kind": "component",
-"n": 240,
-"name": "harbor",
-"p": "TCP 443",
-"pol": "app-tier",
-"vm": ""
-}
-],
-"flowsOn": true,
-"hours": 24,
-"pc": {
-"id": "6309e0d5a432be17",
-"name": "pc-workload1"
-},
-"prot": [
-{
-"how": "RPO 1 h, to vortigern, AppType: Web",
-"kind": "Protection policy",
-"name": "pp-web"
-}
-],
-"protRead": true,
-"subnets": [
-{
-"as": "lab-vms",
-"cidr": "10.68.50.0/24",
-"how": "Static, or from a DHCP server",
-"ip": "10.68.50.11",
-"nic": "card 1",
-"subnet": {
-"id": "6f5ff7e17d48c5f1",
-"name": "Lab VMs"
-},
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"vgs": [],
-"vm": {
-"cats": [
-"AppType: Web",
-"Environment: Production"
-],
-"cpu": 4,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-]
-],
-"h": "AHV",
-"host": "anna-n1",
-"id": "vm-web-01",
-"ips": [
-"10.68.50.11"
-],
-"mem": 17179869184,
-"n": "web-01",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.11"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "claire.martin@emeagso2026.local",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-}
-},
-"status": 200,
-"type": "application/json"
-},
-"GET /api/clusters/4ddcfc5b529184aa/vms/vm-web-02": {
-"body": {
-"at": "2026-12-17T09:49+00:00",
-"cluster": {
-"id": "4ddcfc5b529184aa",
-"kind": "AHV cluster",
-"name": "anna"
-},
-"flows": [
-{
-"act": "ALLOW",
-"app": "Database",
-"cl": "4ddcfc5b529184aa",
-"dir": "out",
-"ip": "10.68.50.21",
-"kind": "vm",
-"n": 1500,
-"name": "orders-db-01",
-"p": "TCP 5432",
-"pol": "app-tier",
-"vm": "vm-orders-db-01"
-},
-{
-"act": "ALLOW",
-"app": "Container registry",
-"cl": "4f06c58c9f278ba9",
-"dir": "out",
-"ip": "10.68.40.21",
-"kind": "component",
-"n": 280,
-"name": "harbor",
-"p": "TCP 443",
-"pol": "app-tier",
-"vm": ""
-},
-{
-"act": "ALLOW",
-"app": "Application",
-"cl": "652838074f13a8cf",
-"dir": "out",
-"ip": "10.68.40.20",
-"kind": "component",
-"n": 240,
-"name": "gitlab",
-"p": "TCP 443",
-"pol": "app-tier",
-"vm": ""
-}
-],
-"flowsOn": true,
-"hours": 24,
-"pc": {
-"id": "6309e0d5a432be17",
-"name": "pc-workload1"
-},
-"prot": [
-{
-"how": "RPO 1 h, to vortigern, AppType: Web",
-"kind": "Protection policy",
-"name": "pp-web"
-}
-],
-"protRead": true,
-"subnets": [
-{
-"as": "lab-vms",
-"cidr": "10.68.50.0/24",
-"how": "Static, or from a DHCP server",
-"ip": "10.68.50.12",
-"nic": "card 1",
-"subnet": {
-"id": "6f5ff7e17d48c5f1",
-"name": "Lab VMs"
-},
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"vgs": [],
-"vm": {
-"cats": [
-"AppType: Web",
-"Environment: Production"
-],
-"cpu": 4,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-]
-],
-"h": "AHV",
-"host": "anna-n2",
-"id": "vm-web-02",
-"ips": [
-"10.68.50.12"
-],
-"mem": 17179869184,
-"n": "web-02",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.12"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "claire.martin@emeagso2026.local",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-}
-},
-"status": 200,
-"type": "application/json"
-},
-"GET /api/clusters/4ddcfc5b529184aa/vms/vm-web-03": {
-"body": {
-"at": "2026-12-17T09:49+00:00",
-"cluster": {
-"id": "4ddcfc5b529184aa",
-"kind": "AHV cluster",
-"name": "anna"
-},
-"flows": [
-{
-"act": "ALLOW",
-"app": "Database",
-"cl": "4ddcfc5b529184aa",
-"dir": "out",
-"ip": "10.68.50.22",
-"kind": "vm",
-"n": 900,
-"name": "orders-db-02",
-"p": "TCP 5432",
-"pol": "app-tier",
-"vm": "vm-orders-db-02"
-},
-{
-"act": "ALLOW",
-"app": "Application",
-"cl": "652838074f13a8cf",
-"dir": "out",
-"ip": "10.68.40.20",
-"kind": "component",
-"n": 240,
-"name": "gitlab",
-"p": "TCP 443",
-"pol": "app-tier",
-"vm": ""
-},
-{
-"act": "ALLOW",
-"app": "Container registry",
-"cl": "4f06c58c9f278ba9",
-"dir": "out",
-"ip": "10.68.40.21",
-"kind": "component",
-"n": 240,
-"name": "harbor",
-"p": "TCP 443",
-"pol": "app-tier",
-"vm": ""
-}
-],
-"flowsOn": true,
-"hours": 24,
-"pc": {
-"id": "6309e0d5a432be17",
-"name": "pc-workload1"
-},
-"prot": [
-{
-"how": "RPO 1 h, to vortigern, AppType: Web",
-"kind": "Protection policy",
-"name": "pp-web"
-}
-],
-"protRead": true,
-"subnets": [
-{
-"as": "lab-vms",
-"cidr": "10.68.50.0/24",
-"how": "Static, or from a DHCP server",
-"ip": "10.68.50.13",
-"nic": "card 1",
-"subnet": {
-"id": "6f5ff7e17d48c5f1",
-"name": "Lab VMs"
-},
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"vgs": [],
-"vm": {
-"cats": [
-"AppType: Web",
-"Environment: Production"
-],
-"cpu": 4,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-]
-],
-"h": "AHV",
-"host": "anna-n3",
-"id": "vm-web-03",
-"ips": [
-"10.68.50.13"
-],
-"mem": 17179869184,
-"n": "web-03",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.13"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "claire.martin@emeagso2026.local",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-}
-},
-"status": 200,
-"type": "application/json"
-},
-"GET /api/clusters/4ddcfc5b529184aa/vms/vm-web-04": {
-"body": {
-"at": "2026-12-17T09:49+00:00",
-"cluster": {
-"id": "4ddcfc5b529184aa",
-"kind": "AHV cluster",
-"name": "anna"
-},
-"flows": [
-{
-"act": "ALLOW",
-"app": "Web",
-"cl": "4ddcfc5b529184aa",
-"dir": "out",
-"ip": "10.68.50.11",
-"kind": "vm",
-"n": 700,
-"name": "web-01",
-"p": "TCP 443",
-"pol": "app-tier",
-"vm": "vm-web-01"
-},
-{
-"act": "ALLOW",
-"app": "Application",
-"cl": "652838074f13a8cf",
-"dir": "out",
-"ip": "10.68.40.20",
-"kind": "component",
-"n": 240,
-"name": "gitlab",
-"p": "TCP 443",
-"pol": "app-tier",
-"vm": ""
-},
-{
-"act": "ALLOW",
-"app": "Container registry",
-"cl": "4f06c58c9f278ba9",
-"dir": "out",
-"ip": "10.68.40.21",
-"kind": "component",
-"n": 240,
-"name": "harbor",
-"p": "TCP 443",
-"pol": "app-tier",
-"vm": ""
-}
-],
-"flowsOn": true,
-"hours": 24,
-"pc": {
-"id": "6309e0d5a432be17",
-"name": "pc-workload1"
-},
-"prot": [
-{
-"how": "RPO 1 h, to vortigern, AppType: Web",
-"kind": "Protection policy",
-"name": "pp-web"
-}
-],
-"protRead": true,
-"subnets": [
-{
-"as": "lab-vms",
-"cidr": "10.68.50.0/24",
-"how": "Static, or from a DHCP server",
-"ip": "10.68.50.14",
-"nic": "card 1",
-"subnet": {
-"id": "6f5ff7e17d48c5f1",
-"name": "Lab VMs"
-},
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"vgs": [],
-"vm": {
-"cats": [
-"AppType: Web",
-"Environment: Production"
-],
-"cpu": 4,
-"d": [
-[
-"scsi.0",
-85899345920,
-"default-container",
-""
-]
-],
-"h": "AHV",
-"host": "anna-n1",
-"id": "vm-web-04",
-"ips": [
-"10.68.50.14"
-],
-"mem": 17179869184,
-"n": "web-04",
-"nics": [
-{
-"cidr": "10.68.50.0/24",
-"ips": [
-"10.68.50.14"
-],
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-],
-"o": "claire.martin@emeagso2026.local",
-"p": "ON",
-"pj": "Default",
-"subs": [
-{
-"cidr": "10.68.50.0/24",
-"name": "lab-vms",
-"type": "VLAN",
-"vlan": "50"
-}
-]
-}
-},
-"status": 200,
-"type": "application/json"
-},
-"GET /api/clusters/5d10b5dafd8beaa4/vms": {
-"body": {
-"at": "2026-12-17T09:49+00:00",
+"at": "2026-12-17T16:10+00:00",
 "pc": "pc-workload2",
 "vms": [
 {
@@ -1423,11 +294,11 @@
 "status": 200,
 "type": "application/json"
 },
-"GET /api/clusters/5d10b5dafd8beaa4/vms/vm-kafka-01": {
+"GET /api/clusters/32470ae7058911c5/vms/vm-kafka-01": {
 "body": {
-"at": "2026-12-17T09:49+00:00",
+"at": "2026-12-17T16:10+00:00",
 "cluster": {
-"id": "5d10b5dafd8beaa4",
+"id": "32470ae7058911c5",
 "kind": "AHV cluster",
 "name": "vortigern"
 },
@@ -1435,7 +306,7 @@
 {
 "act": "ALLOW",
 "app": "Kafka",
-"cl": "5d10b5dafd8beaa4",
+"cl": "32470ae7058911c5",
 "dir": "out",
 "ip": "10.68.50.32",
 "kind": "vm",
@@ -1448,7 +319,7 @@
 {
 "act": "ALLOW",
 "app": "Web",
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "dir": "in",
 "ip": "10.68.50.11",
 "kind": "vm",
@@ -1461,7 +332,7 @@
 {
 "act": "ALLOW",
 "app": "Application",
-"cl": "652838074f13a8cf",
+"cl": "247551c67750b562",
 "dir": "out",
 "ip": "10.68.40.20",
 "kind": "component",
@@ -1474,7 +345,7 @@
 {
 "act": "ALLOW",
 "app": "Container registry",
-"cl": "4f06c58c9f278ba9",
+"cl": "ffbe83f0ee9d351d",
 "dir": "out",
 "ip": "10.68.40.21",
 "kind": "component",
@@ -1488,7 +359,7 @@
 "flowsOn": true,
 "hours": 24,
 "pc": {
-"id": "b3d8bfb6151c8341",
+"id": "4028786eaf51e74d",
 "name": "pc-workload2"
 },
 "prot": [],
@@ -1501,7 +372,7 @@
 "ip": "10.68.50.31",
 "nic": "card 1",
 "subnet": {
-"id": "6f5ff7e17d48c5f1",
+"id": "c00de15481f1d7f2",
 "name": "Lab VMs"
 },
 "type": "VLAN",
@@ -1564,11 +435,11 @@
 "status": 200,
 "type": "application/json"
 },
-"GET /api/clusters/5d10b5dafd8beaa4/vms/vm-kafka-02": {
+"GET /api/clusters/32470ae7058911c5/vms/vm-kafka-02": {
 "body": {
-"at": "2026-12-17T09:49+00:00",
+"at": "2026-12-17T16:10+00:00",
 "cluster": {
-"id": "5d10b5dafd8beaa4",
+"id": "32470ae7058911c5",
 "kind": "AHV cluster",
 "name": "vortigern"
 },
@@ -1576,7 +447,7 @@
 {
 "act": "ALLOW",
 "app": "Kafka",
-"cl": "5d10b5dafd8beaa4",
+"cl": "32470ae7058911c5",
 "dir": "in",
 "ip": "10.68.50.31",
 "kind": "vm",
@@ -1590,7 +461,7 @@
 "flowsOn": true,
 "hours": 24,
 "pc": {
-"id": "b3d8bfb6151c8341",
+"id": "4028786eaf51e74d",
 "name": "pc-workload2"
 },
 "prot": [],
@@ -1603,7 +474,7 @@
 "ip": "10.68.50.32",
 "nic": "card 1",
 "subnet": {
-"id": "6f5ff7e17d48c5f1",
+"id": "c00de15481f1d7f2",
 "name": "Lab VMs"
 },
 "type": "VLAN",
@@ -1666,11 +537,11 @@
 "status": 200,
 "type": "application/json"
 },
-"GET /api/clusters/5d10b5dafd8beaa4/vms/vm-kafka-03": {
+"GET /api/clusters/32470ae7058911c5/vms/vm-kafka-03": {
 "body": {
-"at": "2026-12-17T09:49+00:00",
+"at": "2026-12-17T16:10+00:00",
 "cluster": {
-"id": "5d10b5dafd8beaa4",
+"id": "32470ae7058911c5",
 "kind": "AHV cluster",
 "name": "vortigern"
 },
@@ -1678,7 +549,7 @@
 "flowsOn": true,
 "hours": 24,
 "pc": {
-"id": "b3d8bfb6151c8341",
+"id": "4028786eaf51e74d",
 "name": "pc-workload2"
 },
 "prot": [],
@@ -1691,7 +562,7 @@
 "ip": "10.68.50.33",
 "nic": "card 1",
 "subnet": {
-"id": "6f5ff7e17d48c5f1",
+"id": "c00de15481f1d7f2",
 "name": "Lab VMs"
 },
 "type": "VLAN",
@@ -1754,11 +625,11 @@
 "status": 200,
 "type": "application/json"
 },
-"GET /api/clusters/5d10b5dafd8beaa4/vms/vm-reports-01": {
+"GET /api/clusters/32470ae7058911c5/vms/vm-reports-01": {
 "body": {
-"at": "2026-12-17T09:49+00:00",
+"at": "2026-12-17T16:10+00:00",
 "cluster": {
-"id": "5d10b5dafd8beaa4",
+"id": "32470ae7058911c5",
 "kind": "AHV cluster",
 "name": "vortigern"
 },
@@ -1766,7 +637,7 @@
 {
 "act": "ALLOW",
 "app": "Database",
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "dir": "out",
 "ip": "10.68.50.22",
 "kind": "vm",
@@ -1780,7 +651,7 @@
 "flowsOn": true,
 "hours": 24,
 "pc": {
-"id": "b3d8bfb6151c8341",
+"id": "4028786eaf51e74d",
 "name": "pc-workload2"
 },
 "prot": [],
@@ -1793,7 +664,7 @@
 "ip": "10.68.50.41",
 "nic": "card 1",
 "subnet": {
-"id": "6f5ff7e17d48c5f1",
+"id": "c00de15481f1d7f2",
 "name": "Lab VMs"
 },
 "type": "VLAN",
@@ -1850,6 +721,1135 @@
 "status": 200,
 "type": "application/json"
 },
+"GET /api/clusters/bd3ea180365ccecd/vms": {
+"body": {
+"at": "2026-12-17T16:10+00:00",
+"pc": "pc-workload1",
+"vms": [
+{
+"cats": [
+"AppType: Web",
+"Environment: Production"
+],
+"cpu": 4,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+]
+],
+"h": "AHV",
+"host": "anna-n1",
+"id": "vm-web-01",
+"ips": [
+"10.68.50.11"
+],
+"mem": 17179869184,
+"n": "web-01",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.11"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "claire.martin@emeagso2026.local",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+},
+{
+"cats": [
+"AppType: Web",
+"Environment: Production"
+],
+"cpu": 4,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+]
+],
+"h": "AHV",
+"host": "anna-n2",
+"id": "vm-web-02",
+"ips": [
+"10.68.50.12"
+],
+"mem": 17179869184,
+"n": "web-02",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.12"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "claire.martin@emeagso2026.local",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+},
+{
+"cats": [
+"AppType: Web",
+"Environment: Production"
+],
+"cpu": 4,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+]
+],
+"h": "AHV",
+"host": "anna-n3",
+"id": "vm-web-03",
+"ips": [
+"10.68.50.13"
+],
+"mem": 17179869184,
+"n": "web-03",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.13"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "claire.martin@emeagso2026.local",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+},
+{
+"cats": [
+"AppType: Web",
+"Environment: Production"
+],
+"cpu": 4,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+]
+],
+"h": "AHV",
+"host": "anna-n1",
+"id": "vm-web-04",
+"ips": [
+"10.68.50.14"
+],
+"mem": 17179869184,
+"n": "web-04",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.14"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "claire.martin@emeagso2026.local",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+},
+{
+"cats": [
+"AppType: Database",
+"Environment: Production"
+],
+"cpu": 8,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+],
+[
+"scsi.1",
+536870912000,
+"default-container",
+""
+],
+[
+"scsi.9",
+0,
+"",
+"orders-db-logs"
+]
+],
+"h": "AHV",
+"host": "anna-n2",
+"id": "vm-orders-db-01",
+"ips": [
+"10.68.50.21"
+],
+"mem": 68719476736,
+"n": "orders-db-01",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.21"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+},
+{
+"cats": [
+"AppType: Database",
+"Environment: Production"
+],
+"cpu": 8,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+],
+[
+"scsi.1",
+536870912000,
+"default-container",
+""
+]
+],
+"h": "AHV",
+"host": "anna-n3",
+"id": "vm-orders-db-02",
+"ips": [
+"10.68.50.22"
+],
+"mem": 68719476736,
+"n": "orders-db-02",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.22"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+}
+]
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/clusters/bd3ea180365ccecd/vms/vm-orders-db-01": {
+"body": {
+"at": "2026-12-17T16:10+00:00",
+"cluster": {
+"id": "bd3ea180365ccecd",
+"kind": "AHV cluster",
+"name": "anna"
+},
+"flows": [
+{
+"act": "ALLOW",
+"app": "Web",
+"cl": "bd3ea180365ccecd",
+"dir": "in",
+"ip": "10.68.50.11",
+"kind": "vm",
+"n": 1800,
+"name": "web-01",
+"p": "TCP 5432",
+"pol": "app-tier",
+"vm": "vm-web-01"
+},
+{
+"act": "ALLOW",
+"app": "Web",
+"cl": "bd3ea180365ccecd",
+"dir": "in",
+"ip": "10.68.50.12",
+"kind": "vm",
+"n": 1500,
+"name": "web-02",
+"p": "TCP 5432",
+"pol": "app-tier",
+"vm": "vm-web-02"
+},
+{
+"act": "ALLOW",
+"app": "DNS service",
+"cl": "efaa47f56ff606a8",
+"dir": "out",
+"ip": "10.68.40.11",
+"kind": "component",
+"n": 120,
+"name": "DNS",
+"p": "TCP 53",
+"pol": "app-tier",
+"vm": ""
+},
+{
+"act": "DROP",
+"app": "",
+"cl": "",
+"dir": "in",
+"ip": "10.68.40.99",
+"kind": "",
+"n": 9,
+"name": "",
+"p": "TCP 22",
+"pol": "quarantine",
+"vm": ""
+}
+],
+"flowsOn": true,
+"hours": 24,
+"pc": {
+"id": "ed9c08d15f40e8c0",
+"name": "pc-workload1"
+},
+"prot": [
+{
+"how": "every 1 hour, to vortigern",
+"kind": "Protection domain",
+"name": "pd-orders-db"
+}
+],
+"protRead": true,
+"subnets": [
+{
+"as": "lab-vms",
+"cidr": "10.68.50.0/24",
+"how": "Static, or from a DHCP server",
+"ip": "10.68.50.21",
+"nic": "card 1",
+"subnet": {
+"id": "c00de15481f1d7f2",
+"name": "Lab VMs"
+},
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"vgs": [
+{
+"disks": 2,
+"name": "orders-db-logs",
+"size": 214748364800
+}
+],
+"vm": {
+"cats": [
+"AppType: Database",
+"Environment: Production"
+],
+"cpu": 8,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+],
+[
+"scsi.1",
+536870912000,
+"default-container",
+""
+],
+[
+"scsi.9",
+0,
+"",
+"orders-db-logs"
+]
+],
+"h": "AHV",
+"host": "anna-n2",
+"id": "vm-orders-db-01",
+"ips": [
+"10.68.50.21"
+],
+"mem": 68719476736,
+"n": "orders-db-01",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.21"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+}
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/clusters/bd3ea180365ccecd/vms/vm-orders-db-02": {
+"body": {
+"at": "2026-12-17T16:10+00:00",
+"cluster": {
+"id": "bd3ea180365ccecd",
+"kind": "AHV cluster",
+"name": "anna"
+},
+"flows": [
+{
+"act": "ALLOW",
+"app": "Web",
+"cl": "bd3ea180365ccecd",
+"dir": "in",
+"ip": "10.68.50.13",
+"kind": "vm",
+"n": 900,
+"name": "web-03",
+"p": "TCP 5432",
+"pol": "app-tier",
+"vm": "vm-web-03"
+},
+{
+"act": "ALLOW",
+"app": "Reports",
+"cl": "32470ae7058911c5",
+"dir": "in",
+"ip": "10.68.50.41",
+"kind": "vm",
+"n": 60,
+"name": "reports-01",
+"p": "TCP 5432",
+"pol": "app-tier",
+"vm": "vm-reports-01"
+}
+],
+"flowsOn": true,
+"hours": 24,
+"pc": {
+"id": "ed9c08d15f40e8c0",
+"name": "pc-workload1"
+},
+"prot": [
+{
+"how": "every 1 hour, to vortigern",
+"kind": "Protection domain",
+"name": "pd-orders-db"
+}
+],
+"protRead": true,
+"subnets": [
+{
+"as": "lab-vms",
+"cidr": "10.68.50.0/24",
+"how": "Static, or from a DHCP server",
+"ip": "10.68.50.22",
+"nic": "card 1",
+"subnet": {
+"id": "c00de15481f1d7f2",
+"name": "Lab VMs"
+},
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"vgs": [],
+"vm": {
+"cats": [
+"AppType: Database",
+"Environment: Production"
+],
+"cpu": 8,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+],
+[
+"scsi.1",
+536870912000,
+"default-container",
+""
+]
+],
+"h": "AHV",
+"host": "anna-n3",
+"id": "vm-orders-db-02",
+"ips": [
+"10.68.50.22"
+],
+"mem": 68719476736,
+"n": "orders-db-02",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.22"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+}
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/clusters/bd3ea180365ccecd/vms/vm-web-01": {
+"body": {
+"at": "2026-12-17T16:10+00:00",
+"cluster": {
+"id": "bd3ea180365ccecd",
+"kind": "AHV cluster",
+"name": "anna"
+},
+"flows": [
+{
+"act": "ALLOW",
+"app": "Kafka",
+"cl": "32470ae7058911c5",
+"dir": "out",
+"ip": "10.68.50.31",
+"kind": "vm",
+"n": 3100,
+"name": "kafka-01",
+"p": "TCP 9092",
+"pol": "app-tier",
+"vm": "vm-kafka-01"
+},
+{
+"act": "ALLOW",
+"app": "Database",
+"cl": "bd3ea180365ccecd",
+"dir": "out",
+"ip": "10.68.50.21",
+"kind": "vm",
+"n": 1800,
+"name": "orders-db-01",
+"p": "TCP 5432",
+"pol": "app-tier",
+"vm": "vm-orders-db-01"
+},
+{
+"act": "ALLOW",
+"app": "Web",
+"cl": "bd3ea180365ccecd",
+"dir": "in",
+"ip": "10.68.50.14",
+"kind": "vm",
+"n": 700,
+"name": "web-04",
+"p": "TCP 443",
+"pol": "app-tier",
+"vm": "vm-web-04"
+},
+{
+"act": "ALLOW",
+"app": "DNS service",
+"cl": "efaa47f56ff606a8",
+"dir": "out",
+"ip": "10.68.40.11",
+"kind": "component",
+"n": 600,
+"name": "DNS",
+"p": "TCP 53",
+"pol": "app-tier",
+"vm": ""
+},
+{
+"act": "ALLOW",
+"app": "Application",
+"cl": "247551c67750b562",
+"dir": "out",
+"ip": "10.68.40.20",
+"kind": "component",
+"n": 240,
+"name": "gitlab",
+"p": "TCP 443",
+"pol": "app-tier",
+"vm": ""
+},
+{
+"act": "ALLOW",
+"app": "Container registry",
+"cl": "ffbe83f0ee9d351d",
+"dir": "out",
+"ip": "10.68.40.21",
+"kind": "component",
+"n": 240,
+"name": "harbor",
+"p": "TCP 443",
+"pol": "app-tier",
+"vm": ""
+}
+],
+"flowsOn": true,
+"hours": 24,
+"pc": {
+"id": "ed9c08d15f40e8c0",
+"name": "pc-workload1"
+},
+"prot": [
+{
+"how": "RPO 1 h, to vortigern, AppType: Web",
+"kind": "Protection policy",
+"name": "pp-web"
+}
+],
+"protRead": true,
+"subnets": [
+{
+"as": "lab-vms",
+"cidr": "10.68.50.0/24",
+"how": "Static, or from a DHCP server",
+"ip": "10.68.50.11",
+"nic": "card 1",
+"subnet": {
+"id": "c00de15481f1d7f2",
+"name": "Lab VMs"
+},
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"vgs": [],
+"vm": {
+"cats": [
+"AppType: Web",
+"Environment: Production"
+],
+"cpu": 4,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+]
+],
+"h": "AHV",
+"host": "anna-n1",
+"id": "vm-web-01",
+"ips": [
+"10.68.50.11"
+],
+"mem": 17179869184,
+"n": "web-01",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.11"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "claire.martin@emeagso2026.local",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+}
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/clusters/bd3ea180365ccecd/vms/vm-web-02": {
+"body": {
+"at": "2026-12-17T16:10+00:00",
+"cluster": {
+"id": "bd3ea180365ccecd",
+"kind": "AHV cluster",
+"name": "anna"
+},
+"flows": [
+{
+"act": "ALLOW",
+"app": "Database",
+"cl": "bd3ea180365ccecd",
+"dir": "out",
+"ip": "10.68.50.21",
+"kind": "vm",
+"n": 1500,
+"name": "orders-db-01",
+"p": "TCP 5432",
+"pol": "app-tier",
+"vm": "vm-orders-db-01"
+},
+{
+"act": "ALLOW",
+"app": "Container registry",
+"cl": "ffbe83f0ee9d351d",
+"dir": "out",
+"ip": "10.68.40.21",
+"kind": "component",
+"n": 280,
+"name": "harbor",
+"p": "TCP 443",
+"pol": "app-tier",
+"vm": ""
+},
+{
+"act": "ALLOW",
+"app": "Application",
+"cl": "247551c67750b562",
+"dir": "out",
+"ip": "10.68.40.20",
+"kind": "component",
+"n": 240,
+"name": "gitlab",
+"p": "TCP 443",
+"pol": "app-tier",
+"vm": ""
+}
+],
+"flowsOn": true,
+"hours": 24,
+"pc": {
+"id": "ed9c08d15f40e8c0",
+"name": "pc-workload1"
+},
+"prot": [
+{
+"how": "RPO 1 h, to vortigern, AppType: Web",
+"kind": "Protection policy",
+"name": "pp-web"
+}
+],
+"protRead": true,
+"subnets": [
+{
+"as": "lab-vms",
+"cidr": "10.68.50.0/24",
+"how": "Static, or from a DHCP server",
+"ip": "10.68.50.12",
+"nic": "card 1",
+"subnet": {
+"id": "c00de15481f1d7f2",
+"name": "Lab VMs"
+},
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"vgs": [],
+"vm": {
+"cats": [
+"AppType: Web",
+"Environment: Production"
+],
+"cpu": 4,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+]
+],
+"h": "AHV",
+"host": "anna-n2",
+"id": "vm-web-02",
+"ips": [
+"10.68.50.12"
+],
+"mem": 17179869184,
+"n": "web-02",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.12"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "claire.martin@emeagso2026.local",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+}
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/clusters/bd3ea180365ccecd/vms/vm-web-03": {
+"body": {
+"at": "2026-12-17T16:10+00:00",
+"cluster": {
+"id": "bd3ea180365ccecd",
+"kind": "AHV cluster",
+"name": "anna"
+},
+"flows": [
+{
+"act": "ALLOW",
+"app": "Database",
+"cl": "bd3ea180365ccecd",
+"dir": "out",
+"ip": "10.68.50.22",
+"kind": "vm",
+"n": 900,
+"name": "orders-db-02",
+"p": "TCP 5432",
+"pol": "app-tier",
+"vm": "vm-orders-db-02"
+},
+{
+"act": "ALLOW",
+"app": "Application",
+"cl": "247551c67750b562",
+"dir": "out",
+"ip": "10.68.40.20",
+"kind": "component",
+"n": 240,
+"name": "gitlab",
+"p": "TCP 443",
+"pol": "app-tier",
+"vm": ""
+},
+{
+"act": "ALLOW",
+"app": "Container registry",
+"cl": "ffbe83f0ee9d351d",
+"dir": "out",
+"ip": "10.68.40.21",
+"kind": "component",
+"n": 240,
+"name": "harbor",
+"p": "TCP 443",
+"pol": "app-tier",
+"vm": ""
+}
+],
+"flowsOn": true,
+"hours": 24,
+"pc": {
+"id": "ed9c08d15f40e8c0",
+"name": "pc-workload1"
+},
+"prot": [
+{
+"how": "RPO 1 h, to vortigern, AppType: Web",
+"kind": "Protection policy",
+"name": "pp-web"
+}
+],
+"protRead": true,
+"subnets": [
+{
+"as": "lab-vms",
+"cidr": "10.68.50.0/24",
+"how": "Static, or from a DHCP server",
+"ip": "10.68.50.13",
+"nic": "card 1",
+"subnet": {
+"id": "c00de15481f1d7f2",
+"name": "Lab VMs"
+},
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"vgs": [],
+"vm": {
+"cats": [
+"AppType: Web",
+"Environment: Production"
+],
+"cpu": 4,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+]
+],
+"h": "AHV",
+"host": "anna-n3",
+"id": "vm-web-03",
+"ips": [
+"10.68.50.13"
+],
+"mem": 17179869184,
+"n": "web-03",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.13"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "claire.martin@emeagso2026.local",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+}
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/clusters/bd3ea180365ccecd/vms/vm-web-04": {
+"body": {
+"at": "2026-12-17T16:10+00:00",
+"cluster": {
+"id": "bd3ea180365ccecd",
+"kind": "AHV cluster",
+"name": "anna"
+},
+"flows": [
+{
+"act": "ALLOW",
+"app": "Web",
+"cl": "bd3ea180365ccecd",
+"dir": "out",
+"ip": "10.68.50.11",
+"kind": "vm",
+"n": 700,
+"name": "web-01",
+"p": "TCP 443",
+"pol": "app-tier",
+"vm": "vm-web-01"
+},
+{
+"act": "ALLOW",
+"app": "Application",
+"cl": "247551c67750b562",
+"dir": "out",
+"ip": "10.68.40.20",
+"kind": "component",
+"n": 240,
+"name": "gitlab",
+"p": "TCP 443",
+"pol": "app-tier",
+"vm": ""
+},
+{
+"act": "ALLOW",
+"app": "Container registry",
+"cl": "ffbe83f0ee9d351d",
+"dir": "out",
+"ip": "10.68.40.21",
+"kind": "component",
+"n": 240,
+"name": "harbor",
+"p": "TCP 443",
+"pol": "app-tier",
+"vm": ""
+}
+],
+"flowsOn": true,
+"hours": 24,
+"pc": {
+"id": "ed9c08d15f40e8c0",
+"name": "pc-workload1"
+},
+"prot": [
+{
+"how": "RPO 1 h, to vortigern, AppType: Web",
+"kind": "Protection policy",
+"name": "pp-web"
+}
+],
+"protRead": true,
+"subnets": [
+{
+"as": "lab-vms",
+"cidr": "10.68.50.0/24",
+"how": "Static, or from a DHCP server",
+"ip": "10.68.50.14",
+"nic": "card 1",
+"subnet": {
+"id": "c00de15481f1d7f2",
+"name": "Lab VMs"
+},
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"vgs": [],
+"vm": {
+"cats": [
+"AppType: Web",
+"Environment: Production"
+],
+"cpu": 4,
+"d": [
+[
+"scsi.0",
+85899345920,
+"default-container",
+""
+]
+],
+"h": "AHV",
+"host": "anna-n1",
+"id": "vm-web-04",
+"ips": [
+"10.68.50.14"
+],
+"mem": 17179869184,
+"n": "web-04",
+"nics": [
+{
+"cidr": "10.68.50.0/24",
+"ips": [
+"10.68.50.14"
+],
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+],
+"o": "claire.martin@emeagso2026.local",
+"p": "ON",
+"pj": "Default",
+"subs": [
+{
+"cidr": "10.68.50.0/24",
+"name": "lab-vms",
+"type": "VLAN",
+"vlan": "50"
+}
+]
+}
+},
+"status": 200,
+"type": "application/json"
+},
 "GET /api/dr": {
 "body": {
 "admin": false,
@@ -1871,27 +1871,27 @@
 {
 "clusters": [
 {
-"id": "4ddcfc5b529184aa",
+"id": "bd3ea180365ccecd",
 "name": "anna"
 }
 ],
-"id": "6309e0d5a432be17",
+"id": "ed9c08d15f40e8c0",
 "name": "pc-workload1"
 },
 {
 "clusters": [
 {
-"id": "5d10b5dafd8beaa4",
+"id": "32470ae7058911c5",
 "name": "vortigern"
 }
 ],
-"id": "b3d8bfb6151c8341",
+"id": "4028786eaf51e74d",
 "name": "pc-workload2"
 }
 ],
 "plans": [],
 "pps": {
-"6309e0d5a432be17": [
+"4028786eaf51e74d": [
 {
 "cats": [
 "AppType: Web"
@@ -1903,7 +1903,7 @@
 ]
 }
 ],
-"b3d8bfb6151c8341": [
+"ed9c08d15f40e8c0": [
 {
 "cats": [
 "AppType: Web"
@@ -1974,7 +1974,43 @@
 "on": false,
 "until": ""
 },
-"version": "2.3c"
+"version": "2.4a"
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/security/find?q=web": {
+"body": {
+"items": [],
+"more": 0
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/security/map?ref=": {
+"body": {
+"apps": [],
+"full": false,
+"noPolicy": 0,
+"read": true,
+"start": true,
+"vms": []
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/security/protections": {
+"body": {
+"full": false,
+"needs": [],
+"policies": [],
+"sources": [
+{
+"at": "2026-12-17T16:10+00:00",
+"id": "2e5073cd86194b5e",
+"name": "pc-workload1"
+}
+]
 },
 "status": 200,
 "type": "application/json"
@@ -1990,7 +2026,7 @@
 ""
 ],
 "hasKey": false,
-"id": "5de2cbf76826a282",
+"id": "3e95671412c171c9",
 "key": "",
 "name": "ipmi-bk-paris",
 "pwMode": "one",
@@ -2006,13 +2042,13 @@
 ""
 ],
 "hasKey": false,
-"id": "60847923995797c0",
+"id": "e0e55a42443e77fe",
 "key": "",
 "name": "root (harbor)",
 "pwMode": "one",
 "restricted": false,
 "srv": [
-"89227ecf716ce6d2"
+"891b745c94821e63"
 ],
 "teams": []
 },
@@ -2027,13 +2063,13 @@
 ""
 ],
 "hasKey": false,
-"id": "8e7736d45188d28b",
+"id": "cb0a70b42a846b58",
 "key": "",
 "name": "svc-backup",
 "pwMode": "one",
 "restricted": false,
 "srv": [
-"3b4467262795bd1e"
+"54781439ecacb04b"
 ],
 "teams": []
 },
@@ -2045,13 +2081,13 @@
 ""
 ],
 "hasKey": false,
-"id": "7771959c5866b371",
+"id": "2970025e4d31bead",
 "key": "",
 "name": "svc-gitlab-runner",
 "pwMode": "one",
 "restricted": false,
 "srv": [
-"3d42ffb4dd47fe80"
+"91c52ffc1e82ac4f"
 ],
 "teams": []
 },
@@ -2063,7 +2099,7 @@
 ""
 ],
 "hasKey": false,
-"id": "088d36050ee7c757",
+"id": "f9d59489da232c26",
 "key": "",
 "name": "svc-prism-net",
 "pwMode": "one",
@@ -2079,7 +2115,7 @@
 ""
 ],
 "hasKey": false,
-"id": "7d165276e695299f",
+"id": "7e2c08f1e0bd7c99",
 "key": "",
 "name": "svc-prism-ro",
 "pwMode": "one",
@@ -2095,7 +2131,7 @@
 ""
 ],
 "hasKey": false,
-"id": "4116aab0cab88a3c",
+"id": "d417279f81d0e946",
 "key": "",
 "name": "svc-prism-rw",
 "pwMode": "one",
@@ -2119,14 +2155,14 @@
 "asks": [
 {
 "acc": "svc-backup",
-"account": "8e7736d45188d28b",
-"at": 1797500971849,
+"account": "cb0a70b42a846b58",
+"at": 1797523798643,
 "by": "",
 "byName": "",
 "canAnswer": false,
 "hours": 1,
 "how": "",
-"id": "7fdfb98b429d1b12",
+"id": "56d15b5c5dabf6b8",
 "mine": true,
 "note": "",
 "seeable": true,
@@ -2143,14 +2179,14 @@
 "clusters": [
 {
 "desc": "",
-"id": "4ddcfc5b529184aa",
+"id": "bd3ea180365ccecd",
 "name": "anna",
 "note": "3 nodes, 96 cores, 1.5 TB",
 "on": true
 },
 {
 "desc": "",
-"id": "5d10b5dafd8beaa4",
+"id": "32470ae7058911c5",
 "name": "vortigern",
 "note": "3 nodes, for tests",
 "on": true
@@ -2158,7 +2194,7 @@
 {
 "def": true,
 "desc": "Paris · DC1",
-"id": "1d916065bdc49c97",
+"id": "19e8e353b2adec3d",
 "name": "bk-paris-01",
 "note": "To deploy: 3 nodes NX-3060-G8, AOS 7.3, AHV 10.3",
 "on": true
@@ -2166,7 +2202,7 @@
 {
 "def": true,
 "desc": "Paris · DC1",
-"id": "4c2643d5e08fad09",
+"id": "17c684d77fafb604",
 "name": "bk-paris-02",
 "note": "To deploy: 4 nodes NX-1065-G9, AOS 7.3, AHV 10.3",
 "on": true
@@ -2177,9 +2213,9 @@
 {
 "ahv": "10.3",
 "aos": "7.3",
-"booking": "3fadee048ccab1ec",
+"booking": "c4fc6a1d239abad9",
 "dsip": "10.210.0.53",
-"id": "1d916065bdc49c97",
+"id": "19e8e353b2adec3d",
 "kept": false,
 "model": "NX-3060-G8",
 "n": 3,
@@ -2217,9 +2253,9 @@
 {
 "ahv": "10.3",
 "aos": "7.3",
-"booking": "61ebbf2f7cefd683",
+"booking": "2ee788348fb1b6ec",
 "dsip": "10.210.0.153",
-"id": "4c2643d5e08fad09",
+"id": "17c684d77fafb604",
 "kept": false,
 "model": "NX-1065-G9",
 "n": 4,
@@ -2272,7 +2308,7 @@
 {
 "after": "clean",
 "cl": [
-"1d916065bdc49c97"
+"19e8e353b2adec3d"
 ],
 "cpu": "",
 "dep": {
@@ -2284,7 +2320,7 @@
 "C"
 ],
 "run": {
-"end": "2026-12-17T09:49:34+00:00",
+"end": "2026-12-17T16:10:01+00:00",
 "state": "ok",
 "text": "bk-paris-01 is ready at https://10.210.0.52:9440 for Bob User",
 "what": "deploy"
@@ -2293,18 +2329,18 @@
 },
 "disk": "",
 "end": "2026-12-23",
-"id": "3fadee048ccab1ec",
+"id": "c4fc6a1d239abad9",
 "log": [
 [
-"2026-12-17T09:49:34+00:00",
+"2026-12-17T16:10:01+00:00",
 "asked by Bob User, booked at once; an admin deploys it"
 ],
 [
-"2026-12-17T09:49:34+00:00",
+"2026-12-17T16:10:01+00:00",
 "deployment started by Alice Admin"
 ],
 [
-"2026-12-17T09:49:34+00:00",
+"2026-12-17T16:10:01+00:00",
 "cluster deployed (Alice Admin)"
 ]
 ],
@@ -2324,15 +2360,15 @@
 {
 "after": "clean",
 "cl": [
-"5d10b5dafd8beaa4"
+"32470ae7058911c5"
 ],
 "cpu": "",
 "disk": "",
 "end": "2026-12-24",
-"id": "cdcc5ad3a82adb36",
+"id": "59a57f259e1a3db9",
 "log": [
 [
-"2026-12-17T09:49:31+00:00",
+"2026-12-17T16:09:58+00:00",
 "asked by Bob User, booked at once"
 ]
 ],
@@ -2352,7 +2388,7 @@
 {
 "after": "clean",
 "cl": [
-"4c2643d5e08fad09"
+"17c684d77fafb604"
 ],
 "cpu": "",
 "dep": {
@@ -2364,10 +2400,10 @@
 },
 "disk": "",
 "end": "2026-12-27",
-"id": "61ebbf2f7cefd683",
+"id": "2ee788348fb1b6ec",
 "log": [
 [
-"2026-12-17T09:49:34+00:00",
+"2026-12-17T16:10:01+00:00",
 "asked by Carol User, booked at once; an admin deploys it"
 ]
 ],
@@ -2455,7 +2491,7 @@
 }
 ],
 "icon": "dns",
-"id": "27f1722db2e5a02f",
+"id": "20a040f92637fbfc",
 "name": "DNS record",
 "team": "Network team",
 "time": "1 working day"
@@ -2503,7 +2539,7 @@
 }
 ],
 "icon": "fw",
-"id": "0cf5ad4f1a9e05cb",
+"id": "ddba691e93e7c693",
 "name": "Firewall opening",
 "team": "Network team",
 "time": "2 working days"
@@ -2543,19 +2579,19 @@
 ],
 "approve": true,
 "ask": null,
-"at": 1797500973172,
+"at": 1797523800279,
 "auto": false,
 "canApprove": false,
 "canTeam": false,
 "canWork": false,
-"changed": 1797500973172,
+"changed": 1797523800278,
 "form": "Firewall opening",
-"formId": "0cf5ad4f1a9e05cb",
+"formId": "ddba691e93e7c693",
 "icon": "fw",
-"id": "db608f35c70cddbd",
+"id": "8d54a0fe306018a8",
 "log": [
 [
-"2026-12-17T09:49:33+00:00",
+"2026-12-17T16:10:00+00:00",
 "Bob User",
 "Sent; a manager approves first",
 "event"
@@ -2642,15 +2678,15 @@
 "10.68.70.10",
 "10.68.70.30"
 ],
-"subnet": "c32250293a7d3ca2",
+"subnet": "99a77c0fb223e323",
 "vlan": "640"
 },
 "ip": "pool",
 "n": 12,
 "prism": [
 {
-"at": "2026-12-17T09:49:33+00:00",
-"cl": "4ddcfc5b529184aa",
+"at": "2026-12-17T16:10:00+00:00",
+"cl": "bd3ea180365ccecd",
 "detail": "Created on anna.",
 "ext": "sub-ext-anna",
 "name": "anna",
@@ -2662,44 +2698,44 @@
 "sites": [
 {
 "cls": [
-"4ddcfc5b529184aa"
+"bd3ea180365ccecd"
 ],
 "region": "Paris · DC1"
 }
 ],
 "st": false
 },
-"at": 1797500972853,
+"at": 1797523799938,
 "auto": false,
 "canApprove": false,
 "canTeam": false,
 "canWork": false,
-"changed": 1797500973146,
+"changed": 1797523800246,
 "form": "Ask for a subnet",
 "formId": "subnet",
 "icon": "net",
-"id": "d9faee0012dc978e",
+"id": "10553b4179c8eabc",
 "log": [
 [
-"2026-12-17T09:49:32+00:00",
+"2026-12-17T16:09:59+00:00",
 "Bob User",
 "Sent; a manager approves first",
 "event"
 ],
 [
-"2026-12-17T09:49:32+00:00",
+"2026-12-17T16:10:00+00:00",
 "Carol User",
 "Approved; to the Network team",
 "event"
 ],
 [
-"2026-12-17T09:49:33+00:00",
+"2026-12-17T16:10:00+00:00",
 "Carol User",
 "Given: reports-batch, VLAN 640, 10.68.70.0/27, gateway 10.68.70.1",
 "event"
 ],
 [
-"2026-12-17T09:49:33+00:00",
+"2026-12-17T16:10:00+00:00",
 "Carol User",
 "Created in Prism on anna",
 "event"
@@ -2812,38 +2848,38 @@
 "sites": [
 {
 "cls": [
-"4ddcfc5b529184aa"
+"bd3ea180365ccecd"
 ],
 "region": "Paris · DC1"
 },
 {
 "cls": [
-"5d10b5dafd8beaa4"
+"32470ae7058911c5"
 ],
 "region": "Paris · DC2"
 }
 ],
 "st": true
 },
-"at": 1797500972691,
+"at": 1797523799747,
 "auto": false,
 "canApprove": false,
 "canTeam": false,
 "canWork": false,
-"changed": 1797500972764,
+"changed": 1797523799836,
 "form": "Ask for a subnet",
 "formId": "subnet",
 "icon": "net",
-"id": "80fc2a7aeb0dece4",
+"id": "9b0c05d49e411155",
 "log": [
 [
-"2026-12-17T09:49:32+00:00",
+"2026-12-17T16:09:59+00:00",
 "Bob User",
 "Sent; a manager approves first",
 "event"
 ],
 [
-"2026-12-17T09:49:32+00:00",
+"2026-12-17T16:09:59+00:00",
 "Carol User",
 "Approved; to the Network team",
 "event"
@@ -2895,25 +2931,25 @@
 ],
 "approve": true,
 "ask": null,
-"at": 1797500971984,
+"at": 1797523798857,
 "auto": false,
 "canApprove": false,
 "canTeam": false,
 "canWork": false,
-"changed": 1797500973261,
+"changed": 1797523800376,
 "form": "DNS record",
-"formId": "27f1722db2e5a02f",
+"formId": "20a040f92637fbfc",
 "icon": "dns",
-"id": "898862850691e025",
+"id": "a87feaac9df610fe",
 "log": [
 [
-"2026-12-17T09:49:31+00:00",
+"2026-12-17T16:09:58+00:00",
 "Bob User",
 "Sent; a manager approves first",
 "event"
 ],
 [
-"2026-12-17T09:49:33+00:00",
+"2026-12-17T16:10:00+00:00",
 "Carol User",
 "Approved; to the Network team",
 "event"
@@ -2946,10 +2982,10 @@
 "Production"
 ],
 "reach": [
-"4ddcfc5b529184aa",
-"5d10b5dafd8beaa4"
+"32470ae7058911c5",
+"bd3ea180365ccecd"
 ],
-"room": 253,
+"room": 61,
 "st": true
 },
 {
@@ -2957,10 +2993,10 @@
 "Production"
 ],
 "reach": [
-"4ddcfc5b529184aa",
-"5d10b5dafd8beaa4"
+"32470ae7058911c5",
+"bd3ea180365ccecd"
 ],
-"room": 61,
+"room": 253,
 "st": true
 }
 ],
@@ -2970,7 +3006,7 @@
 {
 "clusters": [
 {
-"id": "4ddcfc5b529184aa",
+"id": "bd3ea180365ccecd",
 "name": "anna",
 "pc": "pc-workload1",
 "region": "Paris · DC1"
@@ -2981,7 +3017,7 @@
 {
 "clusters": [
 {
-"id": "5d10b5dafd8beaa4",
+"id": "32470ae7058911c5",
 "name": "vortigern",
 "pc": "pc-workload2",
 "region": "Paris · DC2"
@@ -2992,7 +3028,7 @@
 {
 "clusters": [
 {
-"id": "eca364efd103493e",
+"id": "fb0e34be01ff7286",
 "name": "bk-paris-01",
 "pc": "",
 "region": "Without a region"
@@ -3001,7 +3037,7 @@
 "name": "Without a region"
 }
 ],
-"team": "7fcf957ea09fa4b6",
+"team": "31f4edd64f895cc2",
 "teamName": "Network team",
 "time": "2 working days"
 }
@@ -3030,22 +3066,22 @@
 "all": "",
 "deps": [
 {
-"id": "9fdc3670a1f252ad",
+"id": "efaa47f56ff606a8",
 "k": "stop"
 },
 {
-"id": "63b46c60e3b50b0b",
+"id": "9f04ab5436ad0738",
 "k": "limit"
 },
 {
-"id": "882cdbd0768d8a2f",
+"id": "f83bd8ffc113598c",
 "k": "limit"
 },
 {
 "ids": [
-"5606e40e536aea3a",
-"90083bfc7a146b0f",
-"3b309ecf7d735024"
+"f514b323836bce5a",
+"33a47acac19af83e",
+"620cd5f257ae48f7"
 ],
 "k": "stop",
 "need": 2
@@ -3056,28 +3092,28 @@
 "fqdns": [
 "anna.emeagso2026.local"
 ],
-"id": "4ddcfc5b529184aa",
+"id": "bd3ea180365ccecd",
 "ips": [
 "10.68.40.110"
 ],
 "kind": "AHV cluster",
 "meta": {
 "cap": {
-"at": "2026-12-17T09:49+00:00",
+"at": "2026-12-17T16:10+00:00",
 "cores": 96,
 "cpuPct": 31.5,
 "hz": 230000000000.0,
 "mem": 1649267441664,
 "memUsed": 979252543488,
 "nodes": 3,
-"statsAt": "2026-12-17T09:49+00:00",
+"statsAt": "2026-12-17T16:10+00:00",
 "sto": 67070209294336,
 "stoUsed": 20011111625523.2,
 "vms": 6,
-"vmsAt": "2026-12-17T09:49+00:00",
+"vmsAt": "2026-12-17T16:10+00:00",
 "vmsOn": 6
 },
-"pc": "6309e0d5a432be17",
+"pc": "ed9c08d15f40e8c0",
 "platform": "nutanix",
 "prot": {
 "pds": [
@@ -3094,7 +3130,7 @@
 ]
 }
 ],
-"pdsAt": "2026-12-17T09:49+00:00",
+"pdsAt": "2026-12-17T16:10+00:00",
 "pps": [
 {
 "cats": [
@@ -3108,10 +3144,10 @@
 "vms": 4
 }
 ],
-"ppsAt": "2026-12-17T09:49+00:00"
+"ppsAt": "2026-12-17T16:10+00:00"
 },
 "sto": {
-"at": "2026-12-17T09:49+00:00",
+"at": "2026-12-17T16:10+00:00",
 "containers": [
 {
 "comp": true,
@@ -3158,8 +3194,8 @@
 }
 ],
 "vsrc": {
-"AOS": "2026-12-17T09:49+00:00",
-"NCC": "2026-12-17T09:49+00:00"
+"AOS": "2026-12-17T16:09+00:00",
+"NCC": "2026-12-17T16:09+00:00"
 }
 },
 "name": "anna",
@@ -3186,7 +3222,7 @@
 "all": "",
 "deps": [
 {
-"id": "af1dbf3396e6a4c2",
+"id": "342c6a99a81d2b7f",
 "k": "stop"
 }
 ],
@@ -3195,7 +3231,7 @@
 "fqdns": [
 "anna-cvm1.emeagso2026.local"
 ],
-"id": "5606e40e536aea3a",
+"id": "f514b323836bce5a",
 "ips": [
 "10.68.40.114"
 ],
@@ -3204,7 +3240,7 @@
 "name": "anna-cvm1",
 "net": [],
 "nets": [],
-"part": "4ddcfc5b529184aa",
+"part": "bd3ea180365ccecd",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3225,7 +3261,7 @@
 "all": "",
 "deps": [
 {
-"id": "bc75ba564557b19f",
+"id": "a15a34f45d66e8a9",
 "k": "stop"
 }
 ],
@@ -3234,7 +3270,7 @@
 "fqdns": [
 "anna-cvm2.emeagso2026.local"
 ],
-"id": "90083bfc7a146b0f",
+"id": "33a47acac19af83e",
 "ips": [
 "10.68.40.115"
 ],
@@ -3243,7 +3279,7 @@
 "name": "anna-cvm2",
 "net": [],
 "nets": [],
-"part": "4ddcfc5b529184aa",
+"part": "bd3ea180365ccecd",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3264,7 +3300,7 @@
 "all": "",
 "deps": [
 {
-"id": "4b0d14dd04f9b534",
+"id": "c8e60a84d672d17d",
 "k": "stop"
 }
 ],
@@ -3273,7 +3309,7 @@
 "fqdns": [
 "anna-cvm3.emeagso2026.local"
 ],
-"id": "3b309ecf7d735024",
+"id": "620cd5f257ae48f7",
 "ips": [
 "10.68.40.116"
 ],
@@ -3282,7 +3318,7 @@
 "name": "anna-cvm3",
 "net": [],
 "nets": [],
-"part": "4ddcfc5b529184aa",
+"part": "bd3ea180365ccecd",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3307,7 +3343,7 @@
 "fqdns": [
 "anna-n1.emeagso2026.local"
 ],
-"id": "af1dbf3396e6a4c2",
+"id": "342c6a99a81d2b7f",
 "ips": [
 "10.68.40.111",
 "10.68.42.111"
@@ -3324,12 +3360,12 @@
 {
 "nic": "eth0",
 "port": "Ethernet1/30",
-"sw": "63b46c60e3b50b0b"
+"sw": "f83bd8ffc113598c"
 },
 {
 "nic": "eth1",
 "port": "Ethernet1/30",
-"sw": "882cdbd0768d8a2f"
+"sw": "9f04ab5436ad0738"
 }
 ],
 "stop": true,
@@ -3337,7 +3373,7 @@
 }
 ],
 "nets": [],
-"part": "4ddcfc5b529184aa",
+"part": "bd3ea180365ccecd",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3363,7 +3399,7 @@
 "fqdns": [
 "anna-n2.emeagso2026.local"
 ],
-"id": "bc75ba564557b19f",
+"id": "a15a34f45d66e8a9",
 "ips": [
 "10.68.40.112",
 "10.68.42.112"
@@ -3380,12 +3416,12 @@
 {
 "nic": "eth0",
 "port": "Ethernet1/31",
-"sw": "63b46c60e3b50b0b"
+"sw": "f83bd8ffc113598c"
 },
 {
 "nic": "eth1",
 "port": "Ethernet1/31",
-"sw": "882cdbd0768d8a2f"
+"sw": "9f04ab5436ad0738"
 }
 ],
 "stop": true,
@@ -3393,7 +3429,7 @@
 }
 ],
 "nets": [],
-"part": "4ddcfc5b529184aa",
+"part": "bd3ea180365ccecd",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3419,7 +3455,7 @@
 "fqdns": [
 "anna-n3.emeagso2026.local"
 ],
-"id": "4b0d14dd04f9b534",
+"id": "c8e60a84d672d17d",
 "ips": [
 "10.68.40.113",
 "10.68.42.113"
@@ -3436,12 +3472,12 @@
 {
 "nic": "eth0",
 "port": "Ethernet1/32",
-"sw": "63b46c60e3b50b0b"
+"sw": "f83bd8ffc113598c"
 },
 {
 "nic": "eth1",
 "port": "Ethernet1/32",
-"sw": "882cdbd0768d8a2f"
+"sw": "9f04ab5436ad0738"
 }
 ],
 "stop": true,
@@ -3449,7 +3485,7 @@
 }
 ],
 "nets": [],
-"part": "4ddcfc5b529184aa",
+"part": "bd3ea180365ccecd",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3487,9 +3523,9 @@
 "deps": [
 {
 "ids": [
-"66e1b259e60594f5",
-"d2af4b7da57e7efd",
-"1a55c998e0ee3203"
+"9b95860202647cc8",
+"4bccd087f33aee9b",
+"51171a3923e604de"
 ],
 "k": "stop",
 "need": 2
@@ -3500,7 +3536,7 @@
 "fqdns": [
 "bk-paris-01.emeagso2026.local"
 ],
-"id": "eca364efd103493e",
+"id": "fb0e34be01ff7286",
 "ips": [
 "10.210.0.52",
 "10.210.0.53"
@@ -3546,7 +3582,7 @@
 "fqdns": [
 "bk-paris-01-1.emeagso2026.local"
 ],
-"id": "a03abf48f9869c77",
+"id": "2af0f97cfab86a71",
 "ips": [
 "10.210.0.41",
 "10.68.61.61"
@@ -3556,7 +3592,7 @@
 "name": "bk-paris-01-1",
 "net": [],
 "nets": [],
-"part": "eca364efd103493e",
+"part": "fb0e34be01ff7286",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3585,7 +3621,7 @@
 "all": "",
 "deps": [
 {
-"id": "a03abf48f9869c77",
+"id": "2af0f97cfab86a71",
 "k": "stop"
 }
 ],
@@ -3594,7 +3630,7 @@
 "fqdns": [
 "bk-paris-01-1-cvm.emeagso2026.local"
 ],
-"id": "66e1b259e60594f5",
+"id": "9b95860202647cc8",
 "ips": [
 "10.210.0.45"
 ],
@@ -3603,7 +3639,7 @@
 "name": "bk-paris-01-1-cvm",
 "net": [],
 "nets": [],
-"part": "eca364efd103493e",
+"part": "fb0e34be01ff7286",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3636,7 +3672,7 @@
 "fqdns": [
 "bk-paris-01-2.emeagso2026.local"
 ],
-"id": "21791b72d43f977d",
+"id": "0cee46b01685d44b",
 "ips": [
 "10.210.0.42",
 "10.68.61.62"
@@ -3646,7 +3682,7 @@
 "name": "bk-paris-01-2",
 "net": [],
 "nets": [],
-"part": "eca364efd103493e",
+"part": "fb0e34be01ff7286",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3675,7 +3711,7 @@
 "all": "",
 "deps": [
 {
-"id": "21791b72d43f977d",
+"id": "0cee46b01685d44b",
 "k": "stop"
 }
 ],
@@ -3684,7 +3720,7 @@
 "fqdns": [
 "bk-paris-01-2-cvm.emeagso2026.local"
 ],
-"id": "d2af4b7da57e7efd",
+"id": "4bccd087f33aee9b",
 "ips": [
 "10.210.0.46"
 ],
@@ -3693,7 +3729,7 @@
 "name": "bk-paris-01-2-cvm",
 "net": [],
 "nets": [],
-"part": "eca364efd103493e",
+"part": "fb0e34be01ff7286",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3726,7 +3762,7 @@
 "fqdns": [
 "bk-paris-01-3.emeagso2026.local"
 ],
-"id": "388567da70828c76",
+"id": "5f373dabd85d7f4d",
 "ips": [
 "10.210.0.43",
 "10.68.61.63"
@@ -3736,7 +3772,7 @@
 "name": "bk-paris-01-3",
 "net": [],
 "nets": [],
-"part": "eca364efd103493e",
+"part": "fb0e34be01ff7286",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3765,7 +3801,7 @@
 "all": "",
 "deps": [
 {
-"id": "388567da70828c76",
+"id": "5f373dabd85d7f4d",
 "k": "stop"
 }
 ],
@@ -3774,7 +3810,7 @@
 "fqdns": [
 "bk-paris-01-3-cvm.emeagso2026.local"
 ],
-"id": "1a55c998e0ee3203",
+"id": "51171a3923e604de",
 "ips": [
 "10.210.0.47"
 ],
@@ -3783,7 +3819,7 @@
 "name": "bk-paris-01-3-cvm",
 "net": [],
 "nets": [],
-"part": "eca364efd103493e",
+"part": "fb0e34be01ff7286",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -3798,7 +3834,7 @@
 "desc": "",
 "env": "",
 "fqdns": [],
-"id": "28e604a08809b2b9",
+"id": "74165f3b5529cb8b",
 "ips": [],
 "kind": "Network",
 "meta": {},
@@ -3816,7 +3852,7 @@
 "all": "",
 "deps": [
 {
-"id": "28e604a08809b2b9",
+"id": "74165f3b5529cb8b",
 "k": "stop"
 }
 ],
@@ -3825,7 +3861,7 @@
 "fqdns": [
 "dc01.emeagso2026.local"
 ],
-"id": "9fdc3670a1f252ad",
+"id": "efaa47f56ff606a8",
 "ips": [
 "10.68.40.11"
 ],
@@ -3860,7 +3896,7 @@
 "all": "",
 "deps": [
 {
-"id": "9fdc3670a1f252ad",
+"id": "efaa47f56ff606a8",
 "k": "stop"
 }
 ],
@@ -3869,7 +3905,7 @@
 "fqdns": [
 "gitlab.emeagso2026.local"
 ],
-"id": "652838074f13a8cf",
+"id": "247551c67750b562",
 "ips": [
 "10.68.40.20"
 ],
@@ -3897,7 +3933,7 @@
 "all": "",
 "deps": [
 {
-"id": "9fdc3670a1f252ad",
+"id": "efaa47f56ff606a8",
 "k": "stop"
 }
 ],
@@ -3906,7 +3942,7 @@
 "fqdns": [
 "harbor.emeagso2026.local"
 ],
-"id": "4f06c58c9f278ba9",
+"id": "ffbe83f0ee9d351d",
 "ips": [
 "10.68.40.21"
 ],
@@ -3926,18 +3962,18 @@
 "all": "",
 "deps": [
 {
-"id": "4ddcfc5b529184aa",
+"id": "bd3ea180365ccecd",
 "k": "stop"
 },
 {
-"id": "9fdc3670a1f252ad",
+"id": "efaa47f56ff606a8",
 "k": "stop"
 }
 ],
 "desc": "PostgreSQL of the orders, two VMs",
 "env": "Production",
 "fqdns": [],
-"id": "0512f52aa5956b7f",
+"id": "aea6722448a4e9b5",
 "ips": [],
 "kind": "Database",
 "meta": {},
@@ -3955,22 +3991,22 @@
 "all": "",
 "deps": [
 {
-"id": "0512f52aa5956b7f",
+"id": "aea6722448a4e9b5",
 "k": "stop"
 },
 {
-"id": "4ddcfc5b529184aa",
+"id": "bd3ea180365ccecd",
 "k": "stop"
 },
 {
-"id": "4f06c58c9f278ba9",
+"id": "ffbe83f0ee9d351d",
 "k": "limit"
 }
 ],
 "desc": "The orders site, four VMs",
 "env": "Production",
 "fqdns": [],
-"id": "41270f14dc8d0ea4",
+"id": "04d2e9bc5672a8bf",
 "ips": [],
 "kind": "Application",
 "meta": {},
@@ -3997,7 +4033,7 @@
 "all": "",
 "deps": [
 {
-"id": "9fdc3670a1f252ad",
+"id": "efaa47f56ff606a8",
 "k": "stop"
 }
 ],
@@ -4006,15 +4042,15 @@
 "fqdns": [
 "pc-workload1.emeagso2026.local"
 ],
-"id": "6309e0d5a432be17",
+"id": "ed9c08d15f40e8c0",
 "ips": [
 "10.68.40.100"
 ],
 "kind": "Prism Central",
 "meta": {
 "prism": {
-"acc": "7d165276e695299f",
-"at": "2026-12-17T09:49+00:00",
+"acc": "7e2c08f1e0bd7c99",
+"at": "2026-12-17T16:09+00:00",
 "env": "",
 "on": true,
 "seen": "2 clusters, 6 nodes, 14 LCM items",
@@ -4033,8 +4069,8 @@
 }
 ],
 "vsrc": {
-"NCC": "2026-12-17T09:49+00:00",
-"Prism Central": "2026-12-17T09:49+00:00"
+"NCC": "2026-12-17T16:09+00:00",
+"Prism Central": "2026-12-17T16:09+00:00"
 }
 },
 "name": "pc-workload1",
@@ -4051,7 +4087,7 @@
 "all": "",
 "deps": [
 {
-"id": "9fdc3670a1f252ad",
+"id": "efaa47f56ff606a8",
 "k": "stop"
 }
 ],
@@ -4060,7 +4096,7 @@
 "fqdns": [
 "pc-workload2.emeagso2026.local"
 ],
-"id": "b3d8bfb6151c8341",
+"id": "4028786eaf51e74d",
 "ips": [
 "10.68.40.101"
 ],
@@ -4085,18 +4121,18 @@
 "all": "",
 "deps": [
 {
-"id": "5d10b5dafd8beaa4",
+"id": "32470ae7058911c5",
 "k": "stop"
 },
 {
-"id": "0512f52aa5956b7f",
+"id": "aea6722448a4e9b5",
 "k": "limit"
 }
 ],
 "desc": "Monthly reports",
 "env": "Production",
 "fqdns": [],
-"id": "1951b845bf6dc5d8",
+"id": "f796a51d247092b3",
 "ips": [],
 "kind": "Application",
 "meta": {},
@@ -4116,7 +4152,7 @@
 "desc": "",
 "env": "",
 "fqdns": [],
-"id": "63b46c60e3b50b0b",
+"id": "f83bd8ffc113598c",
 "ips": [
 "10.68.40.2"
 ],
@@ -4138,13 +4174,37 @@
 "desc": "",
 "env": "",
 "fqdns": [],
-"id": "882cdbd0768d8a2f",
+"id": "9f04ab5436ad0738",
 "ips": [
 "10.68.40.3"
 ],
 "kind": "Switch",
 "meta": {},
 "name": "tor-b",
+"net": [],
+"nets": [],
+"part": "",
+"ranges": [],
+"restricted": false,
+"roles": {},
+"team": ""
+},
+{
+"access": [],
+"all": "",
+"deps": [],
+"desc": "",
+"env": "",
+"fqdns": [
+"vcenter01.emeagso2026.local"
+],
+"id": "c64e876d5b5b5489",
+"ips": [
+"10.68.40.30"
+],
+"kind": "vCenter",
+"meta": {},
+"name": "vcenter01",
 "net": [],
 "nets": [],
 "part": "",
@@ -4167,22 +4227,22 @@
 "all": "",
 "deps": [
 {
-"id": "9fdc3670a1f252ad",
+"id": "efaa47f56ff606a8",
 "k": "stop"
 },
 {
-"id": "63b46c60e3b50b0b",
+"id": "9f04ab5436ad0738",
 "k": "limit"
 },
 {
-"id": "882cdbd0768d8a2f",
+"id": "f83bd8ffc113598c",
 "k": "limit"
 },
 {
 "ids": [
-"16ac43eba4931aa6",
-"13859bf0a38151b1",
-"787b3448bdf73b25"
+"d573d41f9ab97f4e",
+"bffeb85749967516",
+"1eacff93df63a7cc"
 ],
 "k": "stop",
 "need": 2
@@ -4193,32 +4253,32 @@
 "fqdns": [
 "vortigern.emeagso2026.local"
 ],
-"id": "5d10b5dafd8beaa4",
+"id": "32470ae7058911c5",
 "ips": [
 "10.68.40.120"
 ],
 "kind": "AHV cluster",
 "meta": {
 "cap": {
-"at": "2026-12-17T09:49+00:00",
+"at": "2026-12-17T16:10+00:00",
 "cores": 96,
 "cpuPct": 12.0,
 "hz": 230000000000.0,
 "mem": 1649267441664,
 "memUsed": 408021893120,
 "nodes": 3,
-"statsAt": "2026-12-17T09:49+00:00",
+"statsAt": "2026-12-17T16:10+00:00",
 "sto": 67070209294336,
 "stoUsed": 10555311626649.6,
 "vms": 4,
-"vmsAt": "2026-12-17T09:49+00:00",
+"vmsAt": "2026-12-17T16:10+00:00",
 "vmsOn": 3
 },
-"pc": "b3d8bfb6151c8341",
+"pc": "4028786eaf51e74d",
 "platform": "nutanix",
 "prot": {
 "pds": [],
-"pdsAt": "2026-12-17T09:49+00:00",
+"pdsAt": "2026-12-17T16:10+00:00",
 "pps": [
 {
 "cats": [
@@ -4232,10 +4292,10 @@
 "vms": 0
 }
 ],
-"ppsAt": "2026-12-17T09:49+00:00"
+"ppsAt": "2026-12-17T16:10+00:00"
 },
 "sto": {
-"at": "2026-12-17T09:49+00:00",
+"at": "2026-12-17T16:10+00:00",
 "containers": [
 {
 "comp": true,
@@ -4273,8 +4333,8 @@
 }
 ],
 "vsrc": {
-"AOS": "2026-12-17T09:49+00:00",
-"NCC": "2026-12-17T09:49+00:00"
+"AOS": "2026-12-17T16:09+00:00",
+"NCC": "2026-12-17T16:09+00:00"
 }
 },
 "name": "vortigern",
@@ -4301,7 +4361,7 @@
 "all": "",
 "deps": [
 {
-"id": "28289817d215866d",
+"id": "675d0ca2ae325f00",
 "k": "stop"
 }
 ],
@@ -4310,7 +4370,7 @@
 "fqdns": [
 "vortigern-cvm1.emeagso2026.local"
 ],
-"id": "16ac43eba4931aa6",
+"id": "d573d41f9ab97f4e",
 "ips": [
 "10.68.40.124"
 ],
@@ -4319,7 +4379,7 @@
 "name": "vortigern-cvm1",
 "net": [],
 "nets": [],
-"part": "5d10b5dafd8beaa4",
+"part": "32470ae7058911c5",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -4340,7 +4400,7 @@
 "all": "",
 "deps": [
 {
-"id": "98f26ed4ab2cb474",
+"id": "fc18275ecd52e902",
 "k": "stop"
 }
 ],
@@ -4349,7 +4409,7 @@
 "fqdns": [
 "vortigern-cvm2.emeagso2026.local"
 ],
-"id": "13859bf0a38151b1",
+"id": "bffeb85749967516",
 "ips": [
 "10.68.40.125"
 ],
@@ -4358,7 +4418,7 @@
 "name": "vortigern-cvm2",
 "net": [],
 "nets": [],
-"part": "5d10b5dafd8beaa4",
+"part": "32470ae7058911c5",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -4379,7 +4439,7 @@
 "all": "",
 "deps": [
 {
-"id": "bc0801dfbf521e3c",
+"id": "535d7a1c0f8b9681",
 "k": "stop"
 }
 ],
@@ -4388,7 +4448,7 @@
 "fqdns": [
 "vortigern-cvm3.emeagso2026.local"
 ],
-"id": "787b3448bdf73b25",
+"id": "1eacff93df63a7cc",
 "ips": [
 "10.68.40.126"
 ],
@@ -4397,7 +4457,7 @@
 "name": "vortigern-cvm3",
 "net": [],
 "nets": [],
-"part": "5d10b5dafd8beaa4",
+"part": "32470ae7058911c5",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -4422,7 +4482,7 @@
 "fqdns": [
 "vortigern-n1.emeagso2026.local"
 ],
-"id": "28289817d215866d",
+"id": "675d0ca2ae325f00",
 "ips": [
 "10.68.40.121",
 "10.68.42.121"
@@ -4439,12 +4499,12 @@
 {
 "nic": "eth0",
 "port": "Ethernet1/40",
-"sw": "63b46c60e3b50b0b"
+"sw": "f83bd8ffc113598c"
 },
 {
 "nic": "eth1",
 "port": "Ethernet1/40",
-"sw": "882cdbd0768d8a2f"
+"sw": "9f04ab5436ad0738"
 }
 ],
 "stop": true,
@@ -4452,7 +4512,7 @@
 }
 ],
 "nets": [],
-"part": "5d10b5dafd8beaa4",
+"part": "32470ae7058911c5",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -4478,7 +4538,7 @@
 "fqdns": [
 "vortigern-n2.emeagso2026.local"
 ],
-"id": "98f26ed4ab2cb474",
+"id": "fc18275ecd52e902",
 "ips": [
 "10.68.40.122",
 "10.68.42.122"
@@ -4495,12 +4555,12 @@
 {
 "nic": "eth0",
 "port": "Ethernet1/41",
-"sw": "63b46c60e3b50b0b"
+"sw": "f83bd8ffc113598c"
 },
 {
 "nic": "eth1",
 "port": "Ethernet1/41",
-"sw": "882cdbd0768d8a2f"
+"sw": "9f04ab5436ad0738"
 }
 ],
 "stop": true,
@@ -4508,7 +4568,7 @@
 }
 ],
 "nets": [],
-"part": "5d10b5dafd8beaa4",
+"part": "32470ae7058911c5",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -4534,7 +4594,7 @@
 "fqdns": [
 "vortigern-n3.emeagso2026.local"
 ],
-"id": "bc0801dfbf521e3c",
+"id": "535d7a1c0f8b9681",
 "ips": [
 "10.68.40.123",
 "10.68.42.123"
@@ -4551,12 +4611,12 @@
 {
 "nic": "eth0",
 "port": "Ethernet1/42",
-"sw": "63b46c60e3b50b0b"
+"sw": "f83bd8ffc113598c"
 },
 {
 "nic": "eth1",
 "port": "Ethernet1/42",
-"sw": "882cdbd0768d8a2f"
+"sw": "9f04ab5436ad0738"
 }
 ],
 "stop": true,
@@ -4564,7 +4624,7 @@
 }
 ],
 "nets": [],
-"part": "5d10b5dafd8beaa4",
+"part": "32470ae7058911c5",
 "ranges": [],
 "restricted": false,
 "roles": {
@@ -4723,11 +4783,11 @@
 "due": "2026-12-25",
 "files": [],
 "firm": "",
-"id": "c2fe6b3c09670d40",
+"id": "8c2e84b2109b000b",
 "links": [],
 "log": [
 {
-"at": 1797500970702,
+"at": 1797523797367,
 "text": "Created by Alice Admin"
 }
 ],
@@ -4810,7 +4870,7 @@
 "secrets": [
 {
 "added": "17 December 2026",
-"id": "98f8ee72f204a369",
+"id": "c72d2166977c1441",
 "keyOf": null,
 "name": "bk-paris-01 admin (Prism Element https://10.210.0.52:9440)",
 "pub": "",
@@ -4822,49 +4882,49 @@
 "cats": [],
 "env": "Production",
 "f": "anna.emeagso2026.local",
-"id": "3ae5b7b6c3c7f6d5",
+"id": "b4e76a88bd281cca",
 "ip": "10.68.40.110"
 },
 {
 "cats": [],
 "env": "Production",
 "f": "bk-paris-01.emeagso2026.local",
-"id": "410b9fff041c07c4",
+"id": "aaf2e9910c6c87b3",
 "ip": "10.210.0.52"
 },
 {
 "cats": [],
 "env": "Production",
 "f": "dc01.emeagso2026.local",
-"id": "3b4467262795bd1e",
+"id": "54781439ecacb04b",
 "ip": "10.68.40.11"
 },
 {
 "cats": [],
 "env": "Production",
 "f": "gitlab.emeagso2026.local",
-"id": "3d42ffb4dd47fe80",
+"id": "91c52ffc1e82ac4f",
 "ip": "10.68.40.20"
 },
 {
 "cats": [],
 "env": "Production",
 "f": "harbor.emeagso2026.local",
-"id": "89227ecf716ce6d2",
+"id": "891b745c94821e63",
 "ip": "10.68.40.21"
 },
 {
 "cats": [],
 "env": "Lab",
 "f": "pve.emeagso2026.local",
-"id": "5af5d759de03253b",
+"id": "284025584de9b495",
 "ip": "10.68.50.60"
 },
 {
 "cats": [],
 "env": "Lab",
 "f": "vortigern.emeagso2026.local",
-"id": "02ec2c55877f69e0",
+"id": "1d1610f61386d0d1",
 "ip": "10.68.40.120"
 }
 ],
@@ -4874,8 +4934,8 @@
 "checks": [],
 "cidr": "10.68.40.0/24",
 "els": [
-"4ddcfc5b529184aa",
-"5d10b5dafd8beaa4"
+"bd3ea180365ccecd",
+"32470ae7058911c5"
 ],
 "envs": [
 "Production"
@@ -4885,7 +4945,7 @@
 "given": {},
 "groups": [],
 "gw": "10.68.40.1",
-"id": "b761a1c3dacee530",
+"id": "f7c5a83a59166bac",
 "ips": [
 {
 "fn": "Domain controller",
@@ -5014,7 +5074,7 @@
 {
 "el": "",
 "from": "10.68.40.2",
-"id": "04e10d2a1d69663b",
+"id": "77e52194d8147646",
 "note": "Switches",
 "to": "10.68.40.9",
 "type": "reserved"
@@ -5022,7 +5082,7 @@
 {
 "el": "",
 "from": "10.68.40.200",
-"id": "8267901c1e1dc384",
+"id": "9f996bd446fcf2b0",
 "note": "",
 "to": "10.68.40.250",
 "type": "dhcp"
@@ -5051,7 +5111,7 @@
 "given": {},
 "groups": [],
 "gw": "10.68.41.1",
-"id": "126386a99b8ea25d",
+"id": "bebbc134926b6904",
 "ips": [],
 "my": "take",
 "name": "Storage",
@@ -5080,7 +5140,7 @@
 "given": {},
 "groups": [],
 "gw": "10.68.50.1",
-"id": "6f5ff7e17d48c5f1",
+"id": "c00de15481f1d7f2",
 "ips": [],
 "my": "take",
 "name": "Lab VMs",
@@ -5101,7 +5161,7 @@
 "checks": [],
 "cidr": "10.68.61.0/24",
 "els": [
-"eca364efd103493e"
+"fb0e34be01ff7286"
 ],
 "envs": [
 "Lab"
@@ -5111,7 +5171,7 @@
 "given": {},
 "groups": [],
 "gw": "10.68.61.1",
-"id": "b3dd5c7b8111d7d9",
+"id": "8f36d9f92a45faa2",
 "ips": [
 {
 "fn": "IPMI, bk-paris-02 (to deploy)",
@@ -5199,7 +5259,7 @@
 "given": {},
 "groups": [],
 "gw": "10.68.66.1",
-"id": "ed6e51a124ea20e0",
+"id": "03811a7fbae15545",
 "ips": [],
 "my": "take",
 "name": "free-612",
@@ -5215,7 +5275,7 @@
 "sites": [
 {
 "cls": [
-"4ddcfc5b529184aa"
+"bd3ea180365ccecd"
 ],
 "names": [
 "anna"
@@ -5224,7 +5284,7 @@
 },
 {
 "cls": [
-"5d10b5dafd8beaa4"
+"32470ae7058911c5"
 ],
 "names": [
 "vortigern"
@@ -5259,7 +5319,7 @@
 "given": {},
 "groups": [],
 "gw": "10.68.67.1",
-"id": "5d82246930909e26",
+"id": "6aab14ae9d4b76be",
 "ips": [],
 "my": "take",
 "name": "free-620",
@@ -5275,7 +5335,7 @@
 "sites": [
 {
 "cls": [
-"4ddcfc5b529184aa"
+"bd3ea180365ccecd"
 ],
 "names": [
 "anna"
@@ -5284,7 +5344,7 @@
 },
 {
 "cls": [
-"5d10b5dafd8beaa4"
+"32470ae7058911c5"
 ],
 "names": [
 "vortigern"
@@ -5302,7 +5362,7 @@
 "checks": [],
 "cidr": "10.68.70.0/27",
 "els": [
-"4ddcfc5b529184aa"
+"bd3ea180365ccecd"
 ],
 "envs": [
 "Production"
@@ -5317,7 +5377,7 @@
 },
 "groups": [],
 "gw": "10.68.70.1",
-"id": "c32250293a7d3ca2",
+"id": "99a77c0fb223e323",
 "ips": [],
 "my": "manage",
 "name": "reports-batch",
@@ -5338,7 +5398,7 @@
 "checks": [],
 "cidr": "10.210.0.0/24",
 "els": [
-"eca364efd103493e"
+"fb0e34be01ff7286"
 ],
 "envs": [
 "Lab"
@@ -5348,7 +5408,7 @@
 "given": {},
 "groups": [],
 "gw": "10.210.0.1",
-"id": "29d8aae0a72d6f97",
+"id": "40ceaa34b6d2ef68",
 "ips": [
 {
 "fn": "Cluster virtual IP, bk-paris-02 (to deploy)",
@@ -5495,12 +5555,12 @@
 "teams": [
 {
 "groups": [],
-"id": "7fcf957ea09fa4b6",
+"id": "31f4edd64f895cc2",
 "name": "Network team"
 },
 {
 "groups": [],
-"id": "9579187f535fcc2d",
+"id": "7b3202024e3fd261",
 "name": "Platform team"
 }
 ],
@@ -5923,7 +5983,7 @@
 "status": 200,
 "type": "application/json"
 },
-"GET /api/subnets/126386a99b8ea25d/scan": {
+"GET /api/subnets/03811a7fbae15545/scan": {
 "body": {
 "done": 0,
 "found": 0,
@@ -5933,7 +5993,7 @@
 "status": 200,
 "type": "application/json"
 },
-"GET /api/subnets/29d8aae0a72d6f97/scan": {
+"GET /api/subnets/40ceaa34b6d2ef68/scan": {
 "body": {
 "done": 0,
 "found": 0,
@@ -5943,7 +6003,7 @@
 "status": 200,
 "type": "application/json"
 },
-"GET /api/subnets/5d82246930909e26/scan": {
+"GET /api/subnets/6aab14ae9d4b76be/scan": {
 "body": {
 "done": 0,
 "found": 0,
@@ -5953,63 +6013,63 @@
 "status": 200,
 "type": "application/json"
 },
-"GET /api/subnets/6f5ff7e17d48c5f1/scan": {
+"GET /api/subnets/8f36d9f92a45faa2/scan": {
+"body": {
+"done": 0,
+"found": 0,
+"running": false,
+"total": 0
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/subnets/99a77c0fb223e323/scan": {
+"body": {
+"done": 0,
+"found": 0,
+"running": false,
+"total": 0
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/subnets/bebbc134926b6904/scan": {
+"body": {
+"done": 0,
+"found": 0,
+"running": false,
+"total": 0
+},
+"status": 200,
+"type": "application/json"
+},
+"GET /api/subnets/c00de15481f1d7f2/scan": {
 "body": {
 "done": 118,
 "found": 0,
 "running": true,
 "state": "running",
-"task": "b2085ffb144d0dfb",
+"task": "d5e8bae923332afb",
 "total": 254
 },
 "status": 200,
 "type": "application/json"
 },
-"GET /api/subnets/b3dd5c7b8111d7d9/scan": {
-"body": {
-"done": 0,
-"found": 0,
-"running": false,
-"total": 0
-},
-"status": 200,
-"type": "application/json"
-},
-"GET /api/subnets/b761a1c3dacee530/scan": {
+"GET /api/subnets/f7c5a83a59166bac/scan": {
 "body": {
 "done": 254,
 "found": 0,
 "running": false,
 "state": "done",
-"task": "66d85dc31d94a422",
+"task": "565bd7dc42edb8f1",
 "total": 254
-},
-"status": 200,
-"type": "application/json"
-},
-"GET /api/subnets/c32250293a7d3ca2/scan": {
-"body": {
-"done": 0,
-"found": 0,
-"running": false,
-"total": 0
-},
-"status": 200,
-"type": "application/json"
-},
-"GET /api/subnets/ed6e51a124ea20e0/scan": {
-"body": {
-"done": 0,
-"found": 0,
-"running": false,
-"total": 0
 },
 "status": 200,
 "type": "application/json"
 },
 "GET /api/tasks": {
 "body": {
-"at": "2026-12-17T09:49:37+00:00",
+"at": "2026-12-17T16:10:05+00:00",
 "recent": [],
 "running": []
 },
@@ -6073,7 +6133,7 @@
 "pol": [
 "app-tier"
 ],
-"t": "c:4f06c58c9f278ba9"
+"t": "c:ffbe83f0ee9d351d"
 },
 {
 "act": [
@@ -6087,7 +6147,7 @@
 "pol": [
 "app-tier"
 ],
-"t": "c:652838074f13a8cf"
+"t": "c:247551c67750b562"
 },
 {
 "act": [
@@ -6115,7 +6175,7 @@
 "pol": [
 "app-tier"
 ],
-"t": "c:9fdc3670a1f252ad"
+"t": "c:efaa47f56ff606a8"
 },
 {
 "act": [
@@ -6129,7 +6189,7 @@
 "pol": [
 "app-tier"
 ],
-"t": "c:4f06c58c9f278ba9"
+"t": "c:ffbe83f0ee9d351d"
 },
 {
 "act": [
@@ -6143,7 +6203,7 @@
 "pol": [
 "app-tier"
 ],
-"t": "c:652838074f13a8cf"
+"t": "c:247551c67750b562"
 },
 {
 "act": [
@@ -6157,7 +6217,7 @@
 "pol": [
 "app-tier"
 ],
-"t": "c:9fdc3670a1f252ad"
+"t": "c:efaa47f56ff606a8"
 },
 {
 "act": [
@@ -6211,7 +6271,7 @@
 "vms": [
 {
 "cap": 622770257920,
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "disks": 2,
 "id": "vm-orders-db-01",
@@ -6227,7 +6287,7 @@
 },
 {
 "cap": 622770257920,
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "disks": 2,
 "id": "vm-orders-db-02",
@@ -6244,24 +6304,24 @@
 ]
 },
 {
-"el": "9fdc3670a1f252ad",
-"id": "c:9fdc3670a1f252ad",
+"el": "efaa47f56ff606a8",
+"id": "c:efaa47f56ff606a8",
 "kind": "component",
 "n": 1,
 "name": "DNS",
 "what": "DNS service"
 },
 {
-"el": "652838074f13a8cf",
-"id": "c:652838074f13a8cf",
+"el": "247551c67750b562",
+"id": "c:247551c67750b562",
 "kind": "component",
 "n": 1,
 "name": "gitlab",
 "what": "Application"
 },
 {
-"el": "4f06c58c9f278ba9",
-"id": "c:4f06c58c9f278ba9",
+"el": "ffbe83f0ee9d351d",
+"id": "c:ffbe83f0ee9d351d",
 "kind": "component",
 "n": 1,
 "name": "harbor",
@@ -6283,7 +6343,7 @@
 "vms": [
 {
 "cap": 1159641169920,
-"cl": "5d10b5dafd8beaa4",
+"cl": "32470ae7058911c5",
 "clName": "vortigern",
 "disks": 2,
 "id": "vm-kafka-01",
@@ -6299,7 +6359,7 @@
 },
 {
 "cap": 1159641169920,
-"cl": "5d10b5dafd8beaa4",
+"cl": "32470ae7058911c5",
 "clName": "vortigern",
 "disks": 2,
 "id": "vm-kafka-02",
@@ -6315,7 +6375,7 @@
 },
 {
 "cap": 1159641169920,
-"cl": "5d10b5dafd8beaa4",
+"cl": "32470ae7058911c5",
 "clName": "vortigern",
 "disks": 2,
 "id": "vm-kafka-03",
@@ -6347,7 +6407,7 @@
 "vms": [
 {
 "cap": 85899345920,
-"cl": "5d10b5dafd8beaa4",
+"cl": "32470ae7058911c5",
 "clName": "vortigern",
 "disks": 1,
 "id": "vm-reports-01",
@@ -6379,7 +6439,7 @@
 "vms": [
 {
 "cap": 85899345920,
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "disks": 1,
 "id": "vm-web-01",
@@ -6395,7 +6455,7 @@
 },
 {
 "cap": 85899345920,
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "disks": 1,
 "id": "vm-web-02",
@@ -6411,7 +6471,7 @@
 },
 {
 "cap": 85899345920,
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "disks": 1,
 "id": "vm-web-03",
@@ -6427,7 +6487,7 @@
 },
 {
 "cap": 85899345920,
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "disks": 1,
 "id": "vm-web-04",
@@ -6455,7 +6515,7 @@
 "more": 0,
 "vms": [
 {
-"cl": "5d10b5dafd8beaa4",
+"cl": "32470ae7058911c5",
 "clName": "vortigern",
 "id": "vm-kafka-01",
 "ips": [
@@ -6465,7 +6525,7 @@
 "p": "ON"
 },
 {
-"cl": "5d10b5dafd8beaa4",
+"cl": "32470ae7058911c5",
 "clName": "vortigern",
 "id": "vm-kafka-02",
 "ips": [
@@ -6475,7 +6535,7 @@
 "p": "ON"
 },
 {
-"cl": "5d10b5dafd8beaa4",
+"cl": "32470ae7058911c5",
 "clName": "vortigern",
 "id": "vm-kafka-03",
 "ips": [
@@ -6485,7 +6545,7 @@
 "p": "ON"
 },
 {
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "id": "vm-orders-db-01",
 "ips": [
@@ -6495,7 +6555,7 @@
 "p": "ON"
 },
 {
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "id": "vm-orders-db-02",
 "ips": [
@@ -6505,7 +6565,7 @@
 "p": "ON"
 },
 {
-"cl": "5d10b5dafd8beaa4",
+"cl": "32470ae7058911c5",
 "clName": "vortigern",
 "id": "vm-reports-01",
 "ips": [
@@ -6515,7 +6575,7 @@
 "p": "OFF"
 },
 {
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "id": "vm-web-01",
 "ips": [
@@ -6525,7 +6585,7 @@
 "p": "ON"
 },
 {
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "id": "vm-web-02",
 "ips": [
@@ -6535,7 +6595,7 @@
 "p": "ON"
 },
 {
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "id": "vm-web-03",
 "ips": [
@@ -6545,7 +6605,7 @@
 "p": "ON"
 },
 {
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "id": "vm-web-04",
 "ips": [
@@ -6564,7 +6624,7 @@
 "more": 0,
 "vms": [
 {
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "id": "vm-web-01",
 "ips": [
@@ -6574,7 +6634,7 @@
 "p": "ON"
 },
 {
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "id": "vm-web-02",
 "ips": [
@@ -6584,7 +6644,7 @@
 "p": "ON"
 },
 {
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "id": "vm-web-03",
 "ips": [
@@ -6594,7 +6654,7 @@
 "p": "ON"
 },
 {
-"cl": "4ddcfc5b529184aa",
+"cl": "bd3ea180365ccecd",
 "clName": "anna",
 "id": "vm-web-04",
 "ips": [
@@ -6608,5 +6668,5 @@
 "status": 200,
 "type": "application/json"
 },
-"_recorded": "2026-12-17T09:49:38+00:00"
+"_recorded": "2026-12-17T16:10:07+00:00"
 }

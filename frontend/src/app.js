@@ -14,6 +14,7 @@ import { PlacesEditor } from './places.js';
 import { DrView } from './dr.js';
 import { StorageView, BackupsView } from './stores.js';
 import { SecurityView } from './security.js';
+import { VcenterSetup, PortGroupsView } from './vcenter.js';
 import { NdbSetup } from './ndb.js';
 import { BusinessView } from './business.js';
 import { BreakGlassView } from './breakglass.js';
@@ -2616,6 +2617,8 @@ class Groups extends Base {
         ['User', 'User', 'Sees accounts that are not restricted'],
         ['Manager', 'Manager', 'Signs in as a user. Marks projects critical and approves their due dates. Admins and users who are also in this group get it too'],
         ['Business', 'Business', 'The Business view: applications and projects, read-only, and a new business use case. Alone, it gives that view only; admins and users in this group get it too'],
+        // 2.4a: every rule in Security without being admin (decision 10 of the 2.4 design)
+        ['Security', 'Security', 'Signs in as a user. Sees every rule in Security, and its sources and changes, and reads them again. Changes nothing'],
         ['', 'No access', 'Cannot sign in through this group'],
       ].map(([v, name, desc]) => ({ name, desc, on: cur === v, bd: cur === v ? '#b3161f' : '#ecd9d7', bg: cur === v ? '#fde8e6' : '#ffffff', pick: () => sel && put(key(sel.n), v) })),
       assigned: Object.entries(s.map).map(([k, right]) => ({ name: gName(k), dir: dn(k.split('|')[0]), right, rl: 'Remove ' + gName(k), remove: () => put(k, '') })),
@@ -4444,8 +4447,9 @@ class Network extends Base {
           ['vlan', 'Subnets by VLAN'],
           ['vms', 'VMs'],
           ['flows', 'VPC traffic'],
+          ['pgs', 'Port groups'], // 2.4a: from vCenter, admins only
         ]
-          .filter(([id]) => id !== 'flows' || vpcFlowsShown())
+          .filter(([id]) => (id !== 'flows' || vpcFlowsShown()) && (id !== 'pgs' || S.role === 'Admin'))
           .map(([id, name]) => ({
             name,
             on: nview === id,
@@ -4459,6 +4463,8 @@ class Network extends Base {
         vlView: nview === 'vlan',
         vmView: nview === 'vms',
         flowView: nview === 'flows' && vpcFlowsShown(),
+        pgView: nview === 'pgs' && S.role === 'Admin',
+        pgBox: nview === 'pgs' && S.role === 'Admin' ? h(PortGroupsView, { key: 'pgs', call }) : null,
         vsum:
           nOf(groups.filter((g) => g.vlan).length, 'VLAN', 'VLANs') +
           ', ' +
@@ -8340,6 +8346,11 @@ class CompEdit extends Base {
       pa: this.partsAccess(),
       pr: this.prismVals(),
       ndbBox: this.old && S.role === 'Admin' ? h(NdbSetup, { key: 'ndb-' + this.old.id, comp: this.old, accounts: S.accounts || [], act }) : null, // 2.3c
+      // 2.4a: reading a vCenter, and its clusters ticked into Components
+      vcBox:
+        this.old && S.role === 'Admin' && this.old.kind === 'vCenter'
+          ? h(VcenterSetup, { key: 'vc-' + this.old.id, comp: S.elements.find((x) => x.id === this.old.id) || this.old, accounts: S.accounts || [], act, call })
+          : null,
       lvl: (() => {
         // 2.1: where it sits on the map by levels
         const k = d.kind.trim(),

@@ -307,7 +307,7 @@ def tick(t: dt.datetime | None = None) -> int:
     The slot, its scans and its Prism readings are saved in one transaction: if this server stops in the middle,
     another one finds the tasks lost and takes them over.
     """
-    from . import prism
+    from . import prism, vcenter
     from .routes.network import families
     t = t or now()
     with LOCK, db.session() as s:
@@ -316,10 +316,12 @@ def tick(t: dt.datetime | None = None) -> int:
         cfg = {**AUTO, **get_setting(s, "autoscan")}
         todo = queue(s, subs, True, ports, SYSTEM, SYSTEM, cfg["report"]) if subs else []
         reads = prism.queue(s) if cfg["last"] == t.isoformat() else []  # this slot started now: read every Prism that asks for it, too
+        vreads = vcenter.queue(s) if cfg["last"] == t.isoformat() else []  # 2.4a: and every vCenter
         from . import ndb
         ndbs = ndb.wanted(s) if cfg["last"] == t.isoformat() else []  # 2.3c: and every NDB server
         s.commit()
     prism.launch(reads)
+    vcenter.launch(vreads)
     ndb.launch(ndbs)
     return launch(todo, True, ports, SYSTEM, SYSTEM, "", cfg["report"])
 

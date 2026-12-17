@@ -205,6 +205,7 @@ function Inspector({ x, c, go, openPolicy, days }) {
       null,
       row('Policy', x.policy ? x.policy + (x.mode ? ' · ' + (MODE[x.mode] || x.mode) : '') : x.else ? '' : 'None: no rule names it'),
       row('Rule', x.rule ? [x.kind, x.rule].filter(Boolean).join(', ') : ''),
+      row('Also', (x.also || []).map((y) => y.policy + ' (' + (MODE[y.mode] || y.mode) + '), ' + [y.kind, y.rule].filter(Boolean).join(' ')).join('; ')),
       row('What happens', x.else ? x.note : lk.word),
       row('From', x.else ? '' : x.from || (x.dir === 'in' ? far : c.name)),
       row('To', x.else ? '' : x.to || (x.dir === 'in' ? c.name : far)),

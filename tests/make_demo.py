@@ -326,6 +326,73 @@ def two_three_c(admin, maint) -> dict:
 GROUP_LIST = [("Admins", 2), ("Users", 14), ("Network", 3), ("Platform", 4), ("Security", 2)]
 
 
+def two_four_a(admin) -> dict:
+    """2.4a: Security for Nutanix Flow on pc-workload1 (its rules kept as a reading keeps them), and vcenter01 read.
+
+    The VMs of anna and vortigern are those of inventory(); Flow logs totals of the last hours lie over the rules.
+    """
+    from urllib.parse import quote
+
+    from itfactory import security, vcenter
+    from itfactory.core import put_setting
+    from itfactory.tables import Element
+    els = {e["name"]: e for e in admin.state()["elements"]}
+    cat = lambda *xs: list(xs)  # noqa: E731  categories by name: the reading gives names for ids
+    rule = lambda sec, **x: {"t": "APPLICATION", "sec": sec, "src": x.get("src", []), "dst": x.get("dst", []), "in": x.get("inb", False), "sall": x.get("sall", False),  # noqa: E731
+                             "dall": x.get("dall", False), "snet": "", "dnet": "", "sag": x.get("sag", []), "dag": x.get("dag", []), "svc": [], "ports": x.get("ports", []), "act": ""}
+    pols = [
+        {"id": "p-web", "name": "web-app", "type": "APPLICATION", "state": "ENFORCE", "hits": True, "secured": cat("AppType: Web"), "rules": [
+            rule(cat("AppType: Web"), sag=["ag-office"], inb=True, ports=["TCP 443"]),
+            rule(cat("AppType: Web"), src=cat("AppType: Web"), inb=True, ports=["TCP 443"]),
+            rule(cat("AppType: Web"), dst=cat("AppType: Database"), ports=["TCP 5432"]),
+            rule(cat("AppType: Web"), dst=cat("AppType: Kafka"), ports=["TCP 9092"]),
+            rule(cat("AppType: Web"), dag=["ag-dns"], ports=["UDP 53", "TCP 53"]),
+            rule(cat("AppType: Web"), dag=["ag-harbor"], ports=["TCP 443"])]},
+        {"id": "p-db", "name": "orders-db", "type": "APPLICATION", "state": "MONITOR", "secured": cat("AppType: Database"), "rules": [
+            rule(cat("AppType: Database"), src=cat("AppType: Web"), inb=True, ports=["TCP 5432"]),
+            rule(cat("AppType: Database"), src=cat("AppType: Reports"), inb=True, ports=["TCP 5432"]),
+            rule(cat("AppType: Database"), sall=True, inb=True, ports=["TCP 22"]),
+            rule(cat("AppType: Database"), dag=["ag-dns"], ports=["UDP 53"])]},
+        {"id": "p-kafka", "name": "kafka", "type": "APPLICATION", "state": "ENFORCE", "secured": cat("AppType: Kafka"), "rules": [
+            rule(cat("AppType: Kafka"), src=cat("AppType: Web"), inb=True, ports=["TCP 9092"]),
+            {"t": "INTRA_GROUP", "sec": cat("AppType: Kafka"), "act": "ALLOW", "ports": []},
+            rule(cat("AppType: Kafka"), dall=True)]},
+        {"id": "p-iso", "name": "isolate-lab-prod", "type": "ISOLATION", "state": "ENFORCE", "secured": [], "rules": [
+            {"t": "TWO_ENV_ISOLATION", "src": cat("Environment: Lab"), "dst": cat("Environment: Production")}]},
+    ]
+    vms = []
+    for name, cl in (("anna", "anna-uuid"), ("vortigern", "vort-uuid")):
+        kept = sql("SELECT value FROM setting WHERE key = :k", k=f"vms:{els[name]['id']}")[0][0]
+        vms += [{"id": v["id"], "name": v["n"], "ips": v["ips"], "cats": v["cats"], "cluster": cl} for v in kept["vms"]]
+    got = {"secpols": pols, "cats": {}, "vms": vms, "took": 12.4, "calls": 41,
+           "agroups": [{"id": "ag-office", "name": "Office users", "nets": ["10.68.0.0/16"]}, {"id": "ag-dns", "name": "AD DNS", "nets": ["10.68.40.11/32"]},
+                       {"id": "ag-harbor", "name": "Harbor", "nets": ["10.68.40.21/32"]}], "sgroups": []}
+    with db.session() as s:
+        pc = s.get(Element, els["pc-workload1"]["id"])
+        targets = {"anna-uuid": s.get(Element, els["anna"]["id"]), "vort-uuid": s.get(Element, els["vortigern"]["id"])}
+        security.keep_flow(s, pc, got, targets, "")
+        s.commit()
+    sid = ok(admin.get("/api/security/sources"))["sources"][0]["id"]
+    web01 = next(x["ref"] for x in ok(admin.get("/api/security/find?q=web-01"))["items"] if x["name"] == "web-01")
+    pids = [x["id"] for x in ok(admin.get("/api/security/protections"))["policies"]]
+    m = lambda ref: "/api/security/map?ref=" + quote(ref, safe="")  # noqa: E731  as the page asks: encodeURIComponent
+    # vcenter01, read: two clusters, the port groups of its switches
+    vc = ok(admin.post("/api/components", json={"name": "vcenter01", "kind": "vCenter", "fqdns": ["vcenter01.emeagso2026.local"], "ips": ["10.68.40.30"]}))["id"]
+    inv = {"version": "8.0.3.00400", "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"), "wsErr": "", "hosts": [], "dvs": [],
+           "clusters": [{"id": "domain-c8", "name": "vsphere-prod", "storage": "vSAN", "ha": True, "drs": True, "vms": 42, "hosts": []}],
+           "pgs": [{"name": "pg-management", "kind": "distributed", "sw": "dvs-prod", "vlan": 40, "trunk": [], "pvlan": None, "hosts": ["esx01", "esx02", "esx03"]},
+                   {"name": "pg-lab-vms", "kind": "distributed", "sw": "dvs-prod", "vlan": 50, "trunk": [], "pvlan": None, "hosts": ["esx01", "esx02", "esx03"]},
+                   {"name": "pg-backup", "kind": "distributed", "sw": "dvs-prod", "vlan": 130, "trunk": [], "pvlan": None, "hosts": ["esx01", "esx02", "esx03"]},
+                   {"name": "pg-trunk-nsx", "kind": "distributed", "sw": "dvs-prod", "vlan": None, "trunk": [[200, 299]], "pvlan": None, "hosts": ["esx01", "esx02", "esx03"]},
+                   {"name": "VM Network", "kind": "standard", "sw": "vSwitch0", "vlan": 0, "trunk": [], "pvlan": None, "hosts": ["esx01", "esx02", "esx03"]}]}
+    with db.session() as s:
+        put_setting(s, vcenter.inv_key(vc), inv)
+        s.commit()
+    admin_gets = ["/api/security/map?ref=", m(web01), m(f"cat:{sid}:AppType: Web"), m(f"cat:{sid}:AppType: Database"), "/api/security/protections",
+                  "/api/security/sources", "/api/security/find?q=web"] + [f"/api/security/policies/{p}" for p in pids] + ["/api/vcenter/portgroups"]
+    return {"admin": admin_gets, "user": ["/api/security/map?ref=", "/api/security/protections", "/api/security/find?q=web"]}
+
+
 def directory_answers(dir_id: str) -> dict:
     groups = [{"n": n, "dn": f"CN={n},OU=Groups,DC=lab,DC=test", "ou": "Groups", "m": m} for n, m in GROUP_LIST]
     ok = lambda body: {"status": 200, "type": "application/json", "body": body}  # noqa: E731
@@ -367,8 +434,9 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]] + [f"/api/bookings/{ids['booked']}/run"] + vm_pages
     two_three(admin, maint)
     c23 = two_three_c(admin, maint)
-    adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"]
-    data = {"admin": record(admin, adm) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more + c23["user"]),
+    c24 = two_four_a(admin)
+    adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"] + c24["admin"]
+    data = {"admin": record(admin, adm) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more + c23["user"] + c24["user"]),
             "maint": record(maint, adm + GETS_MAINT + c23["maint"]) | directory_answers(ids["dir"])}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")

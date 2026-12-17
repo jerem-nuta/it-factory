@@ -583,7 +583,7 @@ def _rule_lines(lab: Lab, members: list[SecWorkload]) -> tuple[list, list, dict]
                     here = [w for w in direct if any(cat_match(e.get("cats") or [], w.labels) for e in side_ends)]
                     if here:
                         me = _ips(w for w in here if lab.mine(w))
-                        for e in other:
+                        for e in [e for e in other if lab.members(p.source, e.get("cats") or [])]:  # a side with no VM isolates nothing here
                             lin.append(_line(lab, r, e, "in", me, ends_text(side_ends)))
                             lout.append(_line(lab, r, e, "out", me, ends_text(side_ends)))
                 if direct:
@@ -593,9 +593,9 @@ def _rule_lines(lab: Lab, members: list[SecWorkload]) -> tuple[list, list, dict]
             if direct:
                 me = _ips(w for w in direct if lab.mine(w))
                 if r.dir == "in":
-                    lin += [_line(lab, r, e, "in", me, near) for e in r.src if not _all_open(e, r)]
+                    lin += [_line(lab, r, e, "in", me, near) | {"own": True} for e in r.src if not _all_open(e, r)]
                 elif r.dir == "out":
-                    lout += [_line(lab, r, e, "out", me, near) for e in r.dst if not _all_open(e, r)]
+                    lout += [_line(lab, r, e, "out", me, near) | {"own": True} for e in r.dst if not _all_open(e, r)]
                 elif r.dir == "within":
                     lin.append(_line(lab, r, _cat_end(r.tier) | {"v": near}, "in", me, near, within=True))
                 touch[p.id] = touch.get(p.id, 0) + 1
@@ -611,7 +611,27 @@ def _rule_lines(lab: Lab, members: list[SecWorkload]) -> tuple[list, list, dict]
     if not lab.full:  # a user sees the lines that start or end at one of their own VMs
         lin = [x for x in lin if x["me"] or x["farMine"]]
         lout = [x for x in lout if x["me"] or x["farMine"]]
-    return lin, lout, touch
+    return _merged(lin), _merged(lout), touch
+
+
+def _merged(lines: list[dict]) -> list[dict]:
+    """Two rules on the same pair and ports, one on each side (web-app lets web-01 out, orders-db lets it in): one line, both rules.
+
+    The line of the focus's own policy leads; the others are listed under also. Blocked by either is blocked.
+    """
+    out: dict[tuple, dict] = {}
+    for x in sorted(lines, key=lambda x: not x.get("own")):
+        b = x["box"]
+        k = (x["dir"], b.get("ref") or (b.get("kind"), b.get("name"), b.get("team")), tuple(x["ports"]))
+        if k not in out:
+            out[k] = x
+            continue
+        y = out[k]
+        y.setdefault("also", []).append({k2: x[k2] for k2 in ("policy", "pid", "mode", "rule", "kind", "state")})
+        if x["state"] == "blocked":
+            y["state"] = "blocked"
+        y["me"] = y["me"] | x["me"]
+    return list(out.values())
 
 
 def _else_lines(lab: Lab, members: list[SecWorkload], every: list[SecPolicy], name: str) -> tuple[dict, dict]:
@@ -657,6 +677,19 @@ def _hits(lab: Lab, x: dict, row, port: int) -> bool:
     return row.src in x["me"] and _matches(lab, x["source"], x["end"], row.dst) and _port_ok(x["ports"], row.proto, port)
 
 
+def _specific(x: dict) -> tuple:
+    """Which line a flow goes to when several rules let it through: a category, then the narrowest network, then anything."""
+    e = x["end"]
+    if e["k"] == "cat":
+        return (0, 0)
+    if e["k"] == "net":
+        try:
+            return (1, -ipaddress.ip_network(e["v"], strict=False).prefixlen)
+        except ValueError:
+            return (1, 0)
+    return (1, 0) if e["k"] == "addr" else (2, 0)
+
+
 def _seen(c: Ctx, lab: Lab, lin: list, lout: list, ips: set[str], e_in: dict | None = None, e_out: dict | None = None) -> tuple[list, list]:
     """Lay the traffic Flow logs saw in 24 hours over the lines; the flows no line explains become lines of their own.
 
@@ -668,7 +701,7 @@ def _seen(c: Ctx, lab: Lab, lin: list, lout: list, ips: set[str], e_in: dict | N
     for row in _flows(c, ips, HOURS):
         port, n = int(row.port or 0), int(row.n)
         blocked = (row.action or "").upper() in BLOCKED
-        hit = next((x for x in lin + lout if _hits(lab, x, row, port)), None)
+        hit = min((x for x in lin + lout if _hits(lab, x, row, port)), key=_specific, default=None)
         if hit is not None:
             hit["seen"] += n
             hit["blocked"] += n if blocked else 0
@@ -723,7 +756,7 @@ ORDER = {"allowed": 0, "open": 1, "monitor": 2, "seen-open": 3, "seen-blocked": 
 def _shape(center: dict, lin: list, e_in: dict | None, lout: list, e_out: dict | None, lab: Lab) -> dict:
     def ready(lines: list) -> tuple[list, int]:
         lines = sorted(_merge_locked(lines), key=lambda x: (ORDER.get(x["state"], 9), -x.get("seen", 0)))
-        return [{k: v for k, v in x.items() if k not in ("end", "me", "source", "farMine")} for x in lines[:SIDE]], max(0, len(lines) - SIDE)
+        return [{k: v for k, v in x.items() if k not in ("end", "me", "source", "farMine", "own")} for x in lines[:SIDE]], max(0, len(lines) - SIDE)
     ins, more_in = ready(lin)
     outs, more_out = ready(lout)
     return {"center": center, "in": ins + ([e_in] if e_in else []), "out": outs + ([e_out] if e_out else []), "moreIn": more_in, "moreOut": more_out,
