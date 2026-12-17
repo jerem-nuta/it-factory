@@ -694,6 +694,15 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
         ins = [w.el_box(w.els[a], "needs it" if k == "stop" else "needs it, works with limits without") for a, b, k in w.deps if b == e.id]
         outs = [w.el_box(w.els[b], "stops without it" if k == "stop" else "works with limits without it") for a, b, k in w.deps if a == e.id]
         below = ports_of(w, e) if w.admin else []
+        if (e.meta or {}).get("ndb"):  # 2.3c: an NDB server runs its databases on these VMs
+            from . import ndb
+            kept = get_setting(c.s, ndb.key(e), {})
+            by_ip = {a: ref for ref, (cl, v) in w.vms.items() for a in v.get("ips") or []}
+            for x in kept.get("dbservers") or []:
+                ref = next((by_ip[a] for a in x.get("ips") or [] if a in by_ip), "")
+                outs.append((w.vm_box(*w.vms[ref], "DB server") if ref else {"ref": "", "name": x["name"], "kind": "DB server", "health": "ok", "port": x.get("engine", "")}))
+            center["details"]["ndb"] = [{"name": d["name"], "engine": d.get("engine", ""), "status": d.get("status", ""), "servers": len(d.get("servers") or [])}
+                                        for d in kept.get("databases") or []][:200] if w.admin else []
     else:
         return {"missing": True}
     # the flows of the last 24 hours, both ways, named by what has each address
@@ -842,7 +851,9 @@ def vm_details(w: World, e: Element, v: dict) -> dict:
             if k in cats:
                 uses.setdefault(k, []).append("recovery plan " + p["name"])
     comp = next((x for x in w.els.values() if x.kind == "VM" and ((x.meta or {}).get("vm") or {}).get("id") == v.get("id")), None)
+    from . import ndb
     out = {"cpu": v.get("cpu"), "mem": v.get("mem"), "power": v.get("p", ""), "cluster": e.name, "pc": pc.name if pc else "", "disks": disks,
+           "databases": ndb.on_vm(w.c.s, v["n"], v.get("ips") or []),  # 2.3c: what NDB runs on it
            "cats": [{"cat": k, "uses": uses.get(k, [])} for k in cats], "tags": {"env": comp.env, "desc": comp.descr} if comp is not None else None,
            "security": sec, "secRead": bool(pols), "protection": prot, "last": {"at": last["at"], "kind": last.get("kind", ""), "n": last.get("n", 1)} if last else None,
            "rpoMet": met, "dr": dr, "drRead": bool(w.pc_part(pc, "plans")), "ips": v.get("ips") or [], "owner": v.get("o", ""), "project": v.get("pj", "")}

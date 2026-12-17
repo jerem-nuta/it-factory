@@ -316,8 +316,11 @@ def tick(t: dt.datetime | None = None) -> int:
         cfg = {**AUTO, **get_setting(s, "autoscan")}
         todo = queue(s, subs, True, ports, SYSTEM, SYSTEM, cfg["report"]) if subs else []
         reads = prism.queue(s) if cfg["last"] == t.isoformat() else []  # this slot started now: read every Prism that asks for it, too
+        from . import ndb
+        ndbs = ndb.wanted(s) if cfg["last"] == t.isoformat() else []  # 2.3c: and every NDB server
         s.commit()
     prism.launch(reads)
+    ndb.launch(ndbs)
     return launch(todo, True, ports, SYSTEM, SYSTEM, "", cfg["report"])
 
 

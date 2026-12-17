@@ -1000,6 +1000,20 @@ function VmPanel({ c, openVm }) {
           ]
         : h('p', { className: 'wm-muted', style: { margin: 0 } }, 'No protection policy or domain covers it.'),
     ),
+    (x.databases || []).length
+      ? h(
+          Acc,
+          { id: 'db', open, setOpen, title: 'Databases (NDB)', tag: String(x.databases.length) },
+          x.databases.map((d) =>
+            h(
+              'div',
+              { key: d.ndb + d.name, style: { marginBottom: 6 } },
+              h('strong', null, d.name),
+              h('div', { className: 'wm-bs' }, [d.engine.replace(/_database$/, ''), d.status, d.tm && 'time machine ' + d.tm, d.sla && 'SLA ' + d.sla, 'on ' + d.ndb].filter(Boolean).join(' · ')),
+            ),
+          ),
+        )
+      : null,
     h(
       Acc,
       { id: 'dr', open, setOpen, title: 'DR', tag: x.dr.length ? x.dr[0].name : x.drRead ? 'No plan' : 'Not read', warn: !x.dr.length },

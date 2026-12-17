@@ -13,6 +13,7 @@ import { WorldMap } from './world.js';
 import { PlacesEditor } from './places.js';
 import { DrView } from './dr.js';
 import { StorageView, BackupsView } from './stores.js';
+import { NdbSetup } from './ndb.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
 const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Maintenance', 'Logs'];
@@ -8323,6 +8324,7 @@ class CompEdit extends Base {
       ...this.vers(),
       pa: this.partsAccess(),
       pr: this.prismVals(),
+      ndbBox: this.old && S.role === 'Admin' ? h(NdbSetup, { key: 'ndb-' + this.old.id, comp: this.old, accounts: S.accounts || [], act }) : null, // 2.3c
       lvl: (() => {
         // 2.1: where it sits on the map by levels
         const k = d.kind.trim(),

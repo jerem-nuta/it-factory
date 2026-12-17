@@ -138,6 +138,10 @@ def busy(s, x: Subnet, vms: tuple[set[int], set[str]] | None = None) -> str:
     ips, cidrs = vms if vms is not None else prism_vms(s)
     if x.cidr in cidrs or any(x.lo <= i <= x.hi for i in ips):
         return "VMs in Prism use it"
+    from .. import ndb
+    nets = ndb.on_subnet(s, x)  # 2.3c: a network NDB uses
+    if nets:
+        return f"NDB uses it ({nets[0]['ndb']}, {nets[0]['name']})"
     return ""
 
 
@@ -190,13 +194,16 @@ def view(c: Ctx) -> dict:
 
 
 def subnet_extra(s, x: Subnet, cls: dict[str, dict]) -> dict:
-    """What state.py adds to each subnet: free, stretched, given."""
+    """What state.py adds to each subnet: free, stretched, given; 2.3c: the NDB networks on it and their checks."""
+    from .. import ndb
+
     st = x.stretch or {}
     return {"free": bool(x.free), "freeAt": x.free_at.date().isoformat() if x.free_at else "", "room": room(x),
             "stretch": {"on": bool(st.get("on")), "how": st.get("how", ""), "howText": HOW.get(st.get("how", ""), ""),
                         "sites": [{"region": site.get("region", ""), "cls": site.get("cls", []), "names": [cls[i]["name"] for i in site.get("cls", []) if i in cls]}
                                   for site in st.get("sites", [])]} if st.get("on") else {"on": False},
-            "given": {k: x.given.get(k, "") for k in ("num", "to", "at", "by")} if x.given else {}, "checks": checks(s, x, cls)}
+            "given": {k: x.given.get(k, "") for k in ("num", "to", "at", "by")} if x.given else {}, "checks": checks(s, x, cls) + ndb.checks(s, x),
+            "ndb": [{k: n.get(k) for k in ("ndb", "name", "cluster", "how", "pools", "gw")} for n in ndb.on_subnet(s, x)]}  # 2.3c
 
 
 # ---------- admins: the built-in form, free subnets, stretched subnets
