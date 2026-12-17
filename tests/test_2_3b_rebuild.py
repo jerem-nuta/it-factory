@@ -4,6 +4,7 @@ It runs here with stand-ins for docker, setup.sh and check.sh: what it asks, wha
 that the secret key of the bucket and the CA go to IT Factory on standard input, never on a command line.
 """
 
+import base64
 import os
 import shutil
 import subprocess
@@ -51,8 +52,9 @@ def rebuild(app, env, stdin):
 
 def test_a_new_vm_from_the_last_export(tmp_path):
     app, etc, env = setup(tmp_path)
-    r = rebuild(app, env, f"{KEY}\nS3-Secret-Key-77\n\n")  # the master key, the secret key, Enter for the newest export
+    r = rebuild(app, env, f"{KEY}\n\nS3-Secret-Key-77\n\n")  # the master key, Enter (no vault key), the secret key, Enter for the newest export
     assert r.returncode == 0, r.stdout + r.stderr
+    assert not (etc / "vault").exists() and "No vault key" in r.stdout
     assert (etc / "master.key").read_text() == KEY + "\n" and oct((etc / "master.key").stat().st_mode)[-3:] == "600"
     log = (tmp_path / "log").read_text()
     assert "SETUP it-factory.emeagso2026.local 10.68.40.70" in log and "ARGS compose up -d --build" in log
@@ -74,10 +76,10 @@ def test_it_writes_nothing_when_the_key_is_not_one(tmp_path):
 
 def test_it_replaces_content_only_when_told(tmp_path):
     app, etc, env = setup(tmp_path)
-    r = rebuild(app, {**env, "CONTENT": "content"}, f"{KEY}\nS3-Secret-Key-77\n\nno\n")
+    r = rebuild(app, {**env, "CONTENT": "content"}, f"{KEY}\n\nS3-Secret-Key-77\n\nno\n")
     assert r.returncode == 1 and "Nothing was replaced." in r.stderr
     assert "restore /tmp/it-factory-export" not in (tmp_path / "log").read_text()
-    r = rebuild(app, {**env, "CONTENT": "content", "REBUILD_REPLACE": "replace"}, "S3-Secret-Key-77\n\n")  # the key is kept now
+    r = rebuild(app, {**env, "CONTENT": "content", "REBUILD_REPLACE": "replace"}, "\nS3-Secret-Key-77\n\n")  # the key is kept now
     assert r.returncode == 0, r.stderr
     assert "Kept:" in r.stdout and "restore /tmp/it-factory-export --replace" in (tmp_path / "log").read_text()
 
@@ -91,7 +93,19 @@ def test_docker_is_installed_on_the_second_disk_only_when_told(tmp_path):
     r = rebuild(app, env, "no\n")
     assert r.returncode == 1 and "Nothing was done." in r.stderr and not (etc / "master.key").exists()
     assert not (tmp_path / "log").exists()  # not asked to: no disk formatted
-    r = rebuild(app, {**env, "REBUILD_DOCKER": "yes"}, f"{KEY}\nS3-Secret-Key-77\n\n")
+    r = rebuild(app, {**env, "REBUILD_DOCKER": "yes"}, f"{KEY}\n\nS3-Secret-Key-77\n\n")
     assert r.returncode == 0, r.stderr
     log = (tmp_path / "log").read_text().splitlines()
     assert log[0] == "HA remote-docker" and log[1].startswith("SETUP it-factory.emeagso2026.local")  # Docker first, then the rest
+
+
+def test_the_vault_key_too_when_the_vault_had_its_own(tmp_path):
+    """2.4b: the vault key from the break-glass file, beside the master key; a wrong one is refused."""
+    app, etc, env = setup(tmp_path)
+    vk = base64.b64encode(bytes(range(32))).decode()
+    r = rebuild(app, env, f"{KEY}\nnot a vault key\n")
+    assert r.returncode == 1 and "This is not a vault key" in r.stderr and not (etc / "vault" / "vault.key").exists()
+    r = rebuild(app, env, f"{vk}\nS3-Secret-Key-77\n\n")  # the master key is kept now
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (etc / "vault" / "vault.key").read_text() == vk + "\n" and oct((etc / "vault" / "vault.key").stat().st_mode)[-3:] == "400"
+    assert vk not in r.stdout + r.stderr

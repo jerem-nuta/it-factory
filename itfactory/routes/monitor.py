@@ -312,6 +312,15 @@ def numbers(s) -> str:
     if sb.get("at"):
         metric("itfactory_standby_last_copy_timestamp_seconds", "gauge", "Last copy sent to the standby server, and whether it worked.",
                [({"ok": "true" if sb.get("ok") else "false"}, round(dt.datetime.fromisoformat(sb["at"]).timestamp(), 3))])
+    # 2.4b: the vault of each read-only server, for the alert of decision 1 (below 1800 for 1 minute)
+    from .. import readonly
+    from ..tables import ReadonlyServer
+    ros = s.scalars(select(ReadonlyServer).order_by(ReadonlyServer.name)).all()
+    if ros:
+        metric("itfactory_readonly_vault_seconds_left", "gauge", "Seconds before the vault of each read-only server closes; 0 when it is closed.",
+               [({"server": x.name}, readonly.seconds_left((x.meta or {}).get("status") or {})) for x in ros])
+        metric("itfactory_readonly_locked", "gauge", "1 when a read-only server is locked (no key in its memory).",
+               [({"server": x.name}, int(not ((x.meta or {}).get("status") or {}).get("open"))) for x in ros])
     reps = replication.streaming(s)["replicas"]
     if reps:
         metric("itfactory_replica_lag_bytes", "gauge", "How far behind each streaming replica is.", [({"replica": r["name"] or r["addr"]}, r["lagBytes"] or 0) for r in reps])

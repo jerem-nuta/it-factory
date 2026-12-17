@@ -190,3 +190,6 @@ def check_key(engine: Engine) -> None:
         box.unseal(row[0], "keycheck")
     except crypto.KeyProblem:
         raise crypto.KeyProblem("The master key does not match this database. Put back the key that was used when it was created.") from None
+    with engine.begin() as c:  # 2.4b: once the vault has its own key, new vault values are sealed with it
+        v = c.execute(text("SELECT value FROM setting WHERE key = 'vault'")).first()
+    crypto.VAULT_ON = bool(v and (v[0] or {}).get("on"))

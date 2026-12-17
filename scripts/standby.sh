@@ -26,6 +26,7 @@ streaming_role() { cat /etc/it-factory/replication/role 2>/dev/null || true; }
 
 receiver() {
   [ -s /etc/it-factory/master.key ] || die "Put the master key of server A in /etc/it-factory/master.key first: the copies need it (DEPLOYMENT.md, Migration 2, step 2)."
+  [ -s /etc/it-factory/vault/vault.key ] || echo "If the vault of server A has its own key (Maintenance, Keys), put it in /etc/it-factory/vault/vault.key too (2.4b)."
   [[ ",$(get COMPOSE_PROFILES)," == *",builtin-db,"* ]] || die "Server B uses the built-in database: COMPOSE_PROFILES=builtin-db in .env."
   if [ "$(streaming_role)" = standby ]; then
     MODE=keep

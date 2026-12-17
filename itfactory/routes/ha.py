@@ -21,7 +21,7 @@ from sqlalchemy import select, text
 
 from .. import config, dbmove, pki, relay, tasks
 from ..core import Ctx, Stop, get_setting, maint, put_setting, secret_setting
-from ..tables import Setting, Task, now
+from ..tables import ReadonlyAsk, ReadonlyServer, Setting, Task, now
 from . import settings, updates
 
 router = APIRouter()
@@ -35,7 +35,9 @@ WORDS = {"key-install": ("Servers' key installed", "Servers' key not installed")
          "add-two": ("Two servers added", "Two servers not added"),
          "to-external": ("Every server moved to your PostgreSQL", "Every server not moved to your PostgreSQL"),
          "remove": ("Server removed", "Server not removed"), "primary": ("Primary changed", "Primary not changed"),
-         "check-key": ("Servers' key checked", "Servers' key checked")}
+         "check-key": ("Servers' key checked", "Servers' key checked"),
+         "readonly-add": ("Read-only server added", "Read-only server not added"), "readonly-remove": ("Read-only server removed", "Read-only server not removed")}
+DNS = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
 
 
 def _hello() -> dict:
@@ -172,10 +174,24 @@ def view(c: Ctx) -> dict:
     running = _busy(c)
     jobs = get_setting(c.s, JOBS)
     last = [{"id": j, "op": v["op"], "args": v.get("args", []), "state": (relay.status(c.s, j) or {}).get("state", "waiting")} for j, v in list(jobs.items())[-8:]]
-    return {"ready": not can_ask(), "why": can_ask(), "here": tasks.me(), "vip": h.get("vip") or {}, "servers": servers,
+    return {"ready": not can_ask(), "why": can_ask(), "here": tasks.me(), "vip": h.get("vip") or {}, "servers": servers, "readonly": _readonly(c),
             "scenario": 4 if _mode() == "external" else 3 if _mode() == "patroni" else 1 if n < 2 else 2, "user": "sysadmin", "origin": str(h.get("origin") or "")[:300],
             "key": {x: k.get(x) for x in ("pub", "fp", "at", "by")} if k.get("pub") else None, "newKey": bool(new.get("pub")),
             "running": {"id": running.id, "title": running.title} if running else None, "jobs": last}
+
+
+def _readonly(c: Ctx) -> dict:
+    """2.4b: the read-only servers, what each said last, and the asks waiting for a maintenance admin."""
+    from .. import keys as keys_, readonly
+    out = []
+    for x in c.s.scalars(select(ReadonlyServer).order_by(ReadonlyServer.name)):
+        st = (x.meta or {}).get("status") or {}
+        out.append({"name": x.name, "ip": x.address, "site": (x.meta or {}).get("site", ""), "dns": (x.meta or {}).get("dns", ""), "auto": bool((x.meta or {}).get("auto")),
+                    "status": st, "left": readonly.seconds_left(st), "alarm": readonly.alarm_of(x.name, st)})
+    asks = [{"id": a.id, "server": a.server, "at": a.at.isoformat(timespec="seconds"), "fp": a.fp, "from": a.pub.get("from", ""), "why": a.pub.get("why", ""),
+             "version": a.pub.get("version", ""), "address": next((x["ip"] for x in out if x["name"] == a.server), "")}
+            for a in c.s.scalars(select(ReadonlyAsk).where(ReadonlyAsk.state == "wait").order_by(ReadonlyAsk.at))]
+    return {"servers": out, "asks": asks, "vault": bool(keys_.state(c.s).get("on"))}
 
 
 @router.get("/api/ha")
@@ -281,6 +297,63 @@ def add_server(body: ServerIn, c: Ctx = Depends(maint)):
         raise Stop(409, f"{name} or {ip} is one of the servers already.")
     job = _ask(c, "add", [ip, name, site, body.fp], f"Add {name} ({ip})", secret=body.password)
     c.audit("Server being added", name, f"{ip}, {site}")
+    c.s.commit()
+    return {"id": job, **view(c)}
+
+
+class ReadonlyIn(BaseModel):
+    """What the browser sends to POST /api/ha/readonly. The password is used once by the updater and kept nowhere."""
+    ip: str = Field(max_length=15)
+    name: str = Field(max_length=32)
+    site: str = Field("", max_length=60)
+    fp: str = Field(max_length=60)
+    dns: str = Field(max_length=253)
+    auto: bool = False  # let the primary open its inventory by itself after a restart (never the vault)
+    password: str = Field(min_length=1, max_length=1000)
+
+
+@router.post("/api/ha/readonly")
+def add_readonly(body: ReadonlyIn, c: Ctx = Depends(maint)):
+    """2.4b: Add a read-only server: POST /api/ha/readonly. Maintenance admins only.
+
+    A full IT Factory on its own VM, any subnet, with a live copy of the database and every change refused; no key on its disk.
+    Only once the vault has its own key (Maintenance, Keys). Activity: "Read-only server being added", then "Read-only server
+    added" or "Read-only server not added" with the reason.
+    """
+    from .. import keys as keys_
+    ip, name, site, fp = _one(body.ip, body.name, body.site, body.fp)
+    dns = body.dns.strip().lower()
+    if not DNS.match(dns):
+        raise Stop(400, "Its own name for people: a DNS name such as mirror-1.emeagso2026.local, never the moving address's.")
+    if not keys_.state(c.s).get("on"):
+        raise Stop(409, "Give the vault its own key first (Maintenance, Keys): a read-only server never gets a key file, only keys sealed for its memory.")
+    if not get_setting(c.s, KEY).get("pub"):
+        raise Stop(409, "Make the servers' key first.")
+    if _mode() in ("external", "patroni"):
+        raise Stop(409, "In 2.4b a read-only server copies the built-in database of one or two servers. With three servers or your own PostgreSQL, it comes once tried on the check cluster (ROADMAP).")
+    if any(x["name"] == name or x.get("ip") == ip for x in _servers()) or c.s.scalars(select(ReadonlyServer).where(ReadonlyServer.name == name)).first():
+        raise Stop(409, f"{name} or {ip} is one of the servers already.")
+    job = _ask(c, "readonly-add", [ip, name, site, fp, dns, "yes" if body.auto else "no"], f"Add the read-only server {name} ({ip})", secret=body.password,
+               more={"by": c.name or c.me})
+    c.audit("Read-only server being added", name, f"{ip}, {site or 'Other site'}, {dns}")
+    c.s.commit()
+    return {"id": job, **view(c)}
+
+
+class ConfirmIn(BaseModel):
+    """What the browser sends to POST /api/ha/readonly/{name}/remove: the name, typed to confirm."""
+    confirm: str = Field(max_length=32)
+
+
+@router.post("/api/ha/readonly/{name}/remove")
+def remove_readonly(name: str, body: ConfirmIn, c: Ctx = Depends(maint)):
+    """2.4b: Remove a read-only server: POST /api/ha/readonly/{name}/remove. Its VM is not deleted. Maintenance admins only."""
+    if c.s.scalars(select(ReadonlyServer).where(ReadonlyServer.name == name)).first() is None:
+        raise Stop(404, f"There is no read-only server called {name}.")
+    if body.confirm.strip() != name:
+        raise Stop(400, f"Type {name} to confirm.")
+    job = _ask(c, "readonly-remove", [name], f"Remove the read-only server {name}", more={"by": c.name or c.me})
+    c.audit("Read-only server removal asked", name)
     c.s.commit()
     return {"id": job, **view(c)}
 

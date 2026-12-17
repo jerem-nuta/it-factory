@@ -27,6 +27,8 @@ HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin", "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 }
 
+LOCKED_OK = ("/api/readonly/here", "/api/public")  # 2.4b: what a locked read-only server answers
+
 # Set by serve.py from the settings: None, or the port people use for HTTPS.
 redirect_to: dict = {"https": None}
 
@@ -51,6 +53,15 @@ def create() -> FastAPI:
         module = importlib.import_module(f"{routes.__name__}.{part.name}")
         if hasattr(module, "router"):
             app.include_router(module.router)
+
+    @app.middleware("http")
+    async def locked(request: Request, call_next):
+        """2.4b: a locked read-only server answers only its locked page, until its keys come."""
+        path = request.url.path
+        if config.READONLY and not crypto.is_open() and path.startswith(("/api/", "/sso/")) and not path.startswith(LOCKED_OK):
+            return JSONResponse({"error": f"{config.READONLY_NAME or 'This read-only server'} is locked: a maintenance admin opens it from the primary.", "locked": True},
+                                status_code=423, headers={"Cache-Control": "no-store"})
+        return await call_next(request)
 
     @app.middleware("http")
     async def every_answer(request: Request, call_next):
@@ -80,6 +91,9 @@ def create() -> FastAPI:
 
     @app.exception_handler(crypto.KeyProblem)
     async def key_problem(_, e: crypto.KeyProblem):
+        if config.READONLY:  # 2.4b: the vault of a read-only server closed, or a limit of its keeper: said, not an error
+            log.warning("%s", e)
+            return JSONResponse({"error": str(e)}, status_code=423)
         log.error("%s", e)
         return JSONResponse({"error": str(e)}, status_code=500)
 
@@ -114,6 +128,8 @@ def create() -> FastAPI:
                 ro = s.execute(text("SELECT pg_is_in_recovery() OR current_setting('transaction_read_only') = 'on'")).scalar()
         except Exception:
             return JSONResponse({"status": "database not available"}, status_code=503)
+        if config.READONLY:  # 2.4b: a read-only server answers its own health: its copy answers; locked or not is said
+            return {"status": "ok", "version": __version__, "server": tasks.me(), "readonly": True, "locked": not crypto.is_open()}
         if ro:
             return JSONResponse({"status": "database is read-only", "version": __version__, "server": tasks.me()}, status_code=503)
         return {"status": "ok", "version": __version__, "server": tasks.me()}

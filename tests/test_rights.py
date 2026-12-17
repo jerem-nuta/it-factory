@@ -6,7 +6,9 @@ from fastapi.routing import APIRoute
 from itfactory import core
 
 OPEN = {"GET /api/public", "POST /api/login", "POST /api/login/code", "POST /api/logout",
-        "POST /api/login/new-password"}  # 2.2: an expired AD password changed at sign-in; AD checks the current one
+        "POST /api/login/new-password",  # 2.2: an expired AD password changed at sign-in; AD checks the current one
+        # 2.4b: a read-only server asks and reports, signed with its identity key; its locked page, and the key shares typed there
+        "POST /api/readonly/ask", "POST /api/readonly/status", "GET /api/readonly/here", "POST /api/readonly/here/share"}
 USERS = {
     "GET /api/state", "PUT /api/emergency", "POST /api/accounts/{account_id}/reveal", "POST /api/accounts/{account_id}/key", "POST /api/secrets",
     "POST /api/secrets/{secret_id}/reveal", "DELETE /api/secrets/{secret_id}", "POST /api/requests", "POST /api/requests/{request_id}/csr",
@@ -85,7 +87,7 @@ def test_every_address_is_in_one_list():
     managers = {k for k, r in API.items() if needs(r, workflows.manager)}
     maints = {k for k, r in API.items() if needs(r, core.maint)}  # 2.3: the Maintenance view
     assert managers == MANAGERS
-    assert {k.split(" ")[1].split("/")[2] for k in maints} == {"updates", "addons", "flows-settings", "replication", "db", "maintenance", "maint-admins", "local-accounts", "ha", "logs", "break-glass"}  # ha, logs: 2.3b; break-glass: 2.3c
+    assert {k.split(" ")[1].split("/")[2] for k in maints} == {"updates", "addons", "flows-settings", "replication", "db", "maintenance", "maint-admins", "local-accounts", "ha", "logs", "break-glass", "keys", "readonly"}  # ha, logs: 2.3b; break-glass: 2.3c; keys, readonly: 2.4b
     assert set(API) - admins - managers - maints - OPEN == USERS
 
 

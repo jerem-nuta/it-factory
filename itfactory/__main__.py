@@ -137,10 +137,15 @@ def check_database(a):
 def change_master_key(a):
     engine = _ready()
     with open(a.new_key_file, encoding="ascii") as f:
-        new = crypto.Box(crypto.parse_key(f.read()))
+        raw = crypto.parse_key(f.read())
+    new = crypto.Box(raw, vault=crypto.load_vault())  # 2.4b: the vault key does not change; what it sealed stays as it is
     stored = db._read()
     n = dbmove.change_key(engine, crypto.box(), new)
     crypto._box = new
+    from . import keys
+    with db.session() as s:  # 2.4b: the copy kept for the key shares, sealed again with the new master key: the shares stay good
+        if keys.reseal_escrow(s, master=raw):
+            s.commit()
     if stored:
         db._write(stored)
     print(f"{n} secrets encrypted again. Now put the new key in place of the old one on the server, and start IT Factory.")
@@ -261,6 +266,76 @@ def ha_status(_):
             print(f"{st}\t{what}\t{why}")
 
 
+def keeper_run(args) -> None:
+    """2.4b: python -m itfactory keeper: the keeper container of a read-only server. No database, no network, no key on disk."""
+    from . import config, keeper
+    keeper.serve(args.socket or config.KEEPER_SOCKET)
+
+
+def https_cert(_) -> None:
+    """2.4b: the certificate of this server's page, public: a new read-only server trusts it (scripts/ha.sh readonly-add)."""
+    from .core import get_setting
+    db.connect()
+    with db.session() as s:
+        cert = get_setting(s, "tls").get("cert", "")
+    if not cert:
+        raise SystemExit("No HTTPS certificate yet: open General settings once.")
+    print(cert.strip())
+
+
+def readonly_identity(args) -> None:
+    """2.4b: on a new read-only server: its identity key (it signs its asks), root only; prints the public part."""
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+
+    from . import keys
+    priv = keys.identity()
+    pem = priv.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    fd = os.open(args.file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+    with os.fdopen(fd, "wb") as f:
+        f.write(pem)
+    print(base64.b64encode(keys.pub_raw(priv.public_key())).decode())
+
+
+def readonly_add(args) -> None:
+    """2.4b: on the primary, from scripts/ha.sh readonly-add: the read-only server is known, with the public part of its identity key."""
+    import base64
+    import re
+
+    from sqlalchemy import select
+
+    from .tables import ReadonlyServer
+    if not re.match(r"^[a-z][a-z0-9-]{0,31}$", args.name) or len(base64.b64decode(args.idpub)) != 32:
+        raise SystemExit("A name such as mirror-1, and the 32 bytes of its identity key in base64.")
+    db.connect()
+    with db.session() as s:
+        x = s.scalars(select(ReadonlyServer).where(ReadonlyServer.name == args.name)).first() or ReadonlyServer(name=args.name, address=args.ip)
+        x.address, x.idpub, x.slot, x.by = args.ip, args.idpub, "ro_" + args.name.replace("-", "_"), args.by[:320]
+        x.meta = {**(x.meta or {}), "site": args.site, "dns": args.dns, "auto": args.auto == "yes"}
+        s.add(x)
+        from .core import record
+        record(s, args.by or "scripts/ha.sh", "", "Read-only server added", args.name, f"{args.ip}, {args.site}, {args.dns}")
+        s.commit()
+    print(f"{args.name} is known on the primary: its asks are checked with its identity key.")
+
+
+def readonly_remove(args) -> None:
+    """2.4b: on the primary, from scripts/ha.sh readonly-remove: the read-only server and its asks are forgotten."""
+    from sqlalchemy import delete
+
+    from .tables import ReadonlyAsk, ReadonlyServer
+    db.connect()
+    with db.session() as s:
+        s.execute(delete(ReadonlyAsk).where(ReadonlyAsk.server == args.name))
+        n = s.execute(delete(ReadonlyServer).where(ReadonlyServer.name == args.name)).rowcount
+        if n:
+            from .core import record
+            record(s, args.by or "scripts/ha.sh", "", "Read-only server removed", args.name, "")
+        s.commit()
+    print(f"{args.name} is forgotten on the primary." if n else f"No read-only server is called {args.name}.")
+
+
 def flows_run(_):
     """The receiver of the hit logs of Flow Network Security: the container it-factory-flows (Compose profile flows)."""
     from . import flows
@@ -374,6 +449,18 @@ def main():
     add("ha-status", ha_status, "used by scripts/check.sh: the checks of several servers on one database")
     add("version-check", version_check, "check that this version can open the database (exit 3 when the database is newer)")
     add("flows", flows_run, "receive the hit logs of Flow Network Security (the container it-factory-flows)")
+    add("https-cert", https_cert, "2.4b: print the certificate of this server's page (public), for a new read-only server")
+    x = add("readonly-identity", readonly_identity, "2.4b: make the identity key of a new read-only server, print its public part")
+    x.add_argument("file", help="where to write it, root only (/etc/it-factory/readonly/identity.pem)")
+    x = add("readonly-add", readonly_add, "2.4b: on the primary: a read-only server is known (scripts/ha.sh readonly-add)")
+    for a_ in ("name", "ip", "site", "idpub", "dns", "auto"):
+        x.add_argument(a_)
+    x.add_argument("--by", default="", help="who asked it")
+    x = add("readonly-remove", readonly_remove, "2.4b: on the primary: a read-only server is forgotten (scripts/ha.sh readonly-remove)")
+    x.add_argument("name")
+    x.add_argument("--by", default="", help="who asked it")
+    x = add("keeper", keeper_run, "2.4b: the keeper of a read-only server: the vault key in a process of its own")
+    x.add_argument("socket", nargs="?", default="", help="its Unix socket (default /run/keeper/keeper.sock)")
     add("flows-health", flows_health, "used by Docker in the container it-factory-flows")
     x = add("flows-settings", flows_settings, "show or change who Flow logs reads, and how long totals are kept")
     x.add_argument("--allow", nargs="*", metavar="ADDRESS", help="the addresses of the Prism Centrals to read (replaces the list)")

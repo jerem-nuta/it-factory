@@ -35,6 +35,8 @@ services:
       - addons     # 2.2: the ZTF container (COMPOSE_PROFILES=ztf), and nothing else
     volumes:
       - ${MASTER_KEY_FILE:-/etc/it-factory/master.key}:/run/secrets/master.key:ro,z
+      # 2.4b: the vault key, in its own folder (scripts/vault-key.sh): full servers only; a read-only server never has one
+      - ${VAULT_KEY_DIR:-/etc/it-factory/vault}:/run/secrets/vault:ro,z
       - data:/data
       # Shared with the updater service (scripts/install-updater.sh): IT Factory leaves update files and requests, the updater answers.
       - ${UPDATES_DIR:-/var/lib/it-factory-updates}:/updates:z

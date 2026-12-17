@@ -236,6 +236,7 @@ def build(c: Ctx) -> dict:
         "rules": rules(s),
         "role": c.role, "app": g["name"], "envNames": config.ENVIRONMENTS,
         "maint": maintenance(s),
+        "ro": _readonly(c),  # 2.4b: on a read-only server its state; on the primary, the alarms of the read-only servers for the admins
         "servers": servers(c),
         "accounts": accounts(c),
         "secrets": [{"id": x.id, "name": x.name, "type": x.type, "pub": x.public, "keyOf": x.key_of, "added": day(x.added)}
@@ -291,11 +292,25 @@ def build(c: Ctx) -> dict:
     return out
 
 
+def _readonly(c: Ctx) -> dict | None:
+    from . import readonly
+    if config.READONLY:
+        return {"here": readonly.runtime().view(), "mine": readonly.opened_by(c.me), "most": 30}
+    if c.is_admin or c.is_maint:
+        alarms = readonly.alarms(c.s)
+        return {"alarms": alarms} if alarms else None
+    return None
+
+
 def public(s) -> dict:
     """What the sign-in page needs, before anyone signed in."""
     m = maintenance(s)
     e = get_setting(s, "emergency", {"on": False})
-    return {"app": general(s)["name"], "version": __version__, "maint": {"on": m["on"], "mode": m["mode"], "msg": m["msg"], "until": m["until"]},
+    ro = None
+    if config.READONLY:  # 2.4b: the sign-in page of a read-only server shows its state, and its locked page while it waits
+        from . import readonly
+        ro = readonly.runtime().view()
+    return {"app": general(s)["name"], "version": __version__, "maint": {"on": m["on"], "mode": m["mode"], "msg": m["msg"], "until": m["until"]}, "readonly": ro,
             "dirs": [{"id": d.id, "name": d.name, "type": d.type} for d in s.scalars(select(Directory).where(Directory.on).order_by(Directory.created))],
             # 2.3: the sign-in page offers the local accounts when the emergency account is on, or a named local account exists
             "emergency": bool(e.get("on")) or bool(s.scalar(select(func.count()).select_from(LocalAccount).where(LocalAccount.on))), "look": look(s)}

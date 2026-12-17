@@ -10,8 +10,32 @@ HOST=$(get ITFACTORY_HOST); HTTP=$(get HTTP_PORT); HTTPS=$(get HTTPS_PORT); HTTP
 KEY=/etc/it-factory/master.key
 CURL=(curl -s --noproxy '*' -m 10 --resolve "$HOST:$HTTPS:127.0.0.1" --resolve "$HOST:$HTTP:127.0.0.1")
 
+VKEY=/etc/it-factory/vault/vault.key
+if [ "$(get ITFACTORY_READONLY)" = 1 ]; then
+  # 2.4b: a read-only server, layer 1 of the protection of its passwords: no key on its disk, no swap, no core dump
+  echo "INFO    this is the read-only server $(get READONLY_NAME): its keys come from the primary, or from two key shares, into memory only"
+  { [ ! -e "$KEY" ] && [ ! -e "$VKEY" ]; } && say "no key file on this server" ok || say "no key file on this server" no "remove $KEY and $VKEY: a read-only server never keeps a key"
+  [ -z "$(swapon --show --noheadings 2>/dev/null)" ] && say "no swap: a key in memory never reaches a disk" ok || say "no swap: a key in memory never reaches a disk" no "sudo swapoff -a, and comment the swap line of /etc/fstab"
+  [ "$(sysctl -n kernel.core_pattern 2>/dev/null)" = "|/bin/false" ] && [ "$(sysctl -n fs.suid_dumpable 2>/dev/null)" = 0 ] && say "core dumps off" ok || say "core dumps off" no "/etc/sysctl.d/90-it-factory-ro.conf: kernel.core_pattern=|/bin/false and fs.suid_dumpable=0, then sudo sysctl --system"
+  R=$(cat /etc/it-factory/replication/role 2>/dev/null)
+  D=$(docker compose exec -T db psql -U itfactory -d itfactory -Atc "SELECT status FROM pg_stat_wal_receiver" 2>/dev/null)
+  [ "$D" = streaming ] && say "its copy of the database follows the primary" ok || say "its copy of the database follows the primary" no "${D:-not receiving} (role ${R:-none}). See: sudo bash scripts/replica.sh status"
+  for S in app db localdb keeper; do
+    H=$(docker compose ps --format '{{.State}} {{.Health}}' "$S" 2>/dev/null)
+    [[ "$H" == running* && "$H" != *unhealthy* ]] && say "container $S runs" ok || say "container $S runs" no "${H:-not running}"
+  done
+  R=$("${CURL[@]}" -k "https://$HOST:$HTTPS/health"); [[ "$R" == *'"readonly": true'* || "$R" == *'"readonly":true'* ]] && say "HTTPS answers ($R)" ok || say "HTTPS answers" no "$R"
+  [ "$BAD" = 0 ] && echo "Everything is fine." || echo "Look at the problems above."
+  exit "$BAD"
+fi
 [ -s "$KEY" ] && say "master key exists" ok || say "master key exists" no "$KEY"
 [ "$(stat -c '%a %u' "$KEY" 2>/dev/null)" = "400 10001" ] && say "only IT Factory and root can read the master key" ok || say "only IT Factory and root can read the master key" no "$(stat -c 'mode %a, owner %u' "$KEY" 2>/dev/null)"
+# 2.4b: the vault key, once made (scripts/vault-key.sh); Maintenance, Keys says whether the vault uses it
+if [ -e "$VKEY" ]; then
+  [ "$(stat -c '%a %u' "$VKEY" 2>/dev/null)" = "400 10001" ] && say "only IT Factory and root can read the vault key" ok || say "only IT Factory and root can read the vault key" no "$(stat -c 'mode %a, owner %u' "$VKEY" 2>/dev/null)"
+else
+  echo "INFO    no vault key on this server: sudo bash scripts/vault-key.sh, before Maintenance, Keys, Give the vault its own key"
+fi
 [ "$(stat -c %a .env 2>/dev/null)" = 600 ] && say "only root can read .env" ok || say "only root can read .env" no
 # 2.0: a standby server B (streaming or from backups) keeps IT Factory stopped until a failover; server A publishes its
 # database to server B only. See DEPLOYMENT.md, Part 5.

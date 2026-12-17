@@ -1,0 +1,74 @@
+# 2.4b: a read-only server (Maintenance, Deployment and recovery, Add a read-only server: scripts/ha.sh readonly-add).
+# Listed in COMPOSE_FILE in its .env, after docker-compose.yml and the copy of the database (compose-replication.yml).
+# No key file: the master key comes into the memory of IT Factory, the vault key into the keeper's, from the primary or from
+# two key shares. Its copy of the database is read as account itfactory_ro (SELECT only); its sign-ins, sessions and Activity
+# go to a small database of its own (localdb). Every change is refused.
+services:
+  app:
+    environment:
+      ITFACTORY_READONLY: "1"
+      ITFACTORY_READONLY_NAME: ${READONLY_NAME:?Set by scripts/ha.sh readonly-add}
+      ITFACTORY_PRIMARY_URL: ${PRIMARY_URL:?Set by scripts/ha.sh readonly-add}
+      ITFACTORY_DATABASE_URL: postgresql://${RO_DB_USER:?Set by scripts/ha.sh readonly-add}:${RO_DB_PASSWORD:?Set by scripts/ha.sh readonly-add}@db:5432/itfactory  # ro_NAME: replication and SELECT only
+      ITFACTORY_LOCAL_DATABASE_URL: postgresql://itfactory:${LOCAL_DB_PASSWORD:?Set by scripts/ha.sh readonly-add}@localdb:5432/itfactory
+      ITFACTORY_COPY_NAME: ${READONLY_NAME}
+    volumes:
+      - /etc/it-factory/readonly:/etc/it-factory/readonly:ro,z   # its certificate, its identity key, the CA of the primary
+      - keeper:/run/keeper
+    depends_on:
+      localdb:
+        condition: service_healthy
+      keeper:
+        condition: service_started
+
+  # Sign-ins, sessions, sign-in counts and Activity of this read-only server: never written into the copy of the database.
+  localdb:
+    image: ${POSTGRES_IMAGE:-postgres:18}
+    restart: unless-stopped
+    networks: [database]
+    environment:
+      POSTGRES_USER: itfactory
+      POSTGRES_DB: itfactory
+      POSTGRES_PASSWORD: ${LOCAL_DB_PASSWORD:?Set by scripts/ha.sh readonly-add}
+    volumes:
+      - localdb:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U itfactory -d itfactory"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+
+  # Layer 5 of the protection agreed 17 December: the vault key in a process of its own. No network, no disk, its memory
+  # locked (never in swap) and never dumped; one vault value at a time, for a named person, within the limits (30 a person
+  # and 200 for the server in an hour). Each opening goes to the host's journal, which the host forwards to syslog.
+  keeper:
+    image: ${ITFACTORY_IMAGE:-it-factory:local}
+    command: ["python", "-m", "itfactory", "keeper", "/run/keeper/keeper.sock"]
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    ulimits:
+      memlock: { soft: -1, hard: -1 }
+      core: { soft: 0, hard: 0 }
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - keeper:/run/keeper
+    logging:
+      driver: journald
+      options: { tag: it-factory-keeper }
+
+volumes:
+  keeper:   # the socket between IT Factory and the keeper, in memory
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=1m,uid=10001,gid=10001,mode=0700" }
+  localdb: {}

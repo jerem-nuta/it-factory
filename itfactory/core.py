@@ -254,6 +254,7 @@ def check_caller(request: Request) -> None:
 
 # Asking to see something is sent as a change so that it never stays in a browser's history or a proxy's cache.
 READING = ("/reveal", "/key", "/csr", "/logout", "/read-link")
+READONLY_CHANGES: tuple[str, ...] = ()  # 2.4b: changes a read-only server would take besides reading and signing out: none in 2.4b
 
 
 def signed_in(request: Request):
@@ -264,6 +265,9 @@ def signed_in(request: Request):
         if row is None or role is None:
             raise Stop(401, "Sign in first.")
         changing = request.method not in ("GET", "HEAD") and not request.url.path.endswith(READING)
+        crypto.WHO.set(row.person)  # 2.4b: the keeper of a read-only server opens a vault value for a named person
+        if config.READONLY and changing and request.url.path not in READONLY_CHANGES:
+            raise Stop(423, f"This is a read-only server: changes are made on the primary, {config.PRIMARY_URL or 'the usual address of IT Factory'}.", readonly=True)
         m = maintenance(s)
         if moving.on and changing:
             raise Stop(423, "IT Factory is moving to another database. Try again in a moment.")

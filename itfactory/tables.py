@@ -1043,3 +1043,31 @@ class SecChange(Base):
 
 
 CONTENT += [SecSource, SecPolicy, SecRule, SecGroup, SecMember, SecWorkload, SecChange]
+
+
+class ReadonlyServer(Base):
+    """2.4b: a read-only server (Deployment and recovery, Add a read-only server). Its asks are signed with its identity key."""
+    __tablename__ = "readonly_server"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(32), unique=True)
+    address: Mapped[str] = mapped_column(String(45))
+    idpub: Mapped[str] = mapped_column(String(64), default="", server_default="")  # base64 of its Ed25519 public key
+    slot: Mapped[str] = mapped_column(String(63), default="", server_default="")
+    at: Mapped[dt.datetime] = When()
+    by: Mapped[str] = mapped_column(Name(), default="", server_default="")
+    meta: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))  # {"status": what it last said, "alarm": the last alarm said}
+
+
+class ReadonlyAsk(Base):
+    """2.4b: a locked read-only server asks for its keys; the answer is both keys sealed to its one-time pair."""
+    __tablename__ = "readonly_ask"
+    __table_args__ = (Index("readonly_ask_server", "server", "at"),)
+    id: Mapped[str] = Id()
+    server: Mapped[str] = mapped_column(String(32))
+    at: Mapped[dt.datetime] = When()
+    pub: Mapped[dict] = mapped_column(Json)  # {"x", "k", "fp"}
+    fp: Mapped[str] = mapped_column(String(48))
+    state: Mapped[str] = mapped_column(String(10), default="wait", server_default="wait")  # wait, sent, refused, used, old
+    answer: Mapped[dict | None] = mapped_column(Json)
+    by: Mapped[str] = mapped_column(Name(), default="", server_default="")
+    done: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))

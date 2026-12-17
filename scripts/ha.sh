@@ -7,6 +7,7 @@
 # 2.3b: Maintenance, Deployment and recovery runs these through the updater (scripts/updater.py, a fixed list):
 #   hostkey IP, key-install, check-key, add IP NAME SITE FINGERPRINT, remove NAME, primary NAME,
 #   add-two IP NAME SITE FINGERPRINT IP NAME SITE FINGERPRINT (three servers: PostgreSQL under Patroni, and etcd)
+#   2.4b: readonly-add IP NAME SITE FINGERPRINT DNS yes|no, readonly-remove NAME (a read-only server: no key on its disk)
 # 2.3b: scripts/logs.py --all runs logs-of IP SINCE (the zip of another server, made there by remote-logs)
 # On the other servers this script is /usr/local/sbin/it-factory-ha, run through sudo with the servers' key: ops remote-* only.
 # Point the DNS name of IT Factory, and the syslog of each Prism Central, to the moving address, never to a server:
@@ -188,6 +189,7 @@ REPL=/etc/it-factory/replication
 is_name() { [[ "$1" =~ ^[a-z][a-z0-9-]{0,31}$ ]]; }
 is_site() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9\ .,\(\)\'-]{0,59}$ ]]; }
 is_fp() { [[ "$1" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]]; }
+is_dns() { [[ "$1" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]] && [ "${#1}" -le 253 ]; }
 need_root() { [ "$(id -u)" = 0 ] || die "Run it with sudo."; }
 steps() { local IFS='|'; echo "STEPS $*"; }   # for the page: every step, first
 step() { echo "STEP $1 $2"; }                  # the step that starts now
@@ -199,6 +201,13 @@ secret() {
   [ -f "$f" ] || die "The page gave no $2, or it was used already. Ask again from the page."
   v=$(cat "$f")
   rm -f "$f"
+  printf '%s' "$v"
+}
+
+# 2.4b: an optional one-shot file of this job (who asked it): empty when the page gave none
+secret_maybe() {
+  local f="$SECRETS/${HA_JOB:-none}.$1" v=""
+  if [ -f "$f" ]; then v=$(head -c 320 "$f" | tr -d '\n'); rm -f "$f"; fi
   printf '%s' "$v"
 }
 
@@ -262,6 +271,17 @@ elif op == "members":
 elif op == "mode":
     d["mode"] = a[0]
     save()
+elif op == "ro-add":  # 2.4b: the read-only servers, apart: never in the moving address, etcd or Patroni
+    ro = d.setdefault("readonly", [])
+    ro[:] = [x for x in ro if x["name"] != a[0] and x["ip"] != a[1]] + [{"name": a[0], "ip": a[1], "site": a[2], "added": now}]
+    save()
+elif op == "ro-drop":
+    d["readonly"] = [x for x in d.get("readonly", []) if x["name"] != a[0]]
+    save()
+elif op == "ro-get":
+    print(next((x["ip"] for x in d.get("readonly", []) if x["name"] == a[0]), ""))
+elif op == "ro-ips":
+    print(" ".join(x["ip"] for x in d.get("readonly", [])))
 PY
 }
 
@@ -400,6 +420,7 @@ send_secrets() {  # the master key, .env, the moving address, the signers of upd
   local ip=$1 t
   t=$(mktemp -d)
   cp /etc/it-factory/master.key "$t/master.key"
+  if [ -s /etc/it-factory/vault/vault.key ]; then cp /etc/it-factory/vault/vault.key "$t/vault.key"; fi   # 2.4b: full servers only
   cp .env "$t/env"
   cp "$SECRET" "$t/vip.conf"
   if [ -s /etc/it-factory/update-signers ]; then cp /etc/it-factory/update-signers "$t/update-signers"; else : > "$t/update-signers"; fi
@@ -461,6 +482,188 @@ add() {  # IP NAME SITE FINGERPRINT: a second server, a streaming replica with i
   sync_list
   echo "$name ($ip) is a streaming replica. Failover: Make it the primary, or on it: sudo bash scripts/standby.sh failover"
   echo "RESULT {\"added\": \"$name\"}"
+}
+
+# ---------- 2.4b: read-only servers (Maintenance, Deployment and recovery, Add a read-only server)
+
+app_cert() {  # the certificate of this server's page, that a read-only server checks when it asks for its keys
+  docker compose exec -T app python -m itfactory https-cert
+}
+
+readonly_add() {  # IP NAME SITE FINGERPRINT DNS yes|no: a full IT Factory on its own VM, a live copy, every change refused, no key on its disk
+  need_root
+  local ip=$1 name=$2 site=$3 fp=$4 dns=$5 auto=$6 vip mine url port idpub pwf by
+  if ! { is_v4 "$ip" && is_name "$name" && is_site "$site" && is_fp "$fp" && is_dns "$dns" && [[ "$auto" =~ ^(yes|no)$ ]]; }; then
+    die "Give an address, a name, a site, the fingerprint read in the page, its DNS name, and yes or no."
+  fi
+  [ -s "$KEY" ] || die "Make the servers' key first: Deployment and recovery, The servers' SSH key."
+  if ha3; then die "With three servers (Patroni), a read-only server comes once it was tried on the check cluster (ROADMAP)."; fi
+  [ "$(ha_mode)" != external ] || die "With your own PostgreSQL, a read-only server uses its replication: not in 2.4b."
+  [ "$(cat "$REPL/role" 2> /dev/null)" != standby ] || die "Run it on the primary."
+  me_init
+  [ -z "$(hajson get "$name")" ] && [ -z "$(hajson ro-get "$name")" ] || die "A server is called $name already."
+  by=$(secret_maybe by)
+  vip=$(get ITFACTORY_VIP)
+  mine=$(where "$ip" | awk '{print $2}')
+  is_v4 "$mine" || die "No address of this server reaches $ip."
+  port=$(get HTTPS_PORT)
+  url="https://$(get ITFACTORY_HOST)$([ -z "$port" ] || [ "$port" = 443 ] || echo ":$port")"
+  steps "Checks the host key of $ip" "Adds the servers' SSH key and checks it, then turns password sign-in off" "Checks the server: no swap, core dumps off, the time" \
+        "Installs Docker" "Copies IT Factory, with no key file" "Makes its certificate and its own identity key" "Streams the database" "Starts locked, and asks the primary for its keys"
+  step 1 "Checks the host key of $ip"
+  pin "$ip" "$fp"
+  step 2 "Adds the servers' SSH key and checks it, then turns password sign-in off"
+  bootstrap "$ip"
+  on "$ip" remote-harden
+  on "$ip" remote-ping > /dev/null || die "The key does not open $ip any more: look at /etc/ssh/sshd_config.d/00-it-factory.conf on its console."
+  step 3 "Checks the server: no swap, core dumps off, the time"
+  on "$ip" remote-checks "$vip" readonly
+  step 4 "Installs Docker"
+  on "$ip" remote-docker
+  step 5 "Copies IT Factory, with no key file"
+  send_code "$ip"
+  step 6 "Makes its certificate and its own identity key"
+  idpub=$(on "$ip" remote-ro-identity "$name" "$dns" "$ip" | tail -1)
+  [[ "$idpub" =~ ^[A-Za-z0-9+/]{43}=$ ]] || die "$name did not make its identity key."
+  app_cert | on "$ip" remote-ro-ca
+  docker compose exec -T app python -m itfactory readonly-add "$name" "$ip" "$site" "$idpub" "$dns" "$auto" --by "${by:-scripts/ha.sh}"
+  step 7 "Streams the database"
+  pwf=$(mktemp)
+  if ! REPLICA_A=$mine REPLICA_PWFILE=$pwf bash scripts/replica.sh readonly "$name" "$ip"; then
+    rm -f "$pwf"
+    docker compose exec -T app python -m itfactory readonly-remove "$name" --by "${by:-scripts/ha.sh}" > /dev/null 2>&1 || true
+    die "The database could not stream to $name."
+  fi
+  { cat "$pwf"; printf '%s\n' "$url"; grep -E '^(TZ|HTTP_PORT|HTTPS_PORT|POSTGRES_IMAGE|BASE_IMAGE|PIP_INDEX_URL|ITFACTORY_IMAGE|PATRONI_IMAGE)=' .env || true; } | on "$ip" remote-ro-settings "$name" "$dns"
+  { base64 -w0 < "$REPL/server.crt"; echo; cat "$pwf"; } | on "$ip" remote-ro-standby "$mine" "$name"
+  rm -f "$pwf"
+  step 8 "Starts locked, and asks the primary for its keys"
+  on "$ip" remote-build
+  on "$ip" remote-ro-up
+  hajson ro-add "$name" "$ip" "$site"
+  sync_list
+  echo "$name ($ip) is a read-only server, locked: Deployment and recovery shows its ask, with the fingerprint of its locked page."
+  echo "RESULT {\"added\": \"$name\"}"
+}
+
+readonly_remove() {  # NAME: a read-only server leaves: its account and slot go here, its keys and the servers' key there
+  need_root
+  local name=$1 ip by
+  is_name "$name" || die "Not a name."
+  ip=$(hajson ro-get "$name")
+  by=$(secret_maybe by)
+  steps "Stops it, so that it holds no key" "Drops its account and its slot here" "Takes the servers' key off it" "Forgets it here"
+  step 1 "Stops it, so that it holds no key"
+  if [ -n "$ip" ]; then on "$ip" remote-leave || echo "$ip did not answer: stop IT Factory on it when it comes back (sudo docker compose down)."; fi
+  step 2 "Drops its account and its slot here"
+  bash scripts/replica.sh readonly-off "$name"
+  step 3 "Takes the servers' key off it"
+  if [ -n "$ip" ]; then
+    on "$ip" remote-unkey || echo "The key could not be taken off $ip: it did not answer."
+    ssh-keygen -R "$ip" -f "$KNOWN" > /dev/null 2>&1 || true
+    rm -f "$KNOWN.old"
+  fi
+  step 4 "Forgets it here"
+  docker compose exec -T app python -m itfactory readonly-remove "$name" --by "${by:-scripts/ha.sh}"
+  hajson ro-drop "$name"
+  sync_list
+  echo "RESULT {\"removed\": \"$name\"}"
+}
+
+r_ro_identity() {  # NAME DNS IP: its certificate for people (its own name), and its identity key; prints the public part
+  local name=$1 dns=$2 ip=$3 d=/etc/it-factory/readonly
+  is_name "$name" && is_dns "$dns" && is_v4 "$ip" || die "Not a name, a DNS name and an address."
+  install -d -m 755 "$d"
+  if [ ! -s "$d/tls.key" ]; then  # self-signed until a certificate of your CA replaces tls.crt and tls.key (DEPLOYMENT, step 45)
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 -subj "/CN=$dns" \
+      -addext "subjectAltName=DNS:$dns,IP:$ip" -keyout "$d/tls.key" -out "$d/tls.crt" 2> /dev/null
+  fi
+  if [ ! -s "$d/identity.pem" ]; then openssl genpkey -algorithm ed25519 -out "$d/identity.pem" 2> /dev/null; fi
+  chown 10001:10001 "$d/tls.key" "$d/identity.pem"
+  chmod 400 "$d/tls.key" "$d/identity.pem"
+  chmod 444 "$d/tls.crt"
+  openssl pkey -in "$d/identity.pem" -pubout -outform DER 2> /dev/null | tail -c 32 | base64 -w0
+  echo
+}
+
+r_ro_ca() {  # the certificate of the primary's page, on standard input: what this server trusts when it asks for its keys
+  local d=/etc/it-factory/readonly
+  install -d -m 755 "$d"
+  cat > "$d/primary-ca.pem.new"
+  openssl x509 -in "$d/primary-ca.pem.new" -noout 2> /dev/null || { rm -f "$d/primary-ca.pem.new"; die "Not a certificate."; }
+  chmod 444 "$d/primary-ca.pem.new"
+  mv -f "$d/primary-ca.pem.new" "$d/primary-ca.pem"
+}
+
+r_ro_settings() {  # NAME DNS: .env of a read-only server; standard input: the password of ro_NAME, the address of the primary, then the settings it keeps
+  local name=$1 dns=$2 pw url line
+  is_name "$name" && is_dns "$dns" || die "Not a name and a DNS name."
+  IFS= read -r pw
+  IFS= read -r url
+  [[ "$pw" =~ ^[A-Za-z0-9]{16,}$ && "$url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || die "Not a password and an address."
+  cd /opt/it-factory
+  (
+    umask 077
+    {
+      echo "# Written by scripts/ha.sh readonly-add: the read-only server $name. No key file: its keys come into memory only."
+      echo "ITFACTORY_HOST=$dns"
+      echo "ITFACTORY_READONLY=1"
+      echo "READONLY_NAME=$name"
+      echo "PRIMARY_URL=$url"
+      echo "RO_DB_USER=ro_${name//-/_}"
+      echo "RO_DB_PASSWORD=$pw"
+      echo "LOCAL_DB_PASSWORD=$(openssl rand -hex 24)"
+      echo "DB_PASSWORD="
+      echo "MASTER_KEY_FILE=/dev/null"
+      echo "VAULT_KEY_DIR=/etc/it-factory/readonly/no-vault-key"
+      echo "ITFACTORY_COPY_NAME=$name"
+      echo "COMPOSE_PROFILES=builtin-db"
+      echo "COMPOSE_FILE=docker-compose.yml:docker-compose.readonly.yml"
+      while IFS= read -r line; do
+        [[ "$line" =~ ^(TZ|HTTP_PORT|HTTPS_PORT|POSTGRES_IMAGE|BASE_IMAGE|PIP_INDEX_URL|ITFACTORY_IMAGE|PATRONI_IMAGE)=[^\;\&\|\`\$]*$ ]] && echo "$line"
+      done
+    } > .env
+  )
+  install -d -m 700 /etc/it-factory/readonly/no-vault-key
+  echo "The settings of the read-only server $name are in /opt/it-factory/.env, root only."
+}
+
+r_ro_standby() {  # A NAME: its copy of the primary's database; standard input: the certificate of A (base64), the password of ro_NAME
+  local a=$1 name=$2 crt pw
+  is_v4 "$a" && is_name "$name" || die "Not an address and a name."
+  IFS= read -r crt
+  IFS= read -r pw
+  install -d -m 755 "$REPL"
+  base64 -d <<< "$crt" > "$REPL/primary.crt"
+  cd /opt/it-factory
+  printf '%s\n' "$pw" | REPLICA_YES=yes bash scripts/replica.sh ro-standby "$a" "$name"
+}
+
+r_ro_up() {  # IT Factory starts locked here, and asks the primary for its keys
+  local said
+  cd /opt/it-factory
+  [ "$(get ITFACTORY_READONLY)" = 1 ] || die "This is not a read-only server."
+  docker compose up -d > /dev/null
+  for _ in $(seq 1 60); do
+    said=$(curl -sk --noproxy '*' -m 3 "https://127.0.0.1:$(get HTTPS_PORT)/health" 2> /dev/null || true)
+    if grep -q '"locked"' <<< "$said"; then echo "IT Factory runs on $(hostname -s), read-only and locked: it asks the primary for its keys."; return 0; fi
+    sleep 3
+  done
+  die "IT Factory does not answer /health on $(hostname -s): sudo docker compose logs --tail 50 app keeper"
+}
+
+r_vault_key() {  # the vault key on standard input (base64 of the file): a full server only, root and IT Factory only
+  local k
+  cd /opt/it-factory
+  [ "$(get ITFACTORY_READONLY)" != 1 ] || die "This is a read-only server: it never keeps a key on its disk."
+  k=$(base64 -d)
+  [[ "$k" =~ ^[A-Za-z0-9+/]{43}=$ ]] || die "Not a vault key."
+  install -d -m 700 -o 10001 -g 10001 /etc/it-factory/vault
+  (umask 077; printf '%s\n' "$k" > /etc/it-factory/vault/vault.key.new)
+  chown 10001:10001 /etc/it-factory/vault/vault.key.new
+  chmod 400 /etc/it-factory/vault/vault.key.new
+  mv -f /etc/it-factory/vault/vault.key.new /etc/it-factory/vault/vault.key
+  echo "The vault key is on $(hostname -s): sudo docker compose up -d --force-recreate app there takes it."
 }
 
 remove() {  # NAME: a replica leaves; it keeps its files, its VM is not deleted
@@ -1284,7 +1487,8 @@ list_others() {  # the other servers, "NAME ADDRESS" a line (none when this serv
   mine=$(where "$vip" | awk '{print $2}')
   python3 - "$HAJSON" "$mine" << 'PY'
 import json, sys
-for x in json.load(open(sys.argv[1])).get("servers", []):
+d = json.load(open(sys.argv[1]))
+for x in d.get("servers", []) + d.get("readonly", []):  # 2.4b: the read-only servers get each new version too
     if x.get("ip") and x["ip"] != sys.argv[2] and x.get("role") != "joining":
         print(x["name"], x["ip"])
 PY
@@ -1308,6 +1512,16 @@ r_up() {  # VERSION: IT Factory here starts with the new images where it runs (a
   local ver=${1:-} _ said
   [ -z "$ver" ] || [[ "$ver" =~ ^[0-9]+\.[0-9]+[a-z]?$ ]] || die "Not a version."
   cd /opt/it-factory
+  if [ "$(get ITFACTORY_READONLY)" = 1 ]; then  # 2.4b: a read-only server starts locked with the new version, and asks again
+    docker compose up -d > /dev/null
+    [ -n "$ver" ] || return 0
+    for _ in $(seq 1 60); do
+      said=$(curl -sk --noproxy '*' -m 3 "https://127.0.0.1:$(get HTTPS_PORT)/health" 2> /dev/null || true)
+      if grep -Eq "\"version\": ?\"$ver\"" <<< "$said"; then echo "IT Factory $ver answers on the read-only server $(hostname -s); it asks for its keys again."; return 0; fi
+      sleep 3
+    done
+    die "IT Factory $ver does not answer /health on $(hostname -s)."
+  fi
   if [ "$(cat "$REPL/role" 2> /dev/null)" = standby ] || [ "$(grep -E '^ROLE=' /etc/it-factory/standby.conf 2> /dev/null | cut -d= -f2)" = receiver ]; then
     echo "$(hostname -s) is a standby: IT Factory stays stopped there until a failover, ${ver:-its version} ready."
     return 0
@@ -1367,9 +1581,9 @@ r_harden() {
 
 # shellcheck disable=SC2015  # say always succeeds: A && say ok || say no is one line per check
 r_checks() {  # VIP [ha3]: what a new server must have, said line by line (ha3: the ports of etcd, PostgreSQL and Patroni too)
-  local vip=$1 bad=0 n mem used="" ports="443 5432 5514"
+  local vip=$1 bad=0 n mem used="" ports="443 5432 5514" ro=""
   is_v4 "$vip" || die "Not an address."
-  case "${2:-}" in "") ;; ha3) ports="$ports 2379 2380 8008";; *) die "Not a kind of server.";; esac
+  case "${2:-}" in "") ;; ha3) ports="$ports 2379 2380 8008";; readonly) ro=1; ports="80 443";; *) die "Not a kind of server.";; esac
   say() { echo "CHECK $1 $2"; [ "$1" = ok ] || bad=1; }
   # shellcheck source=/dev/null
   . /etc/os-release
@@ -1377,7 +1591,21 @@ r_checks() {  # VIP [ha3]: what a new server must have, said line by line (ha3: 
   n=$(nproc); [ "$n" -ge 4 ] && say ok "$n vCPU" || say no "$n vCPU: 4 are needed"
   mem=$(awk '/MemTotal/ {print int($2 / 1048576 + 0.5)}' /proc/meminfo); [ "$mem" -ge 15 ] && say ok "$mem GB of memory" || say no "$mem GB of memory: 16 are needed"
   if mountpoint -q /data || [ -n "$(free_disk)" ]; then say ok "a disk for /data"; else say no "no empty second disk for /data"; fi
-  [[ "$(ip -4 route get "$vip" 2>/dev/null)" != *" via "* ]] && say ok "same subnet as $vip" || say no "$vip is not in the subnet of this server: Keepalived needs it there"
+  if [ -z "$ro" ]; then
+    [[ "$(ip -4 route get "$vip" 2>/dev/null)" != *" via "* ]] && say ok "same subnet as $vip" || say no "$vip is not in the subnet of this server: Keepalived needs it there"
+  else  # 2.4b: a read-only server, any subnet; layer 1: no swap and no core dump, so that a key in memory never reaches a disk
+    ip -4 route get "$vip" > /dev/null 2>&1 && say ok "it reaches $vip" || say no "no route to $vip, the moving address of the primary"
+    swapoff -a 2> /dev/null || true
+    sed -i -E '/^[^#].*[[:space:]]swap[[:space:]]/s/^/#/' /etc/fstab
+    if [ -e /usr/lib/systemd/zram-generator.conf ] || [ -e /etc/systemd/zram-generator.conf ]; then : > /etc/systemd/zram-generator.conf; fi
+    [ -z "$(swapon --show --noheadings 2> /dev/null)" ] && say ok "no swap (turned off, and kept off at the next start)" || say no "swap is still on"
+    printf 'kernel.core_pattern=|/bin/false\nfs.suid_dumpable=0\n' > /etc/sysctl.d/90-it-factory-ro.conf
+    sysctl -q -p /etc/sysctl.d/90-it-factory-ro.conf > /dev/null 2>&1 || true
+    install -d -m 755 /etc/systemd/coredump.conf.d
+    printf '[Coredump]\nStorage=none\nProcessSizeMax=0\n' > /etc/systemd/coredump.conf.d/it-factory.conf
+    printf '* hard core 0\n' > /etc/security/limits.d/90-it-factory-ro.conf
+    [ "$(sysctl -n kernel.core_pattern)" = "|/bin/false" ] && say ok "core dumps off" || say no "core dumps are still on"
+  fi
   chronyc tracking > /dev/null 2>&1 && say ok "time in step (chrony)" || say no "chrony does not run: the time of the servers must be in step"
   for p in $ports; do if grep -q . <<< "$(ss -Hltn "sport = :$p" 2>/dev/null)"; then used="$used $p"; fi; done
   [ -z "$used" ] && say ok "ports ${ports// /, } free" || say no "ports in use:$used"
@@ -1437,6 +1665,7 @@ r_secrets() {  # the files sent by the primary, as one tar on standard input, ea
   install -d -m 700 /etc/it-factory "$SSHDIR"
   install -d -m 755 /etc/it-factory/addons
   install -m 400 -o 10001 -g 10001 "$t/master.key" /etc/it-factory/master.key
+  if [ -s "$t/vault.key" ]; then install -d -m 700 -o 10001 -g 10001 /etc/it-factory/vault; install -m 400 -o 10001 -g 10001 "$t/vault.key" /etc/it-factory/vault/vault.key; fi
   install -m 600 "$t/env" /opt/it-factory/.env
   install -m 600 "$t/vip.conf" "$SECRET"
   install -m 644 "$t/update-signers" /etc/it-factory/update-signers
@@ -1569,6 +1798,14 @@ case "${1:-}" in
   add) add "${2:-}" "${3:-}" "${4:-}" "${5:-}";;
   add-two) add_two "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}" "${8:-}" "${9:-}";;
   remove) remove "${2:-}";;
+  readonly-add) readonly_add "${2:-}" "${3:-}" "${4:-}" "${5:-}" "${6:-}" "${7:-}";;
+  readonly-remove) readonly_remove "${2:-}";;
+  remote-ro-identity) r_ro_identity "${2:-}" "${3:-}" "${4:-}";;
+  remote-ro-ca) r_ro_ca;;
+  remote-ro-settings) r_ro_settings "${2:-}" "${3:-}";;
+  remote-ro-standby) r_ro_standby "${2:-}" "${3:-}";;
+  remote-ro-up) r_ro_up;;
+  remote-vault-key) r_vault_key;;
   primary) primary "${2:-}";;
   remote-ping) echo "ok $(hostname -s), $(sed -n 's/^PRETTY_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' /etc/os-release)";;
   remote-harden) r_harden;;

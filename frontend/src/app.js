@@ -18,11 +18,12 @@ import { VcenterSetup, PortGroupsView } from './vcenter.js';
 import { NdbSetup } from './ndb.js';
 import { BusinessView } from './business.js';
 import { BreakGlassView } from './breakglass.js';
+import { KeysView, ReadonlyAsks, ReadonlyServers, LockedPage, roBanner } from './keys.js';
 import { LintNote, lintFirst, filled, CheckView } from './lint.js';
 import { FormFromSample } from './formsample.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
-const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'BreakGlass', 'Maintenance', 'Logs'];
+const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'BreakGlass', 'Keys', 'Maintenance', 'Logs']; // 2.4b: Keys
 const RED = [
   'FirstStart',
   'Places',
@@ -59,6 +60,7 @@ const TITLES = {
   Places: 'Places and links',
   CheckFile: 'Check a file',
   BreakGlass: 'Break-glass export',
+  Keys: 'Keys',
   Business: 'Business view',
   Storage: 'Storage',
   Backups: 'Backup and replication',
@@ -13424,6 +13426,16 @@ class BreakGlass extends Base {
     };
   }
 }
+// 2.4b: Maintenance, Keys: the master key, the vault key, the key shares, the read-only servers that use them
+class Keys extends Base {
+  renderVals() {
+    return {
+      title: 'Keys',
+      subtitle: "The keys that open IT Factory's data, who holds the shares, and the read-only servers that use them.",
+      keysView: h(KeysView, { key: 'keys', call, toast, go }),
+    };
+  }
+}
 // 2.3c: the Business view, for the members of a group with the Business right
 class Business extends Base {
   renderVals() {
@@ -13990,6 +14002,21 @@ class Deployment extends Base {
     }
     if ((s.v && s.v.running) || (s.st && ['running', 'waiting', 'queued'].includes(s.st.state))) this.load();
   }
+  // 2.4b: the host key of a new read-only server, read by the updater, for the person to compare with its console
+  async readKey(ip) {
+    try {
+      const r = await call('POST', '/api/ha/hostkey', { ip });
+      for (let i = 0; i < 40; i++) {
+        await new Promise((ok) => setTimeout(ok, 1500));
+        const st = await call('GET', '/api/ha/jobs/' + r.id, undefined, true);
+        if (st.state === 'done') return { fp: st.fingerprint || '', note: st.fingerprint ? '' : 'No host key was read.' };
+        if (st.state === 'failed') return { fp: '', note: st.error || 'It did not answer.' };
+      }
+      return { fp: '', note: 'It did not answer within a minute.' };
+    } catch (e) {
+      return { fp: '', note: e.message };
+    }
+  }
   async ask(method, path, body, after) {
     try {
       const r = await call(method, path, body);
@@ -14140,6 +14167,9 @@ class Deployment extends Base {
           toast('Asked: the updater of this server adds ' + s.two[0].name + ' and ' + s.two[1].name + '. Follow it here or in Running tasks.');
         }),
       cantTwo: !s.two.every((h) => h.trusted && h.name) || !s.twoPw || (!s.twoSame && !s.twoPw2) || busy,
+      // 2.4b: the asks of the read-only servers, on top; the read-only servers, below the servers
+      roAsks: h(ReadonlyAsks, { key: 'ro-asks', ro: v.readonly, call, toast, reload: () => this.load() }),
+      roServers: h(ReadonlyServers, { key: 'ro-servers', ro: v.readonly, ha: v, call, toast, reload: () => this.load(), readKey: (ip) => this.readKey(ip), job: !!s.hk }),
       dlgPrimary: s.dlg === 'primary',
       dlgRemove: s.dlg === 'remove',
       dlgName: s.name,
@@ -19021,6 +19051,7 @@ const PAGES = {
   Places,
   CheckFile,
   BreakGlass,
+  Keys,
   Business,
   Storage,
   Backups,
@@ -19348,6 +19379,7 @@ class App extends React.Component {
             p !== 'Database' &&
             h('button', { type: 'button', onClick: () => act('PUT', '/api/maintenance', { on: false, mode: m.mode, msg: m.msg }, 'Maintenance is off') }, 'Turn off'),
         ),
+      S.ready && !S.closed && roBanner(S.ro, go, !!(S.mv && S.mv.on)), // 2.4b: a read-only server's banner; the alarms of the read-only servers on the primary
       S.ready &&
         !S.closed &&
         adBanner() &&
@@ -19371,7 +19403,11 @@ class App extends React.Component {
             'Remind me tomorrow',
           ),
         ),
-      S.closed ? h(Closed, { page: 'Closed', key: 'closed' }) : h(PAGES[p], { page: p, key: p + this.state.n + S.role + (p === 'Login' ? S.loginMsg : '') }),
+      S.closed
+        ? h(Closed, { page: 'Closed', key: 'closed' })
+        : !S.ready && S.pub && S.pub.readonly && !S.pub.readonly.open // 2.4b: a read-only server waits for its keys
+          ? h(LockedPage, { key: 'locked', pub: S.pub, call })
+          : h(PAGES[p], { page: p, key: p + this.state.n + S.role + (p === 'Login' ? S.loginMsg : '') }),
       S.ready && !S.closed && S.over && overlay(),
       S.ready && !S.closed && p !== 'Login' && p !== 'Code' && h(TasksPanel, { key: 'tasks' }),
       h('div', { className: 'toast', role: 'status', style: { opacity: S.toast ? 1 : 0 } }, S.toast),

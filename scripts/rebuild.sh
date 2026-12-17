@@ -3,7 +3,8 @@
 # The new VM: Rocky Linux 10 like the lost one (4 vCPU, 16 GB, a second disk for /data), with its address if you can,
 # and the code in /opt/it-factory (git clone). Docker is installed on the second disk if it is not there yet. Then:
 #   cd /opt/it-factory && sudo bash scripts/rebuild.sh
-# It asks for the name and the moving address of IT Factory, the master key, the bucket and its keys, then the export
+# It asks for the name and the moving address of IT Factory, the master key, the vault key (2.4b, when the vault had its
+# own; Enter when not), the bucket and its keys, then the export
 # password when it restores. Only the master key is written down, in its own file, root and IT Factory only; the secret
 # key of the bucket and the export password go to IT Factory on standard input or its terminal, never on a command line.
 # Unattended answers (the tests): REBUILD_NAME, REBUILD_VIP, REBUILD_S3_ENDPOINT, REBUILD_S3_BUCKET, REBUILD_S3_PREFIX,
@@ -47,6 +48,25 @@ else
   (umask 077 && printf '%s\n' "$MK" > "$KEY")
   MK=""
   echo "Written: $KEY (only IT Factory and root read it)."
+fi
+
+# 2.4b: the vault key too, when the vault had a key of its own (Maintenance, Keys); the break-glass file has it
+VKEY=$ETC/vault/vault.key
+if [ -s "$VKEY" ]; then
+  echo "Kept: $VKEY is here already."
+else
+  VK=$(secret "Paste the vault key if the vault had its own key (Maintenance, Keys), or press Enter")
+  if [ -n "$VK" ]; then
+    [[ "$VK" =~ ^[A-Za-z0-9+/]{43}=$ ]] || die "This is not a vault key: one line of 44 letters, digits and + / =. The master key is written, nothing else."
+    install -d -m 700 "$ETC/vault"
+    (umask 077 && printf '%s\n' "$VK" > "$VKEY")
+    chown -R 10001:10001 "$ETC/vault" 2> /dev/null || true
+    chmod 400 "$VKEY"
+    VK=""
+    echo "Written: $VKEY (only IT Factory and root read it)."
+  else
+    echo "No vault key: the vault had no key of its own."
+  fi
 fi
 
 say "3. IT Factory, empty, with this key"

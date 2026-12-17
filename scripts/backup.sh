@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A copy of the database that comes with IT Factory, in ./backups. Keeps the last 14.
-# Secrets inside stay encrypted: to use it you also need /etc/it-factory/master.key.
+# Secrets inside stay encrypted: to use it you also need /etc/it-factory/master.key, and /etc/it-factory/vault/vault.key
+# once the vault has its own key (2.4b, Maintenance, Keys). The break-glass file carries both.
 # 2.3b, three servers (PostgreSQL under Patroni): the copy is read from the server whose PostgreSQL takes changes.
 #   sudo bash scripts/backup.sh
 set -euo pipefail

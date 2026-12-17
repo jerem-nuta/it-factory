@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import access, config, crypto, net, pki, state
+from .. import access, config, crypto, net, pki, readonly, state
 from ..core import Ctx, Stop, admin, signed_in
 from ..tables import Account, AccountPassword, AccountServer, IpAddress, PersonalSecret, Server, Team, now
 
@@ -205,8 +205,12 @@ def reveal(account_id: str, body: Reveal, c: Ctx = Depends(signed_in)):
     row = c.s.get(AccountPassword, (a.id, body.env))
     if row is None:
         raise Stop(404, "This account has no password yet.")
+    action = "Password shown" if body.how == "show" else "Password copied"
+    if config.READONLY:  # 2.4b: Activity and syslog take the line first; the keeper opens it for this person
+        readonly.first_the_line(c, action, a.name, body.env)
+        return {"value": crypto.box().unseal(row.secret, f"account password:{a.id}:{body.env}")}
     value = crypto.box().unseal(row.secret, f"account password:{a.id}:{body.env}")
-    c.audit("Password shown" if body.how == "show" else "Password copied", a.name, body.env)
+    c.audit(action, a.name, body.env)
     c.s.commit()
     return {"value": value}
 
@@ -221,6 +225,10 @@ def private_key(account_id: str, c: Ctx = Depends(signed_in)):
     _allowed(c, a)
     if a.secret is None:
         raise Stop(404, "IT Factory only has the public key of this account.")
+    if config.READONLY:  # 2.4b: the line first
+        readonly.first_the_line(c, "SSH private key downloaded", a.name)
+        value = crypto.box().unseal(a.secret, f"account key:{a.id}")
+        return {"name": re.sub(r"[^A-Za-z0-9._-]+", "-", a.name) + ".key", "value": value}
     value = crypto.box().unseal(a.secret, f"account key:{a.id}")
     c.audit("SSH private key downloaded", a.name)
     c.s.commit()
@@ -358,6 +366,9 @@ def reveal_secret(secret_id: str, body: Reveal, c: Ctx = Depends(signed_in)):
     Activity: "Personal secret opened".
     """
     x = _mine(c, secret_id)
+    if config.READONLY:  # 2.4b: the line first
+        readonly.first_the_line(c, "Personal secret opened", "", x.type)
+        return {"value": crypto.box().unseal(x.secret, f"personal secret:{x.id}")}
     value = crypto.box().unseal(x.secret, f"personal secret:{x.id}")
     c.audit("Personal secret opened", "", x.type)
     c.s.commit()

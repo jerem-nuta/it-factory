@@ -1,6 +1,6 @@
 # IT Factory: deployment, testing and migrations
 
-Version 2.4a, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. IT Factory 2.4a is installed new, on an empty server, as below, or as a signed update of 2.3c ([Each new version](#each-new-version)); the updater is the same as in 2.3b. **Before the update, add two Python packages to your PyPI mirror:** `pyvmomi==8.0.3.0.1` (a source package: the mirror also needs `setuptools` and `wheel` to build it) and `six==1.17.0`; without them the build stops and the updater goes back. New in 2.4a: [Security](#step-42-security-24a) (the Flow rules of each Prism Central on a map, Protections, Sources and changes, the **Security** right) and [reading a vCenter](#step-43-read-a-vcenter-24a) (clusters and their storage, ESXi hosts and their uplinks, switches and port groups with their VLANs, VMs; clusters ticked into Components; Network, Port groups). Migration 0024 only adds. New in 2.3c: [the map of the whole company, Disaster recovery, Storage, Backup and replication, NDB and the Business view](#step-39-the-map-disaster-recovery-ndb-and-the-business-view-23c), [the break-glass file](#step-40-the-break-glass-file-23c), [Check what people paste and New form from a sample](#step-41-check-what-people-paste-23c), and [your PC with one repository and bundles](#step-2-put-the-code-on-gitlab-or-github). Migrations 0021 to 0023 only add. Restore to any minute (pgBackRest) and the failover drill come in 2.5. New in 2.3b: [the First start assistant](#step-37-first-start-23b), [Deployment and recovery](#part-6-deployment-and-recovery-23b) with one, two or three servers (the servers' SSH key, Add one server, Add two servers with PostgreSQL under Patroni and etcd, Make it the primary, Remove, `rebuild.sh`), [updates one server at a time](#each-new-version), [every server on your own PostgreSQL](#68-every-server-on-your-own-postgresql) and [Maintenance, Logs](#step-38-maintenance-logs-23b). Restore to any minute (pgBackRest), the break-glass export and the failover drill come in a later version. New in 2.3a: [the moving address](#step-4-create-the-key-and-the-settings) of IT Factory from the first install, [the Maintenance view and its admins](#step-35-maintenance-admins-23a) (Updates, Add-ons, Replication, Database and Maintenance mode leave Administration), **Running tasks** at the bottom right of every page, [who may send Flow logs](#step-28-flow-logs-optional) (refused senders, Keep in step with Components, the firewall of each server), [the servers and the jobs](#step-17-logs-and-monitoring-optional) in Logs and monitoring, and [DNS namespaces](#step-36-dns-namespaces-optional-23a). New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server sized for 5 Prism Centrals and 10,000 VMs, [Flow logs](#step-28-flow-logs-optional) (the hit logs of Flow Network Security, received over syslog, for VM traffic), and [ZTF for cluster deployment](#step-29-ztf-for-cluster-deployment-optional), both as add-ons off by default, turned on or off in **Maintenance, Add-ons**. [Ask for a subnet](#step-31-ask-for-a-subnet-optional), [AD passwords](#step-32-ad-passwords-optional), [Clusters to deploy](#step-33-clusters-to-deploy-optional) and [the Dependency map in three views](#step-34-the-dependency-map-in-three-views), with the pages of a cluster and of a VM. What came with each version is in README.md.
+Version 2.4b, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. IT Factory 2.4b is installed new, on an empty server, as below, or as a signed update of 2.4a ([Each new version](#each-new-version)); no new Python package. New in 2.4b: [the vault's own key and the key shares](#step-44-the-vault-key-and-the-key-shares-24b) (Maintenance, Keys) and [the read-only server](#step-45-a-read-only-server-24b) (Deployment and recovery, Add a read-only server; it starts locked and opens from the primary, or with two key shares). Migration 0025 only adds. From 2.4a, **before the update, add two Python packages to your PyPI mirror:** `pyvmomi==8.0.3.0.1` (a source package: the mirror also needs `setuptools` and `wheel` to build it) and `six==1.17.0`; without them the build stops and the updater goes back. New in 2.4a: [Security](#step-42-security-24a) (the Flow rules of each Prism Central on a map, Protections, Sources and changes, the **Security** right) and [reading a vCenter](#step-43-read-a-vcenter-24a) (clusters and their storage, ESXi hosts and their uplinks, switches and port groups with their VLANs, VMs; clusters ticked into Components; Network, Port groups). Migration 0024 only adds. New in 2.3c: [the map of the whole company, Disaster recovery, Storage, Backup and replication, NDB and the Business view](#step-39-the-map-disaster-recovery-ndb-and-the-business-view-23c), [the break-glass file](#step-40-the-break-glass-file-23c), [Check what people paste and New form from a sample](#step-41-check-what-people-paste-23c), and [your PC with one repository and bundles](#step-2-put-the-code-on-gitlab-or-github). Migrations 0021 to 0023 only add. Restore to any minute (pgBackRest) and the failover drill come in 2.5. New in 2.3b: [the First start assistant](#step-37-first-start-23b), [Deployment and recovery](#part-6-deployment-and-recovery-23b) with one, two or three servers (the servers' SSH key, Add one server, Add two servers with PostgreSQL under Patroni and etcd, Make it the primary, Remove, `rebuild.sh`), [updates one server at a time](#each-new-version), [every server on your own PostgreSQL](#68-every-server-on-your-own-postgresql) and [Maintenance, Logs](#step-38-maintenance-logs-23b). Restore to any minute (pgBackRest), the break-glass export and the failover drill come in a later version. New in 2.3a: [the moving address](#step-4-create-the-key-and-the-settings) of IT Factory from the first install, [the Maintenance view and its admins](#step-35-maintenance-admins-23a) (Updates, Add-ons, Replication, Database and Maintenance mode leave Administration), **Running tasks** at the bottom right of every page, [who may send Flow logs](#step-28-flow-logs-optional) (refused senders, Keep in step with Components, the firewall of each server), [the servers and the jobs](#step-17-logs-and-monitoring-optional) in Logs and monitoring, and [DNS namespaces](#step-36-dns-namespaces-optional-23a). New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server sized for 5 Prism Centrals and 10,000 VMs, [Flow logs](#step-28-flow-logs-optional) (the hit logs of Flow Network Security, received over syslog, for VM traffic), and [ZTF for cluster deployment](#step-29-ztf-for-cluster-deployment-optional), both as add-ons off by default, turned on or off in **Maintenance, Add-ons**. [Ask for a subnet](#step-31-ask-for-a-subnet-optional), [AD passwords](#step-32-ad-passwords-optional), [Clusters to deploy](#step-33-clusters-to-deploy-optional) and [the Dependency map in three views](#step-34-the-dependency-map-in-three-views), with the pages of a cluster and of a VM. What came with each version is in README.md.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -1270,6 +1270,66 @@ IT Factory reads a vCenter 7 or 8 as it reads a Prism Central, with an account o
 | `pyVmomi is not installed here` | The update was built without `pyvmomi` in the PyPI mirror: add it (see the top of this guide), then install the update again. Until then, clusters, hosts and VMs are read, but not the switches, port groups, uplinks and storage kind |
 | No switch port on the uplinks | CDP or LLDP is off on the virtual switch, or on the physical switch |
 
+## Step 44. The vault key and the key shares (2.4b)
+
+From 2.4b IT Factory has two keys. The **master key** opens names, Activity, settings, the directory and the phone codes: what sign-in and the inventory need. The **vault key** opens the vault: account passwords, SSH private keys, My secrets, and the passwords waiting in a rotation or a reset. A read-only server ([step 45](#step-45-a-read-only-server-24b)) needs the vault to have its own key: it gets the inventory and the vault apart, each into memory only.
+
+**1. On the server that holds the moving address,** make the vault key, and give it to the other full servers (never to a read-only one):
+
+```bash
+cd /opt/it-factory
+sudo bash scripts/vault-key.sh --send
+sudo docker compose up -d --force-recreate app
+```
+
+With one server, `sudo bash scripts/vault-key.sh` without `--send`. On each other full server: `sudo docker compose up -d --force-recreate app`. Keep a copy of `/etc/it-factory/vault/vault.key` where the master key is kept.
+
+**2. Maintenance, Keys.** It shows both keys by their key id, and each server with the vault key or not. Make a backup first (`sudo bash scripts/backup.sh`, then tick **I made a backup today**, or the backup of the last update counts), type your phone code, **Give the vault its own key**. Every vault value is sealed again in one transaction: all or nothing. Activity: `Vault given its own key`.
+
+**3. The key shares.** **Make the shares**: name three holders, type your phone code. Each share is shown once, `ITF1-` then 15 groups of 4: give each holder their own, on paper or in their password manager, never two to the same person. Any two open both keys on a read-only server when the primary is gone. IT Factory keeps only a fingerprint of each; **Make new shares** when a holder leaves (the old ones stop working). The shares stay good after a change of either key.
+
+**4. A new break-glass file** ([step 40](#step-40-the-break-glass-file-23c)): from now on it carries both keys. The Keys page says when the last file has the master key only.
+
+**Check:** Maintenance, Keys shows **In use since** on the vault key, and `0` values still sealed with the master key. `sudo bash scripts/check.sh` says `only IT Factory and root can read the vault key`.
+
+| If it says | Then |
+|---|---|
+| `This server has no vault key: run scripts/vault-key.sh on it first` | Step 1, then restart IT Factory on that server |
+| `Every server must have the same vault key first: itf-2 has not` | `sudo bash scripts/vault-key.sh --send` on the server with the key, then restart IT Factory on itf-2 |
+| `Every server must run 2.4b first` | Update the servers first ([Each new version](#each-new-version)) |
+| `Make a backup first` | `sudo bash scripts/backup.sh`, then tick **I made a backup today** |
+| `In this backup the vault has its own key` (restore) | Put the vault key of that backup in `/etc/it-factory/vault/vault.key` (from the break-glass file), restart IT Factory, then restore |
+
+## Step 45. A read-only server (2.4b)
+
+A read-only server is a full IT Factory on its own VM, on any subnet, even on another site, reached at its own name. Its database is a live copy of the primary, seconds behind. People sign in with their usual rights and read: the inventory, the network, the map, and the vault with its usual approvals. Every change is refused (it says to make it on the primary). It never holds the moving address and never becomes the primary.
+
+Its passwords are protected in six layers (agreed 17 December): **no key on its disk** (no swap, no core dump); **two keys**; **opened from the primary** by a maintenance admin with a phone code, or **with two key shares** when the primary is gone; **the keeper**, a container with no network and no disk that holds the vault key and opens one value at a time for a named person (30 a person and 200 for the server in an hour, then the vault closes), each opening in the host journal; and **the same rules**: a password is shown only once this server's Activity and syslog took the line. In 2.4b it copies the built-in database of one or two servers; with three servers (Patroni) it comes once tried on the check cluster.
+
+**1. Before:** the vault has its own key ([step 44](#step-44-the-vault-key-and-the-key-shares-24b)); syslog over TLS or TCP is set ([step 17](#step-17-logs-and-monitoring-optional)): without it the read-only server shows no password. A new VM: Rocky Linux 10, 4 vCPU, 16 GB, a second disk for /data, the account `sysadmin` with sudo and password sign-in on, a DNS name of its own (such as `mirror-1.emeagso2026.local`). The network lets through: from it to the primary, 5432 (the copy, over TLS) and 443 on the moving address (it asks for its keys, says its state); from people, 443; from the IT Factory servers, 22.
+
+**2. Maintenance, Deployment and recovery, Add a read-only server:** its name, address, own name for people, site; **Connect and read its host key**, compare it on its console in Prism (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), **It is the same: trust it**; the password of `sysadmin` there (typed once, never kept); tick **Let the primary open its inventory by itself after a restart** if you want it (never the vault). **Add it.** The updater checks the server (it turns swap and core dumps off), installs Docker, copies IT Factory with no key file, makes its certificate and its identity key, makes its account `ro_mirror_1` and slot on the primary (replication and reading only), copies the database, and starts it locked.
+
+**3. Open it.** Its page says **mirror-1 is locked** with a fingerprint such as `7F3A 91C2 · 5D0E 44B8`. On the primary, Deployment and recovery shows **mirror-1 asks for its keys** with the same fingerprint: compare them, choose **The inventory** or **The inventory and the vault** (12 or 4 hours), type your phone code, **Open it**. Within a minute it opens. 30 minutes before the vault closes it asks again: the banner on the primary's pages says it, **Open it again**.
+
+**4. When the primary is gone,** two holders type their shares on its locked page, each with their name: it opens both keys for 12 hours. A wrong share is named at once; each share typed goes to syslog (who and which one, never the share).
+
+**5. Its certificate.** It starts with a certificate it made for its own name: browsers warn until you replace it. With a certificate of your CA for that name: put it in `/etc/it-factory/readonly/tls.crt` and its key in `tls.key` (owner 10001, mode 400), then `sudo docker compose up -d --force-recreate app` there.
+
+**Check:** on the read-only server, `sudo bash scripts/check.sh` says `no key file on this server`, `no swap`, `core dumps off`, `its copy of the database follows the primary`, and the containers `app`, `db`, `localdb` and `keeper` run. Once open, its pages show the green banner **Read-only server mirror-1** with the vault's time left. In Grafana, `itfactory_readonly_vault_seconds_left{server="mirror-1"}`: alert below 1800 for 1 minute.
+
+| If it says | Then |
+|---|---|
+| `Give the vault its own key first` | [Step 44](#step-44-the-vault-key-and-the-key-shares-24b) |
+| `Syslog cannot take the line now, so this read-only server shows no password` | Logs and monitoring, Syslog, on the primary: TLS or TCP, then Send a test line |
+| `Set up your phone code on the primary first` | People who never set up their phone code do it on the primary once |
+| `The clocks of the two servers differ by more than 5 minutes` | chrony on the read-only server (`chronyc tracking`) |
+| `30 passwords opened by you in the last hour` | The limit of a read-only server: wait, or use the primary |
+| `The vault closed: 200 passwords were opened on this server in an hour` | A maintenance admin opens it again from the primary, after looking at why |
+| mirror-1 stays locked, no ask on the primary | On it: `sudo docker compose logs --tail 50 app`; it reaches the primary's name on 443? its `/etc/it-factory/readonly/primary-ca.pem` is the primary's certificate? |
+
+To remove it: Deployment and recovery, Read-only servers, **Remove**, type its name. Its account and slot go on the primary, the servers' key leaves it, its containers stop; the VM is not deleted and keeps no key.
+
 ## Step 34. The Dependency map in three views
 
 From 2.2. Nothing to install: the map is built from Components and from what each Prism Central says ([Step 24](#step-24-versions-from-prism-optional)); VM traffic comes from Flow logs ([Step 28](#step-28-flow-logs-optional)).
@@ -1511,25 +1571,25 @@ A backup that was never restored is only a hope.
 
 There are two ways. **From the browser**, once the updater is set up ([below](#install-updates-from-the-browser)): you sign the update on your PC and choose it in **Maintenance, Updates**. **With `git pull`**, as here: it always works, also when the updater is not installed. Version 1.0f, which brings the updater, is installed this way.
 
-From 2.3c, a new version comes as **a bundle of its new commits**, such as `it-factory-2.4a.bundle`, pulled into your repository ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)). Your `.git/config`, your remote and your signed tags stay as they are.
+From 2.3c, a new version comes as **a bundle of its new commits**, such as `it-factory-2.4b.bundle`, pulled into your repository ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)). Your `.git/config`, your remote and your signed tags stay as they are.
 
-**1. On your PC.** Leave the bundle in your Downloads folder. These lines check it, put it in, and send it to GitLab. For version 2.4a:
+**1. On your PC.** Leave the bundle in your Downloads folder. These lines check it, put it in, and send it to GitLab. For version 2.4b:
 
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
 git checkout main
-git bundle verify /c/Users/jerem/Downloads/it-factory-2.4a.bundle
-git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.4a.bundle main
-git fetch /c/Users/jerem/Downloads/it-factory-2.4a.bundle refs/tags/v2.4a:refs/tags/v2.4a
-git push origin main v2.4a
+git bundle verify /c/Users/jerem/Downloads/it-factory-2.4b.bundle
+git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.4b.bundle main
+git fetch /c/Users/jerem/Downloads/it-factory-2.4b.bundle refs/tags/v2.4b:refs/tags/v2.4b
+git push origin main v2.4b
 ```
 
-**Check:** `git bundle verify` ends with `is okay`, and `git log --oneline -1` shows the commit of `v2.4a`.
+**Check:** `git bundle verify` ends with `is okay`, and `git log --oneline -1` shows the commit of `v2.4b`.
 
 | If it says | Then |
 |---|---|
-| `error: Repository lacks these prerequisite commits` | Your `main` is older than the version the bundle continues from (2.3c for 2.4a). Pull the bundles in between first, in order |
-| `fatal: Not possible to fast-forward, aborting.` | Your `main` has a commit of your own. `git log --oneline v2.3c..main` shows it. Keep it on a branch (`git branch mine`), then `git reset --hard v2.3c` and pull again |
+| `error: Repository lacks these prerequisite commits` | Your `main` is older than the version the bundle continues from (2.4a for 2.4b). Pull the bundles in between first, in order |
+| `fatal: Not possible to fast-forward, aborting.` | Your `main` has a commit of your own. `git log --oneline v2.4a..main` shows it. Keep it on a branch (`git branch mine`), then `git reset --hard v2.4a` and pull again |
 | `would clobber existing tag` | The tag is already there: nothing to do for that line |
 
 **2. On the server,** make a backup, then install:

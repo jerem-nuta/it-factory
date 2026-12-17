@@ -50,7 +50,10 @@ def heartbeat(s, t: dt.datetime | None = None) -> None:
     row = s.scalars(select(Setting).where(Setting.key == "copies").with_for_update()).first()
     seen = dict(row.value) if row else {}
     mine = seen.get(me(), {})
-    seen[me()] = {"v": __version__, "seen": t.isoformat(timespec="seconds"), "since": mine.get("since") if mine.get("v") == __version__ else t.isoformat(timespec="seconds")}
+    from . import crypto
+    vault = crypto.box().vault_id.hex() if crypto.is_open() or not crypto.config.READONLY else ""  # 2.4b: the vault key of this copy, by its id
+    seen[me()] = {"v": __version__, "seen": t.isoformat(timespec="seconds"), "since": mine.get("since") if mine.get("v") == __version__ else t.isoformat(timespec="seconds"),
+                  "vault": vault}
     seen = {k: v for k, v in seen.items() if t - dt.datetime.fromisoformat(v["seen"]) < FORGET}
     put_setting(s, "copies", seen)
 
@@ -61,7 +64,8 @@ def copies(s, t: dt.datetime | None = None) -> list[dict]:
     out = []
     for name, x in sorted(get_setting(s, "copies").items()):
         seen = dt.datetime.fromisoformat(x["seen"])
-        out.append({"name": name, "v": x.get("v", ""), "seen": x["seen"], "since": x.get("since", ""), "alive": t - seen < ALIVE, "me": name == me()})
+        out.append({"name": name, "v": x.get("v", ""), "seen": x["seen"], "since": x.get("since", ""), "alive": t - seen < ALIVE, "me": name == me(),
+                    "vault": x.get("vault", "")})
     return out
 
 

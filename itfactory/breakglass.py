@@ -120,11 +120,15 @@ def view(c: Ctx) -> dict:
             "code": bool(mine and mine.on), "emergencyOn": bool(get_setting(c.s, "emergency", {}).get("on")), "least": LEAST, "most": MOST}
 
 
-def _code(c: Ctx, code: str) -> None:
-    """A fresh phone code of the person making the file, used once. Five wrong codes in 15 minutes: a pause until 15 minutes after the last."""
+def fresh_code(c: Ctx, code: str, what: str = "Making this file", refused: str = "Break-glass file refused") -> None:
+    """A fresh phone code of the person, used once. Five wrong codes in 15 minutes: a pause until 15 minutes after the last.
+
+    2.4b: also for Maintenance, Keys (the vault key, the key shares) and for opening a read-only server from the primary.
+    """
     mine = c.s.get(PersonCode, c.me)
     if mine is None or not mine.on or mine.secret is None:
-        raise Stop(403, "Making this file needs your phone code, and this account has none. The emergency account cannot make it: sign in with your own maintenance account.")
+        raise Stop(403, f"{what} needs your phone code, and this account has none. The emergency account cannot "
+                        + ("make it" if what == "Making this file" else "do it") + ": sign in with your own maintenance account.")
     who, t = crypto.box().token_hash(c.me), now()
     wrong = get_setting(c.s, WRONG, {})
     times = [x for x in wrong.get(who, []) if dt.datetime.fromisoformat(x) > t - dt.timedelta(minutes=15)]
@@ -135,13 +139,16 @@ def _code(c: Ctx, code: str) -> None:
     if step is None:
         wrong[who] = times + [t.isoformat()]
         put_setting(c.s, WRONG, wrong)
-        c.audit("Break-glass file refused", "wrong phone code")
+        c.audit(refused, "wrong phone code")
         c.s.commit()
         raise Stop(400, "Wrong phone code. Check the time on your phone, and type the next code.")
     mine.last_step = step  # kept now: whatever happens next, this code cannot be used again
     wrong.pop(who, None)
     put_setting(c.s, WRONG, wrong)
     c.s.commit()
+
+
+_code = fresh_code
 
 
 def _emergency_ok(c: Ctx, password: str) -> bool:
@@ -196,14 +203,17 @@ def make(c: Ctx, body: dict) -> tuple[str, str]:
                      "passwords": [{"env": p.env, "value": box.unseal(p.secret, f"account password:{a.id}:{p.env}")} for p in pws.get(i, [])],
                      "key": box.unseal(a.secret, f"account key:{a.id}") if a.secret is not None else "", "public": a.public_key})
     key_text, key_id = _key_text()
+    vault_raw = crypto.load_vault() if master and get_setting(c.s, "vault", {}).get("on") else None  # 2.4b: both keys, once the vault has its own
     data = {"made": t.isoformat(timespec="seconds"), "madeText": _when(t), "by": c.name, "app": general(c.s)["name"], "server": str(c.request.base_url).rstrip("/"),
             "version": __version__, "accounts": rows, "master": {"key": key_text, "id": key_id, "file": "/etc/it-factory/master.key"} if master else None,
+            "vault": {"key": _b64(vault_raw), "id": crypto.vault_id(vault_raw).hex(), "file": "/etc/it-factory/vault/vault.key"} if vault_raw else None,
             "emergency": emergency or None}
     names = [accounts[i].name for i in ids]
     put_setting(c.s, KEY, {"ids": ids, "master": master, "last": {"at": t.isoformat(timespec="seconds"), "by": c.name, "n": len(ids), "ids": ids, "names": names, "master": master,
+                                                                 "vault": bool(vault_raw),
                                                                  "emergency": bool(emergency), "keyId": key_id, "marks": {i: _mark(accounts[i], pws.get(i, [])) for i in ids}}})
     c.audit("Break-glass file made", f"{len(ids)} account{'s' if len(ids) != 1 else ''}",
-            f"{', '.join(names) or 'no account'}; master key: {'yes' if master else 'no'}; emergency password: {'yes' if emergency else 'no'}")
+            f"{', '.join(names) or 'no account'}; master key: {'yes' if master else 'no'}{'; vault key: yes' if vault_raw else ''}; emergency password: {'yes' if emergency else 'no'}")
     c.s.commit()
     head = {"madeText": _when(t), "by": c.name, "n": len(ids), "master": master, "emergency": bool(emergency), "app": data["app"]}
     return f"it-factory-break-glass-{t:%Y-%m-%d}.html", page(head, seal(data, password))
@@ -370,6 +380,18 @@ SCRIPT = r"""
       s.append(dl);
       const how = 'On a new server, before anything else: sudo sh -c \'cat > ' + d.master.file + '\', paste it, press Enter, then Ctrl+D.';
       s.append(el('p', 'meta', how + ' Then restore the last backup: DEPLOYMENT, Migration 2.'));
+      v.append(s);
+    }
+    if (d.vault) {
+      const s = el('section', 'sheet');
+      s.append(el('h2', '', d.app + ' vault key'));
+      s.append(el('p', '', 'The vault has its own key: account passwords, SSH private keys and My secrets open with it. Keep it with the master key, apart from the backups.'));
+      const dl = el('dl');
+      pair(dl, 'Vault key', el('code', 'pw', d.vault.key));
+      pair(dl, 'Key id', el('code', '', d.vault.id));
+      pair(dl, 'Goes in', el('code', '', d.vault.file));
+      s.append(dl);
+      s.append(el('p', 'meta', 'On a new server, after the master key: sudo mkdir -p /etc/it-factory/vault, then sudo sh -c \'cat > ' + d.vault.file + '\', paste it, press Enter, then Ctrl+D.'));
       v.append(s);
     }
     $('lock').hidden = true;

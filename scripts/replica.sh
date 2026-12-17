@@ -10,6 +10,10 @@
 #   With your own PostgreSQL:           sudo bash scripts/replica.sh grant   (prints what the DBA runs)
 # 2.3b: Deployment and recovery (scripts/ha.sh) runs the same without questions: REPLICA_B, REPLICA_A, REPLICA_PWFILE,
 # REPLICA_PW, REPLICA_DBPW and REPLICA_YES=yes give the answers.
+# 2.4b: read-only servers (scripts/ha.sh readonly-add), each with its own account and slot ro_NAME, replication only:
+#   On the primary:                     sudo bash scripts/replica.sh readonly NAME IP      (REPLICA_A, REPLICA_PWFILE)
+#   On the read-only server:            sudo bash scripts/replica.sh ro-standby A NAME      (the password on standard input)
+#   On the primary, when it leaves:     sudo bash scripts/replica.sh readonly-off NAME
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DIR=/etc/it-factory/replication            # certificates, pg_hba.conf and the role of this server
@@ -58,15 +62,9 @@ primary() {
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj "/CN=it-factory-replication" \
       -addext "subjectAltName=IP:$A" -keyout "$DIR/server.key" -out "$DIR/server.crt" 2>/dev/null
   fi
-  cat > "$DIR/pg_hba.conf" <<EOF
-# Written by scripts/replica.sh primary. Who may connect to the database of IT Factory:
-local   all          all                          trust          # tools inside the container (backup.sh, restore.sh)
-host    all          all         127.0.0.1/32     trust          # the health check, inside the container
-host    all          itfactory     $NET  scram-sha-256  # IT Factory, on its own Docker network
-hostssl replication  replicator  $B/32  scram-sha-256  # server B, for replication only, over TLS
-EOF
-  chown 999:999 "$DIR/server.key" "$DIR/server.crt" "$DIR/pg_hba.conf"   # 999: the postgres user of the image
-  chmod 600 "$DIR/server.key" "$DIR/pg_hba.conf"
+  write_hba "$NET" "$B"
+  chown 999:999 "$DIR/server.key" "$DIR/server.crt"   # 999: the postgres user of the image
+  chmod 600 "$DIR/server.key"
   chmod 644 "$DIR/server.crt"
 
   PW=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 32)
@@ -78,23 +76,7 @@ ALTER ROLE replicator WITH REPLICATION LOGIN PASSWORD :'pw';
 SELECT pg_create_physical_replication_slot(:'slot') WHERE NOT EXISTS (SELECT FROM pg_replication_slots WHERE slot_name = :'slot');
 SQL
 
-  cat > "$OVR" <<EOF
-# Written by scripts/replica.sh primary: the database of server A sends its changes to server B ($B), over TLS.
-# Listed in COMPOSE_FILE in .env. To stop: sudo bash scripts/replica.sh off
-services:
-  db:
-    command: ["postgres", "-c", "wal_level=replica", "-c", "max_wal_senders=5", "-c", "max_replication_slots=5",
-              "-c", "max_slot_wal_keep_size=10GB",  # server B away for long: A keeps at most 10 GB for it, then B is copied again
-              "-c", "ssl=on", "-c", "ssl_cert_file=/etc/it-factory-replication/server.crt", "-c", "ssl_key_file=/etc/it-factory-replication/server.key",
-              "-c", "hba_file=/etc/it-factory-replication/pg_hba.conf"]
-    volumes:
-      - $DIR:/etc/it-factory-replication:ro,z
-    ports:
-      - "$A:5432:5432"   # this address only; pg_hba.conf lets server B in for replication, and nobody else
-    networks: [database, replication]
-networks:
-  replication: {}
-EOF
+  write_overlay "$A" "server B ($B)"
   add_file "$OVR"
   echo primary > "$DIR/role"
   echo "$B" > "$DIR/peer"
@@ -106,6 +88,51 @@ EOF
     echo "This server sends its changes to $B, over TLS."
     return 0
   fi
+  said_to_b
+}
+
+# 2.4b: who may connect: IT Factory on its network, server B (replicator), each read-only server (its own account, replication
+# only: never the app account from its address)
+write_hba() {  # NET [B]
+  local net=$1 b=${2:-} n ip
+  {
+    echo "# Written by scripts/replica.sh. Who may connect to the database of IT Factory:"
+    echo "local   all          all                          trust          # tools inside the container (backup.sh, restore.sh)"
+    echo "host    all          all         127.0.0.1/32     trust          # the health check, inside the container"
+    echo "host    all          itfactory     $net  scram-sha-256  # IT Factory, on its own Docker network"
+    if [ -n "$b" ]; then echo "hostssl replication  replicator  $b/32  scram-sha-256  # server B, for replication only, over TLS"; fi
+    if [ -s "$DIR/readonly" ]; then
+      while read -r n ip; do
+        [ -n "$n" ] && echo "hostssl replication  ro_${n//-/_}  $ip/32  scram-sha-256  # read-only server $n, for replication only (2.4b)"
+      done < "$DIR/readonly"
+    fi
+  } > "$DIR/pg_hba.conf.new"
+  chown 999:999 "$DIR/pg_hba.conf.new"
+  chmod 600 "$DIR/pg_hba.conf.new"
+  mv -f "$DIR/pg_hba.conf.new" "$DIR/pg_hba.conf"
+}
+
+write_overlay() {  # A WHO: the database here sends its changes over TLS, on address A only
+  cat > "$OVR" <<EOF
+# Written by scripts/replica.sh: the database of this server sends its changes to $2, over TLS.
+# Listed in COMPOSE_FILE in .env. To stop: sudo bash scripts/replica.sh off
+services:
+  db:
+    command: ["postgres", "-c", "wal_level=replica", "-c", "max_wal_senders=5", "-c", "max_replication_slots=5",
+              "-c", "max_slot_wal_keep_size=10GB",  # server B away for long: A keeps at most 10 GB for it, then B is copied again
+              "-c", "ssl=on", "-c", "ssl_cert_file=/etc/it-factory-replication/server.crt", "-c", "ssl_key_file=/etc/it-factory-replication/server.key",
+              "-c", "hba_file=/etc/it-factory-replication/pg_hba.conf"]
+    volumes:
+      - $DIR:/etc/it-factory-replication:ro,z
+    ports:
+      - "$1:5432:5432"   # this address only; pg_hba.conf lets the replicas in for replication, and nobody else
+    networks: [database, replication]
+networks:
+  replication: {}
+EOF
+}
+
+said_to_b() {
   cat <<EOF
 
 Server A is ready. Now on server B, with the same version of IT Factory in $PWD, setup.sh done,
@@ -129,6 +156,7 @@ standby() {
   builtin || die "Server B uses the built-in database too: COMPOSE_PROFILES=builtin-db in .env."
   [ -s "$DIR/primary.crt" ] || die "First paste the certificate printed by 'replica.sh primary' on server A."
   [ -s /etc/it-factory/master.key ] || die "Put the master key of server A in /etc/it-factory/master.key first: after a failover, it opens the data."
+  [ -s /etc/it-factory/vault/vault.key ] || echo "If the vault of server A has its own key (Maintenance, Keys), put it in /etc/it-factory/vault/vault.key too: sudo bash scripts/vault-key.sh --send on server A."
   [ "$(role)" = primary ] && die "This server is server A. Run this on server B."
   A=${REPLICA_A:-}
   [ -n "$A" ] || read -rp "Address of server A: " A
@@ -193,6 +221,9 @@ status() {
       sql -c "SELECT '  receiving: '||status||', last change '||coalesce(to_char(latest_end_time,'YYYY-MM-DD HH24:MI:SS'),'?') FROM pg_stat_wal_receiver" | grep . || echo "  Not receiving now."
       sql -c "SELECT '  behind: '||coalesce(round(extract(epoch FROM now()-pg_last_xact_replay_timestamp())::numeric,1)::text||' s since the last change applied','nothing applied yet')";;
     promoted) echo "This server was server B and is now the one in use (promoted).";;
+    readonly)  # 2.4b
+      echo "This server is a read-only server, following $(cat "$DIR/peer" 2>/dev/null)."
+      sql -c "SELECT '  receiving: '||status||', last change '||coalesce(to_char(latest_end_time,'YYYY-MM-DD HH24:MI:SS'),'?') FROM pg_stat_wal_receiver" | grep . || echo "  Not receiving now.";;
     *) echo "No streaming replication on this server.";;
   esac
 }
@@ -203,6 +234,13 @@ off() {
   [ -n "$OK" ] || read -rp "Stop sending changes to server B? Type yes: " OK
   [ "$OK" = yes ] || exit 1
   sql -v slot="$SLOT" -c "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = :'slot' AND NOT active" >/dev/null || true
+  if [ -s "$DIR/readonly" ]; then   # 2.4b: the read-only servers still stream: only server B goes
+    rm -f "$DIR/peer"
+    write_hba "$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' it-factory_database 2>/dev/null | awk '{print $1}')" ""
+    sql -c "SELECT pg_reload_conf()" > /dev/null
+    echo "Server B no longer gets the changes. The read-only servers still do."
+    return 0
+  fi
   drop_file "$OVR"
   rm -f "$OVR" "$DIR/role"
   docker compose up -d --force-recreate db
@@ -219,7 +257,131 @@ grant() {
   fi
 }
 
+# 2.4b, on the primary: a read-only server gets its own account and slot, for replication only
+readonly_add() {  # NAME IP
+  local name=${1:-} ip=${2:-} role a net pw new=0
+  [[ "$name" =~ ^[a-z][a-z0-9-]{0,31}$ ]] && ip_ok "$ip" || die "Give the name and the address of the read-only server."
+  builtin || die "A read-only server copies the built-in database. With your own PostgreSQL, use its replication."
+  [ -n "$(docker compose ps -q db)" ] || die "Start IT Factory first: sudo docker compose up -d"
+  [ "$(role)" = standby ] && die "This server is a standby: run it on the primary."
+  role=ro_${name//-/_}
+  a=${REPLICA_A:-$(ip -4 route get "$ip" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
+  ip_ok "$a" || die "No address of this server reaches $ip."
+  net=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' it-factory_database 2>/dev/null | awk '{print $1}')
+  [ -n "$net" ] || die "The network it-factory_database was not found. Start IT Factory first."
+  install -d -m 755 "$DIR"
+  touch "$DIR/readonly"
+  { grep -v "^$name " "$DIR/readonly" || true; echo "$name $ip"; } > "$DIR/readonly.new"
+  mv -f "$DIR/readonly.new" "$DIR/readonly"
+  if [ "$(role)" != primary ]; then   # the first replica of this server: TLS and the port, on the address that reaches it
+    if [ ! -s "$DIR/server.key" ] || ! grep -q "IP Address:$a$" <<< "$(openssl x509 -in "$DIR/server.crt" -noout -ext subjectAltName 2>/dev/null)"; then
+      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj "/CN=it-factory-replication" \
+        -addext "subjectAltName=IP:$a" -keyout "$DIR/server.key" -out "$DIR/server.crt" 2>/dev/null
+      chown 999:999 "$DIR/server.key" "$DIR/server.crt"
+      chmod 600 "$DIR/server.key"
+      chmod 644 "$DIR/server.crt"
+    fi
+    write_overlay "$a" "its read-only servers"
+    add_file "$OVR"
+    echo primary > "$DIR/role"
+    new=1
+  fi
+  write_hba "$net" "$(cat "$DIR/peer" 2>/dev/null || true)"
+  pw=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 32)
+  if [ "$new" = 1 ]; then docker compose up -d db; wait_db; fi
+  sql -v pw="$pw" -v r="$role" > /dev/null <<'SQL'
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'itfactory_ro') THEN CREATE ROLE itfactory_ro NOLOGIN; END IF;
+END $$;
+GRANT CONNECT ON DATABASE itfactory TO itfactory_ro;
+GRANT USAGE ON SCHEMA public TO itfactory_ro;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO itfactory_ro;
+ALTER DEFAULT PRIVILEGES FOR ROLE itfactory IN SCHEMA public GRANT SELECT ON TABLES TO itfactory_ro;
+SELECT format('CREATE ROLE %I WITH REPLICATION LOGIN', :'r') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'r') \gexec
+SELECT format('ALTER ROLE %I WITH REPLICATION LOGIN PASSWORD %L', :'r', :'pw') \gexec
+SELECT format('GRANT itfactory_ro TO %I', :'r') \gexec
+SELECT pg_create_physical_replication_slot(:'r') WHERE NOT EXISTS (SELECT FROM pg_replication_slots WHERE slot_name = :'r');
+SELECT pg_reload_conf();
+SQL
+  if [ "$new" = 1 ]; then docker compose up -d --force-recreate app > /dev/null; fi
+  if [ -n "${REPLICA_PWFILE:-}" ]; then (umask 077; printf '%s\n' "$pw" > "$REPLICA_PWFILE"); else echo "The password of $role, shown only now: $pw"; fi
+  echo "This server sends its changes to the read-only server $name ($ip), over TLS, as $role (replication and SELECT only)."
+}
+
+readonly_off() {  # NAME: its account and its slot go; with no replica left, the database is again on its network only
+  local name=${1:-} role net
+  [[ "$name" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || die "Give the name of the read-only server."
+  role=ro_${name//-/_}
+  if [ -s "$DIR/readonly" ]; then
+    grep -v "^$name " "$DIR/readonly" > "$DIR/readonly.new" || true
+    mv -f "$DIR/readonly.new" "$DIR/readonly"
+  fi
+  net=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' it-factory_database 2>/dev/null | awk '{print $1}')
+  if [ "$(role)" = primary ] && [ -n "$net" ]; then write_hba "$net" "$(cat "$DIR/peer" 2>/dev/null || true)"; fi
+  sql -v r="$role" > /dev/null <<'SQL' || true
+SELECT pg_reload_conf();
+SELECT pg_terminate_backend(active_pid) FROM pg_replication_slots WHERE slot_name = :'r' AND active;
+SQL
+  sleep 2
+  sql -v r="$role" > /dev/null <<'SQL' || true
+SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = :'r' AND NOT active;
+SELECT format('DROP ROLE %I', :'r') WHERE EXISTS (SELECT FROM pg_roles WHERE rolname = :'r') \gexec
+SQL
+  if [ "$(role)" = primary ] && [ ! -s "$DIR/peer" ] && [ ! -s "$DIR/readonly" ]; then
+    drop_file "$OVR"
+    rm -f "$OVR" "$DIR/role"
+    docker compose up -d --force-recreate db
+    wait_db
+    docker compose up -d --force-recreate app > /dev/null
+    echo "No replica left: the database of this server is again on its internal network only."
+  fi
+  echo "The read-only server $name has no account and no slot here any more."
+}
+
+# 2.4b, on the read-only server: its copy of the primary's database, read-only, as its own account; IT Factory runs here
+ro_standby() {  # A NAME: the password of ro_NAME on standard input; the certificate of A in $DIR/primary.crt
+  local a=${1:-} name=${2:-} pw role
+  ip_ok "$a" && [[ "$name" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || die "Give the address of the primary and the name of this read-only server."
+  [ -s "$DIR/primary.crt" ] || die "The certificate of the primary is missing ($DIR/primary.crt)."
+  IFS= read -r pw
+  [ -n "$pw" ] || die "No password given."
+  role=ro_${name//-/_}
+  cat > "$OVR" <<EOF
+# Written by scripts/replica.sh ro-standby: the database of this read-only server follows the primary ($a), read-only.
+# IT Factory runs here, with every change refused (docker-compose.readonly.yml).
+services:
+  db:
+    command: ["postgres", "-c", "hot_standby=on", "-c", "wal_level=replica", "-c", "hot_standby_feedback=on"]
+    volumes:
+      - $DIR:/etc/it-factory-replication:ro,z
+    networks: [database, replication]   # replication: the way out to the primary
+networks:
+  replication: {}
+EOF
+  chmod 644 "$DIR/primary.crt"
+  add_file "$OVR"
+  docker compose stop app >/dev/null 2>&1 || true
+  docker compose rm -sf db
+  docker volume rm -f it-factory_db18 >/dev/null
+  docker compose up --no-start db
+  echo "Copying the database of the primary..."
+  docker run --rm -v it-factory_db18:/var/lib/postgresql --entrypoint bash "$IMAGE" -c 'mkdir -p "$1" && chown postgres:postgres "$1" && chmod 700 "$1"' _ "$PGDATA_IN"
+  docker run --rm --user postgres --network host -v it-factory_db18:/var/lib/postgresql -v "$DIR:/etc/it-factory-replication:ro,z" -e PGPASSWORD="$pw" \
+    --entrypoint pg_basebackup "$IMAGE" -D "$PGDATA_IN" -X stream -R -S "$role" -c fast \
+    -d "host=$a port=5432 user=$role sslmode=verify-full sslrootcert=/etc/it-factory-replication/primary.crt application_name=$role"
+  echo readonly > "$DIR/role"
+  echo "$a" > "$DIR/peer"
+  docker compose up -d db
+  wait_db
+  for _ in $(seq 1 15); do
+    [ "$(sql -c 'SELECT status FROM pg_stat_wal_receiver' 2>/dev/null)" = streaming ] && { echo "The read-only server follows the primary ($a)."; return 0; }
+    sleep 2
+  done
+  die "The copy is made, but this server does not receive the changes yet: sudo bash scripts/replica.sh status"
+}
+
 case "${1:-}" in
   primary) primary;; standby) standby;; status) status;; off) off;; grant) grant;;
-  *) sed -n '2,11p' "$0"; exit 1;;
+  readonly) readonly_add "${2:-}" "${3:-}";; readonly-off) readonly_off "${2:-}";; ro-standby) ro_standby "${2:-}" "${3:-}";;
+  *) sed -n '2,15p' "$0"; exit 1;;
 esac

@@ -16,6 +16,16 @@ DATABASE_URL = os.environ.get("ITFACTORY_DATABASE_URL", "").strip()
 
 # The only secret that is never in the database.
 KEY_FILE = os.environ.get("ITFACTORY_KEY_FILE", "/run/secrets/master.key")
+VAULT_KEY_FILE = os.environ.get("ITFACTORY_VAULT_KEY_FILE", "/run/secrets/vault/vault.key")  # 2.4b: the vault key, full servers only
+READONLY = os.environ.get("ITFACTORY_READONLY", "") == "1"  # 2.4b: a read-only server: no key on its disk, every change refused
+KEEPER_SOCKET = os.environ.get("ITFACTORY_KEEPER_SOCKET", "/run/keeper/keeper.sock")  # 2.4b: the keeper of a read-only server
+READONLY_NAME = os.environ.get("ITFACTORY_READONLY_NAME", "").strip()  # 2.4b: its name, as added on the primary
+PRIMARY_URL = os.environ.get("ITFACTORY_PRIMARY_URL", "").strip()  # 2.4b: where it asks for its keys
+PRIMARY_CA = os.environ.get("ITFACTORY_PRIMARY_CA", "/etc/it-factory/readonly/primary-ca.pem")  # 2.4b: the CA that signed the primary
+READONLY_IDENTITY = os.environ.get("ITFACTORY_READONLY_IDENTITY", "/etc/it-factory/readonly/identity.pem")  # 2.4b: signs its asks; no key
+LOCAL_DATABASE_URL = os.environ.get("ITFACTORY_LOCAL_DATABASE_URL", "").strip()  # 2.4b: sign-ins and Activity of a read-only server
+READONLY_TLS_CERT = os.environ.get("ITFACTORY_READONLY_TLS_CERT", "/etc/it-factory/readonly/tls.crt")  # 2.4b: its own name, its own certificate
+READONLY_TLS_KEY = os.environ.get("ITFACTORY_READONLY_TLS_KEY", "/etc/it-factory/readonly/tls.key")
 
 DATA_DIR = os.environ.get("ITFACTORY_DATA", "/data")
 # Shared with the updater service of the server (scripts/install-updater.sh). Without it, Administration, Updates says so.

@@ -18,7 +18,24 @@ log = logging.getLogger("itfactory")
 
 
 def prepare() -> None:
-    """Check the master key, then create or upgrade the tables."""
+    """Check the master key, then create or upgrade the tables.
+
+    2.4b: a read-only server has no key and never changes the tables: its copy of the database is read as it streams, and its
+    sign-ins, sessions and Activity go to its local database (readonly.py).
+    """
+    if config.READONLY:
+        from . import readonly
+        if not config.LOCAL_DATABASE_URL:
+            raise RuntimeError("A read-only server needs ITFACTORY_LOCAL_DATABASE_URL: its own database for sign-ins and Activity (scripts/ha.sh readonly-add sets it).")
+        engine = db.connect()
+        local = readonly.prepare_local(config.LOCAL_DATABASE_URL)
+        db.db.make.configure(bind=engine, binds=readonly.binds(local))
+        readonly.guard(db.db.make)
+        with db.session() as s:
+            host = get_setting(s, "host", {}).get("name")
+            if host:
+                config.HOST = host
+        return
     crypto.box()
     engine = db.connect()
     db.migrate(engine)
@@ -49,6 +66,10 @@ def new_context(cert: str, key: str) -> ssl.SSLContext:
 
 
 def _settings() -> tuple[dict, dict, str]:
+    if config.READONLY:  # 2.4b: its own name and certificate, files on its disk (scripts/ha.sh readonly-add): no key needed
+        with open(config.READONLY_TLS_CERT, encoding="ascii") as f, open(config.READONLY_TLS_KEY, encoding="ascii") as k:
+            cert, key = f.read(), k.read()
+        return {"mode": "https", "https": config.HTTPS_PORT}, {"id": "readonly:" + str(hash(cert)), "cert": cert, "exp": ""}, key
     with db.session() as s:
         tls = get_setting(s, "tls")
         return general(s), tls, secret_setting(s, "tls") if tls else ""
@@ -118,6 +139,11 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     prepare()
+    if config.READONLY:  # 2.4b: nothing that changes runs on a read-only server; it asks for its keys and reports
+        from . import readonly
+        readonly.start()
+        asyncio.run(run())
+        return
     from . import hoststats, relay, scanner, tasks
     tasks.sweep(mine=True)  # what this server ran before it stopped: repaired, or taken over
     scanner.scheduler()  # Automatic scans, when an admin turns them on

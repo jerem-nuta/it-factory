@@ -413,6 +413,41 @@ def record(b: Browser, paths: list[str]) -> dict:
     return out
 
 
+def two_four_b(monkeypatch, tmp_path) -> dict:
+    """2.4b: the vault has its own key, three key shares, and mirror-1 asks for its keys after a restart (locked 12 minutes: the alarm)."""
+    import base64
+
+    from itfactory import config, crypto, keys
+    from itfactory.tables import ReadonlyServer, now
+    vfile = tmp_path / "vault.key"
+    vfile.write_text(crypto.new_key())
+    monkeypatch.setattr(config, "VAULT_KEY_FILE", str(vfile))
+    crypto.forget()
+    with db.session() as s:
+        keys.give_vault_key(s, "Jérémie Moreau")
+        keys.make_shares(s, "Jérémie Moreau", ["jeremie@local", "a.martin", "s.dubois"])  # shown once, never recorded
+        me = keys.identity()
+        s.add(ReadonlyServer(name="mirror-1", address="10.70.12.20", idpub=base64.b64encode(keys.pub_raw(me.public_key())).decode(), slot="ro_mirror_1",
+                             meta={"site": "DC2 · Lyon", "dns": "mirror-1.emeagso2026.local", "auto": False}))
+        s.commit()
+    from starlette.testclient import TestClient
+
+    from conftest import APP
+    c = TestClient(APP, base_url="https://it-factory.test", headers={"X-It-Factory": "1"})
+    one = keys.OneTime()
+    asked = ok(c.post("/api/readonly/ask", json=keys.signed(me, {"server": "mirror-1", "at": now().isoformat(timespec="seconds"), "pub": one.public(), "why": "restart",
+                                                                   "version": "2.4b"})))
+    from itfactory.tables import ReadonlyAsk
+    with db.session() as s:  # it came from its registered address (the test client has none)
+        a = s.get(ReadonlyAsk, asked["id"])
+        a.pub = {**a.pub, "from": "10.70.12.20"}
+        s.commit()
+    since = (now() - dt.timedelta(minutes=12)).isoformat(timespec="seconds")
+    ok(c.post("/api/readonly/status", json=keys.signed(me, {"server": "mirror-1", "at": now().isoformat(timespec="seconds"), "open": False, "vault": False, "left": 0,
+                                                             "reason": "", "lockedSince": since})))
+    return {"maint": ["/api/keys"]}
+
+
 def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "me", lambda: "it-factory-1")  # the server of the sample lab, whatever the name of this machine
     monkeypatch.setattr(prismnet, "INLINE", True)
@@ -435,9 +470,10 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     two_three(admin, maint)
     c23 = two_three_c(admin, maint)
     c24 = two_four_a(admin)
+    c24b = two_four_b(monkeypatch, tmp_path)
     adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"] + c24["admin"]
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more + c23["user"] + c24["user"]),
-            "maint": record(maint, adm + GETS_MAINT + c23["maint"]) | directory_answers(ids["dir"])}
+            "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     for role, rec in data.items():

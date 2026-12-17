@@ -236,3 +236,29 @@ class Sender:
 
 sender = Sender()
 
+
+def send_now(who: str, ip: str, action: str, target: str = "", detail: str = "") -> bool:
+    """2.4b: one line sent at once, and waited for: a password shown on a read-only server. False when syslog is off or cannot take it.
+
+    Over TLS or TCP the line is in the hands of the syslog server when this returns True; over UDP nothing answers, so True
+    means only that it left (DEPLOYMENT: use TLS for a read-only server).
+    """
+    from .tables import now
+    if sender.conf is None:
+        try:
+            sender.load()
+        except Exception:  # noqa: BLE001  no database, no key: no syslog, so no password
+            return False
+    conf = sender.conf
+    if not conf or not conf.get("on"):
+        return False
+    try:
+        link = Link(conf, sender.key, sender.cas)
+        try:
+            link.send(line(conf, now(), who, ip, action, target, detail))
+        finally:
+            link.close()
+    except (OSError, ValueError):
+        return False
+    return True
+

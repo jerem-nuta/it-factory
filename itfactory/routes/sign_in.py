@@ -278,6 +278,8 @@ def login_code(body: CodeIn, request: Request, response: Response):
             raise Stop(403, NO_RIGHT, again=True)
         mine, codes, how = s.get(PersonCode, p.person), [], "phone code"
         if p.secret:  # set up now
+            if config.READONLY:  # 2.4b: a read-only server writes nothing into the copy of the database
+                raise Stop(409, f"Set up your phone code on the primary first ({config.PRIMARY_URL or 'the usual address of IT Factory'}), then sign in here again.")
             secret = box.unseal(p.secret, "pending_sign_in.secret")
             step = totp.check(secret, body.code)
             if step is not None:

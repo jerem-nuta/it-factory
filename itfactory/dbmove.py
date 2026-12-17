@@ -179,7 +179,7 @@ def backup(engine: Engine, password: str) -> bytes:
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
         content = {t.name: {"columns": [x.name for x in t.columns], "rows": [[_plain(v) for v in row] for row in c.execute(select(t))]} for t in TABLES}
     data = {"app": "itfactory", "made": dt.datetime.now(dt.timezone.utc).isoformat(), "revision": db.revision(engine),
-            "key": crypto.box().key_id.hex(), "content": content}
+            "key": crypto.box().key_id.hex(), "vault": crypto.box().vault_id.hex() if crypto.VAULT_ON else "", "content": content}
     return crypto.lock(gzip.compress(json.dumps(data, ensure_ascii=False).encode(), 6), password)
 
 
@@ -192,6 +192,9 @@ def read_backup(data: bytes, password: str) -> dict:
         raise Refused("This is not an IT Factory backup file.") from None
     if out.get("key") != crypto.box().key_id.hex():
         raise Refused("This backup was made with another master key. Install that key first, then restore.")
+    if out.get("vault") and out["vault"] != crypto.box().vault_id.hex():  # 2.4b: the vault had its own key
+        raise Refused("In this backup the vault has its own key: put that vault key in /etc/it-factory/vault/vault.key first (from the break-glass file), "
+                      "start IT Factory again, then restore.")
     if out.get("revision") != db.newest_revision():
         raise Refused("This backup was made by another version of IT Factory. Restore it with that version, then update.")
     return out
@@ -224,6 +227,14 @@ PLACES = {  # how each encrypted value is tied to the place it is stored in
 }
 
 
+def _re(old: crypto.Box, new: crypto.Box, v, place: str) -> bytes:
+    """A sealed value under the new master key; one sealed with the vault key (2.4b) stays as it is: that key does not change."""
+    v = bytes(v)
+    if v[:1] == crypto.VAULT:
+        return v
+    return new.seal_master(old.unseal_bytes(v, place), place)
+
+
 def _again(t: Table, row: dict, old: crypto.Box, new: crypto.Box) -> dict:
     """The encrypted values of one row, encrypted again with the new key."""
     out = {}
@@ -236,14 +247,14 @@ def _again(t: Table, row: dict, old: crypto.Box, new: crypto.Box) -> dict:
         elif isinstance(typ, Names):
             out[col.name] = [new.name(old.unname(x)) for x in v]
         elif isinstance(typ, Sealed):
-            out[col.name] = new.seal(old.unseal(v, typ.place), typ.place)
+            out[col.name] = _re(old, new, v, typ.place)
     if t.name == "person_code":  # tied to the person, whose name is itself encrypted
         who = old.unname(row["person"])
         for col, place in (("secret", f"person_code:{who}"), ("next", f"person_code.next:{who}")):
             if row.get(col) is not None:
                 out[col] = new.seal(old.unseal(row[col], place), place)
     elif "secret" in t.c and row.get("secret") is not None:
-        out["secret"] = new.seal(old.unseal(row["secret"], PLACES[t.name](row)), PLACES[t.name](row))
+        out["secret"] = _re(old, new, row["secret"], PLACES[t.name](row))
     for table, col, place in (("project_file", "data", "project file"), ("project_request_file", "data", "request file"), ("licence", "file_data", "licence file")):
         if t.name == table and row.get(col) is not None:
             out[col] = new.seal_bytes(old.unseal_bytes(row[col], f"{place}:{row['id']}"), f"{place}:{row['id']}")
