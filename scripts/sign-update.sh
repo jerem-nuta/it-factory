@@ -48,5 +48,5 @@ mkdir -p "$OUT"
 git bundle create "$OUT/it-factory-$VER-signed.bundle" "release-$VER" "^$PREV"
 echo
 echo "Signed: $OUT/it-factory-$VER-signed.bundle (for a server on ${PREV#v}, or on any version after it)."
-echo "Upload it in Administration, Updates. Keep GitLab in step too:"
+echo "Upload it in Maintenance, Updates. Keep GitLab in step too:"
 echo "  git push origin main v$VER release-$VER"

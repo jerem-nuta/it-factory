@@ -220,24 +220,44 @@ You see `/data/docker` with `name=selinux`, then `RequiresMountsFor=/data`, then
 
 Is your address different? Use yours instead, here and in 2.2.
 
-**2.2 Send the code.** On your PC, the Git folder and the code are apart (2.2): `Documents/NUTANIX/it-factory/.git` holds the history, `Documents/NUTANIX/it-factory/sources` the code. Unzip the sources zip you received (`it-factory-2.2-sources.zip`) into `Documents/NUTANIX/it-factory`: it makes `sources`. Then, in Git Bash, once:
+**2.2 Send the code.** On your PC, IT Factory is one Git repository with its whole history: `C:\Users\jerem\Documents\NUTANIX\it-factory\it-factory` (from 2.3c; until 2.3b, `.git` and the code in `sources` were apart, and that layout is no longer used). Each new version then comes as a small bundle of its new commits, pulled into it: [Each new version](#each-new-version). The commands work in Git Bash and in MSYS2 UCRT64: the paths are written in full, because `~` is not the same folder in both.
+
+> **Never unzip a handover into this folder.** It would replace `.git/config` (your remote and your name) and could drop your signed `release-*` tags. Unzip each handover in a folder of its own, such as `C:\Users\jerem\Documents\NUTANIX\handover-2.3c`, or copy only its `documents` folder.
+
+**If your GitLab project already holds IT Factory** (it shows `main` and the tag `v2.3b` or later), clone it. Do not run `git init`: that starts a second history, and the next bundles would not fit it.
 
 ```bash
-cd ~/Documents/NUTANIX/it-factory
-git init -b main
-git config core.worktree ../sources
+mkdir -p /c/Users/jerem/Documents/NUTANIX/it-factory
+cd /c/Users/jerem/Documents/NUTANIX/it-factory
+git clone git@gitlab.myhomelab.local:jerem/it-factory.git
+cd it-factory
+git config user.name "admin"
+git config user.email "admin@emeagso2026.local"
 git config core.autocrlf false
 git config core.filemode false
-git add -A
-git commit -m "IT Factory 2.2"
-git tag v2.2
-git remote add origin git@gitlab.myhomelab.local:jerem/it-factory.git
-git push -u origin main v2.2
+git log --oneline -1 v2.3b
 ```
 
-The tag `v2.2` names this version: `scripts/sign-update.sh` signs the next one from it ([Install updates from the browser](#install-updates-from-the-browser)).
+It holds the versions you pushed. A newer one comes as a bundle: pull it as in [Install a new version](#install-a-new-version).
 
-For each new version, such as 2.2a: delete what is in `sources`, unzip the new zip in the same place, then `cd ~/Documents/NUTANIX/it-factory && git add -A && git commit -m "IT Factory 2.2a" && git tag v2.2a && git push origin main v2.2a`. Git sees the files that changed, the new ones and the ones gone.
+**If it is a new, empty project,** start from the `it-factory` folder of the handover: it holds the whole history. Unzip the handover first (Windows has `tar`, MSYS2 has no `unzip` by default):
+
+```bash
+mkdir -p /c/Users/jerem/Documents/NUTANIX/handover-2.3c /c/Users/jerem/Documents/NUTANIX/it-factory
+cd /c/Users/jerem/Documents/NUTANIX/handover-2.3c
+/c/Windows/System32/tar.exe -xf /c/Users/jerem/Downloads/it-factory-handover-2.3c.zip
+cp -r it-factory /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
+cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
+git checkout main
+git config user.name "admin"
+git config user.email "admin@emeagso2026.local"
+git config core.autocrlf false
+git config core.filemode false
+git remote remove origin 2>/dev/null; git remote add origin git@gitlab.myhomelab.local:jerem/it-factory.git
+git push -u origin main 'refs/tags/v*'
+```
+
+`user.email` names you in GitLab and signs the updates ([Install updates from the browser](#install-updates-from-the-browser)): keep the same one. The tag `v2.3c` names this version: `scripts/sign-update.sh` signs the next one from it.
 
 Your PC needs its own SSH key in GitLab first: see [Your PC's key](#your-pcs-key).
 
@@ -247,6 +267,8 @@ Your PC needs its own SSH key in GitLab first: see [Your PC's key](#your-pcs-key
 | `The project you were looking for could not be found` | The project does not exist, its address is different, or your account may not use it. `ssh -T git@gitlab.myhomelab.local` shows your account |
 | `Permission denied (publickey)` | Your SSH key is not in GitLab. Add it there, in your preferences |
 | `rejected ... (fetch first)` | The project is not empty, usually because GitLab created a README. See [Start a new GitLab project](#start-a-new-gitlab-project) |
+| `cannot chdir to '../sources'` | That is the layout of 2.2. In that folder, `git config --unset core.worktree`, or start again from a clone as above |
+| `tar.exe: Error opening archive` | The zip is not in `C:\Users\jerem\Downloads`, or has another name: `ls /c/Users/jerem/Downloads/*.zip` |
 
 > **Do not push into an older project with other commits.** Git would mix both histories. Use a new empty project, and keep the old one or delete it ([Delete](#delete)).
 
@@ -985,7 +1007,7 @@ To show IT Factory with no server (on a laptop, in a meeting), open `samples/it-
 **For the developer:** the sample lab is made by `tests/make_demo.py`, on an empty test database like the tests (its name must contain `test`: everything in it is erased). After a change of the interface or the API, make it again, then build:
 
 ```bash
-cd ~/Documents/NUTANIX/it-factory/sources
+cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
 read -rp "Empty test database, such as postgresql://itfactory:itfactory@localhost:5432/itfactory_test: " TDB
 TEST_DATABASE_URL="$TDB" python -m pytest -q -p no:cacheprovider tests/make_demo.py
 cd frontend && npm run build
@@ -1409,14 +1431,26 @@ A backup that was never restored is only a hope.
 
 There are two ways. **From the browser**, once the updater is set up ([below](#install-updates-from-the-browser)): you sign the update on your PC and choose it in **Maintenance, Updates**. **With `git pull`**, as here: it always works, also when the updater is not installed. Version 1.0f, which brings the updater, is installed this way.
 
-From 2.2, a new version comes as **a zip of its sources**, such as `it-factory-2.3a-sources.zip`, unpacked into `sources` on your PC as in [step 2.2](#step-2-put-the-code-on-gitlab-or-github): the Git folder `.git` stays apart, with the address of your GitLab, so a new zip never loses it. Until 2.1, each version came as a complete folder and a `.bundle` pulled into it; the commands below are for that older layout.
+From 2.3c, a new version comes as **a bundle of its new commits**, such as `it-factory-2.3c.bundle`, pulled into your repository ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)). Your `.git/config`, your remote and your signed tags stay as they are.
 
-**1. On your PC.** Leave the update in your Downloads folder. In your `it-factory` folder, these two lines put it in and send it to GitLab. For version 1.5b, for example:
+**1. On your PC.** Leave the bundle in your Downloads folder. These lines check it, put it in, and send it to GitLab. For version 2.3c:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/it-factory-1.5b-update.bundle" main
-git push origin main v1.5a v1.5b
+cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
+git checkout main
+git bundle verify /c/Users/jerem/Downloads/it-factory-2.3c.bundle
+git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.3c.bundle main
+git fetch /c/Users/jerem/Downloads/it-factory-2.3c.bundle refs/tags/v2.3c:refs/tags/v2.3c
+git push origin main v2.3c
 ```
+
+**Check:** `git bundle verify` ends with `is okay`, and `git log --oneline -1` shows the commit of `v2.3c`.
+
+| If it says | Then |
+|---|---|
+| `error: Repository lacks these prerequisite commits` | Your `main` is older than the version the bundle continues from (2.3b for 2.3c). Pull the bundles in between first, in order |
+| `fatal: Not possible to fast-forward, aborting.` | Your `main` has a commit of your own. `git log --oneline v2.3b..main` shows it. Keep it on a branch (`git branch mine`), then `git reset --hard v2.3b` and pull again |
+| `would clobber existing tag` | The tag is already there: nothing to do for that line |
 
 **2. On the server,** make a backup, then install:
 
@@ -1444,14 +1478,18 @@ From 1.0f. IT Factory cannot change its own files: its container is read-only. A
 
 ### Once: set it up
 
-**1. On your PC,** in your `it-factory` folder (Git Bash on Windows), once your folder has 1.0f:
+**1. On your PC,** in your repository (Git Bash or MSYS2 UCRT64), once:
 
 ```bash
+cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
+git config user.email
 bash scripts/sign-update.sh --new-key
 bash scripts/sign-update.sh --server-line
 ```
 
-The first line creates your signing key. Choose a passphrase: Git asks for it each time you sign. **Save a copy** of `~/.ssh/it-factory-release` in a safe place that is not the server: without it, nobody can sign updates for your server any more (you would then make a new key and replace the line on the server). The second line prints a command that starts with `echo 'jerem`.
+The first line must say `admin@emeagso2026.local`: the key is named after it (set it as in [step 2.2](#step-2-put-the-code-on-gitlab-or-github)).
+
+`--new-key` creates your signing key. Choose a passphrase: Git asks for it each time you sign. **Save a copy** of `~/.ssh/it-factory-release` in a safe place that is not the server: without it, nobody can sign updates for your server any more (you would then make a new key and replace the line on the server). The second line prints a command that starts with `echo 'jerem`.
 
 **2. On the server,** paste the line it printed. Then:
 
@@ -1473,15 +1511,18 @@ sudo docker compose up -d
 
 ### Each new version
 
-**1. On your PC,** pull the bundle as usual, sign it, and keep GitLab in step. For version 1.5b, for example:
+**1. On your PC,** pull the bundle, sign it, and keep GitLab in step. For version 2.3c:
 
 ```bash
-git pull --no-rebase --no-edit --tags "$HOME/Downloads/it-factory-1.5b-update.bundle" main
-bash scripts/sign-update.sh 1.5b
-git push origin main v1.5b release-1.5b
+cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
+git checkout main
+git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.3c.bundle main
+git fetch /c/Users/jerem/Downloads/it-factory-2.3c.bundle refs/tags/v2.3c:refs/tags/v2.3c
+ITFACTORY_OUT=/c/Users/jerem/Downloads bash scripts/sign-update.sh 2.3c
+git push origin main v2.3c release-2.3c
 ```
 
-The second line writes `it-factory-1.5b-signed.bundle` in your Downloads folder. That is the file to upload: the `-update.bundle` I send you is not signed, and the server refuses it.
+The fifth line asks for the passphrase of your signing key, and writes `it-factory-2.3c-signed.bundle` in `C:\Users\jerem\Downloads`. That is the file to upload: the bundle I send you is not signed, and the server refuses it. Sign in the same shell where you made the key (`~/.ssh/it-factory-release` is not the same folder in Git Bash and in MSYS2).
 
 **When the server is several versions behind** (from 2.0a): a signed file continues from the version just before it, so a server on 1.8a would need 1.9, 1.9a, 1.9b and 2.0 first. Instead, give the version the server has now, and sign one file that goes there in one step:
 
@@ -1491,7 +1532,7 @@ bash scripts/sign-update.sh 2.0a --from 1.8a
 
 It works on a server on 1.8a or on any version after it. The version in use is in **Maintenance, Updates**, under **This server**. The migrations in between run when IT Factory starts, in order.
 
-**2. In IT Factory:** **Maintenance, Updates**, **Update file**, choose `it-factory-1.5b-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
+**2. In IT Factory:** **Maintenance, Updates**, **Update file**, choose `it-factory-2.3c-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
 
 | Check | Refused when |
 |---|---|
@@ -1500,7 +1541,7 @@ It works on a server on 1.8a or on any version after it. The version in use is i
 | Signed by an allowed key | It is not signed, or by a key that is not in `/etc/it-factory/update-signers` |
 | Version | The signed tag and the code inside say different versions |
 
-When all four pass, the page shows what is new. Press **Install 1.5b**. The updater makes a backup, moves the code to the signed version, builds it, restarts IT Factory and runs `check.sh`. The page follows each step, and goes on by itself while IT Factory restarts. Then press **Open the new version**.
+When all four pass, the page shows what is new. Press **Install 2.3c**. The updater makes a backup, moves the code to the signed version, builds it, restarts IT Factory and runs `check.sh`. The page follows each step, and goes on by itself while IT Factory restarts. Then press **Open the new version**.
 
 **If the new version fails its checks,** the updater goes back by itself: the code of before, and the backup made just before. The page says so. Nothing is lost.
 
@@ -1949,7 +1990,7 @@ For an update, change the version in `.env` and run the last three lines again.
 
 | Copy | Where | Who changes it |
 |---|---|---|
-| Your PC | `~/Documents/NUTANIX/it-factory`: the Git folder `.git`, and the code in `sources` (step 2.2) | You. A new version comes in as a zip unpacked into `sources`, then a commit |
+| Your PC | `C:\Users\jerem\Documents\NUTANIX\it-factory\it-factory`: one repository with the whole history (step 2.2) | You. A new version comes in as a bundle pulled into `main` |
 | GitLab | `git@gitlab.myhomelab.local:jerem/it-factory.git` | Only your pushes |
 | The server | `/opt/it-factory` | Nobody by hand: it reads GitLab with a read-only key, or takes the updates you signed, through **Maintenance, Updates** |
 
@@ -2056,7 +2097,7 @@ git status -sb
 | `## main...origin/main [ahead 19, behind 1]` | Both changed | Look first: `git log --oneline main..origin/main` |
 | `## main` alone | Your folder does not know GitLab | `git remote add origin git@gitlab.myhomelab.local:jerem/it-factory.git`, then `git fetch origin` |
 
-**A new version:** with the Git folder apart from the code (step 2.2), empty `sources`, unpack the new zip there, then `git add -A`, commit and push: the GitLab address stays in `.git`. In a folder where the code and `.git` are together, pull the bundle instead, never replace the folder with a new zip: a new zip has no GitLab address, and `git push` then says `No configured push destination` (add the address back as in the last line of the table).
+**A new version:** pull its bundle into `main`, as in [Each new version](#each-new-version). Never replace the folder with a handover or a zip: they have no GitLab address, and `git push` then says `No configured push destination` (add the address back as in the last line of the table).
 
 **On the server**, never change files in `/opt/it-factory`. If `git pull` says that local files would be overwritten, or after a forced push on GitLab:
 
