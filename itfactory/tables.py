@@ -263,6 +263,9 @@ class Subnet(Base):
     stretch: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
     # given through a demand: {"demand", "num", "to", "at", "by"}; empty when not given that way
     given: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
+    # 2.3c, Disaster recovery: where it recovers when its own range is not on the recovery site, paired once by an admin:
+    # {"to": the name of the subnet on the recovery cluster, "test": the name of its test subnet, "by", "at"}
+    recovers: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
 
 
 class IpAddress(Base):
@@ -900,3 +903,38 @@ class PlaceLink(Base):
 
 
 CONTENT += [Place, PlaceLink]
+
+
+class DrRequest(Base):
+    """2.3c: a request about a recovery plan: a new plan, VMs added to a plan, or a VM taken out of one by its owner.
+
+    A new plan and VMs added always wait for an admin who is not the asker (Jerem, 16 December 13:42: "recovery plan is always
+    based on an approval and business justification"); then IT Factory checks and writes in Prism Central (a task). A VM taken
+    out by its owner needs no approval (13:44), only a reason. The justification, the reason and the names are encrypted.
+    """
+    __tablename__ = "dr_request"
+    id: Mapped[str] = Id()
+    num: Mapped[int] = mapped_column(Integer, unique=True)  # shown as DR-0012
+    kind: Mapped[str] = mapped_column(String(4))  # new, add, out
+    who: Mapped[str] = mapped_column(Name(), index=True)
+    who_name: Mapped[str] = mapped_column(Sealed("dr_request.who_name"), default="")
+    plan: Mapped[str] = mapped_column(String(80))  # the name of the recovery plan
+    plan_id: Mapped[str] = mapped_column(String(64), default="")  # its uuid in Prism Central, once it exists
+    pc: Mapped[str] = mapped_column(String(32))  # the Prism Central where the VMs run (a component id)
+    to_pc: Mapped[str] = mapped_column(String(32), default="")  # the Prism Central where they start after a disaster
+    to_cls: Mapped[list] = mapped_column(Json, default=list)  # the recovery clusters (component ids)
+    cat: Mapped[dict] = mapped_column(Json, default=dict)  # {"key", "value", "new": the value does not exist yet}
+    vms: Mapped[list] = mapped_column(Json, default=list)  # [{"cl", "id", "n", "tier"}]
+    order: Mapped[str] = mapped_column(String(5), default="tier")  # tier (AppTier gives the start order) or all
+    tests: Mapped[bool] = mapped_column(Boolean, default=True)  # test subnets too
+    policy: Mapped[str] = mapped_column(String(80), default="")  # the protection policy the category is added to, or empty
+    why: Mapped[str] = mapped_column(Sealed("dr_request.why"), default="")
+    st: Mapped[str] = mapped_column(String(9), default="wait", index=True)  # wait, writing, written, failed, refused, cancelled
+    by: Mapped[str] = mapped_column(Name(), default="")  # the admin who answered
+    reason: Mapped[str] = mapped_column(Sealed("dr_request.reason"), default="")
+    steps: Mapped[list] = mapped_column(Json, default=list)  # [{"what", "detail", "state", "note"}]: what IT Factory writes, and how it went
+    at: Mapped[dt.datetime] = When()
+    changed: Mapped[dt.datetime] = When()
+
+
+CONTENT += [DrRequest]

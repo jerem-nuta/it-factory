@@ -165,6 +165,6 @@ def test_a_1_4_database_is_upgraded_without_losing_anything(admin, user):
         command.downgrade(db._alembic(c), "0010")
     assert db.revision(engine) == "0010" and "booking" not in inspect(engine).get_table_names()
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0021"
+    assert db.revision(engine) == db.newest_revision() == "0022"
     assert keep(admin.state()) == before and keep(user.state()) == before_user
     assert user.state()["book"]["list"] == [] and user.state()["book"]["opts"][0] == "NKP (Kubernetes)"

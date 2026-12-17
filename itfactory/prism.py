@@ -804,6 +804,7 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
         return {"name": x["name"], "vlan": x["vlan"], "cidr": x["cidr"], "type": x["type"], "ips": ips} if x else {"name": sub[:8], "vlan": "", "cidr": "", "type": "", "ips": ips}
     for cid, e in targets.items():
         meta = dict(e.meta or {})
+        meta["ext"] = cid  # 2.3c: its uuid in Prism, to find it in recovery plans and protection policies
         if pc.kind == "Prism Central":
             meta["pc"] = pc.id  # the dependency map by levels puts the cluster under the Prism Central that manages it
         cap, sto = dict(meta.get("cap") or {}), dict(meta.get("sto") or {})
@@ -858,6 +859,9 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
         if sto:
             meta["sto"] = sto
         e.meta = meta
+    own = next((x["id"] for x in got["clusters"] if x.get("pc") and x.get("id")), "")
+    if own and pc.kind == "Prism Central" and (pc.meta or {}).get("ext") != own:  # 2.3c: its own uuid, which recovery plans use for its availability zone
+        pc.meta = {**(pc.meta or {}), "ext": own}
     for part, k in PC_PARTS.items():  # 2.3c: security policies, last recovery points, recovery plans
         if got.get(k) is not None:
             kept = got[k]

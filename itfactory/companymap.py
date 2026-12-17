@@ -130,6 +130,14 @@ class World:
         """A VM of this person: its Prism owner is them, or its project has the name of one of their teams."""
         return self.admin or (bool(self.login) and login_of(v.get("o", "")) == self.login) or (str(v.get("pj") or "").lower() in self.my_names)
 
+    def login_match(self, v: dict) -> bool:
+        """This person is the owner of the VM in Prism Central."""
+        return bool(self.login) and login_of(v.get("o", "")) == self.login
+
+    def vm_own(self, v: dict) -> bool:
+        """The VM is theirs, admin or not: its owner, or its project is one of their teams (My applications)."""
+        return self.login_match(v) or str(v.get("pj") or "").lower() in self.my_names
+
     def el_mine(self, e: Element) -> bool:
         """A component of one of their teams (every one for admins)."""
         return self.admin or (bool(e.team) and e.team in self.my_teams)

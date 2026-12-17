@@ -11,6 +11,7 @@ import { LevelMap } from './levels.js';
 import { RunView, NeedView, TalkView, ClusterPage, VmPage, capLines } from './views22.js';
 import { WorldMap } from './world.js';
 import { PlacesEditor } from './places.js';
+import { DrView } from './dr.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
 const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Maintenance', 'Logs'];
@@ -46,6 +47,7 @@ const RED = [
 ];
 const TITLES = {
   Places: 'Places and links',
+  Recovery: 'Disaster recovery',
   Deployment: 'Deployment and recovery',
   Logs: 'Logs',
   FirstStart: 'First start',
@@ -13367,6 +13369,12 @@ const syForm = (y) => ({
   certName: y.cert ? 'kept' : '',
 });
 // 2.3: Administration, DNS. Namespaces: a domain, its DNS servers, the subnets whose scans ask them.
+// 2.3c: Disaster recovery, for everyone (admins see the plans, the pairs, the requests to answer and the settings)
+class Recovery extends Base {
+  renderVals() {
+    return { drView: h(DrView, { key: 'dr', call, me: me(), accounts: S.accounts || [], toast }) };
+  }
+}
 // 2.3c: Administration, Places and links (the map of the whole company)
 class Places extends Base {
   renderVals() {
@@ -18923,6 +18931,7 @@ class Replication extends Base {
 
 const PAGES = {
   Places,
+  Recovery,
   Deployment,
   Logs,
   FirstStart,
