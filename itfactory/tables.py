@@ -409,6 +409,7 @@ class ProjectRequest(Base):
     project_id: Mapped[str] = mapped_column(String(32), default="")
     objective: Mapped[str] = mapped_column(Text, default="")
     urls: Mapped[str | None] = mapped_column(Sealed("project_request.urls"), default="[]")  # JSON list of {name, url}; empty before 1.0b
+    use: Mapped[dict] = mapped_column(Json, default=dict)  # 2.3c: a business use case: who, rto, rpo, envs, needed (Business view)
     at: Mapped[dt.datetime] = When()
 
 

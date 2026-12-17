@@ -14,6 +14,7 @@ import { PlacesEditor } from './places.js';
 import { DrView } from './dr.js';
 import { StorageView, BackupsView } from './stores.js';
 import { NdbSetup } from './ndb.js';
+import { BusinessView } from './business.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
 const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Maintenance', 'Logs'];
@@ -49,6 +50,7 @@ const RED = [
 ];
 const TITLES = {
   Places: 'Places and links',
+  Business: 'Business view',
   Storage: 'Storage',
   Backups: 'Backup and replication',
   Recovery: 'Disaster recovery',
@@ -1054,6 +1056,8 @@ class Base extends React.Component {
       adMenu: !!(S.adpw && S.adpw.mine),
       roleLabel: S.me.emergency ? 'Admin, emergency account' : S.me.local ? 'Admin, local account' : S.role,
       mvOn: !!(S.mv && S.mv.on), // 2.3: the link to the Maintenance view
+      bizOn: !!S.biz && S.role !== 'Business', // 2.3c: the link to the Business view
+      backToApp: S.role !== 'Business',
       userName: S.me.name,
       version: S.pub.version ? 'Version ' + S.pub.version : '',
       waiting: (S.role === 'Admin' && n) || '',
@@ -2601,6 +2605,7 @@ class Groups extends Base {
         ['Admin', 'Admin', 'Sees and changes everything'],
         ['User', 'User', 'Sees accounts that are not restricted'],
         ['Manager', 'Manager', 'Signs in as a user. Marks projects critical and approves their due dates. Admins and users who are also in this group get it too'],
+        ['Business', 'Business', 'The Business view: applications and projects, read-only, and a new business use case. Alone, it gives that view only; admins and users in this group get it too'],
         ['', 'No access', 'Cannot sign in through this group'],
       ].map(([v, name, desc]) => ({ name, desc, on: cur === v, bd: cur === v ? '#b3161f' : '#ecd9d7', bg: cur === v ? '#fde8e6' : '#ffffff', pick: () => sel && put(key(sel.n), v) })),
       assigned: Object.entries(s.map).map(([k, right]) => ({ name: gName(k), dir: dn(k.split('|')[0]), right, rl: 'Remove ' + gName(k), remove: () => put(k, '') })),
@@ -13380,6 +13385,12 @@ class Recovery extends Base {
     return { drView: h(DrView, { key: 'dr', call, me: me(), accounts: S.accounts || [], toast }) };
   }
 }
+// 2.3c: the Business view, for the members of a group with the Business right
+class Business extends Base {
+  renderVals() {
+    return { bizView: h(BusinessView, { key: 'biz', call, toast, envs: S.envNames }) };
+  }
+}
 // 2.3c: Storage, and Backup and replication, for everyone (cut for each person by the server)
 class Storage extends Base {
   renderVals() {
@@ -18947,6 +18958,7 @@ class Replication extends Base {
 
 const PAGES = {
   Places,
+  Business,
   Storage,
   Backups,
   Recovery,
@@ -19198,6 +19210,7 @@ class App extends React.Component {
       }
     }
     if (S.ready && MAINT_PAGES.includes(p) && PAGES[p] && !(S.mv && S.mv.on)) return 'MaintLocked';
+    if (S.ready && S.role === 'Business' && !['Business', 'MyText', 'MyCode', 'MyAdPassword', 'Code', 'Login'].includes(p)) return 'Business'; // 2.3c: the Business view only
     return !S.ready ? (p === 'Code' && S.pending ? 'Code' : 'Login') : !PAGES[p] || p === 'Login' || (S.role === 'User' && RED.includes(p)) ? 'Main' : p;
   }
   async componentDidMount() {

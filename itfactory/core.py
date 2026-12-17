@@ -19,6 +19,8 @@ MAX_FAILURES, WINDOW = 5, dt.timedelta(minutes=15)  # this many wrong passwords 
 LONGEST_PAUSE = dt.timedelta(minutes=60)
 MAX_FAILURES_IP = 40
 MAINT_TEXT = "We are doing some maintenance. Please come back later."
+# 2.3c: all that someone with only the Business right may reach: the Business view, the state of the page, their own settings
+BUSINESS_PATHS = ("/api/business", "/api/state", "/api/logout", "/api/me/prefs", "/api/me/ad-password", "/api/code", "/api/tasks")  # 2.3c: the Business view, and the own links
 
 
 class Stop(Exception):
@@ -104,6 +106,18 @@ class Ctx:
         return self._maint
 
     @property
+    def is_business(self) -> bool:
+        """2.3c: in a directory group with the Business right: the Business view (applications and projects, read-only; a new use case).
+
+        Alone, it lets its members sign in to that view only (role Business); on top of Admin or User, it adds the view.
+        """
+        if not hasattr(self, "_business"):
+            names = [g.partition("|")[2].lower() for g in self.groups if g.startswith(self.row.dir_id + "|")]
+            self._business = self.role == "Business" or (bool(names) and bool(self.s.scalar(select(func.count()).select_from(GroupRight).where(
+                GroupRight.dir_id == self.row.dir_id, GroupRight.right == "Business", func.lower(GroupRight.name).in_(names)))))
+        return self._business
+
+    @property
     def is_manager(self) -> bool:
         """In a directory group that has the Manager right: marks projects critical and changes their due date.
 
@@ -185,6 +199,8 @@ def role_for(s: DbSession, person: str, dir_id: str, groups: list[str]) -> str |
             rights = {"User"}  # being in a team also gives the User right
     if not rights and in_maint_group(s, dir_id, groups):
         rights = {"User"}  # 2.3: the maintenance group alone lets its members sign in
+    if rights == {"Business"}:
+        return "Business"  # 2.3c: the Business view, and nothing else
     return "Admin" if "Admin" in rights else "User" if rights else None
 
 
@@ -244,6 +260,8 @@ def signed_in(request: Request):
                 raise Stop(503, m["msg"], closed={"msg": m["msg"], "until": m["until"]})
             if changing:
                 raise Stop(423, "Read only during maintenance")
+        if role == "Business" and not request.url.path.startswith(BUSINESS_PATHS):
+            raise Stop(403, "This page is not part of the Business view.")
         # 2.3: the Running tasks panel reads by itself; that is not someone working, so it does not keep the session open
         background = request.headers.get("X-It-Factory-Background") == "1" and request.method == "GET"
         if now() - row.used > dt.timedelta(minutes=1) and not moving.on and not background:

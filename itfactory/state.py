@@ -268,6 +268,10 @@ def build(c: Ctx) -> dict:
         "calls": [{"id": x.id, "when": moment(x.at), "form": x.form, "env": x.env, "by": x.by, "account": x.account, "result": x.result, "req": x.req, "resp": x.resp}
                   for x in s.scalars((select(ApiCall) if mine else select(ApiCall).where(ApiCall.by == c.me)).order_by(ApiCall.at.desc()).limit(200))],
     }
+    out["biz"] = c.is_business  # 2.3c: the Business view in the menu
+    if c.role == "Business":  # 2.3c: someone with only the Business right: the shape of the page, nothing of the lab
+        out |= {"servers": [], "accounts": [], "secrets": [], "certs": [], "reqs": [], "elements": [], "subnets": [], "vlans": [], "vpcFlows": None, "calls": [],
+                "forms": [], "apiEnvs": [], "models": [], "people": []}
     if mine:
         tls = get_setting(s, "tls")
         here, before = db.current_dsn(), db.previous_dsn()
