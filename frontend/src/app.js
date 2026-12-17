@@ -15,9 +15,10 @@ import { DrView } from './dr.js';
 import { StorageView, BackupsView } from './stores.js';
 import { NdbSetup } from './ndb.js';
 import { BusinessView } from './business.js';
+import { BreakGlassView } from './breakglass.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
-const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Maintenance', 'Logs'];
+const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'BreakGlass', 'Maintenance', 'Logs'];
 const RED = [
   'FirstStart',
   'Places',
@@ -50,6 +51,7 @@ const RED = [
 ];
 const TITLES = {
   Places: 'Places and links',
+  BreakGlass: 'Break-glass export',
   Business: 'Business view',
   Storage: 'Storage',
   Backups: 'Backup and replication',
@@ -1057,6 +1059,7 @@ class Base extends React.Component {
       roleLabel: S.me.emergency ? 'Admin, emergency account' : S.me.local ? 'Admin, local account' : S.role,
       mvOn: !!(S.mv && S.mv.on), // 2.3: the link to the Maintenance view
       bizOn: !!S.biz && S.role !== 'Business', // 2.3c: the link to the Business view
+      bgChanged: (S.mv && S.mv.on && S.bgChanged) || 0, // 2.3c: the break-glass file is out of date
       backToApp: S.role !== 'Business',
       bizOnly: S.role === 'Business', // 2.3c: someone with only the Business right: their own pages lead back to the Business view
       userName: S.me.name,
@@ -13386,6 +13389,16 @@ class Recovery extends Base {
     return { drView: h(DrView, { key: 'dr', call, me: me(), accounts: S.accounts || [], toast }) };
   }
 }
+// 2.3c: the break-glass export, on the Maintenance view
+class BreakGlass extends Base {
+  renderVals() {
+    return {
+      title: 'Break-glass export',
+      subtitle: 'The passwords that rebuild the lab, the master key and the emergency password, in one file locked with a password of its own. It opens without IT Factory, offline.',
+      bgView: h(BreakGlassView, { key: 'bg', call, toast, download, onMade: load }), // the menu's count of what changed since the last file
+    };
+  }
+}
 // 2.3c: the Business view, for the members of a group with the Business right
 class Business extends Base {
   renderVals() {
@@ -18959,6 +18972,7 @@ class Replication extends Base {
 
 const PAGES = {
   Places,
+  BreakGlass,
   Business,
   Storage,
   Backups,

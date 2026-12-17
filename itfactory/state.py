@@ -7,7 +7,7 @@ import zoneinfo
 
 from sqlalchemy import func, select
 
-from . import __version__, access, config, db, net, replication, scanner
+from . import __version__, access, breakglass, config, db, net, replication, scanner
 from .core import EMERGENCY, Ctx, general, get_setting, in_maint_group, is_local, maintenance, rules
 from .routes import names as name_lists
 from .routes import adpasswords, bookings, demands, firststart, freesubnets, licences, network, places, vpcs
@@ -269,6 +269,7 @@ def build(c: Ctx) -> dict:
                   for x in s.scalars((select(ApiCall) if mine else select(ApiCall).where(ApiCall.by == c.me)).order_by(ApiCall.at.desc()).limit(200))],
     }
     out["biz"] = c.is_business  # 2.3c: the Business view in the menu
+    out["bgChanged"] = breakglass.changed(c) if c.is_maint else 0  # 2.3c: the break-glass file is out of date (Maintenance menu)
     if c.role == "Business":  # 2.3c: someone with only the Business right: the shape of the page, nothing of the lab
         out |= {"servers": [], "accounts": [], "secrets": [], "certs": [], "reqs": [], "elements": [], "subnets": [], "vlans": [], "vpcFlows": None, "calls": [],
                 "forms": [], "apiEnvs": [], "models": [], "people": []}

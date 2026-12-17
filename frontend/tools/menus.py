@@ -9,9 +9,12 @@ import re
 
 PAGES = pathlib.Path(__file__).resolve().parent.parent / "pages"
 TEAL, TEAL_LINE, RED, RED_LINE = "#0f3d3b", "#2f6e69", "#6d1218", "#93393f"
+# 2.3c: the break-glass export, with how many things changed since the last file (the state's bgChanged)
+BG = ('Break-glass export<sc-if value="{{ bgChanged }}"><span style="margin-left: auto; min-width: 26px; box-sizing: border-box; padding: 0 7px; border-radius: 8px; '
+      'background: #f5b301; color: #2a1210; font-size: 14px; font-weight: 700; text-align: center" aria-label="{{ bgChanged }} changed since the last file">{{ bgChanged }}</span></sc-if>')
 # The pages of the Maintenance view, in the order of its menu. 2.3: moved out of Administration, plus the new ones.
 MAINT = [("Deployment", "Deployment and recovery"), ("MaintAdmins", "Maintenance admins"), ("Updates", "Updates"), ("Addons", "Add-ons"),
-         ("Replication", "Replication"), ("Database", "Database"), ("Maintenance", "Maintenance mode"), ("Logs", "Logs")]  # 2.3b: Logs
+         ("Replication", "Replication"), ("Database", "Database"), ("BreakGlass", BG), ("Maintenance", "Maintenance mode"), ("Logs", "Logs")]  # 2.3b: Logs; 2.3c: BreakGlass
 ICONS = {
     "Deployment": '<rect x="4" y="3" width="16" height="6" rx="1.6"/><rect x="4" y="15" width="16" height="6" rx="1.6"/><path d="M8 6h.01M8 18h.01M12 9v6"/>',
     "MaintAdmins": '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
@@ -21,6 +24,7 @@ ICONS = {
     "Updates": '<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
     "Addons": '<path d="M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v4"/>',
     "Logs": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+    "BreakGlass": '<circle cx="8" cy="15" r="4"/><path d="M10.9 12.1L20 3M16.5 6.5l3 3M14 9l2 2"/>',
 }
 SVG = ('<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
        'stroke-linejoin="round" style="flex: none">{}</svg>')
