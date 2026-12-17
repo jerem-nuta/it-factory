@@ -1,6 +1,6 @@
 # IT Factory architecture, in TOGAF views
 
-Version 2.3c, 17 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.4a, 17 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "IT Factory design register" in Claude, kept up to date with each version.
 
@@ -399,3 +399,16 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | Check what people paste runs on the server (`lint.py`), as people type and again on save, with checkers shipped in the image: PyYAML (safe load), the cloud-init schema kept in `itfactory/data`, bash -n and ShellCheck (the `shellcheck-py` wheel), lxml with no DTD; a text is never run | Nothing leaves the lab, and the server decides, not the browser |
 | A secret found in a pasted text is refused, except in New form from a sample, which replaces it with `{{vault.password}}`: the password of the step's vault account, in a body or a header only, masked wherever a call is shown | A form never carries a password typed by someone; the vault stays the one place of secrets |
 | Restore to any minute, the failover drill, the UML and the PowerPoint move to 2.5; the read-only server stays in 2.4 | Jerem, 17 December 08:05 to 08:12 |
+
+## 17. Decisions of 2.4a
+
+| Decision | Why |
+|---|---|
+| Security keeps every source in one model (`sec_source`, `sec_policy`, `sec_rule`, `sec_group`, `sec_member`, `sec_workload`, `sec_change`; migration 0024), filled in 2.4a by Nutanix Flow at each reading of a Prism Central; its rows are replaced at each reading and what changed is kept apart (`sec_change`, and Activity: Security rules changed) | Kubernetes (2.4c), NSX and the clouds (2.6) are more sources of the same model, not new pages; a reading never leaves half of a policy |
+| A group of categories is read as Flow reads it: a VM is in it when it has one of the values named for each key; a rule's tier is its secured group, the application is what every rule's group shares | The map says exactly which VMs a rule reaches, as Prism Central enforces it |
+| The Map shows a VM's own rules, isolation both ways, and the rules of other policies that name it at their far end, seen from its side; two rules on the same pair and ports make one line; Allow all and a policy in Monitor are said by Anything else, not drawn as lines | What may reach a VM and what it may reach, on one screen, without a line for every rule of every policy |
+| Seen traffic comes from Flow logs totals (`flow_hour`), laid on the most specific line that lets it through; a flow no line explains becomes a line of its own, blocked or not | Prism Central gives no traffic API: the hit logs it sends over syslog are the source (2.2) |
+| The map is cut on the server as the map of the whole company: admins and the Security right see everything; a user sees the rules that touch their own VMs, another team's end as a locked box; the Security right signs in as a user and changes nothing | Security people read every rule without admin rights; users see their own protections |
+| vCenter is read with REST for the inventory and the Web Services API (pyVmomi 8.0.3) for switches, port groups, VLANs, uplinks with CDP or LLDP, VMkernel adapters and datastores; the session is closed after each reading; a vCenter where pyVmomi fails still gives what REST gives | REST has no VLAN nor switch; one failing part never loses the rest |
+| A vCenter cluster is added through the cluster form (platform vmware) after Look for clusters, each in a savepoint, and depends on its vCenter; a Nutanix cluster on ESXi is left to its Prism Central, which also reads its CVMs and VMs; the VMs of a vCenter cluster are kept in the shape of Prism's (`vms:<cluster>`) | One way to add clusters, checked as by hand; one source of VMs per cluster; every page that shows AHV VMs shows vSphere VMs |
+| NSX, the clouds' own rules and edge firewalls come in 2.6; Kubernetes in 2.4c | Jerem, 17 December 14:00, 14:06 and 15:47 |

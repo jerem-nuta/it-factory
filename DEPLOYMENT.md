@@ -1,6 +1,6 @@
 # IT Factory: deployment, testing and migrations
 
-Version 2.3c, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. IT Factory 2.3c is installed new, on an empty server, as below, or as a signed update of 2.3b ([Each new version](#each-new-version)); the updater is the same as in 2.3b. **Before the update, add two Python packages to your PyPI mirror:** `PyYAML==6.0.5` and `shellcheck-py==0.12.0.1` (binary wheels); without them the build stops and the updater goes back. New in 2.3c: [the map of the whole company, Disaster recovery, Storage, Backup and replication, NDB and the Business view](#step-39-the-map-disaster-recovery-ndb-and-the-business-view-23c), [the break-glass file](#step-40-the-break-glass-file-23c), [Check what people paste and New form from a sample](#step-41-check-what-people-paste-23c), and [your PC with one repository and bundles](#step-2-put-the-code-on-gitlab-or-github). Migrations 0021 to 0023 only add. Restore to any minute (pgBackRest) and the failover drill come in 2.5. New in 2.3b: [the First start assistant](#step-37-first-start-23b), [Deployment and recovery](#part-6-deployment-and-recovery-23b) with one, two or three servers (the servers' SSH key, Add one server, Add two servers with PostgreSQL under Patroni and etcd, Make it the primary, Remove, `rebuild.sh`), [updates one server at a time](#each-new-version), [every server on your own PostgreSQL](#68-every-server-on-your-own-postgresql) and [Maintenance, Logs](#step-38-maintenance-logs-23b). Restore to any minute (pgBackRest), the break-glass export and the failover drill come in a later version. New in 2.3a: [the moving address](#step-4-create-the-key-and-the-settings) of IT Factory from the first install, [the Maintenance view and its admins](#step-35-maintenance-admins-23a) (Updates, Add-ons, Replication, Database and Maintenance mode leave Administration), **Running tasks** at the bottom right of every page, [who may send Flow logs](#step-28-flow-logs-optional) (refused senders, Keep in step with Components, the firewall of each server), [the servers and the jobs](#step-17-logs-and-monitoring-optional) in Logs and monitoring, and [DNS namespaces](#step-36-dns-namespaces-optional-23a). New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server sized for 5 Prism Centrals and 10,000 VMs, [Flow logs](#step-28-flow-logs-optional) (the hit logs of Flow Network Security, received over syslog, for VM traffic), and [ZTF for cluster deployment](#step-29-ztf-for-cluster-deployment-optional), both as add-ons off by default, turned on or off in **Maintenance, Add-ons**. [Ask for a subnet](#step-31-ask-for-a-subnet-optional), [AD passwords](#step-32-ad-passwords-optional), [Clusters to deploy](#step-33-clusters-to-deploy-optional) and [the Dependency map in three views](#step-34-the-dependency-map-in-three-views), with the pages of a cluster and of a VM. What came with each version is in README.md.
+Version 2.4a, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on your local GitLab or on GitHub. IT Factory 2.4a is installed new, on an empty server, as below, or as a signed update of 2.3c ([Each new version](#each-new-version)); the updater is the same as in 2.3b. **Before the update, add two Python packages to your PyPI mirror:** `pyvmomi==8.0.3.0.1` (a source package: the mirror also needs `setuptools` and `wheel` to build it) and `six==1.17.0`; without them the build stops and the updater goes back. New in 2.4a: [Security](#step-42-security-24a) (the Flow rules of each Prism Central on a map, Protections, Sources and changes, the **Security** right) and [reading a vCenter](#step-43-read-a-vcenter-24a) (clusters and their storage, ESXi hosts and their uplinks, switches and port groups with their VLANs, VMs; clusters ticked into Components; Network, Port groups). Migration 0024 only adds. New in 2.3c: [the map of the whole company, Disaster recovery, Storage, Backup and replication, NDB and the Business view](#step-39-the-map-disaster-recovery-ndb-and-the-business-view-23c), [the break-glass file](#step-40-the-break-glass-file-23c), [Check what people paste and New form from a sample](#step-41-check-what-people-paste-23c), and [your PC with one repository and bundles](#step-2-put-the-code-on-gitlab-or-github). Migrations 0021 to 0023 only add. Restore to any minute (pgBackRest) and the failover drill come in 2.5. New in 2.3b: [the First start assistant](#step-37-first-start-23b), [Deployment and recovery](#part-6-deployment-and-recovery-23b) with one, two or three servers (the servers' SSH key, Add one server, Add two servers with PostgreSQL under Patroni and etcd, Make it the primary, Remove, `rebuild.sh`), [updates one server at a time](#each-new-version), [every server on your own PostgreSQL](#68-every-server-on-your-own-postgresql) and [Maintenance, Logs](#step-38-maintenance-logs-23b). Restore to any minute (pgBackRest), the break-glass export and the failover drill come in a later version. New in 2.3a: [the moving address](#step-4-create-the-key-and-the-settings) of IT Factory from the first install, [the Maintenance view and its admins](#step-35-maintenance-admins-23a) (Updates, Add-ons, Replication, Database and Maintenance mode leave Administration), **Running tasks** at the bottom right of every page, [who may send Flow logs](#step-28-flow-logs-optional) (refused senders, Keep in step with Components, the firewall of each server), [the servers and the jobs](#step-17-logs-and-monitoring-optional) in Logs and monitoring, and [DNS namespaces](#step-36-dns-namespaces-optional-23a). New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server sized for 5 Prism Centrals and 10,000 VMs, [Flow logs](#step-28-flow-logs-optional) (the hit logs of Flow Network Security, received over syslog, for VM traffic), and [ZTF for cluster deployment](#step-29-ztf-for-cluster-deployment-optional), both as add-ons off by default, turned on or off in **Maintenance, Add-ons**. [Ask for a subnet](#step-31-ask-for-a-subnet-optional), [AD passwords](#step-32-ad-passwords-optional), [Clusters to deploy](#step-33-clusters-to-deploy-optional) and [the Dependency map in three views](#step-34-the-dependency-map-in-three-views), with the pages of a cluster and of a VM. What came with each version is in README.md.
 
 | Part | What it does | Time |
 |---|---|---|
@@ -1229,6 +1229,47 @@ Nothing to set. Wherever people paste (the body of an automation step, a curl co
 
 # Part 2. Testing
 
+
+## Step 42. Security (2.4a)
+
+**Security**, in the menu after the Dependency map, shows the protections IT Factory reads, drawn around what you choose. In 2.4a the source is **Nutanix Flow**: the security policies of each Prism Central IT Factory reads ([step 24](#step-24-versions-from-prism-optional)), with every rule, its address groups and service groups, at each reading. Nothing is changed in Prism Central: a rule is changed there, and shows here at the next reading.
+
+- **Map:** a VM, an application (AppType) or any category, or a subnet in the middle; who may reach it on the left, what it may reach on the right, each line with its ports, its policy and its rule, and the traffic Flow logs saw in 24 hours laid over it ([step 28](#step-28-flow-logs-optional)). **Anything else** says what happens to the rest: blocked (the policy is enforced), allowed for now (Monitor) or open (Allow all, or in no policy). **Go to** (`Ctrl K`), **Dark** and **Day**, **Seen traffic**, **Only what needs me**.
+- **Protections:** every policy and its rules, and **Only what needs me**: VMs in no policy, policies left in Monitor, rules open to any address (in red on SSH, RDP, WinRM or Prism), outbound Allow all.
+- **Sources and changes:** where IT Factory reads, the last reading (time and calls), what it found, **Read now**, and what changed between two readings (also in Activity: `Security rules changed`).
+
+**Who sees what.** Admins see everything. A user sees the rules that touch their own VMs (owner in Prism Central, or a project named after their team); the far end that belongs to another team is a locked box: what it is and its team, never its name or address. To let a group see every rule without being admin, give it the right **Security** in **Administration, Groups and rights**: its members sign in as users, see all of Security with Sources and changes, and can Read now; they change nothing else.
+
+**Check:** open **Security**: your VMs and applications are listed. Choose a VM: its lines show the ports and the policy; choose a line: **See the rules of** opens the policy in Protections.
+
+| If | Then |
+|---|---|
+| Nothing read yet | No Prism Central is read: [step 24](#step-24-versions-from-prism-optional). The rules come with its next reading (Read now in Sources and changes, or in Components) |
+| A VM is in no policy | Give it an application category and a policy in Prism Central. A VM covered only by the Monitor policy on `AppType: Unclassified` counts as in no policy |
+| No traffic on the lines | Flow logs is off, or Prism Central does not send its hit logs to IT Factory: [step 28](#step-28-flow-logs-optional) |
+
+## Step 43. Read a vCenter (2.4a)
+
+IT Factory reads a vCenter 7 or 8 as it reads a Prism Central, with an account of the vault, only reading. Two APIs: the REST API for the inventory (clusters, hosts, networks, VMs, their cards, disks and guest addresses), and the Web Services API with pyVmomi for what REST does not give (the switches, port groups and their VLANs, each host's physical cards and the switch port it reaches by CDP or LLDP, the VMkernel adapters, the datastores of each cluster and so its storage: Nutanix (AOS), vSAN, external or local).
+
+**1. In vCenter,** give the account the role **Read-only**, on the vCenter object at the top of the inventory, with **Propagate to children**. Put the account in the vault (Vault, New account, Approval off). CDP or LLDP must be on (listen) on the virtual switches for the switch ports to show.
+
+**2. In IT Factory,** Administration, Components: the vCenter is a component of type **vCenter** (First start adds it). Open it, **Edit**, **Read this vCenter**: its address (`https://vcenter.emeagso2026.local`), the account, **Read again at each automatic scan**, then **Save and read now**.
+
+**3. Look for clusters,** tick the clusters to add, **Add the ticked clusters**: each one becomes a VMware cluster with its ESXi hosts (their management, vMotion and vSAN addresses) and depends on the vCenter. A Nutanix cluster on ESXi is left to its Prism Central (its Look for clusters adds it with its CVMs). At the next reading, the VMs of the clusters in Components show on their page, as AHV VMs do.
+
+**4. Network, Port groups** (admins): every port group of every vCenter, matched to Network by its VLAN; a VLAN that Network does not have is marked.
+
+**Check:** after Save and read now, the lines say how many clusters, hosts, port groups and VMs were read; Activity says `vCenter read`.
+
+| If it says | Then |
+|---|---|
+| `vCenter refused the user name or the password.` | The account's password in the vault, or the account is locked in vCenter |
+| `This does not answer like vCenter 7 or 8 (/api/session)` | The address is not a vCenter 7 or later, or a proxy answers in its place |
+| `Its certificate is not signed by a trusted CA` | Publish the CA of vCenter (its VMCA root, or your sub CA) in Certificates ([step 26](#step-26-trust-the-ca-of-a-server-optional)), then Read now |
+| `pyVmomi is not installed here` | The update was built without `pyvmomi` in the PyPI mirror: add it (see the top of this guide), then install the update again. Until then, clusters, hosts and VMs are read, but not the switches, port groups, uplinks and storage kind |
+| No switch port on the uplinks | CDP or LLDP is off on the virtual switch, or on the physical switch |
+
 ## Step 34. The Dependency map in three views
 
 From 2.2. Nothing to install: the map is built from Components and from what each Prism Central says ([Step 24](#step-24-versions-from-prism-optional)); VM traffic comes from Flow logs ([Step 28](#step-28-flow-logs-optional)).
@@ -1470,25 +1511,25 @@ A backup that was never restored is only a hope.
 
 There are two ways. **From the browser**, once the updater is set up ([below](#install-updates-from-the-browser)): you sign the update on your PC and choose it in **Maintenance, Updates**. **With `git pull`**, as here: it always works, also when the updater is not installed. Version 1.0f, which brings the updater, is installed this way.
 
-From 2.3c, a new version comes as **a bundle of its new commits**, such as `it-factory-2.3c.bundle`, pulled into your repository ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)). Your `.git/config`, your remote and your signed tags stay as they are.
+From 2.3c, a new version comes as **a bundle of its new commits**, such as `it-factory-2.4a.bundle`, pulled into your repository ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)). Your `.git/config`, your remote and your signed tags stay as they are.
 
-**1. On your PC.** Leave the bundle in your Downloads folder. These lines check it, put it in, and send it to GitLab. For version 2.3c:
+**1. On your PC.** Leave the bundle in your Downloads folder. These lines check it, put it in, and send it to GitLab. For version 2.4a:
 
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
 git checkout main
-git bundle verify /c/Users/jerem/Downloads/it-factory-2.3c.bundle
-git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.3c.bundle main
-git fetch /c/Users/jerem/Downloads/it-factory-2.3c.bundle refs/tags/v2.3c:refs/tags/v2.3c
-git push origin main v2.3c
+git bundle verify /c/Users/jerem/Downloads/it-factory-2.4a.bundle
+git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.4a.bundle main
+git fetch /c/Users/jerem/Downloads/it-factory-2.4a.bundle refs/tags/v2.4a:refs/tags/v2.4a
+git push origin main v2.4a
 ```
 
-**Check:** `git bundle verify` ends with `is okay`, and `git log --oneline -1` shows the commit of `v2.3c`.
+**Check:** `git bundle verify` ends with `is okay`, and `git log --oneline -1` shows the commit of `v2.4a`.
 
 | If it says | Then |
 |---|---|
-| `error: Repository lacks these prerequisite commits` | Your `main` is older than the version the bundle continues from (2.3b for 2.3c). Pull the bundles in between first, in order |
-| `fatal: Not possible to fast-forward, aborting.` | Your `main` has a commit of your own. `git log --oneline v2.3b..main` shows it. Keep it on a branch (`git branch mine`), then `git reset --hard v2.3b` and pull again |
+| `error: Repository lacks these prerequisite commits` | Your `main` is older than the version the bundle continues from (2.3c for 2.4a). Pull the bundles in between first, in order |
+| `fatal: Not possible to fast-forward, aborting.` | Your `main` has a commit of your own. `git log --oneline v2.3c..main` shows it. Keep it on a branch (`git branch mine`), then `git reset --hard v2.3c` and pull again |
 | `would clobber existing tag` | The tag is already there: nothing to do for that line |
 
 **2. On the server,** make a backup, then install:

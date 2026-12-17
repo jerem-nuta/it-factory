@@ -53,7 +53,7 @@ def upgrade() -> None:
     op.create_index('sec_workload_source', 'sec_workload', ['source'])
     op.create_table('sec_change', sa.Column('id', sa.String(32), primary_key=True), sa.Column('source', sa.String(32), nullable=False),
                     sa.Column('at', when, nullable=False, server_default=sa.text('now()')), sa.Column('policy', sa.String(120), nullable=False, server_default=''),
-                    sa.Column('what', sa.LargeBinary()), sa.Column('level', sa.String(5), nullable=False, server_default='info'))
+                    sa.Column('what', sa.LargeBinary(), nullable=False), sa.Column('level', sa.String(5), nullable=False, server_default='info'))
     op.create_index('sec_change_at', 'sec_change', ['at'])
 
 
