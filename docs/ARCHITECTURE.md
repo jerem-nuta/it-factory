@@ -1,6 +1,6 @@
 # IT Factory architecture, in TOGAF views
 
-Version 2.3b, 16 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.3c, 17 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "IT Factory design register" in Claude, kept up to date with each version.
 
@@ -385,3 +385,17 @@ Failover: `standby.sh failover` on B (promotes when streaming, starts the app, r
 | The logs zip is made by a service of its own (`updater.py --logs`), masks secrets before anything leaves a server, and never reads the master key, private keys or the database | It must answer while an update runs, and a zip of logs is sent around |
 | Restore to any minute (pgBackRest) is not in 2.3b: delivered when finished, in a later letter | Jerem, 16 December 18:51: deliver what is finished, then the map sample |
 
+## 16. Decisions of 2.3c
+
+| Decision | Why |
+|---|---|
+| The map of the whole company is drawn from places kept in IT Factory (`place`, `place_link`: region, site, room, row, rack, and the lines), with virtual sites made from the region text of each Prism Central until an admin writes them | One map from the world to a port, even before anyone describes the places |
+| The map is cut on the server for each person: an admin sees everything; a user sees a VM when they are its owner in Prism Central or it is in their project, and a component of their team; anything else is a locked box with its kind only, and users get no rack nor port | The same map for everyone, with nothing of another team leaking through it |
+| Recovery plans are read from both Prism Centrals and shown once; IT Factory writes them only after another person approves a request, from a dry run shown before (v3 recovery plans, which v4 has not; v4 categories and protection policies with If-Match), and never removes anything | Prism Central stays the place of record; a plan is a promise to the business, so two people agree on it |
+| Each subnet of a VM in a plan has its pair on the other site (stretched, the same, or chosen), and a test subnet `test-<name>` on its own VLAN | Every plan maps every subnet of its VMs, and a test failover never touches production |
+| NDB is read with a read-only account at each automatic scan, never written | Its databases show on the map and their subnets are never offered as free |
+| The Business right gives one view and nothing else: the server refuses every other address for a person with only that right, and the state it sends carries no vault, component or network data; a business use case is a project request with its own fields (`project_request.use`) | Business people see what they need without any of the lab's secrets |
+| The break-glass file is one HTML page made in memory: AES-256-GCM under a key made from its own password (PBKDF2-SHA256, 600,000 rounds, as WebCrypto has no scrypt), decrypted in the browser, its Content-Security-Policy allowing only its own script and style by hash; a maintenance admin with a fresh phone code makes it; the server keeps only the list of accounts and a mark of their passwords | It must open when IT Factory is gone, offline, and give the server nothing new to protect; the marks say when the file is out of date |
+| Check what people paste runs on the server (`lint.py`), as people type and again on save, with checkers shipped in the image: PyYAML (safe load), the cloud-init schema kept in `itfactory/data`, bash -n and ShellCheck (the `shellcheck-py` wheel), lxml with no DTD; a text is never run | Nothing leaves the lab, and the server decides, not the browser |
+| A secret found in a pasted text is refused, except in New form from a sample, which replaces it with `{{vault.password}}`: the password of the step's vault account, in a body or a header only, masked wherever a call is shown | A form never carries a password typed by someone; the vault stays the one place of secrets |
+| Restore to any minute, the failover drill, the UML and the PowerPoint move to 2.5; the read-only server stays in 2.4 | Jerem, 17 December 08:05 to 08:12 |
