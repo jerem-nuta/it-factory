@@ -159,6 +159,8 @@ class World:
             else:
                 out = {self.site_of(e) for e in self.els.values() if self.el_mine(e)}
                 out |= {self.site_of(e) for e, v in self.vms.values() if self.vm_mine(v)}
+                from . import k8sinv  # 2.4d: the sites of the clusters where their team owns a namespace
+                out |= k8sinv.user_sites(self)
                 self._mine_sites = {x for x in out if x}
         return self._mine_sites
 
@@ -558,7 +560,17 @@ def site(c: Ctx, sid: str, view: str = "logical") -> dict:
                     if da in ids and db in ids and da != db:
                         links.add((da, db, "net"))
     return {"site": head, "view": "logical", "tiers": tiers, "links": [{"a": f"c:{a}", "b": f"c:{b}", "k": k} for a, b, k in sorted(links)], "admin": w.admin,
-            "clouds": clouds_at(c, sid)}
+            "clouds": clouds_at(c, sid), "k8s": k8s_at(c, sid)}
+
+
+def k8s_at(c: Ctx, sid: str) -> list[dict]:
+    """2.4d: the Kubernetes clusters whose nodes run on this site (k8sinv.py), when Security reads any."""
+    from . import k8sinv
+    from .tables import SecSource
+    if c.s.scalar(select(SecSource.id).where(SecSource.kind == "k8s").limit(1)) is None:
+        return []
+    from .security import Lab
+    return k8sinv.at_site(Lab(c), sid)
 
 
 def clouds_at(c: Ctx, place: str) -> list[dict]:
@@ -913,6 +925,11 @@ def find(c: Ctx, q: str) -> dict:
                 groups[(key, val)] = groups.get((key, val), 0) + 1
     for (key, val), n in sorted(groups.items()):
         hits.append({"ref": f"g:{key}:{val}", "level": "group", "name": val, "kind": key, "where": f"{n} VM{'s' if n > 1 else ''}", "n": n})
+    from .tables import SecSource
+    if c.s.scalar(select(SecSource.id).where(SecSource.kind == "k8s").limit(1)) is not None:  # 2.4d: clusters and namespaces
+        from . import k8sinv
+        from .security import Lab
+        hits += k8sinv.find(Lab(c), q)
     hits.sort(key=lambda x: (not x["name"].lower().startswith(q), x["level"] != "group", x["name"].lower()))
     return {"hits": hits[:FIND], "more": max(0, len(hits) - FIND)}
 
@@ -1009,9 +1026,10 @@ def talk(c: Ctx, rid: str, by: str = "site") -> dict:
 # ---------- checks for the admin pages
 
 def subnet_of(s, ip: str) -> Subnet | None:
-    """The subnet of Network that holds an address."""
+    """The subnet of Network that holds an address: the narrowest, when one lies inside another (2.4d: a /26 for the LoadBalancers in a /24)."""
     try:
         a = ipaddress.ip_address(ip)
     except ValueError:
         return None
-    return next((x for x in s.scalars(select(Subnet)) if a in ipaddress.ip_network(x.cidr, strict=False)), None)
+    hits = [(n, x) for x in s.scalars(select(Subnet)) for n in [ipaddress.ip_network(x.cidr, strict=False)] if a.version == n.version and a in n]
+    return max(hits, key=lambda h: h[0].prefixlen)[1] if hits else None

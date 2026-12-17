@@ -534,6 +534,45 @@ def two_four_c(admin, user, monkeypatch) -> dict:
             "user": ["/api/my-clouds"], "kube": kube}
 
 
+def two_four_d(admin, monkeypatch) -> dict:
+    """2.4d: Kubernetes inside the Dependency map. nkp-prod read again with what 2.4d reads (tests/test_2_4d.py): its four nodes are VMs of
+    anna (on anna-n1 to anna-n3), Cilium runs on each, a claim waits for a volume. The namespace shop belongs to App developers (the user's
+    team), monitoring to Platform team; payments says team=payments, a team the lab does not have."""
+    import copy
+
+    from test_2_4c import Stand
+    from test_2_4d import NODES, full_cluster
+
+    from itfactory import k8s
+    lab = lambda ip: ip.replace("10.68.41.", "10.68.44.")  # noqa: E731  the nodes of the sample lab: 10.68.44.0/24 (10.68.41 is its Storage network)
+    data = json.loads(lab(json.dumps(copy.deepcopy(full_cluster()))))
+    data["/api/v1/pods"] += [{"metadata": {"namespace": "kube-system", "name": f"cilium-{n[:2]}{i}q8", "ownerReferences": [{"kind": "DaemonSet", "name": "cilium"}]},
+                              "spec": {"nodeName": n, "containers": [{"name": "agent", "image": "quay.io/cilium/cilium:v1.16.3"}]},
+                              "status": {"phase": "Running", "podIP": lab(ip)}} for i, (n, ip, *_r) in enumerate(NODES) if n != "worker-2"]
+    monkeypatch.setattr(k8s, "http", Stand(data=data))
+    els = {e["name"]: e for e in admin.state()["elements"]}
+    hosts = {"anna-1": "anna-n1", "anna-2": "anna-n2", "anna-3": "anna-n3"}
+    row = sql("SELECT value FROM setting WHERE key = :k", k=f"vms:{els['anna']['id']}")[0]
+    vms = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+    vms["vms"] += [{"id": f"vm-nkp-prod-{n}", "n": f"nkp-prod-{n}", "p": "ON", "h": "AHV", "cpu": 8, "mem": 32 * GiB, "ips": [lab(ip)], "o": "", "pj": "Default",
+                    "subs": [], "cats": ["AppType: Kubernetes", "Environment: Production"], "host": hosts[host], "nics": [], "d": [["scsi.0", 120 * GiB, "default-container", ""]]}
+                   for n, ip, _r, _c, host in NODES]
+    sql("UPDATE setting SET value = CAST(:v AS jsonb) WHERE key = :k", k=f"vms:{els['anna']['id']}", v=json.dumps(vms))
+    for name, cidr in (("nkp-prod-nodes", "10.68.44.0/26"), ("nkp-prod-lb", "10.68.44.192/26")):
+        ok(admin.post("/api/subnets", json={"name": name, "cidr": cidr, "envs": ["Production"], "who": "all"}))
+    sid = next(x["id"] for x in ok(admin.get("/api/security/sources"))["sources"] if x["kind"] == "k8s")
+    ok(admin.post(f"/api/security/sources/{sid}/read"))
+    teams = {x["name"]: x["id"] for x in admin.state()["teams"]}
+    ok(admin.put("/api/map/k8s/team", json={"id": sid, "ns": "shop", "team": teams["App developers"]}))
+    ok(admin.put("/api/map/k8s/team", json={"id": sid, "ns": "monitoring", "team": teams["Platform team"]}))
+    k = f"/api/map/k8s?id={sid}&view="
+    dc1 = next(x["id"] for x in admin.state()["places"]["places"] if x["name"] == "DC1")  # the user's team owns a namespace there: the site opens
+    return {"admin": [k + "nodes", k + "ns", k + "ns&ns=shop", k + "ns&ns=monitoring", k + "ns&ns=payments", k + "ns&ns=kube-system",
+                      "/api/map/find?q=nkp", "/api/map/find?q=shop"],
+            "user": [k + "ns", k + "ns&ns=shop", "/api/map/find?q=shop", "/api/map/find?q=nkp",
+                     f"/api/map/site?id={dc1}&view=logical"]}
+
+
 def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "me", lambda: "it-factory-1")  # the server of the sample lab, whatever the name of this machine
     monkeypatch.setattr(prismnet, "INLINE", True)
@@ -558,8 +597,10 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     c24 = two_four_a(admin)
     c24b = two_four_b(monkeypatch, tmp_path)
     c24c = two_four_c(admin, user, monkeypatch)
-    adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"] + c24["admin"] + c24c["admin"]
-    data = {"admin": record(admin, adm) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"]) | c24c["kube"],
+    c24d = two_four_d(admin, monkeypatch)
+    adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"] + c24["admin"] + c24c["admin"] + c24d["admin"]
+    data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
+            "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"]) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")

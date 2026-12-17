@@ -1092,7 +1092,7 @@ function K8sAdd({ call, toast, d, bump }) {
               'div',
               { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 } },
               btn('Copy the YAML', () => copy(k.yaml)),
-              muted('get, list and watch only. No Secrets, ConfigMaps or exec.'),
+              muted('get, list and watch only. No Secrets, ConfigMaps or exec. Nodes, volumes, storage classes and metrics are for the Dependency map.'),
             ),
           ),
         ),
@@ -1134,6 +1134,23 @@ function K8sAdd({ call, toast, d, bump }) {
               t.ok ? res('Cannot read Secrets or ConfigMaps', true) : null,
               t.ok ? res('Cannot create, change or delete anything', true) : null,
               h('div', { key: 'f', style: { fontSize: 15 } }, found.length ? 'Found ' + found.join(', ') + ': counted, drawn later.' : 'No Calico, Cilium or AdminNetworkPolicy found.'),
+              // 2.4d: what the Dependency map shows inside the cluster; it does without any of them
+              t.more
+                ? h(
+                    'div',
+                    { key: 'm', style: { fontSize: 15 } },
+                    'For the Dependency map: ' +
+                      [
+                        ['nodes', 'nodes'],
+                        ['pvs', 'volumes'],
+                        ['classes', 'storage classes'],
+                        ['node_metrics', 'CPU and memory (metrics-server)'],
+                      ]
+                        .map(([k_, n]) => n + (t.more[k_] ? ' read' : ' not read'))
+                        .join(', ') +
+                      '.',
+                  )
+                : null,
             ]
           : muted('Asked of the cluster itself (SelfSubjectRulesReview). An account that can do more than read is refused (decision 14).'),
         err ? h('p', { role: 'alert', style: { margin: 0, color: C.red, fontWeight: 600 } }, err) : null,

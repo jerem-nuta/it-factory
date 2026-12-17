@@ -52,6 +52,7 @@ USERS = {
     "POST /api/secrets/kubeconfig", "PUT /api/secrets/{secret_id}/kubeconfig", "POST /api/secrets/{secret_id}/kubeconfig/get",
     "GET /api/my-clouds", "POST /api/my-clouds", "PUT /api/my-clouds/{cloud_id}", "DELETE /api/my-clouds/{cloud_id}", "POST /api/my-clouds/{cloud_id}/share",
     "POST /api/my-clouds/{cloud_id}/ask",
+    "GET /api/map/k8s",  # 2.4d: inside a Kubernetes cluster of the map; the nodes for admins and the Security right, the namespaces cut by team (checked inside)
 }
 MANAGERS = {  # people in a group with the Manager right, whether they are admins or users
     "PUT /api/projects/{project_id}/critical", "PUT /api/projects/{project_id}/firm", "POST /api/due-requests/{request_id}/approve",

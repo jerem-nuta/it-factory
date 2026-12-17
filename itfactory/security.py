@@ -27,7 +27,7 @@ import json
 
 from sqlalchemy import delete, func, select, text
 
-from .core import Ctx, Stop
+from .core import Ctx, Stop, get_setting
 from .tables import Account, Element, SecChange, SecGroup, SecMember, SecPolicy, SecRule, SecSource, SecWorkload, Subnet, new_id, now
 
 KINDS = {"APPLICATION": "application", "ISOLATION": "isolation", "QUARANTINE": "quarantine"}
@@ -385,16 +385,24 @@ class Lab:
             for a in w.addrs:
                 self.by_ip.setdefault(str(a), w)
         self._hidden_ips: set[str] | None = None
+        # 2.4d: the team of each namespace of each cluster (set by an admin, or the label team=): a team sees its namespaces
+        from . import k8sinv
+        self.ns_teams = {x.id: k8sinv.ns_teams(s, x.id, get_setting(s, k8sinv.key(x.id), {}) or {}, self.w.teams)
+                         for x in self.sources.values() if x.kind == "k8s"}
 
     def mine(self, wl: SecWorkload) -> bool:
-        """A workload this person may see: every one for admins and the Security right; else their own VMs."""
+        """A workload this person may see: every one for admins and the Security right; else their own VMs, and the pods of their team's namespaces."""
         if self.full:
             return True
+        if wl.kind != "vm":  # 2.4d
+            return self.ns_teams.get(wl.source, {}).get(_ns(wl), "") in self.w.my_teams
         x = self.vm_of.get(wl.id)
         return x is not None and self.w.vm_mine(x[1])
 
     def team(self, wl: SecWorkload) -> str:
         """The team of a workload, as others see it."""
+        if wl.kind != "vm":  # 2.4d: the team of its namespace
+            return self.w.teams.get(self.ns_teams.get(wl.source, {}).get(_ns(wl), ""), "")
         x = self.vm_of.get(wl.id)
         return self.w.vm_team(x[1]) if x else ""
 
@@ -459,7 +467,7 @@ def _ips(ws) -> set[str]:
 def _box_wl(lab: Lab, wl: SecWorkload) -> dict:
     """A workload as a box: in full when this person may see it, else locked (its team only)."""
     if not lab.mine(wl):
-        return lab.w.locked("VM", lab.team(wl))
+        return lab.w.locked("VM" if wl.kind == "vm" else "Pods", lab.team(wl))
     if wl.kind != "vm":  # 2.4c: a Kubernetes workload: a Deployment, a StatefulSet, a DaemonSet or a pod
         ns = next((x.partition(": ")[2] for x in wl.labels if x.startswith("namespace: ")), "")
         src = lab.sources.get(wl.source)
@@ -468,6 +476,11 @@ def _box_wl(lab: Lab, wl: SecWorkload) -> dict:
     x = lab.vm_of.get(wl.id)
     box = lab.w.vm_box(*x) if x else {"kind": "VM", "cats": wl.labels, "team": ""}
     return box | {"ref": f"wl:{wl.id}", "name": wl.name, "addrs": wl.addrs[:4]}
+
+
+def _ns(wl: SecWorkload) -> str:
+    """The namespace of a Kubernetes workload."""
+    return next((x.partition(": ")[2] for x in wl.labels if x.startswith("namespace: ")), "")
 
 
 def _k8s_kind(kind: str) -> str:

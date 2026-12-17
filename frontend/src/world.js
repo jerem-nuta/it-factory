@@ -5,6 +5,7 @@
 // the kinds of lines, two lines for a redundant pair and an amber mark on a single path.
 import React from 'react';
 import { CloudsOnSite } from './clouds.js';
+import { K8sLevel, K8sOnSite } from './k8smap.js';
 
 const h = React.createElement;
 const MONO = "'JetBrains Mono', Consolas, monospace";
@@ -156,10 +157,19 @@ function Wires({ root, edges, dep, moving }) {
               y1,
               x2,
               y2,
+              sx = null,
               lift = 0;
             const ax = a.l + a.w / 2,
               bx = b.l + b.w / 2;
-            if (e.mode === 'h') {
+            if (e.mode === 'side') {
+              // 2.4d: two boxes of one column, not next to each other: out of the same edge, along the column, and in again
+              const right = e.side === 'r';
+              x1 = right ? a.l + a.w : a.l;
+              x2 = right ? b.l + b.w : b.l;
+              y1 = a.t + Math.min(a.h / 2, 30);
+              y2 = b.t + Math.min(b.h / 2, 30);
+              sx = right ? Math.max(x1, x2) + (e.off || 18) : Math.min(x1, x2) - (e.off || 18);
+            } else if (e.mode === 'h') {
               x1 = a.l + a.w;
               y1 = a.t + a.h / 2;
               x2 = b.l;
@@ -186,7 +196,18 @@ function Wires({ root, edges, dep, moving }) {
               y2 = down ? b.t : b.t + b.h;
             }
             if (e.arc) lift = Math.max(lift, e.arc); // copies: an arc of their own, beside the lines
-            return { ...e, color: e.color || a.color || b.color, dash: e.dash || a.dash || b.dash, x1, y1, x2, y2, lift, curve: e.mode === 'h' || lift > 0 || Math.abs(bx - ax) > (a.w + b.w) / 2 };
+            return {
+              ...e,
+              color: e.color || a.color || b.color,
+              dash: e.dash || a.dash || b.dash,
+              x1,
+              y1,
+              x2,
+              y2,
+              sx,
+              lift,
+              curve: e.mode === 'h' || lift > 0 || Math.abs(bx - ax) > (a.w + b.w) / 2,
+            };
           })
           .filter(Boolean),
       );
@@ -206,11 +227,54 @@ function Wires({ root, edges, dep, moving }) {
       // a curve from edge to edge (lifted over boxes in between), or a straight line from bottom to top
       c1 = [p.x1 + dx / 2, p.y1 - (p.lift || 0)],
       c2 = [p.x2 - dx / 2, p.y2 - (p.lift || 0)],
+      side = (o) => {
+        // along the column, with rounded corners
+        const v = Math.sign(p.y2 - p.y1) || 1,
+          h1 = Math.sign(p.sx - p.x1) || 1,
+          h2 = Math.sign(p.x2 - p.sx) || -1,
+          r = Math.min(8, Math.abs(p.y2 - p.y1) / 2, Math.abs(p.sx - p.x1), Math.abs(p.x2 - p.sx)),
+          x = p.sx + o;
+        return (
+          'M' +
+          p.x1 +
+          ',' +
+          p.y1 +
+          ' H' +
+          (x - h1 * r) +
+          ' Q' +
+          x +
+          ',' +
+          p.y1 +
+          ' ' +
+          x +
+          ',' +
+          (p.y1 + v * r) +
+          ' V' +
+          (p.y2 - v * r) +
+          ' Q' +
+          x +
+          ',' +
+          p.y2 +
+          ' ' +
+          (x + h2 * r) +
+          ',' +
+          p.y2 +
+          ' H' +
+          p.x2
+        );
+      },
       d = (o) =>
-        p.curve
-          ? 'M' + p.x1 + ',' + (p.y1 + o) + ' C' + c1[0] + ',' + (c1[1] + o) + ' ' + c2[0] + ',' + (c2[1] + o) + ' ' + p.x2 + ',' + (p.y2 + o)
-          : 'M' + (p.x1 + nx * o) + ',' + (p.y1 + ny * o) + ' L' + (p.x2 + nx * o) + ',' + (p.y2 + ny * o),
-      mid = p.curve ? [(p.x1 + 3 * c1[0] + 3 * c2[0] + p.x2) / 8, (p.y1 + 3 * c1[1] + 3 * c2[1] + p.y2) / 8] : [(p.x1 + p.x2) / 2, (p.y1 + p.y2) / 2],
+        p.sx !== null && p.sx !== undefined
+          ? side(o)
+          : p.curve
+            ? 'M' + p.x1 + ',' + (p.y1 + o) + ' C' + c1[0] + ',' + (c1[1] + o) + ' ' + c2[0] + ',' + (c2[1] + o) + ' ' + p.x2 + ',' + (p.y2 + o)
+            : 'M' + (p.x1 + nx * o) + ',' + (p.y1 + ny * o) + ' L' + (p.x2 + nx * o) + ',' + (p.y2 + ny * o),
+      mid =
+        p.sx !== null && p.sx !== undefined
+          ? [p.sx, (p.y1 + p.y2) / 2]
+          : p.curve
+            ? [(p.x1 + 3 * c1[0] + 3 * c2[0] + p.x2) / 8, (p.y1 + 3 * c1[1] + 3 * c2[1] + p.y2) / 8]
+            : [(p.x1 + p.x2) / 2, (p.y1 + p.y2) / 2],
       stroke = p.color || 'var(--m-wire)',
       width = p.width || 1.6,
       dash = p.dash || (p.kind === 'vpn' ? '6 5' : p.kind === 'satellite' ? '2 5' : p.kind === 'sdwan' ? '10 4 2 4' : p.kind === 'mpls' ? '12 4' : undefined);
@@ -549,13 +613,16 @@ function SiteLevel({ d, go, onlyMe }) {
       ),
       d.notInRackN ? h('p', { className: 'wm-muted' }, 'On this site, not in a rack: ' + d.notInRack.join(', ') + (d.notInRackN > d.notInRack.length ? ' and more' : '') + '.') : null,
     );
-  const edges = d.links.map((l) => ({
-    a: l.a,
-    b: l.b,
-    color: l.k === 'net' ? 'var(--m-wire)' : l.k === 'stop' ? 'var(--m-wire)' : 'var(--m-line)',
-    dash: l.k === 'limit' ? '5 4' : undefined,
-    faint: l.k === 'net',
-  }));
+  const edges = d.links
+    .map((l) => ({
+      a: l.a,
+      b: l.b,
+      color: l.k === 'net' ? 'var(--m-wire)' : l.k === 'stop' ? 'var(--m-wire)' : 'var(--m-line)',
+      dash: l.k === 'limit' ? '5 4' : undefined,
+      faint: l.k === 'net',
+    }))
+    // 2.4d: a Kubernetes cluster and the AHV clusters its nodes run on
+    .concat((d.k8s || []).flatMap((k) => (k.refs || []).map((r, i) => ({ a: r, b: 'k8s:' + k.id, color: 'var(--m-wire)', dash: '4 4', mode: 'side', side: 'l', off: 10 + 6 * i }))));
   return h(
     'div',
     { ref: root, style: { position: 'relative' } },
@@ -563,7 +630,7 @@ function SiteLevel({ d, go, onlyMe }) {
     h(
       'div',
       { className: 'wm-layer', style: { display: 'flex', flexDirection: 'column', gap: 26 } },
-      d.tiers.length || (d.clouds || []).length ? null : h('p', { className: 'wm-muted' }, 'Nothing on this site that you may see.'),
+      d.tiers.length || (d.clouds || []).length || (d.k8s || []).length ? null : h('p', { className: 'wm-muted' }, 'Nothing on this site that you may see.'),
       d.tiers.map((t) =>
         h(
           'section',
@@ -591,6 +658,7 @@ function SiteLevel({ d, go, onlyMe }) {
           ),
         ),
       ),
+      h(K8sOnSite, { list: d.k8s, go, onlyMe }), // 2.4d: the Kubernetes clusters whose nodes run here; open one to go inside
       h(CloudsOnSite, { list: d.clouds }), // 2.4c: the company cloud accounts on this site, with their subnets
     ),
   );
@@ -1104,7 +1172,7 @@ function GoTo({ call, close, pick }) {
             h(
               'span',
               { style: { color: 'var(--m-sel)', display: 'flex' } },
-              icon(x.level === 'group' ? 'group' : iconOf({ kind: x.kind === 'Region' || x.kind === 'Site' || x.kind === 'Rack' ? x.kind.toLowerCase() : x.kind })),
+              icon(x.level === 'group' || x.kind === 'Namespace' ? 'group' : iconOf({ kind: x.kind === 'Region' || x.kind === 'Site' || x.kind === 'Rack' ? x.kind.toLowerCase() : x.kind })),
             ),
             h('span', { style: { flex: 1, minWidth: 0 } }, h('span', { className: 'wm-bn' }, x.name), h('span', { className: 'wm-bs' }, [x.kind, x.where].filter(Boolean).join(' · '))),
           ),
@@ -1124,6 +1192,7 @@ const LEVELS = [
   ['site', 'Site'],
   ['rack', 'Rack'],
   ['focus', 'Focus'],
+  ['k8s', 'Cluster'], // 2.4d: inside a Kubernetes cluster
 ];
 
 export function WorldMap({ call, admin, nav, setNav, openVm }) {
@@ -1135,7 +1204,8 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
   const [by, setBy] = React.useState('auto');
   const [onlyMe, setOnlyMe] = React.useState(false);
   const [depth, setDepth] = React.useState(1);
-  const key = JSON.stringify([at, depth]);
+  const [rev, setRev] = React.useState(0); // read again after a change (2.4d: a namespace given to a team)
+  const key = JSON.stringify([at, depth, rev]);
   const data = got.key === key ? got.d : null,
     err = got.key === key ? got.err : '';
   React.useEffect(() => {
@@ -1153,7 +1223,9 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
                 ? '/api/map/rack?id=' + encodeURIComponent(at.id)
                 : at.lv === 'group'
                   ? '/api/map/group?key=' + encodeURIComponent(at.key) + '&value=' + encodeURIComponent(at.value)
-                  : '/api/map/focus?ref=' + encodeURIComponent(at.ref) + '&depth=' + depth;
+                  : at.lv === 'k8s'
+                    ? '/api/map/k8s?id=' + encodeURIComponent(at.id) + '&view=' + (at.ns ? 'ns' : at.view || 'ns') + (at.ns ? '&ns=' + encodeURIComponent(at.ns) : '')
+                    : '/api/map/focus?ref=' + encodeURIComponent(at.ref) + '&depth=' + depth;
     call('GET', url).then(
       (d) => live && setGot({ key, d, err: '' }),
       (e) => live && setGot({ key, d: null, err: e.message || 'This could not be read.' }),
@@ -1180,6 +1252,7 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
       if (p.kind === 'region' || p.kind === 'site' || p.kind === 'rack') ctx[p.kind] = { id: p.id, name: p.name };
     });
     if (data.center) ctx.focus = { ref: data.center.ref, name: data.center.name };
+    if (data.cluster) ctx.k8s = { id: data.cluster.id, name: data.cluster.name, full: data.cluster.full };
   }
   const go = (to) => setNav({ at: to, back: n.back.concat([at]).slice(-40), fwd: [], ctx });
   const back = () => n.back.length && setNav({ at: n.back[n.back.length - 1], back: n.back.slice(0, -1), fwd: [at].concat(n.fwd), ctx });
@@ -1201,6 +1274,7 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
     else if (x.level === 'region') go({ lv: 'region', id: x.ref.slice(2) });
     else if (x.level === 'site') go({ lv: 'site', id: x.ref.slice(2), view: 'logical' });
     else if (x.level === 'rack') go({ lv: 'rack', id: x.ref.slice(2) });
+    else if (x.level === 'k8s') go(x.ns ? { lv: 'k8s', id: x.id, view: 'ns', ns: x.ns } : { lv: 'k8s', id: x.id, view: x.view });
   };
   // the breadcrumb: World › the path of what is shown
   const crumbs = [{ name: 'World', to: { lv: 'world' } }];
@@ -1221,6 +1295,10 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
   if (data && data.center) crumbs.push({ name: data.center.name, to: null });
   if (at.lv === 'talk') crumbs.push({ name: 'Who can talk', to: null });
   if (at.lv === 'group') crumbs.push({ name: at.key + ' ' + at.value, to: null });
+  if (at.lv === 'k8s' && data && data.cluster) {
+    crumbs.push({ name: data.cluster.name, to: at.ns ? { lv: 'k8s', id: at.id, view: 'ns' } : null });
+    if (at.ns) crumbs.push({ name: at.ns, to: null });
+  }
   const lvTo = (lv) =>
     lv === 'world'
       ? { lv }
@@ -1234,7 +1312,9 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
               ? { lv, id: ctx.rack.id }
               : lv === 'focus' && ctx.focus
                 ? { lv, ref: ctx.focus.ref }
-                : null;
+                : lv === 'k8s' && ctx.k8s
+                  ? { lv, id: ctx.k8s.id, view: ctx.k8s.full ? 'nodes' : 'ns' }
+                  : null;
   const seg = (items, cur, setter, label) =>
     h(
       'div',
@@ -1250,6 +1330,8 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
   else if (at.lv === 'site') body = h(SiteLevel, { d: data, go, onlyMe });
   else if (at.lv === 'rack') body = h(RackLevel, { d: data, go });
   else if (at.lv === 'group') body = h(GroupLevel, { d: data, go });
+  else if (at.lv === 'k8s')
+    body = null; // 2.4d: K8sLevel draws its canvas and its panel (below)
   else body = h(FocusLevel, { key: data.center.ref, d: data, go, by, onlyMe });
   const c = data && data.center;
   const side =
@@ -1344,6 +1426,9 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
               'View of the site',
             )
           : null,
+        at.lv === 'k8s' && data && data.cluster
+          ? seg((data.cluster.full ? [['nodes', 'Nodes']] : []).concat([['ns', 'Namespaces']]), at.ns ? 'ns' : at.view || 'ns', (v) => go({ lv: 'k8s', id: at.id, view: v }), 'View of the cluster')
+          : null,
         at.lv === 'talk'
           ? seg(
               [
@@ -1378,7 +1463,7 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
               ),
             )
           : null,
-        ['world', 'region', 'site', 'focus'].includes(at.lv)
+        ['world', 'region', 'site', 'focus'].includes(at.lv) || (at.lv === 'k8s' && !at.ns)
           ? h(
               'button',
               { type: 'button', className: 'wm-btn', 'aria-pressed': onlyMe, onClick: () => setOnlyMe(!onlyMe), style: onlyMe ? { background: 'var(--m-sel)', color: 'var(--m-bg)' } : null },
@@ -1387,9 +1472,15 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
           : null,
       ),
     ),
-    h('div', { className: 'wm-body' }, h('div', { className: 'wm-canvas', key: key }, body), side ? h('aside', { className: 'wm-side', 'aria-label': 'Details' }, side) : null),
+    h(
+      'div',
+      { className: 'wm-body' },
+      at.lv === 'k8s' && data && !err
+        ? h(K8sLevel, { key, d: data, at, go, onlyMe, call, openVm, reload: () => setRev(rev + 1) })
+        : [h('div', { className: 'wm-canvas', key: key }, body), side ? h('aside', { key: 'side', className: 'wm-side', 'aria-label': 'Details' }, side) : null],
+    ),
     goto ? h(GoTo, { call, close: () => setGoto(false), pick }) : null,
   );
 }
 // 2.4a: the Security map draws its lines the same way, with the same colours (src/security.js)
-export { Wires, icon as mapIcon, theme0 };
+export { Wires, icon as mapIcon, theme0, bar as mapBar };

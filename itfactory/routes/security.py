@@ -169,6 +169,8 @@ def k8s_remove(source_id: str, c: Ctx = Depends(full)):
     for m in (SecRule, SecPolicy, SecGroup, SecMember, SecWorkload):
         c.s.execute(delete(m).where(m.source == x.id))
     c.s.execute(delete(SecChange).where(SecChange.source == x.id))
+    from .. import k8sinv
+    k8sinv.forget(c.s, x.id)  # 2.4d: its inventory and the teams of its namespaces
     c.s.delete(x)
     c.audit("Kubernetes cluster removed", x.name)
     c.s.commit()

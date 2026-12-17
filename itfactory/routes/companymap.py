@@ -5,9 +5,10 @@ Places are given by their id as a query parameter: the sites drawn from the regi
 """
 
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
 
 from .. import companymap as m
-from ..core import Ctx, Stop, signed_in
+from ..core import Ctx, Stop, admin, signed_in
 
 router = APIRouter(prefix="/api/map")
 
@@ -69,3 +70,26 @@ def group(key: str, value: str, c: Ctx = Depends(signed_in)):
 def talk(id: str, by: str = "site", c: Ctx = Depends(signed_in)):  # noqa: A002
     """Who can talk in a region, by site or by environment: GET /api/map/talk?id=&by=site|env."""
     return _found(m.talk(c, id[:200], "env" if by == "env" else "site"))
+
+
+# ---------- 2.4d: inside a Kubernetes cluster (k8sinv.py)
+
+@router.get("/k8s")
+def k8s(id: str, view: str = "", ns: str = "", c: Ctx = Depends(signed_in)):  # noqa: A002  the cluster's id in Security
+    """Inside a cluster: GET /api/map/k8s?id=&view=nodes|ns&ns=. The nodes for admins and the Security right; the namespaces of a team for it."""
+    from .. import k8sinv
+    return k8sinv.view(c, id[:40], "nodes" if view == "nodes" else "ns", ns[:253])
+
+
+class NsTeam(BaseModel):
+    """A namespace given to a team; team empty: the label team= decides again."""
+    id: str = Field(max_length=40)
+    ns: str = Field(max_length=253)
+    team: str = Field("", max_length=32)
+
+
+@router.put("/k8s/team")
+def k8s_team(body: NsTeam, c: Ctx = Depends(admin)):
+    """Give a namespace to a team: PUT /api/map/k8s/team. Admins only. Activity: "Namespace given to a team"."""
+    from .. import k8sinv
+    return k8sinv.set_team(c, body.id, body.ns, body.team)

@@ -20,7 +20,7 @@ import time
 import httpx
 from sqlalchemy import delete, select
 
-from . import security, web
+from . import k8sinv, security, web
 from .core import Stop
 from .tables import SecChange, SecGroup, SecMember, SecPolicy, SecRule, SecSource, SecWorkload
 from .tables import new_id, now
@@ -31,8 +31,14 @@ metadata:
   name: itfactory-security-read
 rules:
 - apiGroups: [""]
-  resources: [namespaces, pods, services]
+  resources: [namespaces, pods, services, nodes, persistentvolumes, persistentvolumeclaims]
   verbs: [get, list, watch]
+- apiGroups: [storage.k8s.io]
+  resources: [storageclasses, csidrivers]
+  verbs: [get, list, watch]
+- apiGroups: [metrics.k8s.io]
+  resources: [nodes, pods]
+  verbs: [get, list]
 - apiGroups: [apps]
   resources: [deployments, statefulsets, daemonsets]
   verbs: [get, list, watch]
@@ -94,6 +100,11 @@ EXTRAS = {  # what is counted, not drawn, in 2.4c
     "anp": ["/apis/policy.networking.k8s.io/v1alpha1/adminnetworkpolicies", "/apis/policy.networking.k8s.io/v1alpha1/baselineadminnetworkpolicies"],
 }
 KIND_WORDS = {"deploy": "Deployment", "sts": "StatefulSet", "ds": "DaemonSet", "pod": "Pod", "job": "Job"}
+# 2.4d: what the Dependency map shows inside a cluster (k8sinv.py); each one is left out when the account may not list it, or the cluster
+# does not have it (metrics.k8s.io comes with metrics-server)
+INVENTORY = {"nodes": "/api/v1/nodes", "pvs": "/api/v1/persistentvolumes", "pvcs": "/api/v1/persistentvolumeclaims",
+             "classes": "/apis/storage.k8s.io/v1/storageclasses", "csidrivers": "/apis/storage.k8s.io/v1/csidrivers",
+             "node_metrics": "/apis/metrics.k8s.io/v1beta1/nodes", "pod_metrics": "/apis/metrics.k8s.io/v1beta1/pods"}
 
 
 class Refused(Exception):
@@ -181,7 +192,18 @@ def test(api: Api) -> dict:
     missing = [k for k, v in lists.items() if not v]
     if missing:
         problems.append("It may not list " + ", ".join(missing) + ": apply the YAML again (step 1).")
-    return {"ok": not problems, "user": who, "problems": problems, "lists": lists, "found": found}
+    more = {k: _optional(api, INVENTORY[k] + "?limit=1") is not None for k in ("nodes", "pvs", "classes", "node_metrics")}  # 2.4d, not required
+    return {"ok": not problems, "user": who, "problems": problems, "lists": lists, "found": found, "more": more}
+
+
+def _optional(api: Api, path: str) -> list | None:
+    """A list the reading can do without: None when it cannot be read (not allowed, not there, or the metrics API not answering)."""
+    try:
+        return api.items(path)
+    except Refused as e:
+        if str(e).startswith("The cluster refused the token"):
+            raise
+        return None
 
 
 def fetch(api: Api) -> dict:
@@ -195,6 +217,8 @@ def fetch(api: Api) -> dict:
         raise Refused("The account may not list NetworkPolicies: apply the YAML again.")
     got["netpols"] = netpols
     got["extras"] = {k: sum(len(api.items(p) or []) for p in paths) for k, paths in EXTRAS.items()}
+    for k, path in INVENTORY.items():  # 2.4d
+        got[k] = _optional(api, path)
     got["took"], got["calls"] = round(time.monotonic() - started, 1), api.calls
     return got
 
@@ -361,6 +385,7 @@ def keep(s, src: SecSource, raw: dict) -> list[str]:
                  "extras": raw.get("extras") or {}, "bare": bare[:50], "first": first}
     if changes:
         s.info.setdefault("security", []).append((src.name, "; ".join(f"{n}: {w}" for _k, n, w, _lv in changes)[:3500]))
+    k8sinv.keep(s, src, raw)  # 2.4d: the nodes, pods, storage and network, for the Dependency map
     return [f"{len(nss)} namespaces, {sum(pods.values())} pods, {len(pols)} NetworkPolicies"] + ([f"{len(changes)} security change(s)"] if changes else [])
 
 
