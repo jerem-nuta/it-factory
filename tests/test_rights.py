@@ -34,6 +34,9 @@ USERS = {
     # 2.2, AD passwords: my own, when an admin turned it on (checked inside)
     "GET /api/me/ad-password", "POST /api/me/ad-password",
     "GET /api/bookings/{booking_id}/run",  # 2.2: the run of a cluster to deploy, for who booked it (checked inside) and admins
+    # 2.3c: the map of the whole company, cut for each person inside (itfactory/companymap.py)
+    "GET /api/map/world", "GET /api/map/region", "GET /api/map/site", "GET /api/map/rack", "GET /api/map/focus", "GET /api/map/find", "GET /api/map/group",
+    "GET /api/map/talk",
 }
 MANAGERS = {  # people in a group with the Manager right, whether they are admins or users
     "PUT /api/projects/{project_id}/critical", "PUT /api/projects/{project_id}/firm", "POST /api/due-requests/{request_id}/approve",

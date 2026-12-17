@@ -3,7 +3,7 @@
 import datetime as dt
 import secrets
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB as Json
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -221,6 +221,12 @@ class Element(Base):
     nets: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))
     meta: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
     access: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))  # ways in: web page, SSH, RDP...
+    # 2.3c, the map of the whole company: where it is (a site, a room, a row or a rack: a place id; no foreign key, as for parts),
+    # its lowest unit and its height in a rack, and the team that owns it (a team id), for the boxes other teams see locked
+    place: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    u: Mapped[int | None] = mapped_column(Integer)
+    uh: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    team: Mapped[str] = mapped_column(String(32), default="", server_default="")
 
 
 class Dependency(Base):
@@ -851,3 +857,46 @@ class LocalAccount(Base):
 
 
 CONTENT += [LocalAccount]
+
+
+# ---------- 2.3c: the map of the whole company
+
+class Place(Base):
+    """A region, a site, a room, a row or a rack, typed by admins (Administration, Places and links) or imported from a CSV file.
+
+    A region holds sites; a site holds rooms, rows and racks; a room holds rows and racks; a row holds racks. No foreign key on
+    the parent, as for components: copies load rows in any order, and the page checks the tree before saving it.
+    """
+    __tablename__ = "place"
+    __table_args__ = (Index("place_parent", "parent"),)
+    id: Mapped[str] = Id()
+    kind: Mapped[str] = mapped_column(String(8))  # region, site, room, row, rack
+    name: Mapped[str] = mapped_column(String(80))
+    parent: Mapped[str] = mapped_column(String(32), default="")
+    # region: {"countries": [...], "owners": "the business people"}; site: {"type": "dc" | "cloud" | "edge" | "office", "city", "metro", "provider"};
+    # rack: {"u": 42}
+    meta: Mapped[dict] = mapped_column(Json, default=dict)
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class PlaceLink(Base):
+    """A line between two regions or two sites: dedicated line, internet VPN, satellite, MPLS, SD-WAN or fiber.
+
+    Two lines with the same pair key back each other up: the map draws them as a redundant pair, and a single path in amber.
+    """
+    __tablename__ = "place_link"
+    id: Mapped[str] = Id()
+    a: Mapped[str] = mapped_column(String(32))
+    b: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(10), default="dedicated")
+    provider: Mapped[str] = mapped_column(String(80), default="")
+    bw: Mapped[int] = mapped_column(Integer, default=0)  # Mbit/s
+    lat: Mapped[float | None] = mapped_column(Float)  # milliseconds
+    use: Mapped[int | None] = mapped_column(Integer)  # % used, as typed
+    pair: Mapped[str] = mapped_column(String(40), default="")
+    a_dev: Mapped[str] = mapped_column(String(32), default="")  # the devices at each end: component ids, or empty
+    b_dev: Mapped[str] = mapped_column(String(32), default="")
+    note: Mapped[str] = mapped_column(String(200), default="")
+
+
+CONTENT += [Place, PlaceLink]

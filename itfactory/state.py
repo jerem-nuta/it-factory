@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from . import __version__, access, config, db, net, replication, scanner
 from .core import EMERGENCY, Ctx, general, get_setting, in_maint_group, is_local, maintenance, rules
 from .routes import names as name_lists
-from .routes import adpasswords, bookings, demands, firststart, freesubnets, licences, network, vpcs
+from .routes import adpasswords, bookings, demands, firststart, freesubnets, licences, network, places, vpcs
 from .routes.codes import my_code
 from .routes.look import look, look_admin
 from .tables import (AccessRequest, Account, LocalAccount, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
@@ -176,7 +176,9 @@ def components(c: Ctx) -> list[dict]:
         net = [{**v, "nics": [n for n in v["nics"] if n["sw"] not in unseen]} for v in e.net]
         out.append({"id": e.id, "name": e.name, "kind": e.kind, "desc": e.descr, "env": e.env, "fqdns": e.fqdns, "ips": e.ips, "restricted": e.restricted, "all": e.everything,
                     "part": "" if not e.part or e.part in unseen else e.part, "net": net, "deps": [{"id": i, "k": k} for i, k in found.items()] + groups,
-                    "roles": e.roles or {}, "ranges": e.ranges or [], "nets": e.nets or [], "meta": e.meta or {}, "access": e.access or []})
+                    "roles": e.roles or {}, "ranges": e.ranges or [], "nets": e.nets or [], "meta": e.meta or {}, "access": e.access or [],
+                    # 2.3c: its team for everyone; where it is (a place, its units) for admins only: users see no rack
+                    "team": e.team or "", **({"place": e.place or "", "u": e.u, "uh": e.uh or 1} if c.is_admin else {})})
     return out
 
 
@@ -279,6 +281,7 @@ def build(c: Ctx) -> dict:
             "autoscan": network.autoscan_view(s),
             "copies": replication.copies(s),  # 2.0: the copies of the app on this database, for Updates and Replication
             "firstStart": firststart.show(s),  # 2.3b: open First start after sign-in, until an admin hides it
+            "places": places.view(s),  # 2.3c: Administration, Places and links
         }
     return out
 

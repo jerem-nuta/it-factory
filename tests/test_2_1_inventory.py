@@ -112,7 +112,7 @@ def test_each_cluster_keeps_its_capacity_storage_and_vms(admin, user, inv):
     assert "5 subnet(s), 3 VM(s), 2 container(s), 1 volume group(s), usage of 1 cluster(s)" in pcel["meta"]["prism"]["seen"]
     # the reading stays read-only: GET everywhere, one POST for the v3 list of VMs
     _, seen = inv
-    assert {p for p in seen if p.startswith("POST")} == {"POST /api/nutanix/v3/vms/list"}
+    assert {p for p in seen if p.startswith("POST")} == {"POST /api/nutanix/v3/vms/list", "POST /api/nutanix/v3/recovery_plans/list"}  # v3 lists: reads (2.3c: plans)
 
 
 def test_a_part_refused_keeps_what_was_kept(admin, inv):

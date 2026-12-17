@@ -35,8 +35,9 @@ def test_everyone_sees_the_map_with_its_addresses(admin, user):
     add(admin, "Cluster", [net], kind="AHV cluster", desc="Production", env="Production", all="limit")
     for who in (admin, user):
         p = parts(who)
+        where = {"place": "", "u": None, "uh": 1} if who is admin else {}  # 2.3c: where it is, for admins only; its team for everyone
         assert p["Core network"] | {"id": ""} == {"id": "", "name": "Core network", "kind": "Network", "desc": "", "env": "", "fqdns": ["sw01.lab.test"], "ips": ["10.0.0.2", "fd00::1"], "restricted": False, "all": "", "part": "", "net": [], "access": [], "deps": [],
-                                                   "roles": {}, "ranges": [], "nets": [], "meta": {}}
+                                                   "roles": {}, "ranges": [], "nets": [], "meta": {}, "team": ""} | where
         assert p["Cluster"]["desc"] == "Production" and p["Cluster"]["env"] == "Production" and p["Cluster"]["all"] == "limit"
         assert links(who) == {"Core network": {}, "Cluster": {"Core network": "stop"}}
 
@@ -144,7 +145,8 @@ def test_what_subnets_use_is_on_the_map(admin, carol):
     assert carol.post("/api/elements", json=new).status_code == 403  # only admins add to the map, even for her own subnet
     i = admin.post("/api/elements", json=new).json()["id"]
     assert admin.post("/api/elements", json=new | {"name": " carol's BOX "}).json()["id"] == i and admin.post("/api/elements", json=new | {"name": " "}).status_code == 400
-    assert parts(carol)["Carol's box"] == parts(admin)["Carol's box"] and parts(admin)["Carol's box"]["id"] == i
+    nowhere = lambda x: {k: v for k, v in x.items() if k not in ("place", "u", "uh")}  # noqa: E731  2.3c: where it is, admins only
+    assert parts(carol)["Carol's box"] == nowhere(parts(admin)["Carol's box"]) and parts(admin)["Carol's box"]["id"] == i
     assert carol.put(f"/api/subnets/{n}", json={"name": "N", "cidr": "10.1.0.0/24", "els": [i]}).status_code == 200 and admin.state()["subnets"][0]["els"] == [i]
 
 

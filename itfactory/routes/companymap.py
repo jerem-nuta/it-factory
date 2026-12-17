@@ -1,0 +1,71 @@
+"""2.3c: the map of the whole company, for everyone signed in. What each answer holds is cut for the person (itfactory/companymap.py).
+
+Places are given by their id as a query parameter: the sites drawn from the regions of the Prism Centrals have ids such as
+"vs:Paris · DC1" until an admin types the places.
+"""
+
+from fastapi import APIRouter, Depends
+
+from .. import companymap as m
+from ..core import Ctx, Stop, signed_in
+
+router = APIRouter(prefix="/api/map")
+
+
+def _found(x: dict) -> dict:
+    if x.get("missing"):
+        raise Stop(404, "This is not on the map, or not for you.")
+    return x
+
+
+@router.get("/world")
+def world(c: Ctx = Depends(signed_in)):
+    """The whole company: GET /api/map/world."""
+    return m.world(c)
+
+
+@router.get("/region")
+def region(id: str, c: Ctx = Depends(signed_in)):  # noqa: A002  the place's id
+    """One region: GET /api/map/region?id=."""
+    return _found(m.region(c, id[:200]))
+
+
+@router.get("/site")
+def site(id: str, view: str = "logical", c: Ctx = Depends(signed_in)):  # noqa: A002
+    """One site, logical or physical: GET /api/map/site?id=&view=logical|physical."""
+    return _found(m.site(c, id[:200], "physical" if view == "physical" else "logical"))
+
+
+@router.get("/rack")
+def rack(id: str, c: Ctx = Depends(signed_in)):  # noqa: A002
+    """One rack, unit by unit (admins): GET /api/map/rack?id=."""
+    x = _found(m.rack(c, id[:200]))
+    if x.get("refused"):
+        raise Stop(403, x["refused"])
+    return x
+
+
+@router.get("/focus")
+def focus(ref: str, depth: int = 1, c: Ctx = Depends(signed_in)):
+    """Focus on a component (c:<id>) or a VM (v:<cluster id>:<VM id>): GET /api/map/focus?ref=&depth=1|2."""
+    return _found(m.focus(c, ref[:200], 2 if depth >= 2 else 1))
+
+
+@router.get("/find")
+def find(q: str = "", c: Ctx = Depends(signed_in)):
+    """Go to: GET /api/map/find?q=."""
+    return m.find(c, q)
+
+
+@router.get("/group")
+def group(key: str, value: str, c: Ctx = Depends(signed_in)):
+    """The VMs of an AppType, an owner or a project: GET /api/map/group?key=AppType|Owner|Project&value=."""
+    if key not in ("AppType", "Owner", "Project"):
+        raise Stop(400, "Group by AppType, Owner or Project.")
+    return m.group(c, key, value[:120])
+
+
+@router.get("/talk")
+def talk(id: str, by: str = "site", c: Ctx = Depends(signed_in)):  # noqa: A002
+    """Who can talk in a region, by site or by environment: GET /api/map/talk?id=&by=site|env."""
+    return _found(m.talk(c, id[:200], "env" if by == "env" else "site"))

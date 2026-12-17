@@ -9,11 +9,14 @@ import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS, shapeOf } from './map.js';
 import { LevelMap } from './levels.js';
 import { RunView, NeedView, TalkView, ClusterPage, VmPage, capLines } from './views22.js';
+import { WorldMap } from './world.js';
+import { PlacesEditor } from './places.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
 const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Maintenance', 'Logs'];
 const RED = [
   'FirstStart',
+  'Places',
   'AdPasswords',
   'ClusterDeploy',
   'DemandForms',
@@ -42,6 +45,7 @@ const RED = [
   'Activity',
 ];
 const TITLES = {
+  Places: 'Places and links',
   Deployment: 'Deployment and recovery',
   Logs: 'Logs',
   FirstStart: 'First start',
@@ -156,7 +160,8 @@ const NOBODY = () => ({
   netEdit: null,
   formId: null,
   apiTab: 'forms',
-  mapView: 'run', // 2.2: Where it runs first
+  mapView: 'world', // 2.3c: the map of the whole company first (2.2: Where it runs)
+  wmNav: null, // 2.3c: where the map of the whole company is, with Back and Forward
   over: null, // 2.2: the page of a cluster or a VM, on top of any page
   needCen: null,
   needHist: [],
@@ -352,7 +357,7 @@ async function call(method, path, body, background) {
     throw Error(d.error);
   }
   if (d.closed) set({ closed: d.closed, ready: true, role: 'User' });
-  throw Error(d.error || 'Something went wrong.');
+  throw Object.assign(Error(d.error || 'Something went wrong.'), { status: r.status, data: d }); // 2.3c: the status, for a confirmation (409)
 }
 // a change: the server answers with the fresh content of every page
 async function act(method, path, body, ok) {
@@ -5587,7 +5592,7 @@ class DepMap extends Base {
             )
           : [];
     // 2.2: the three views
-    const NEW = ['run', 'need', 'talk'],
+    const NEW = ['world', 'run', 'need', 'talk'],
       isNew = NEW.includes(view),
       center = (k) => ({
         center: S[k + 'Cen'],
@@ -5602,6 +5607,7 @@ class DepMap extends Base {
       openVm = (cl, id) => set({ over: { k: 'vm', cl, id } });
     return {
       views22: [
+        ['world', 'The whole company'],
         ['run', 'Where it runs'],
         ['need', 'What it needs'],
         ['talk', 'VM traffic'],
@@ -5610,11 +5616,22 @@ class DepMap extends Base {
       v22: isNew,
       view22: !isNew
         ? null
-        : view === 'run'
-          ? h(RunView, { list, subnets: S.subnets, openCl, openVm, findVm: (q) => call('GET', '/api/vms/find?q=' + encodeURIComponent(q)).catch(() => ({ vms: [], more: 0 })) })
-          : view === 'need'
-            ? h(NeedView, { list, openCl, ...center('need') })
-            : h(TalkView, { load: () => call('GET', '/api/traffic'), openVm, openComp: (id) => go(compHref(id)), ...center('talk') }),
+        : view === 'world'
+          ? h(WorldMap, {
+              call,
+              admin: S.role === 'Admin',
+              nav: S.wmNav,
+              setNav: (v) => set({ wmNav: v }),
+              openVm: (ref) => {
+                const [, cl, ...id] = ref.split(':');
+                openVm(cl, id.join(':'));
+              },
+            })
+          : view === 'run'
+            ? h(RunView, { list, subnets: S.subnets, openCl, openVm, findVm: (q) => call('GET', '/api/vms/find?q=' + encodeURIComponent(q)).catch(() => ({ vms: [], more: 0 })) })
+            : view === 'need'
+              ? h(NeedView, { list, openCl, ...center('need') })
+              : h(TalkView, { load: () => call('GET', '/api/traffic'), openVm, openComp: (id) => go(compHref(id)), ...center('talk') }),
       add: () => {
         S.compEdit = null;
         S.compBack = 'DepMap';
@@ -13350,6 +13367,14 @@ const syForm = (y) => ({
   certName: y.cert ? 'kept' : '',
 });
 // 2.3: Administration, DNS. Namespaces: a domain, its DNS servers, the subnets whose scans ask them.
+// 2.3c: Administration, Places and links (the map of the whole company)
+class Places extends Base {
+  renderVals() {
+    return {
+      placesView: h(PlacesEditor, { key: 'places', data: S.places, elements: S.elements, teams: S.teams, call, act: { done: (d) => d && d.state && set(d.state) }, toast }),
+    };
+  }
+}
 class Dns extends Base {
   state = { d: null, list: [], note: '', busy: false, tests: {}, sure: '' };
   componentDidMount() {
@@ -18897,6 +18922,7 @@ class Replication extends Base {
 }
 
 const PAGES = {
+  Places,
   Deployment,
   Logs,
   FirstStart,

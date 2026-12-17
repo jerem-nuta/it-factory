@@ -87,7 +87,7 @@ def test_vms_keep_their_categories_disks_host_and_cards(admin, lab):
     assert "1 protection policy" in seen and "1 protection domain(s)" in seen
     _, calls = lab
     assert f"/PrismGateway/services/rest/v2.0/protection_domains?proxyClusterUuid={ANNA}" in calls  # through Prism Central, GET only
-    assert {p.split("?")[0] for p in calls if p.startswith("POST")} == {"POST /api/nutanix/v3/vms/list"}
+    assert {p.split("?")[0] for p in calls if p.startswith("POST")} == {"POST /api/nutanix/v3/vms/list", "POST /api/nutanix/v3/recovery_plans/list"}  # v3 lists: reads
 
 
 def test_a_refused_part_keeps_what_was_kept(admin, lab):

@@ -460,7 +460,7 @@ def delete_component(component_id: str, c: Ctx = Depends(admin)):
             if o.part:
                 moved.add(o.part)
     c.audit("Component deleted", x.name, x.kind)
-    for key in (prism.vms_key(x), prism.nets_key(x)):  # 2.1: what Prism said of it goes with it
+    for key in (prism.vms_key(x), prism.nets_key(x), *(prism.pc_key(k, x) for k in prism.PC_PARTS)):  # 2.1: what Prism said of it goes with it (2.3c: and its plans)
         if (row := c.s.get(Setting, key)) is not None:
             c.s.delete(row)
     c.s.delete(x)

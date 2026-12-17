@@ -56,7 +56,9 @@ def current(t: str) -> str:
 
 # 2.3: new pages of Administration, each after an existing entry
 ADMIN_NEW = [("FirstStart", "First start", '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>', ""),  # 2.3b: first in the menu
-             ("Dns", "DNS", '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>', "NetAdmin")]
+             ("Dns", "DNS", '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>', "NetAdmin"),
+             # 2.3c: the map of the whole company
+             ("Places", "Places and links", '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>', "Dns")]
 
 
 def admin_nav(items, cur: str) -> str:
