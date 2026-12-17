@@ -12,6 +12,7 @@ import { RunView, NeedView, TalkView, ClusterPage, VmPage, capLines } from './vi
 import { WorldMap } from './world.js';
 import { PlacesEditor } from './places.js';
 import { DrView } from './dr.js';
+import { StorageView, BackupsView } from './stores.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
 const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Maintenance', 'Logs'];
@@ -47,6 +48,8 @@ const RED = [
 ];
 const TITLES = {
   Places: 'Places and links',
+  Storage: 'Storage',
+  Backups: 'Backup and replication',
   Recovery: 'Disaster recovery',
   Deployment: 'Deployment and recovery',
   Logs: 'Logs',
@@ -13375,6 +13378,17 @@ class Recovery extends Base {
     return { drView: h(DrView, { key: 'dr', call, me: me(), accounts: S.accounts || [], toast }) };
   }
 }
+// 2.3c: Storage, and Backup and replication, for everyone (cut for each person by the server)
+class Storage extends Base {
+  renderVals() {
+    return { storageView: h(StorageView, { key: 'storage', call }) };
+  }
+}
+class Backups extends Base {
+  renderVals() {
+    return { backupsView: h(BackupsView, { key: 'backups', call }) };
+  }
+}
 // 2.3c: Administration, Places and links (the map of the whole company)
 class Places extends Base {
   renderVals() {
@@ -18931,6 +18945,8 @@ class Replication extends Base {
 
 const PAGES = {
   Places,
+  Storage,
+  Backups,
   Recovery,
   Deployment,
   Logs,
