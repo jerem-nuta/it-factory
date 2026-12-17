@@ -1,5 +1,6 @@
 """Service accounts, the servers they are used on, and personal secrets."""
 
+import json
 import re
 
 from fastapi import APIRouter, Depends
@@ -7,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import access, config, crypto, net, pki, readonly, state
+from .. import access, config, crypto, kubeconfig, net, pki, readonly, state
 from ..core import Ctx, Stop, admin, signed_in
 from ..tables import Account, AccountPassword, AccountServer, IpAddress, PersonalSecret, Server, Team, now
 
@@ -373,6 +374,84 @@ def reveal_secret(secret_id: str, body: Reveal, c: Ctx = Depends(signed_in)):
     c.audit("Personal secret opened", "", x.type)
     c.s.commit()
     return {"value": value}
+
+
+# ---------- 2.4c: kubeconfigs in My secrets (Jerem, 17 December 16:06)
+
+class KubeIn(BaseModel):
+    """A kubeconfig, dropped or pasted. Never kept in a log; what it says without its secrets is kept beside it."""
+    name: str = Field("", max_length=120)
+    purpose: str = Field("", max_length=200)
+    text: str = Field(min_length=10, max_length=300_000)
+
+
+def _kube_public(sm: dict, purpose: str) -> str:
+    return json.dumps({**sm, "purpose": purpose.strip()[:200]}, ensure_ascii=False)
+
+
+@router.post("/secrets/kubeconfig")
+def add_kubeconfig(body: KubeIn, c: Ctx = Depends(signed_in)):
+    """Add a kubeconfig: POST /api/secrets/kubeconfig. Anyone signed in, for themselves only.
+
+    Checked first (YAML or JSON, kind Config, each context with its cluster and its user, 256 KB at most), then sealed whole. A command it
+    holds stays text: IT Factory never runs it. Activity: "Personal secret saved" (kubeconfig), never its name or content.
+    """
+    cfg = kubeconfig.parse(body.text)
+    sm = kubeconfig.summary(cfg)
+    name = body.name.strip() or sm["current"] or (sm["contexts"][0]["name"] if sm["contexts"] else "kubeconfig")
+    x = store(c, name, "kubeconfig", body.text, _kube_public(sm, body.purpose))
+    x.expires = kubeconfig.expires(sm)
+    c.audit("Personal secret saved", "", "kubeconfig")
+    return c.done(id=x.id)
+
+
+@router.put("/secrets/{secret_id}/kubeconfig")
+def replace_kubeconfig(secret_id: str, body: KubeIn, c: Ctx = Depends(signed_in)):
+    """Replace a kubeconfig with a new file: PUT /api/secrets/{secret_id}/kubeconfig. Its owner only. Activity: "Personal secret replaced"."""
+    x = _mine(c, secret_id)
+    if x.type != "kubeconfig":
+        raise Stop(400, "This secret is not a kubeconfig.")
+    cfg = kubeconfig.parse(body.text)
+    sm = kubeconfig.summary(cfg)
+    x.secret = crypto.box().seal(body.text, f"personal secret:{x.id}")
+    x.public = _kube_public(sm, body.purpose or json.loads(x.public or "{}").get("purpose", ""))
+    x.expires = kubeconfig.expires(sm)
+    if body.name.strip():
+        x.name = body.name.strip()[:120]
+    c.audit("Personal secret replaced", "", "kubeconfig")
+    return c.done()
+
+
+class KubeGet(BaseModel):
+    """What the browser asks of a kubeconfig: the file with its keys hidden, the whole file (Show the key, Copy, Download), or one context."""
+    how: str = Field("hidden", pattern="^(hidden|show|copy|download|context)$")
+    context: str = Field("", max_length=253)
+
+
+@router.post("/secrets/{secret_id}/kubeconfig/get")
+def get_kubeconfig(secret_id: str, body: KubeGet, c: Ctx = Depends(signed_in)):
+    """A kubeconfig, for its owner: POST /api/secrets/{secret_id}/kubeconfig/get.
+
+    Activity: "Kubeconfig shown", "Kubeconfig copied", "Kubeconfig downloaded" (and one context), never its name or content.
+    """
+    x = _mine(c, secret_id)
+    if x.type != "kubeconfig":
+        raise Stop(400, "This secret is not a kubeconfig.")
+    action = {"hidden": "Kubeconfig shown, keys hidden", "show": "Kubeconfig shown", "copy": "Kubeconfig copied", "download": "Kubeconfig downloaded",
+              "context": "Kubeconfig downloaded, one context"}[body.how]
+    if config.READONLY:  # 2.4b: the line first, and the keeper opens it for this person
+        readonly.first_the_line(c, action, "", "kubeconfig")
+    text = crypto.box().unseal(x.secret, f"personal secret:{x.id}")
+    if not config.READONLY:
+        c.audit(action, "", "kubeconfig")
+        c.s.commit()
+    cfg = kubeconfig.parse(text)
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", x.name).strip("-") or "kubeconfig"
+    if body.how == "hidden":
+        return {"text": kubeconfig.hidden(cfg)}
+    if body.how == "context":
+        return {"text": kubeconfig.cut(cfg, body.context), "name": f"{safe}-{re.sub(r'[^A-Za-z0-9._-]+', '-', body.context)}.yaml"}
+    return {"text": text, "name": f"{safe}.yaml"}
 
 
 @router.delete("/secrets/{secret_id}")

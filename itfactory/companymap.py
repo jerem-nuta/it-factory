@@ -557,7 +557,23 @@ def site(c: Ctx, sid: str, view: str = "logical") -> dict:
                     da, db = disp.get(e.id), disp.get(n.get("sw"))
                     if da in ids and db in ids and da != db:
                         links.add((da, db, "net"))
-    return {"site": head, "view": "logical", "tiers": tiers, "links": [{"a": f"c:{a}", "b": f"c:{b}", "k": k} for a, b, k in sorted(links)], "admin": w.admin}
+    return {"site": head, "view": "logical", "tiers": tiers, "links": [{"a": f"c:{a}", "b": f"c:{b}", "k": k} for a, b, k in sorted(links)], "admin": w.admin,
+            "clouds": clouds_at(c, sid)}
+
+
+def clouds_at(c: Ctx, place: str) -> list[dict]:
+    """2.4c: the company cloud accounts placed on this site (Administration, Clouds) that this person may see, with their subnets in Network."""
+    from .routes.clouds import _visible_company, providers
+    from .tables import CloudAccount
+    names = {p["id"]: p["name"] for p in providers(c.s)}
+    out = []
+    for x in c.s.scalars(select(CloudAccount).where(CloudAccount.place == place, CloudAccount.owner == "").order_by(CloudAccount.name)):
+        if not _visible_company(c, x):
+            continue
+        nets = [{"cidr": n.cidr, "name": n.name} for n in c.s.scalars(select(Subnet).where(Subnet.cloud == x.id).order_by(Subnet.lo))]
+        out.append({"id": x.id, "name": x.name, "provider": x.provider, "providerName": names.get(x.provider, x.provider), "regions": x.regions or [],
+                    "envs": x.envs or [], "subnets": nets})
+    return out
 
 
 def storage_of(w: World, e: Element) -> dict:

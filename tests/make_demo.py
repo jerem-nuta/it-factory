@@ -448,6 +448,92 @@ def two_four_b(monkeypatch, tmp_path) -> dict:
     return {"maint": ["/api/keys"]}
 
 
+def two_four_c(admin, user, monkeypatch) -> dict:
+    """2.4c: Kubernetes in Security (nkp-prod: the stand-in cluster of tests/test_2_4c.py, read through its own read-only account), Administration
+    Clouds with a cloud site on the map, the user's own clouds, and the user's kubeconfigs in My secrets (edge-lab ends in 20 days: the reminder).
+    """
+    from urllib.parse import quote
+
+    import yaml
+    from test_2_4c import TOKEN, Stand, cert, kubeconfig
+
+    from itfactory import k8s
+    monkeypatch.setattr(k8s, "http", Stand())
+    ok(admin.post("/api/security/k8s", json={"name": "nkp-prod", "url": "https://nkp-prod-api.emeagso2026.local:6443", "ca": "", "token": TOKEN}))
+    # a cloud site in EMEA, beside DC1 and DC2: the places as they are, and AWS Paris
+    st = admin.state()
+    places = st["places"]["places"]
+    links = [{**k, "a_dev": k.get("aDev") or "", "b_dev": k.get("bDev") or ""} for k in st["places"]["links"]]  # the state names them aDev and bDev
+    emea = next(x["id"] for x in places if x["name"] == "EMEA")
+    keep = [{k: x[k] for k in ("id", "kind", "name", "parent", "meta") if k in x} for x in places]
+    keep.append({"id": "new:aws", "kind": "site", "name": "AWS Paris", "parent": emea, "meta": {"type": "cloud", "provider": "AWS eu-west-3"}})
+    ok(admin.put("/api/places", json={"places": keep, "links": links}))
+    aws_paris = next(x["id"] for x in admin.state()["places"]["places"] if x["name"] == "AWS Paris")
+    for name, desc in (("aws-prod-console", "AWS console, after an approval"), ("aws-prod-read", "SecurityAudit, for the readings of 2.6"),
+                       ("azure-shared-read", "Reader, for the readings of 2.6")):
+        ok(admin.post("/api/accounts", json={"name": name, "desc": desc, "passwords": {"": "Demo-Cloud-Passw0rd-" + name}}))
+    team = {}
+    for name, group in (("Cloud team", "Admins"), ("App developers", "Users")):
+        team[name] = ok(admin.post("/api/teams", json={"name": name, "groups": [f"{DIR}|{group}"]}))["id"]
+    vault = {a["name"]: a["id"] for a in ok(admin.get("/api/clouds"))["vault"]}
+    ok(admin.put("/api/clouds/providers", json={"on": {"gcp": False}}))
+    company = lambda **b: ok(admin.post("/api/clouds/accounts", json={"regions": [], "envs": [], "seen": "all", **b}))  # noqa: E731
+    company(provider="aws", name="aws-prod", ids={"account": "123456789012"}, regions=["eu-west-3", "eu-central-1"], envs=["Production"], team=team["Cloud team"],
+            console="https://123456789012.signin.aws.amazon.com/console", vault=[vault["aws-prod-console"], vault["aws-prod-read"]], place=aws_paris,
+            purpose="The shop, in production")
+    company(provider="azure", name="azure-shared", ids={"tenant": "4f1c0d2e-77a1-4b5e-9f3a-0c6be2a9e2a9", "subscription": "9b7d5c31-2e44-4f0a-8d1b-6a2f7e9901c3"},
+            regions=["francecentral"], envs=["Production", "Test"], team=team["Cloud team"], seen="admins", vault=[vault["azure-shared-read"]])
+    company(provider="ovh", name="ovh-backup", ids={"project": "7e3a91c2d0b84f55a1c0"}, regions=["GRA"], envs=["Backups"], seen="admins")
+    aws = next(x["id"] for x in ok(admin.get("/api/clouds"))["accounts"] if x["name"] == "aws-prod")
+    for name, cidr in (("VPC prod", "10.80.0.0/16"), ("shop-app-a", "10.80.1.0/24")):
+        ok(admin.post("/api/subnets", json={"name": name, "cidr": cidr, "envs": [], "who": "all"}))
+    nets = {n["cidr"]: n["id"] for n in admin.state()["subnets"]}
+    for cidr in ("10.80.0.0/16", "10.80.1.0/24"):
+        ok(admin.put(f"/api/clouds/accounts/{aws}/subnets", json={"subnet": nets[cidr]}))
+    # the user: three kubeconfigs, a login for their own cloud, their own clouds
+    cfg = kubeconfig(days=700)
+    cfg["clusters"][0]["cluster"]["server"] = "https://cka-lab-api.emeagso2026.local:6443"
+    cfg["clusters"][1]["cluster"]["server"] = "https://nkp-dev-api.emeagso2026.local:6443"
+    cfg["users"][1]["user"]["exec"]["args"][-1] = "--oidc-issuer-url=https://idp.emeagso2026.local"
+    ok(user.post("/api/secrets/kubeconfig", json={"name": "cka-lab-admin", "purpose": "The day nothing else works", "text": yaml.safe_dump(cfg, sort_keys=False)}))
+    nkp = {"apiVersion": "v1", "kind": "Config", "current-context": "bob@nkp-dev",
+           "clusters": [{"name": "nkp-dev", "cluster": {"server": "https://nkp-dev-api.emeagso2026.local:6443",
+                                                        "certificate-authority-data": cert("kubernetes", "", days=3650, ca=True)[0]}}],
+           "users": [{"name": "bob-oidc", "user": {"exec": {"apiVersion": "client.authentication.k8s.io/v1", "command": "kubectl",
+                                                            "args": ["oidc-login", "get-token", "--oidc-issuer-url=https://idp.emeagso2026.local"]}}}],
+           "contexts": [{"name": "bob@nkp-dev", "context": {"cluster": "nkp-dev", "user": "bob-oidc", "namespace": "shop"}},
+                        {"name": "bob@nkp-dev-monitoring", "context": {"cluster": "nkp-dev", "user": "bob-oidc", "namespace": "monitoring"}}]}
+    ok(user.post("/api/secrets/kubeconfig", json={"name": "nkp-dev", "purpose": "Every day, through kubelogin", "text": yaml.safe_dump(nkp, sort_keys=False)}))
+    crt, key = cert("bob", "developers", days=20)
+    edge = {"apiVersion": "v1", "kind": "Config", "current-context": "bob@edge-lab",
+            "clusters": [{"name": "edge-lab", "cluster": {"server": "https://edge-lab-api.emeagso2026.local:6443"}}],
+            "users": [{"name": "bob", "user": {"client-certificate-data": crt, "client-key-data": key}}],
+            "contexts": [{"name": "bob@edge-lab", "context": {"cluster": "edge-lab", "user": "bob"}}]}
+    ok(user.post("/api/secrets/kubeconfig", json={"name": "edge-lab", "purpose": "The edge lab, for the demo", "text": yaml.safe_dump(edge, sort_keys=False)}))
+    ok(user.post("/api/secrets", json={"kind": "password", "name": "bob-aws-ro", "value": "Demo-Cloud-Passw0rd-bob-aws-ro"}))
+    secrets = user.state()["secrets"]
+    keyid = next(x["id"] for x in secrets if x["name"] == "bob-aws-ro")
+    ok(user.post("/api/my-clouds", json={"provider": "aws", "name": "bob-sandbox", "ids": {"account": "345678901234"}, "regions": ["eu-west-3"],
+                                         "purpose": "Tests of the shop app", "secrets": [keyid]}))
+    mine = ok(user.post("/api/my-clouds", json={"provider": "azure", "name": "lab-subscription", "ids": {"subscription": "2c4e8a10-3b6f-4d21-9e0c-5f1a2b3c77fa"},
+                                                "regions": ["francecentral"], "purpose": "Training"}))["mine"]
+    ok(user.post(f"/api/my-clouds/{next(x['id'] for x in mine if x['name'] == 'lab-subscription')}/share", json={"team": team["App developers"]}))
+    mine = ok(user.post("/api/my-clouds", json={"provider": "scaleway", "name": "scw-tests", "ids": {"project": "1a2b3c4d5e6f9f3e"}, "regions": ["fr-par"],
+                                                "purpose": "Object storage tests"}))["mine"]
+    ok(user.post(f"/api/my-clouds/{next(x['id'] for x in mine if x['name'] == 'scw-tests')}/ask"))
+    # each kubeconfig as the page opens it, its keys hidden: what the demo answers, even to Show the key
+    kube = {}
+    for x in (x for x in secrets if x["type"] == "kubeconfig"):
+        body = ok(user.post(f"/api/secrets/{x['id']}/kubeconfig/get", json={"how": "hidden"}))
+        kube[f"POST /api/secrets/{x['id']}/kubeconfig/get"] = {"status": 200, "type": "application/json", "body": {**body, "name": x["name"] + ".yaml"}}
+    api = next(x["ref"] for x in ok(admin.get("/api/security/find?q=api"))["items"] if x["kind"] == "Deployment")
+    pay = next(x["ref"] for x in ok(admin.get("/api/security/find?q=payments"))["items"] if x["kind"] == "Namespace")
+    m = lambda ref: "/api/security/map?ref=" + quote(ref, safe="")  # noqa: E731  as the page asks: encodeURIComponent
+    return {"admin": [m(api), m(pay), "/api/security/find?q=api", "/api/security/find?q=payments", "/api/clouds", "/api/my-clouds",
+                      f"/api/map/site?id={aws_paris}&view=logical"],
+            "user": ["/api/my-clouds"], "kube": kube}
+
+
 def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "me", lambda: "it-factory-1")  # the server of the sample lab, whatever the name of this machine
     monkeypatch.setattr(prismnet, "INLINE", True)
@@ -471,8 +557,9 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     c23 = two_three_c(admin, maint)
     c24 = two_four_a(admin)
     c24b = two_four_b(monkeypatch, tmp_path)
-    adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"] + c24["admin"]
-    data = {"admin": record(admin, adm) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more + c23["user"] + c24["user"]),
+    c24c = two_four_c(admin, user, monkeypatch)
+    adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"] + c24["admin"] + c24c["admin"]
+    data = {"admin": record(admin, adm) | directory_answers(ids["dir"]), "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"]) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -483,7 +570,8 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
         # the test client signs in from "testclient": a lab address reads better
         text = json.dumps({"_recorded": at, **rec}, ensure_ascii=False, sort_keys=True, indent=0).replace('"testclient"', '"10.68.40.50"')
         assert "strongbox" not in text.lower() and "adminbox" not in text.lower(), f"an old name is in the {role} recording"
-        for secret in ("Demo-Runner-Passw0rd-1", "Demo-Harbor-Passw0rd-2", "Demo-Backup-Passw0rd-3", "Demo-Viewer-Passw0rd-4", cd.IPMI_PW, cd.FC_PW, lab.pe_pw):
+        for secret in ("Demo-Runner-Passw0rd-1", "Demo-Harbor-Passw0rd-2", "Demo-Backup-Passw0rd-3", "Demo-Viewer-Passw0rd-4", cd.IPMI_PW, cd.FC_PW, lab.pe_pw,
+                       "Demo-Cloud-Passw0rd", "client-key-data: LS0t", "stand-in-service-account-token"):  # 2.4c: no cloud password, no kubeconfig key, no token
             assert secret not in text, f"a password of the sample vault is in the {role} recording"
         (OUT / f"{role}.json").write_text(text + "\n", encoding="utf-8")
     bad = [f"{role}: {k} answered {v['status']}" for role, rec in data.items() for k, v in rec.items() if v["status"] != 200]

@@ -157,6 +157,7 @@ class PersonalSecret(Base):
     secret: Mapped[bytes] = mapped_column(LargeBinary)
     key_of: Mapped[str | None] = mapped_column(String(32))  # certificate request this key belongs to
     added: Mapped[dt.datetime] = When()
+    expires: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # 2.4c: the nearest expiry of what it holds (a kubeconfig)
 
 
 # ---------- certificates
@@ -247,6 +248,7 @@ class Subnet(Base):
     gw: Mapped[str] = mapped_column(String(15), default="")
     vlan: Mapped[str] = mapped_column(String(4), default="")
     who: Mapped[str] = mapped_column(String(5), default="all")  # all, group, user
+    cloud: Mapped[str] = mapped_column(String(32), default="", server_default="")  # 2.4c: the cloud account it belongs to (Clouds)
     groups: Mapped[list] = mapped_column(Json, default=list)
     person: Mapped[str] = mapped_column(Name(), default="")
     right: Mapped[str] = mapped_column(String(6), default="take")  # take, manage
@@ -1071,3 +1073,33 @@ class ReadonlyAsk(Base):
     answer: Mapped[dict | None] = mapped_column(Json)
     by: Mapped[str] = mapped_column(Name(), default="", server_default="")
     done: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CloudAccount(Base):
+    """2.4c: a cloud account, the company's (Administration, Clouds) or a person's own (My clouds). Typed and kept: no cloud API in 2.4c."""
+    __tablename__ = "cloud_account"
+    __table_args__ = (Index("cloud_account_owner", "owner"),)
+    id: Mapped[str] = Id()
+    provider: Mapped[str] = mapped_column(String(30))  # aws, azure, gcp, ovh, scaleway, nc2, or one an admin added
+    name: Mapped[str] = mapped_column(String(80))
+    ids: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))  # {"account", "tenant", "subscription", "project"}
+    regions: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))
+    envs: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))
+    owner: Mapped[str] = mapped_column(Name(), default="", server_default="")  # "": the company; else the person whose own it is
+    team: Mapped[str] = mapped_column(String(32), default="", server_default="")  # the team that owns it (company), or it is shared with (personal)
+    seen: Mapped[str] = mapped_column(String(10), default="all", server_default="all")  # all, team, admins (company); me, team (personal)
+    console: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    vault: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))  # vault account ids (company)
+    secrets: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))  # personal secret ids (personal)
+    place: Mapped[str] = mapped_column(String(32), default="", server_default="")  # the region of the map it sits in
+    purpose: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    state: Mapped[str] = mapped_column(String(10), default="company", server_default="company")  # company, personal, asked
+    at: Mapped[dt.datetime] = When()
+    by: Mapped[str] = mapped_column(Name(), default="", server_default="")
+    changed: Mapped[dt.datetime] = When()
+    meta: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
+
+
+CONTENT += [CloudAccount, ReadonlyServer]  # 2.4c; ReadonlyServer (2.4b) moves with the content too
+TEMPORARY += [ReadonlyAsk]  # 2.4b: an ask lives a few minutes
+

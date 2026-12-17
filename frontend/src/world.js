@@ -4,6 +4,7 @@
 // The look follows the samples of 16 December (handover folder demo-map): colour only for health and alerts, line styles for
 // the kinds of lines, two lines for a redundant pair and an amber mark on a single path.
 import React from 'react';
+import { CloudsOnSite } from './clouds.js';
 
 const h = React.createElement;
 const MONO = "'JetBrains Mono', Consolas, monospace";
@@ -562,7 +563,7 @@ function SiteLevel({ d, go, onlyMe }) {
     h(
       'div',
       { className: 'wm-layer', style: { display: 'flex', flexDirection: 'column', gap: 26 } },
-      d.tiers.length ? null : h('p', { className: 'wm-muted' }, 'Nothing on this site that you may see.'),
+      d.tiers.length || (d.clouds || []).length ? null : h('p', { className: 'wm-muted' }, 'Nothing on this site that you may see.'),
       d.tiers.map((t) =>
         h(
           'section',
@@ -590,6 +591,7 @@ function SiteLevel({ d, go, onlyMe }) {
           ),
         ),
       ),
+      h(CloudsOnSite, { list: d.clouds }), // 2.4c: the company cloud accounts on this site, with their subnets
     ),
   );
 }

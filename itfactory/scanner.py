@@ -323,7 +323,21 @@ def tick(t: dt.datetime | None = None) -> int:
     prism.launch(reads)
     vcenter.launch(vreads)
     ndb.launch(ndbs)
+    if cfg["last"] == t.isoformat():  # 2.4c: and every Kubernetes cluster of Security, one after the other, away from the slot's thread
+        threading.Thread(target=_k8s_quiet, args=(t,), name="k8s-reading", daemon=True).start()
     return launch(todo, True, ports, SYSTEM, SYSTEM, "", cfg["report"])
+
+
+def _k8s_quiet(t: dt.datetime) -> None:
+    """2.4c: every Kubernetes cluster of Security, at the scan slot."""
+    from . import k8s
+    try:
+        with db.session() as s:
+            k8s.read_due(s, t)
+            s.commit()
+    except Exception:  # noqa: BLE001  a reading that fails is said on its source; the next slot tries again
+        import logging
+        logging.getLogger("itfactory").exception("Kubernetes reading")
 
 
 def scheduler() -> None:

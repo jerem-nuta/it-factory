@@ -191,7 +191,8 @@ def subnets(c: Ctx) -> list[dict]:
     for x in c.s.scalars(select(Subnet).order_by(Subnet.lo, Subnet.name)):
         my = net.right_on(x, c.me, c.role, c.groups)
         if my:
-            out.append(freesubnets.subnet_extra(c.s, x, cls) | {"id": x.id, "name": x.name, "cidr": x.cidr, "gw": x.gw, "vlan": x.vlan, "who": x.who, "groups": x.groups, "user": x.person,
+            out.append(freesubnets.subnet_extra(c.s, x, cls) | {"id": x.id, "name": x.name, "cidr": x.cidr, "gw": x.gw, "vlan": x.vlan, "cloud": x.cloud,  # 2.4c: its cloud account
+                                                                  "who": x.who, "groups": x.groups, "user": x.person,
                         "right": x.right, "my": my, "envs": x.envs, "els": [e for e in x.els if e not in unseen],
                         "ranges": [r | {"el": ""} if r.get("el") in unseen else r for r in x.ranges], "ips": ips.get(x.id, []), "scan": x.scan,
                         "aliases": x.aliases or []})
@@ -239,7 +240,8 @@ def build(c: Ctx) -> dict:
         "ro": _readonly(c),  # 2.4b: on a read-only server its state; on the primary, the alarms of the read-only servers for the admins
         "servers": servers(c),
         "accounts": accounts(c),
-        "secrets": [{"id": x.id, "name": x.name, "type": x.type, "pub": x.public, "keyOf": x.key_of, "added": day(x.added)}
+        "secrets": [{"id": x.id, "name": x.name, "type": x.type, "pub": x.public, "keyOf": x.key_of, "added": day(x.added),
+                     "expires": x.expires.isoformat(timespec="minutes") if x.expires else ""}  # 2.4c: a kubeconfig's nearest expiry
                     for x in s.scalars(select(PersonalSecret).where(PersonalSecret.owner == c.me).order_by(PersonalSecret.added.desc()))],
         "certs": [certificate(x, who) for x in s.scalars(select(Certificate).order_by(Certificate.kind != "CA", Certificate.is_root.desc(), func.lower(Certificate.name)))
                   if mine or not x.hidden],

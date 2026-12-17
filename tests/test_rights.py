@@ -47,6 +47,11 @@ USERS = {
     # 2.4a, Security: the Map and Protections cut for each person inside; Sources and changes and Read now for admins and the Security right
     "GET /api/security/map", "GET /api/security/find", "GET /api/security/protections", "GET /api/security/policies/{policy_id}",
     "GET /api/security/sources", "POST /api/security/sources/{source_id}/read",
+    # 2.4c: Kubernetes clusters in Security (admins and the Security right, checked inside); kubeconfigs and My clouds, each person's own
+    "POST /api/security/k8s/test", "POST /api/security/k8s", "DELETE /api/security/k8s/{source_id}",
+    "POST /api/secrets/kubeconfig", "PUT /api/secrets/{secret_id}/kubeconfig", "POST /api/secrets/{secret_id}/kubeconfig/get",
+    "GET /api/my-clouds", "POST /api/my-clouds", "PUT /api/my-clouds/{cloud_id}", "DELETE /api/my-clouds/{cloud_id}", "POST /api/my-clouds/{cloud_id}/share",
+    "POST /api/my-clouds/{cloud_id}/ask",
 }
 MANAGERS = {  # people in a group with the Manager right, whether they are admins or users
     "PUT /api/projects/{project_id}/critical", "PUT /api/projects/{project_id}/firm", "POST /api/due-requests/{request_id}/approve",
@@ -72,7 +77,7 @@ def needs(route, what, seen=None):
 
 
 def fill(path):
-    for name in ("task_id", "name", "job_id", "account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id", "team_id", "ask_id", "project_id", "link_id", "file_id", "policy_id", "source_id"):
+    for name in ("task_id", "name", "job_id", "account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id", "team_id", "ask_id", "project_id", "link_id", "file_id", "policy_id", "source_id", "cloud_id"):
         path = path.replace("{%s}" % name, "0" * 16)
     return path.replace("{ip}", "10.0.0.1").replace("{part}", "cert")
 

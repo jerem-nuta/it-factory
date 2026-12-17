@@ -19,6 +19,7 @@ import { NdbSetup } from './ndb.js';
 import { BusinessView } from './business.js';
 import { BreakGlassView } from './breakglass.js';
 import { KeysView, ReadonlyAsks, ReadonlyServers, LockedPage, roBanner } from './keys.js';
+import { CloudsView, MyCloudsView, KubeconfigsView, kubeBanner } from './clouds.js';
 import { LintNote, lintFirst, filled, CheckView } from './lint.js';
 import { FormFromSample } from './formsample.js';
 const h = React.createElement;
@@ -27,6 +28,7 @@ const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replicat
 const RED = [
   'FirstStart',
   'Places',
+  'Clouds', // 2.4c
   'CheckFile',
   'AdPasswords',
   'ClusterDeploy',
@@ -58,6 +60,8 @@ const RED = [
 const TITLES = {
   Security: 'Security',
   Places: 'Places and links',
+  Clouds: 'Clouds',
+  MyClouds: 'My clouds',
   CheckFile: 'Check a file',
   BreakGlass: 'Break-glass export',
   Keys: 'Keys',
@@ -1746,8 +1750,14 @@ class Environments extends Base {
 }
 
 // ---------- my secrets
+const SECRET_TABS = [
+  ['all', 'All', () => true],
+  ['pw', 'Logins', (x) => x.type === 'Password'],
+  ['ssh', 'SSH keys', (x) => /^SSH/.test(x.type)],
+  ['kube', 'Kubeconfigs', (x) => x.type === 'kubeconfig'], // 2.4c
+];
 class MySecrets extends Base {
-  state = { len: 24, sym: true, pw: genPw(), pn: '', kt: 'ed', kn: '', kc: me(), open: {}, del: '', busy: false };
+  state = { len: 24, sym: true, pw: genPw(), pn: '', kt: 'ed', kn: '', kc: me(), open: {}, del: '', busy: false, tab: 'all', kubePick: '', kubeAdd: 0 };
   async get(r, how) {
     try {
       return (await call('POST', '/api/secrets/' + r.id + '/reveal', { how })).value;
@@ -1758,13 +1768,91 @@ class MySecrets extends Base {
   }
   renderVals() {
     const s = this.state,
-      list = S.secrets;
+      kube = s.tab === 'kube',
+      list = S.secrets.filter(SECRET_TABS.find((x) => x[0] === s.tab)[2]);
+    const tabsView = h(
+      'div',
+      { key: 'tabs', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 } },
+      h(
+        'div',
+        { role: 'tablist', 'aria-label': 'My secrets', style: { display: 'flex', flexWrap: 'wrap', gap: 6, padding: 4, borderRadius: 14, background: '#eef1f8' } },
+        SECRET_TABS.map(([id, label, f]) =>
+          h(
+            'button',
+            {
+              key: id,
+              type: 'button',
+              role: 'tab',
+              'aria-selected': s.tab === id,
+              onClick: () => this.setState({ tab: id }),
+              style: {
+                minHeight: 40,
+                padding: '0 16px',
+                borderRadius: 10,
+                border: 0,
+                font: 'inherit',
+                fontWeight: s.tab === id ? 600 : 500,
+                cursor: 'pointer',
+                background: s.tab === id ? '#ffffff' : 'transparent',
+                color: '#101a3a',
+                boxShadow: s.tab === id ? '0 1px 2px rgba(16,26,58,.12)' : 'none',
+              },
+            },
+            label + ' (' + S.secrets.filter(f).length + ')',
+          ),
+        ),
+      ),
+      h('span', { style: { flex: 1 } }),
+      h(
+        'button',
+        {
+          type: 'button',
+          onClick: () => (readOnly() ? roToast() : this.setState({ tab: 'kube', kubeAdd: Date.now() })),
+          style: { minHeight: 46, padding: '0 20px', borderRadius: 12, border: 0, background: '#2346e8', color: '#ffffff', font: 'inherit', fontWeight: 600, cursor: 'pointer' },
+        },
+        'Add a kubeconfig',
+      ),
+    );
     return {
-      has: list.length > 0,
-      empty: list.length === 0,
+      tabsView,
+      kubeView: kube
+        ? h(KubeconfigsView, {
+            key: 'kube',
+            call,
+            toast,
+            secrets: S.secrets,
+            done: (st) => set(st),
+            download,
+            copyLater,
+            readOnly: readOnly(),
+            roToast,
+            first: s.kubePick,
+            addSignal: s.kubeAdd,
+          })
+        : null,
+      has: !kube && list.length > 0,
+      empty: !kube && list.length === 0,
       rows: list.map((r) => {
         const ssh = /^SSH/.test(r.type),
+          kc = r.type === 'kubeconfig',
           open = s.open[r.id] !== undefined;
+        if (kc)
+          return {
+            ...r,
+            type: 'Kubeconfig',
+            isKey: false,
+            open: false,
+            val: '',
+            copy: () => this.setState({ tab: 'kube', kubePick: r.id }),
+            showLabel: 'Open',
+            show: () => this.setState({ tab: 'kube', kubePick: r.id }),
+            delLabel: s.del === r.id ? 'Click again' : 'Delete',
+            del: () => {
+              if (readOnly()) return roToast();
+              if (s.del !== r.id) return this.setState({ del: r.id });
+              act('DELETE', '/api/secrets/' + r.id, undefined, r.name + ' deleted');
+            },
+          };
         return {
           ...r,
           isKey: /key/i.test(r.type),
@@ -12381,6 +12469,14 @@ const adLater = () => {
   }
 };
 // The banner before the AD password ends: from the number of days an admin chose, red in the last 3
+// 2.4c: a kubeconfig's certificate ends in 30 days or less: a reminder on every page, until tomorrow if asked
+function kubeLater() {
+  try {
+    return localStorage.getItem('it-factory-kube-later');
+  } catch (e) {
+    return '';
+  }
+}
 function adBanner() {
   const a = S.adpw;
   if (!a || !a.banner || !a.ends) return null;
@@ -13460,6 +13556,17 @@ class Backups extends Base {
   }
 }
 // 2.3c: Administration, Places and links (the map of the whole company)
+// 2.4c: Administration, Clouds (admins) and My clouds (everyone), as screens 14 and 15 of the sample
+class Clouds extends Base {
+  renderVals() {
+    return { cloudsView: h(CloudsView, { key: 'clouds', call, toast, envNames: S.envNames || [] }) };
+  }
+}
+class MyClouds extends Base {
+  renderVals() {
+    return { myCloudsView: h(MyCloudsView, { key: 'myclouds', call, toast }) };
+  }
+}
 class Places extends Base {
   renderVals() {
     return {
@@ -19049,6 +19156,8 @@ class Replication extends Base {
 const PAGES = {
   Security,
   Places,
+  Clouds,
+  MyClouds,
   CheckFile,
   BreakGlass,
   Keys,
@@ -19396,6 +19505,30 @@ class App extends React.Component {
               onClick: () => {
                 try {
                   localStorage.setItem('it-factory-adpw-later', new Date().toDateString());
+                } catch (e) {}
+                set({});
+              },
+            },
+            'Remind me tomorrow',
+          ),
+        ),
+      S.ready &&
+        !S.closed &&
+        kubeLater() !== new Date().toDateString() &&
+        kubeBanner(S.secrets) &&
+        h(
+          'div',
+          { className: 'maint adpw', role: 'status' },
+          h('span', null, h('strong', null, kubeBanner(S.secrets))),
+          p !== 'MySecrets' && h('button', { type: 'button', onClick: () => go('MySecrets') }, 'My secrets'),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'later',
+              onClick: () => {
+                try {
+                  localStorage.setItem('it-factory-kube-later', new Date().toDateString());
                 } catch (e) {}
                 set({});
               },

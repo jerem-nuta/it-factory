@@ -143,8 +143,15 @@ def open_to_anything(r) -> bool:
     return _get(r, "dir") == "in" and any(e["k"] == "any" for e in _get(r, "src"))
 
 
+def open_to_every_namespace(r) -> bool:
+    """2.4c: an inbound Kubernetes rule from every namespace (namespaceSelector: {})."""
+    return _get(r, "dir") == "in" and any(e["k"] == "allns" for e in _get(r, "src"))
+
+
 def level(r) -> str:
-    """bad: any address to an admin port (or every port); warn: any address; info: the rest."""
+    """bad: any address to an admin port (or every port); warn: any address, or every namespace (2.4c); info: the rest."""
+    if open_to_every_namespace(r) and not open_to_anything(r):
+        return "warn"
     if not open_to_anything(r):
         return "info"
     ps = port_numbers(_get(r, "ports"))
@@ -413,7 +420,8 @@ class Lab:
 
     def covering(self, wl: SecWorkload) -> list[SecPolicy]:
         """The application policies, enforced or in Monitor, that secure it. The Monitor catch-all on AppType: Unclassified does not count."""
-        return [p for p in self.pols.values() if p.kind == "application" and p.mode in ("enforced", "monitor") and not unclassified_only(p) and self.secures(p, wl)]
+        return [p for p in self.pols.values() if p.kind in ("application", "netpol") and p.mode in ("enforced", "monitor") and not unclassified_only(p)
+                and self.secures(p, wl)]
 
     def guards(self, p: SecPolicy) -> list[SecWorkload]:
         """The VMs a policy secures; for an isolation policy, the VMs on either side."""
@@ -452,15 +460,26 @@ def _box_wl(lab: Lab, wl: SecWorkload) -> dict:
     """A workload as a box: in full when this person may see it, else locked (its team only)."""
     if not lab.mine(wl):
         return lab.w.locked("VM", lab.team(wl))
+    if wl.kind != "vm":  # 2.4c: a Kubernetes workload: a Deployment, a StatefulSet, a DaemonSet or a pod
+        ns = next((x.partition(": ")[2] for x in wl.labels if x.startswith("namespace: ")), "")
+        src = lab.sources.get(wl.source)
+        return {"kind": _k8s_kind(wl.kind), "k8s": True, "ns": ns, "cluster": src.name if src else "", "team": "", "ref": f"wl:{wl.id}", "name": wl.name,
+                "addrs": wl.addrs[:4], "pods": len(wl.addrs), "cats": [x for x in wl.labels if not x.startswith(("namespace: ", "ns "))][:6]}
     x = lab.vm_of.get(wl.id)
     box = lab.w.vm_box(*x) if x else {"kind": "VM", "cats": wl.labels, "team": ""}
     return box | {"ref": f"wl:{wl.id}", "name": wl.name, "addrs": wl.addrs[:4]}
+
+
+def _k8s_kind(kind: str) -> str:
+    return {"deploy": "Deployment", "sts": "StatefulSet", "ds": "DaemonSet", "job": "Job", "pod": "Pod"}.get(kind, kind)
 
 
 def _box_end(lab: Lab, source: str, e: dict, within: bool = False) -> dict:
     """The far end of a rule as a box: a group of categories with its VMs, an address group, a subnet, or anything."""
     if e["k"] == "any":
         return {"kind": "Anything", "name": "Anything", "any": True}
+    if e["k"] == "allns":  # 2.4c: namespaceSelector: {}
+        return {"kind": "Every namespace", "name": "Every namespace", "any": True, "note": "namespaceSelector: {}: every pod of the cluster"}
     if e["k"] in ("net", "addr"):
         g = lab.groups.get((source, "address", e["v"])) if e["k"] == "addr" else None
         items = (g.items if g else [] if e["k"] == "addr" else [e["v"]])[:8]
@@ -488,6 +507,9 @@ def _matches(lab: Lab, source: str, e: dict, ip: str) -> bool:
     """An address is at this far end of a rule."""
     if e["k"] == "any":
         return True
+    if e["k"] == "allns":
+        w = lab.by_ip.get(ip)
+        return w is not None and w.source == source
     if e["k"] == "cat":
         w = lab.by_ip.get(ip)
         return w is not None and w.source == source and cat_match(e.get("cats") or [e["v"]], w.labels)
@@ -640,6 +662,17 @@ def _else_lines(lab: Lab, members: list[SecWorkload], every: list[SecPolicy], na
     if not every:
         x = {"state": "open", "note": f"{name} is in no policy: open by default"}
         return base | x | {"dir": "in"}, base | x | {"dir": "out"}
+    if all(p.kind == "netpol" for p in every):  # 2.4c: a NetworkPolicy limits what comes in, goes out, or both (its policyTypes)
+        def k8s(d: str, kind: str, word: str) -> dict:
+            lim = [p for p in every if kind in ((p.meta or {}).get("types") or [])]
+            if not lim:
+                return {"state": "open", "note": f"Open: no NetworkPolicy limits what {word}"}
+            hits = [(p, r) for p in lim for r in lab.by_pol.get(p.id, []) if r.dir == d and any(_all_open(e, r) for e in (r.src if d == "in" else r.dst))]
+            if hits:
+                return {"state": "open", "note": f"Allowed: {hits[0][0].name} lets anything {word.split()[0]}", "policy": hits[0][0].name, "pid": hits[0][0].id}
+            p = lim[0]
+            return {"state": "blocked-default", "note": f"Blocked: {p.name} in {(p.meta or {}).get('ns', '')}", "policy": p.name, "pid": p.id}
+        return base | k8s("in", "Ingress", "comes in") | {"dir": "in"}, base | k8s("out", "Egress", "goes out") | {"dir": "out"}
     enf = [p for p in every if p.mode == "enforced"]
     default = ({"state": "blocked-default", "note": f"Blocked: {enf[0].name} is enforced"} if enf
                else {"state": "monitor", "note": f"Allowed for now: {every[0].name} is in Monitor"})
@@ -771,8 +804,9 @@ def _source_words(lab: Lab, sid: str) -> dict:
 def _around(c: Ctx, lab: Lab, members: list[SecWorkload], center: dict, name: str) -> dict:
     """The Map around a group of workloads (one VM, or the VMs of a category): lines, traffic, what happens to the rest."""
     lin, lout, touch = _rule_lines(lab, members)
-    every = [p for p in lab.pols.values() if p.kind == "application" and p.mode in ("enforced", "monitor") and any(lab.secures(p, w) for w in members)]
-    ips = _ips(w for w in members if lab.mine(w))
+    every = [p for p in lab.pols.values() if p.kind in ("application", "netpol") and p.mode in ("enforced", "monitor") and any(lab.secures(p, w) for w in members)]
+    # 2.4c: Flow logs see VMs, never pods: no traffic laid over a cluster's lines, and none of them marked unused for 14 days
+    ips = _ips(w for w in members if lab.mine(w) and w.kind == "vm")
     e_in, e_out = _else_lines(lab, members, every, name)
     seen_in, seen_out = _seen(c, lab, lin, lout, ips, e_in, e_out)
     _unused(c, lab, lin + lout, ips)
@@ -797,6 +831,9 @@ def focus(c: Ctx, ref: str) -> dict:
         if wl is None or not lab.mine(wl):
             return {"missing": True}
         x = lab.vm_of.get(wl.id)
+        if wl.kind != "vm":  # 2.4c
+            center = _box_wl(lab, wl) | {"labels": wl.labels, **_source_words(lab, wl.source)}
+            return _around(c, lab, [wl], center, wl.name)
         center = _box_wl(lab, wl) | {"kind": "VM", "labels": wl.labels, "addrs": wl.addrs[:4], "cluster": x[0].name if x else "",
                                      "app": next((v for v in wl.labels if v.lower().startswith("apptype:")), ""), **_source_words(lab, wl.source)}
         return _around(c, lab, [wl], center, wl.name)
@@ -807,7 +844,9 @@ def focus(c: Ctx, ref: str) -> dict:
         if sid not in lab.sources or not names or not (lab.full or any(lab.mine(w) for w in vms)):
             return {"missing": True}
         one = len(names) == 1 and names[0].lower().startswith("apptype:")
-        center = {"kind": "Application" if one else "Category", "name": cats_text(names), "ref": f"cat:{sid}:{'|'.join(names)}", "count": len(vms),
+        k8s_ = lab.sources[sid].kind == "k8s"  # 2.4c: a namespace, or a label of a cluster
+        kind_ = ("Namespace" if len(names) == 1 and names[0].startswith("namespace: ") else "Label") if k8s_ else "Application" if one else "Category"
+        center = {"kind": kind_, "name": cats_text(names), "ref": f"cat:{sid}:{'|'.join(names)}", "count": len(vms), "k8s": k8s_,
                   "vms": [w.name for w in vms if lab.mine(w)][:12], **_source_words(lab, sid)}
         return _around(c, lab, vms, center, cats_text(names))
     if kind == "net":
@@ -864,16 +903,20 @@ def _focus_net(lab: Lab, n) -> dict:
 def start(lab: Lab) -> dict:
     """Before anything is chosen: what to look at first (their VMs and applications), and whether anything was read."""
     apps: dict[tuple[str, str], int] = {}
-    vms = [w for w in lab.wls.values() if lab.mine(w)]
+    mine = [w for w in lab.wls.values() if lab.mine(w)]
+    vms = [w for w in mine if w.kind == "vm"]
+    pods = [w for w in mine if w.kind != "vm"]  # 2.4c: Kubernetes workloads, apart from the VMs
     for w in vms:
         for x in w.labels:
             if x.lower().startswith("apptype:"):
                 apps[(w.source, x)] = apps.get((w.source, x), 0) + 1
-    none = [w for w in vms if not lab.covering(w)]
-    pick = sorted(vms, key=lambda w: (bool(lab.covering(w)), w.name.lower()))[:8]
-    return {"start": True, "read": bool(lab.sources), "full": lab.full, "noPolicy": len(none),
-            "vms": [{"ref": f"wl:{w.id}", "name": w.name, "noPolicy": not lab.covering(w), "source": lab.sources[w.source].name} for w in pick],
-            "apps": [{"ref": f"cat:{sid}:{n}", "name": n, "count": k} for (sid, n), k in sorted(apps.items(), key=lambda x: -x[1])[:8]]}
+    first = lambda ws: sorted(ws, key=lambda w: (bool(lab.covering(w)), w.name.lower()))[:8]  # noqa: E731
+    return {"start": True, "read": bool(lab.sources), "full": lab.full, "noPolicy": sum(1 for w in vms if not lab.covering(w)),
+            "vms": [{"ref": f"wl:{w.id}", "name": w.name, "noPolicy": not lab.covering(w), "source": lab.sources[w.source].name} for w in first(vms)],
+            "apps": [{"ref": f"cat:{sid}:{n}", "name": n, "count": k} for (sid, n), k in sorted(apps.items(), key=lambda x: -x[1])[:8]],
+            "k8sNoPolicy": sum(1 for w in pods if not lab.covering(w)),
+            "k8s": [{"ref": f"wl:{w.id}", "name": w.name, "noPolicy": not lab.covering(w), "source": lab.sources[w.source].name, "kind": _k8s_kind(w.kind),
+                     "ns": next((x.removeprefix("namespace: ") for x in w.labels if x.startswith("namespace: ")), "")} for w in first(pods)]}
 
 
 def find(c: Ctx, q: str) -> dict:
@@ -885,14 +928,20 @@ def find(c: Ctx, q: str) -> dict:
     out = []
     for w in sorted(lab.wls.values(), key=lambda w: w.name.lower()):
         if lab.mine(w) and (q in w.name.lower() or any(str(a).startswith(q) for a in w.addrs)):
-            out.append({"ref": f"wl:{w.id}", "kind": "VM", "name": w.name, "detail": ", ".join(w.addrs[:2]) + f" · {lab.sources[w.source].name}"})
+            out.append({"ref": f"wl:{w.id}", "kind": "VM" if w.kind == "vm" else _k8s_kind(w.kind), "name": w.name,
+                        "detail": ", ".join(w.addrs[:2]) + f" · {lab.sources[w.source].name}"})
     for sid, k, n in sorted(lab.groups, key=lambda x: x[2].lower()):
         if k != "category" or q not in n.lower():
             continue
         vms = lab.members(sid, [n])
         if lab.full or any(lab.mine(w) for w in vms):
-            out.append({"ref": f"cat:{sid}:{n}", "kind": "Application" if n.lower().startswith("apptype:") else "Category", "name": n,
-                        "detail": f"{len(vms)} VM{'s' if len(vms) != 1 else ''} · {lab.sources[sid].name if sid in lab.sources else ''}"})
+            k8s_ = sid in lab.sources and lab.sources[sid].kind == "k8s"
+            kind_ = ("Namespace" if n.startswith("namespace: ") else "Label") if k8s_ else "Application" if n.lower().startswith("apptype:") else "Category"
+            if k8s_ and n.startswith("ns "):
+                continue  # the labels of namespaces: found through the namespace itself
+            what = "workload" if k8s_ else "VM"
+            out.append({"ref": f"cat:{sid}:{n}", "kind": kind_, "name": n,
+                        "detail": f"{len(vms)} {what}{'s' if len(vms) != 1 else ''} · {lab.sources[sid].name if sid in lab.sources else ''}"})
     for x in c.s.scalars(select(Subnet)):
         if not lab.full and x.who != "all":
             continue
@@ -925,13 +974,29 @@ def needs(lab: Lab, pols: list[SecPolicy]) -> list[dict]:
     """Only what needs me: VMs in no policy, policies in Monitor, rules open to any address, Allow all outbound, the last changes."""
     out = []
     mine = [w for w in lab.wls.values() if lab.mine(w)]
-    none = [w for w in mine if not lab.covering(w)]
+    none = [w for w in mine if not lab.covering(w) and w.kind == "vm"]
+    pods = [w for w in mine if not lab.covering(w) and w.kind != "vm" and not any(x in w.labels for x in ("namespace: kube-system", "namespace: kube-public"))]
+    bare = [(x, n) for x in lab.sources.values() if x.kind == "k8s" for n in (x.found or {}).get("bare") or []]
+    if bare:  # 2.4c
+        out.append({"key": "k8s-bare", "level": "warn", "title": f"{len(bare)} namespace{'s' if len(bare) != 1 else ''} with no policy",
+                    "text": "Every pod there takes anything and reaches anything. A default-deny NetworkPolicy, then what each workload needs.",
+                    "refs": [{"ref": f"cat:{x.id}:namespace: {n}", "name": f"{n} · {x.name}"} for x, n in bare[:30]]})
+    if pods:
+        out.append({"key": "k8s-nopolicy", "level": "warn", "title": f"{len(pods)} Kubernetes workload{'s' if len(pods) != 1 else ''} no policy selects",
+                    "text": "No NetworkPolicy selects their pods: open both ways.",
+                    "refs": [{"ref": f"wl:{w.id}", "name": w.name} for w in sorted(pods, key=lambda w: w.name.lower())[:30]]})
+    allns = [(p, r) for p in pols if p.kind == "netpol" for r in lab.by_pol.get(p.id, []) if open_to_every_namespace(r)]
+    if allns:
+        p, r = allns[0]
+        out.append({"key": "k8s-allns", "level": "warn", "title": f"{len(allns)} rule{'s' if len(allns) != 1 else ''} open to every namespace",
+                    "text": f"{p.name} in {(p.meta or {}).get('ns', '')}: {_ports_text(r)} from namespaceSelector: {{}}" + ("" if len(allns) == 1 else f", and {len(allns) - 1} more")
+                    + ". If one namespace should reach it, name its label.", "pid": p.id})
     if none:
         unc = [p.name for p in lab.pols.values() if p.kind == "application" and unclassified_only(p)]
         out.append({"key": "nopolicy", "level": "warn", "title": f"{len(none)} VM{'s' if len(none) != 1 else ''} in no policy",
                     "text": (f"Covered only by {unc[0]} (AppType: Unclassified), or by nothing. " if unc else "") + "Give them an application and a policy.",
                     "refs": [{"ref": f"wl:{w.id}", "name": w.name} for w in sorted(none, key=lambda w: w.name.lower())[:30]]})
-    live = [p for p in pols if p.kind == "application" and p.mode in ("enforced", "monitor") and not unclassified_only(p)]
+    live = [p for p in pols if p.kind in ("application", "netpol") and p.mode in ("enforced", "monitor") and not unclassified_only(p)]
     for p in live:
         if p.mode == "monitor":
             d = _days(p.since)
@@ -1006,6 +1071,13 @@ def sources(c: Ctx) -> dict:
     s = c.s
     out = []
     for x in sorted(s.scalars(select(SecSource)), key=lambda x: x.name.lower()):
+        if x.kind == "k8s":  # 2.4c: a Kubernetes cluster, read with its own ServiceAccount
+            meta = x.meta or {}
+            acc = s.get(Account, meta["account"]) if meta.get("account") else None
+            out.append({"id": x.id, "kind": "k8s", "name": x.name, "ref": "", "url": meta.get("url", ""), "account": acc.name if acc else "",
+                        "version": meta.get("version", ""), "at": x.at.isoformat(timespec="minutes") if x.at else "", "took": x.took, "calls": x.calls,
+                        "found": x.found or {}, "auto": True, "error": meta.get("err", ""), "user": meta.get("user", "")})
+            continue
         e = s.get(Element, x.ref) if x.ref else None
         cfg = ((e.meta or {}).get("prism") or {}) if e is not None else {}
         acc = s.get(Account, cfg["acc"]) if cfg.get("acc") else None
@@ -1015,5 +1087,7 @@ def sources(c: Ctx) -> dict:
                     "found": x.found or {}, "auto": bool(cfg.get("on")), "error": cfg.get("err", "")})
     names = {x["id"]: x["name"] for x in out}
     rows = s.scalars(select(SecChange).order_by(SecChange.at.desc()).limit(200)).all()
+    from . import k8s
     return {"sources": out, "changes": [{"at": r.at.isoformat(timespec="minutes"), "source": names.get(r.source, "a source removed"), "policy": r.policy,
-                                         "what": r.what, "level": r.level} for r in rows]}
+                                         "what": r.what, "level": r.level} for r in rows],
+            "k8s": {"yaml": k8s.YAML, "cmd": k8s.TOKEN_CMD}}

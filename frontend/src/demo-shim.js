@@ -83,6 +83,12 @@ window.fetch = async (input, o = {}) => {
     note('Demo: the checks run on a real IT Factory. Nothing is checked here.');
     return answer(200, { kind: 'auto', ok: true, problems: [], more: 0, fixed: '', data: null });
   }
+  if (/\/kubeconfig\/get$/.test(path)) {
+    // 2.4c: a kubeconfig of the sample, as recorded with its keys hidden: Show the key shows no key here either
+    const hit = rec['POST ' + path];
+    note('Demo: a sample kubeconfig, its keys hidden.');
+    return answer(200, hit ? hit.body : { text: '# Demo: no kubeconfig here', name: 'demo-kubeconfig.yaml' });
+  }
   note('Demo: this change is not saved. Nothing leaves this window.');
   if (/\/(key|csr|backup|break-glass)$/.test(path)) return answer(200, 'Demo: no file here, nothing was made.', 'text/plain');
   return answer(200, { ok: true, id: 'demo' + Date.now().toString(36), jobs: [], steps: [], groups: [] });

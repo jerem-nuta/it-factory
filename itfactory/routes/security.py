@@ -4,11 +4,17 @@ Everyone signed in reaches the Map and Protections, cut by the server: admins an
 that touch their own VMs. Sources and changes, and Read now, are for admins and the Security right.
 """
 
-from fastapi import APIRouter, Depends, Query
+import re
 
-from .. import prism, security, tasks
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
+
+from .. import crypto, k8s, prism, security, tasks
 from ..core import Ctx, Stop, client_ip, signed_in
-from ..tables import Element, SecSource
+from ..tables import Account, AccountPassword, Element, SecChange, SecGroup, SecMember, SecPolicy, SecRule, SecSource, SecWorkload, new_id
+
+K8S_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$")
 
 router = APIRouter(prefix="/api")
 
@@ -57,6 +63,15 @@ def security_read(source_id: str, c: Ctx = Depends(full)):
     Activity: "Security read now", then what the reading says (Versions read from Prism, Security rules changed).
     """
     x = c.s.get(SecSource, source_id)
+    if x is not None and x.kind == "k8s":  # 2.4c: a Kubernetes cluster, read here and now
+        c.audit("Security read now", x.name)
+        try:
+            lines = k8s.read(c.s, x)
+        except k8s.Refused as err:
+            c.s.commit()
+            return {"ok": False, "error": str(err), **security.sources(c)}
+        c.s.commit()
+        return {"ok": True, "lines": lines, **security.sources(c)}
     e = c.s.get(Element, x.ref) if x is not None and x.ref else None
     if e is None or not ((e.meta or {}).get("prism") or {}).get("url"):
         raise Stop(404, "This source is not read any more.")
@@ -75,3 +90,87 @@ def security_read(source_id: str, c: Ctx = Depends(full)):
     c.s.commit()
     work.end("done", "; ".join(lines)[:600] or "no change")
     return {"ok": True, "lines": lines, **security.sources(c)}
+
+
+# ---------- 2.4c: Kubernetes clusters (admins and the Security right)
+
+class K8sIn(BaseModel):
+    """What the browser sends to test or add a Kubernetes cluster. The token goes to the vault, never into a log."""
+    name: str = Field("", max_length=42)
+    url: str = Field(max_length=300)
+    ca: str = Field("", max_length=20000)  # its own CA, pasted; empty: the CAs published in Certificates
+    token: str = Field(min_length=20, max_length=8000)
+
+
+def _api(c: Ctx, body: K8sIn) -> tuple[k8s.Api, str]:
+    url = k8s.check_url(body.url)
+    k8s.address_ok(url)
+    ca = k8s.valid_ca(body.ca) if body.ca.strip() else ""
+    return k8s.Api(url, ca or k8s.web.published_cas(c.s), body.token.strip()), ca
+
+
+@router.post("/security/k8s/test")
+def k8s_test(body: K8sIn, c: Ctx = Depends(full)):
+    """Test it: POST /api/security/k8s/test. Who the account is, what it may do, what the cluster has; nothing is kept."""
+    api, _ca = _api(c, body)
+    try:
+        return k8s.test(api)
+    except k8s.Refused as e:
+        raise Stop(400, str(e)) from None
+
+
+@router.post("/security/k8s")
+def k8s_add(body: K8sIn, c: Ctx = Depends(full)):
+    """Add a Kubernetes cluster: POST /api/security/k8s. Admins and the Security right.
+
+    Tested first: an account that can read Secrets or change anything is refused (decision 14). The token is kept as the vault account
+    k8s-<name>-read (admins only), then the cluster is read once. Activity: "Kubernetes cluster added".
+    """
+    name = body.name.strip().lower()
+    if not K8S_NAME.match(name):
+        raise Stop(400, "The name of the cluster: small letters, digits and dashes, such as cka-lab.")
+    if c.s.scalars(select(SecSource).where(SecSource.kind == "k8s", SecSource.name == name)).first():
+        raise Stop(409, f"A cluster called {name} is read already.")
+    api, ca = _api(c, body)
+    try:
+        t = k8s.test(api)
+    except k8s.Refused as e:
+        raise Stop(400, str(e)) from None
+    if not t["ok"]:
+        raise Stop(409, "This account can do more than read: " + " ".join(t["problems"]), test=t)
+    acc_name, i = f"k8s-{name}-read", 1
+    taken = {a.name for a in c.s.scalars(select(Account))}
+    while acc_name in taken:
+        i += 1
+        acc_name = f"k8s-{name}-read-{i}"
+    acc = Account(id=new_id(), name=acc_name, descr=f"Read-only ServiceAccount of the Kubernetes cluster {name}, for Security", restricted=True)
+    c.s.add(acc)
+    c.s.flush()
+    c.s.add(AccountPassword(account_id=acc.id, env="", secret=crypto.box().seal(body.token.strip(), f"account password:{acc.id}:")))
+    src = SecSource(id=new_id(), kind="k8s", ref="", name=name, meta={"url": api.url, "ca": ca, "account": acc.id, "user": t.get("user", ""),
+                                                                    "found": t.get("found", {})})
+    c.s.add(src)
+    c.s.flush()
+    c.audit("Kubernetes cluster added", name, f"{api.url}, read as {t.get('user') or 'its ServiceAccount'}, token in the vault as {acc_name}")
+    try:
+        lines = k8s.read(c.s, src)
+    except k8s.Refused as e:
+        lines = [str(e)]
+    c.s.commit()
+    return {"ok": True, "lines": lines, **security.sources(c)}
+
+
+@router.delete("/security/k8s/{source_id}")
+def k8s_remove(source_id: str, c: Ctx = Depends(full)):
+    """Stop reading a Kubernetes cluster: DELETE /api/security/k8s/{source_id}. Its vault account stays for the admins to remove."""
+    x = c.s.get(SecSource, source_id)
+    if x is None or x.kind != "k8s":
+        raise Stop(404, "This cluster is not read any more.")
+    for m in (SecRule, SecPolicy, SecGroup, SecMember, SecWorkload):
+        c.s.execute(delete(m).where(m.source == x.id))
+    c.s.execute(delete(SecChange).where(SecChange.source == x.id))
+    c.s.delete(x)
+    c.audit("Kubernetes cluster removed", x.name)
+    c.s.commit()
+    return security.sources(c)
+

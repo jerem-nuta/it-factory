@@ -66,11 +66,14 @@ ADMIN_NEW = [("FirstStart", "First start", '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/
              # 2.3c: the map of the whole company
              ("Places", "Places and links", '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>', "Dns"),
              # 2.3c: Check what people paste, for any file
-             ("CheckFile", "Check a file", '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14l2 2 4-4"/>', "Places")]
+             ("CheckFile", "Check a file", '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 14l2 2 4-4"/>', "Places"),
+             # 2.4c: the company's cloud providers and accounts
+             ("Clouds", "Clouds", '<path d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.1 9.1 4.5 4.5 0 0 0 7 18z"/>', "Places")]
 
 
 # 2.4a: new pages of the main menu, each after an existing entry (the sample of 17 December: Security after the Dependency map)
-MAIN_NEW = [("Security", "Security", '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/>', "DepMap")]
+MAIN_NEW = [("Security", "Security", '<path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/>', "DepMap"),
+            ("MyClouds", "My clouds", '<path d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.1 9.1 4.5 4.5 0 0 0 7 18z"/>', "MySecrets")]  # 2.4c
 MAIN_A = ("display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-radius: 12px; text-decoration: none; color: #b6c2cf; "
           "background: {bg}; font-weight: {fw}")
 MAIN_NAV = re.compile(r'(<nav aria-label="Main"[^>]*>)(.*?)(</nav>)', re.S)

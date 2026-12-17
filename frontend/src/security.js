@@ -78,10 +78,20 @@ function boxSub(b, x) {
   if (b.kind === 'Address group') return ['Address group', (b.who && b.who.length ? b.who : b.items || []).slice(0, 3).join(', ')].filter(Boolean).join(' · ');
   if (b.kind === 'Address') return b.note || 'Not in IT Factory';
   if (b.kind === 'Anything') return 'Any address';
+  if (b.kind === 'Every namespace') return 'namespaceSelector: {}';
+  if (b.k8s) return [b.kind === 'Pod' ? 'Pod' : 'Pods', b.ns, b.cluster && 'on ' + b.cluster].filter(Boolean).join(' · '); // 2.4c
   return b.kind || '';
 }
 const iconOf = (b) =>
-  b.locked ? 'lock' : b.kind === 'VM' ? 'vm' : b.any || b.kind === 'Anything' || b.kind === 'Address' ? 'globe' : b.kind === 'Category' || b.kind === 'Application' ? 'group' : 'net';
+  b.locked
+    ? 'lock'
+    : b.kind === 'VM' || b.k8s
+      ? 'vm'
+      : b.any || b.kind === 'Anything' || b.kind === 'Address'
+        ? 'globe'
+        : b.kind === 'Category' || b.kind === 'Application' || b.kind === 'Every namespace'
+          ? 'group'
+          : 'net';
 
 function LineCard({ x, wire, sel, pick, seen, days }) {
   const b = x.box || {},
@@ -129,13 +139,15 @@ function Side({ title, lines, prefix, sel, setSel, seen, more, days }) {
 }
 
 function centerSub(c) {
+  if (c.k8s && c.kind !== 'Namespace' && c.kind !== 'Label') return [c.kind + ' · ' + plural(c.pods, 'pod'), c.ns, c.cluster && 'on ' + c.cluster].filter(Boolean).join(' · ');
+  if (c.k8s) return [c.kind, plural(c.count, 'workload'), c.source].filter(Boolean).join(' · ');
   if (c.kind === 'VM') return ['VM', c.cluster && 'on ' + c.cluster, c.source].filter(Boolean).join(' · ');
   if (c.kind === 'Subnet') return ['Subnet', c.label, c.vlan && 'VLAN ' + c.vlan].filter(Boolean).join(' · ');
   return [c.kind, plural(c.count, 'VM'), c.source].filter(Boolean).join(' · ');
 }
 
 function Center({ c }) {
-  const labels = (c.labels || []).slice(0, 8);
+  const labels = (c.labels || []).filter((l) => !(c.k8s && (l.startsWith('namespace: ') || l.startsWith('ns ')))).slice(0, 8);
   return h(
     'div',
     { 'data-wire': 'center', className: 'wm-card', style: { borderColor: 'var(--m-sel)', boxShadow: '0 0 0 4px var(--m-glow)', display: 'flex', flexDirection: 'column', gap: 8 } },
@@ -174,13 +186,22 @@ function Center({ c }) {
 }
 
 function Inspector({ x, c, go, openPolicy, days }) {
-  const note = h('p', { className: 'wm-muted', style: { margin: 0, fontSize: 13 } }, 'Reading only: rules change in Prism Central, then show here at the next reading.');
+  const k8s = !!(c && c.k8s); // 2.4c: a cluster's rules change with kubectl, and Flow logs see no pod
+  const note = h(
+    'p',
+    { className: 'wm-muted', style: { margin: 0, fontSize: 13 } },
+    k8s ? 'Reading only: rules change in the cluster (kubectl apply), then show here at the next reading.' : 'Reading only: rules change in Prism Central, then show here at the next reading.',
+  );
   if (!x)
     return h(
       'aside',
       { className: 'wm-side', 'aria-label': 'Selected line' },
       h('h3', { className: 'wm-h' }, 'Selected line'),
-      h('p', { className: 'wm-muted', style: { margin: 0 } }, 'Choose a line to see its rule, its ports and what Flow logs saw on it.'),
+      h(
+        'p',
+        { className: 'wm-muted', style: { margin: 0 } },
+        k8s ? 'Choose a line to see its NetworkPolicy and its ports. Pods have no traffic seen: Flow logs see VMs only.' : 'Choose a line to see its rule, its ports and what Flow logs saw on it.',
+      ),
       note,
     );
   const b = x.box || {},
@@ -260,7 +281,7 @@ function GoTo({ call, close, pick }) {
         'aria-expanded': list.length > 0,
         'aria-controls': 'sec-hits',
         'aria-activedescendant': list.length ? 'sec-hit-' + at : undefined,
-        placeholder: 'VM name or address, application, category, subnet',
+        placeholder: 'VM name or address, application, category, subnet, namespace, workload',
         value: q,
         onChange: (e) => ask(e.target.value),
         onKeyDown: (e) => {
@@ -327,10 +348,20 @@ function Start({ d, go }) {
       h('h3', { className: 'wm-h' }, 'Applications'),
       d.apps.length ? d.apps.map((a) => item(a.ref, a.name, plural(a.count, 'VM'))) : h('p', { className: 'wm-muted', style: { margin: 0 } }, 'None: no VM has an AppType yet.'),
     ),
+    (d.k8s || []).length
+      ? h(
+          'section',
+          { 'aria-label': 'Kubernetes', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+          h('h3', { className: 'wm-h' }, 'Kubernetes, workloads in no policy first'),
+          d.k8s.map((v) => item(v.ref, v.name, [v.kind, v.ns, v.noPolicy ? 'in no policy' : '', v.source].filter(Boolean).join(' · '), v.noPolicy)),
+        )
+      : null,
     h(
       'p',
       { className: 'wm-muted', style: { margin: 0, gridColumn: '1 / -1' } },
-      (d.noPolicy ? plural(d.noPolicy, 'VM') + ' in no policy. ' : '') + 'Go to (Ctrl K) finds any VM, application, category or subnet you may open.',
+      (d.noPolicy ? plural(d.noPolicy, 'VM') + ' in no policy. ' : '') +
+        (d.k8sNoPolicy ? plural(d.k8sNoPolicy, 'Kubernetes workload') + ' in no policy. ' : '') +
+        'Go to (Ctrl K) finds any VM, application, category, subnet, Kubernetes namespace or workload you may open.',
     ),
   );
 }
@@ -809,10 +840,29 @@ function SourcesTab({ call, toast, rev, bump }) {
     );
   };
   const later = (name, how, ver, what) => ({ later: true, name, how, ver, what });
-  const rows = d.sources.concat([
-    later('Kubernetes clusters', 'A read-only ServiceAccount', 'In 2.4c', 'NetworkPolicies, Calico and Cilium policies'),
-    later('NSX, AWS, Azure, Google Cloud', 'Their own read-only accounts', 'In 2.6', 'The same model, more sources'),
-  ]);
+  const rows = d.sources.concat([later('NSX, AWS, Azure, Google Cloud', 'Their own read-only accounts', 'In 2.6', 'The same model, more sources')]);
+  const remove = (x) =>
+    call('DELETE', '/api/security/k8s/' + x.id).then(
+      () => {
+        toast(x.name + ' is not read any more. Its vault account stays: an admin removes it in the vault.');
+        bump();
+      },
+      (e) => toast(e.message),
+    );
+  const kfound = (f) => {
+    const ex = f.extras || {};
+    const more = [
+      ex.calico ? plural(ex.calico, 'Calico policy', 'Calico policies') : '',
+      ex.cilium ? plural(ex.cilium, 'Cilium policy', 'Cilium policies') : '',
+      ex.anp ? plural(ex.anp, 'AdminNetworkPolicy', 'AdminNetworkPolicies') : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    return [
+      [plural(f.namespaces, 'namespace'), plural(f.pods, 'pod'), plural(f.policies, 'NetworkPolicy', 'NetworkPolicies')].join(', ') + (more ? '; ' + more + ' (counted, drawn later)' : ''),
+      (f.bare || []).length ? h('div', { key: 'b', style: { color: C.amber, fontSize: 13 } }, plural(f.bare.length, 'namespace') + ' with no policy') : null,
+    ];
+  };
   const found = (f) =>
     [
       plural(f.policies, 'policy', 'policies'),
@@ -841,9 +891,11 @@ function SourcesTab({ call, toast, rev, bump }) {
             (x) =>
               x.later
                 ? h('span', { style: { color: C.grey } }, x.name)
-                : [x.url ? x.url.replace(/^https:\/\//, '').replace(/[:/].*$/, '') : x.name, sub(['Prism Central', x.version, 'Flow'].filter(Boolean).join(' · '))],
+                : x.kind === 'k8s'
+                  ? [x.name, sub('Kubernetes · ' + x.url.replace(/^https:\/\//, ''))]
+                  : [x.url ? x.url.replace(/^https:\/\//, '').replace(/[:/].*$/, '') : x.name, sub(['Prism Central', x.version, 'Flow'].filter(Boolean).join(' · '))],
           ],
-          ['Read with', '16%', (x) => (x.later ? h('span', { style: { color: C.grey } }, x.how) : [x.account || '–', sub('vault, read-only')])],
+          ['Read with', '16%', (x) => (x.later ? h('span', { style: { color: C.grey } }, x.how) : [x.account || '–', sub(x.kind === 'k8s' ? 'vault, read-only ServiceAccount' : 'vault, read-only')])],
           [
             'Last reading',
             '16%',
@@ -856,12 +908,27 @@ function SourcesTab({ call, toast, rev, bump }) {
                     x.error ? h('div', { key: 'e', style: { color: C.red, fontSize: 13 } }, x.error) : null,
                   ],
           ],
-          ['What it found', '28%', (x) => (x.later ? h('span', { style: { color: C.grey } }, x.what) : found(x.found || {}))],
-          ['Read', '14%', (x) => (x.later ? null : btn(busy === x.id ? 'Reading…' : 'Read now', () => read(x), !!busy))],
+          ['What it found', '28%', (x) => (x.later ? h('span', { style: { color: C.grey } }, x.what) : x.kind === 'k8s' ? kfound(x.found || {}) : found(x.found || {}))],
+          [
+            'Read',
+            '14%',
+            (x) =>
+              x.later
+                ? null
+                : h(
+                    'div',
+                    { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
+                    btn(busy === x.id ? 'Reading…' : 'Read now', () => read(x), !!busy),
+                    x.kind === 'k8s' ? btn('Remove', () => remove(x), !!busy) : null,
+                  ),
+          ],
         ],
       }),
-      muted('At each automatic scan slot, or with Read now. GET only, over HTTPS checked with the published CAs. A source that fails never stops the others.'),
+      muted(
+        "At each automatic scan slot (every 15 minutes) or with Read now. GET only, over HTTPS checked with the published CAs or the cluster's own CA. A source that fails never stops the others.",
+      ),
     ),
+    h(K8sAdd, { call, toast, d, bump }),
     card(
       'Changes between readings',
       h2('Changes between readings'),
@@ -884,6 +951,200 @@ function SourcesTab({ call, toast, rev, bump }) {
           })
         : muted('Nothing changed since the first reading.'),
       muted('Each change is also in Activity: Security rules changed, with the policy and the rule.'),
+    ),
+  );
+}
+
+// ---------- 2.4c: Add a Kubernetes cluster (admins and the Security right), as screen 13 of the sample
+
+function K8sAdd({ call, toast, d, bump }) {
+  const [f, setF] = React.useState({ name: '', url: '', caMode: 'own', ca: '', token: '' });
+  const [t, setT] = React.useState(null);
+  const [err, setErr] = React.useState('');
+  const [busy, setBusy] = React.useState('');
+  const [open, setOpen] = React.useState(false);
+  const up = (o) => {
+    setF({ ...f, ...o });
+    setT(null);
+    setErr('');
+  };
+  const body = () => ({ name: f.name.trim(), url: f.url.trim(), ca: f.caMode === 'own' ? f.ca : '', token: f.token.trim() });
+  const test = async () => {
+    setBusy('test');
+    setErr('');
+    try {
+      setT(await call('POST', '/api/security/k8s/test', body()));
+    } catch (e) {
+      setErr(e.message);
+    }
+    setBusy('');
+  };
+  const add = async () => {
+    setBusy('add');
+    setErr('');
+    try {
+      const r = await call('POST', '/api/security/k8s', body());
+      toast(f.name + ' is read' + ((r.lines || []).length ? ': ' + r.lines.join('; ') : '.'));
+      setF({ name: '', url: '', caMode: 'own', ca: '', token: '' });
+      setT(null);
+      setOpen(false);
+      bump();
+    } catch (e) {
+      setErr(e.message);
+    }
+    setBusy('');
+  };
+  const copy = (text) =>
+    navigator.clipboard.writeText(text).then(
+      () => toast('Copied.'),
+      () => toast('The browser did not let IT Factory copy: select it and copy.'),
+    );
+  const dark = { background: '#0f1720', color: '#dbe7f3', fontFamily: MONO, fontSize: 13, lineHeight: '19px', borderRadius: 12 };
+  const input = { minHeight: 46, padding: '0 14px', borderRadius: 12, border: '1px solid #8a94b3', font: 'inherit', boxSizing: 'border-box', width: '100%' };
+  const label = (text, el, hint) =>
+    h(
+      'label',
+      { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: '1 1 300px', fontWeight: 600 } },
+      text,
+      el,
+      hint ? h('span', { style: { fontSize: 14, color: C.grey, fontWeight: 400 } }, hint) : null,
+    );
+  const step = (n, title, kid) =>
+    h(
+      'div',
+      { style: { display: 'flex', gap: 14 } },
+      h(
+        'span',
+        { style: { flex: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 30, height: 30, borderRadius: 999, background: '#eef2f8', fontWeight: 700 } },
+        n,
+      ),
+      h('div', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 } }, h('div', { style: { fontWeight: 600, lineHeight: '30px' } }, title), kid),
+    );
+  const k = d.k8s || { yaml: '', cmd: '' };
+  if (!open)
+    return card(
+      'Add a Kubernetes cluster',
+      h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 } }, h2('Kubernetes clusters'), chip('', 'Admins and the Security right')),
+      muted('Security reads a cluster with its own read-only ServiceAccount: namespaces, pods, services and NetworkPolicies, GET only. Calico, Cilium and AdminNetworkPolicies are counted.'),
+      h(
+        'div',
+        null,
+        btn('Add a Kubernetes cluster', () => setOpen(true)),
+      ),
+    );
+  const res = (text, ok) =>
+    h(
+      'div',
+      { key: text, style: { display: 'flex', gap: 10, fontSize: 15, lineHeight: 1.45 } },
+      h('span', { 'aria-hidden': true, style: { color: ok ? '#07452f' : '#9b1219', fontWeight: 700 } }, ok ? '✓' : '✗'),
+      h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' } }, text),
+    );
+  const found = t && t.found ? ['calico', 'cilium', 'anp'].filter((x) => t.found[x]).map((x) => ({ calico: 'Calico', cilium: 'Cilium', anp: 'AdminNetworkPolicy' })[x]) : [];
+  return card(
+    'Add a Kubernetes cluster',
+    h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 } }, h2('Add a Kubernetes cluster'), chip('', 'Admins and the Security right')),
+    h(
+      'div',
+      { style: { display: 'flex', flexWrap: 'wrap', gap: 24 } },
+      h(
+        'div',
+        { style: { flex: '1 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 18 } },
+        h(
+          'div',
+          { style: { display: 'flex', flexWrap: 'wrap', gap: 18 } },
+          label('Name', h('input', { type: 'text', value: f.name, placeholder: 'cka-lab', onChange: (e) => up({ name: e.target.value.toLowerCase().slice(0, 42) }), style: input })),
+          label(
+            'API address',
+            h('input', { type: 'text', value: f.url, placeholder: 'https://cka-lab-api.emeagso2026.local:6443', onChange: (e) => up({ url: e.target.value }), style: { ...input, fontFamily: MONO } }),
+            'Reached from every IT Factory server',
+          ),
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', flexWrap: 'wrap', gap: 18 } },
+          label(
+            'Its CA',
+            h(
+              'select',
+              { value: f.caMode, onChange: (e) => up({ caMode: e.target.value }), style: input },
+              h('option', { value: 'own' }, 'Its own CA, pasted'),
+              h('option', { value: 'published' }, 'A published CA'),
+            ),
+            f.caMode === 'own' ? 'From its kubeconfig: certificate-authority-data, as received' : 'One of Certificates, published',
+          ),
+          label(
+            'Token',
+            h('input', { type: 'password', autoComplete: 'off', value: f.token, onChange: (e) => up({ token: e.target.value }), style: input }),
+            'Kept as the vault account k8s-' + (f.name || 'name') + '-read, sealed',
+          ),
+        ),
+        f.caMode === 'own'
+          ? label('The CA, pasted', h('textarea', { rows: 3, value: f.ca, onChange: (e) => up({ ca: e.target.value }), style: { ...input, padding: 12, fontFamily: MONO, fontSize: 13 } }))
+          : null,
+        step(
+          1,
+          'Apply this YAML on ' + (f.name || 'the cluster') + ', once',
+          h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+            h('pre', { tabIndex: 0, 'aria-label': 'The YAML to apply', style: { margin: 0, maxHeight: 320, overflow: 'auto', padding: '14px 16px', ...dark } }, k.yaml),
+            h(
+              'div',
+              { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 } },
+              btn('Copy the YAML', () => copy(k.yaml)),
+              muted('get, list and watch only. No Secrets, ConfigMaps or exec.'),
+            ),
+          ),
+        ),
+        step(
+          2,
+          'Copy the token it makes',
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', gap: 10 } },
+            h('code', { style: { flex: 1, minWidth: 0, overflowX: 'auto', whiteSpace: 'nowrap', padding: '10px 14px', ...dark } }, k.cmd),
+            btn('Copy', () => copy(k.cmd)),
+          ),
+        ),
+        step(3, 'Paste it in Token, then Test it', null),
+      ),
+      h(
+        'section',
+        {
+          'aria-label': 'Test it',
+          style: {
+            flex: '1 1 320px',
+            alignSelf: 'flex-start',
+            boxSizing: 'border-box',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+            padding: 18,
+            borderRadius: 14,
+            background: t && t.ok ? '#effaf4' : '#f6f8fb',
+            border: '1px solid ' + (t && t.ok ? '#bfe6d1' : '#d9e0ea'),
+          },
+        },
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 } }, h2('Test it', 19), t ? (t.ok ? chip('ok', 'Read-only: good') : chip('bad', 'Refused')) : null),
+        t
+          ? [
+              res(t.user ? 'Signed in as ' + t.user : 'Signed in', true),
+              res('Lists namespaces, pods, services and NetworkPolicies', Object.values(t.lists || {}).every(Boolean)),
+              ...(t.problems || []).map((x) => res(x, false)),
+              t.ok ? res('Cannot read Secrets or ConfigMaps', true) : null,
+              t.ok ? res('Cannot create, change or delete anything', true) : null,
+              h('div', { key: 'f', style: { fontSize: 15 } }, found.length ? 'Found ' + found.join(', ') + ': counted, drawn later.' : 'No Calico, Cilium or AdminNetworkPolicy found.'),
+            ]
+          : muted('Asked of the cluster itself (SelfSubjectRulesReview). An account that can do more than read is refused (decision 14).'),
+        err ? h('p', { role: 'alert', style: { margin: 0, color: C.red, fontWeight: 600 } }, err) : null,
+        h(
+          'div',
+          { style: { display: 'flex', flexWrap: 'wrap', gap: 10 } },
+          btn(busy === 'test' ? 'Testing…' : 'Test it', test, !!busy || !f.url || !f.token),
+          btn(busy === 'add' ? 'Adding…' : 'Add it', add, !!busy || !(t && t.ok) || !f.name),
+          btn('Cancel', () => setOpen(false)),
+        ),
+      ),
     ),
   );
 }

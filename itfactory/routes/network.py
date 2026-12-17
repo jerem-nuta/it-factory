@@ -38,6 +38,7 @@ class SubnetIn(BaseModel):
     envs: list[str] = Field(default_factory=list, max_length=10)
     els: list[str] = Field(default_factory=list, max_length=50)
     ranges: list[Range] = Field(default_factory=list, max_length=100)
+    cloud: str | None = Field(None, max_length=32)  # 2.4c: the company cloud account it is in (Clouds); None: unchanged
 
 
 def _usage(c: Ctx, x: Subnet, body: SubnetIn) -> None:
@@ -64,6 +65,12 @@ def _define(c: Ctx, x: Subnet, body: SubnetIn) -> None:
     if x.gw and (not net.is_v4(x.gw) or not x.lo < net.num(x.gw) < x.hi):
         raise Stop(400, "The gateway must be an address inside the subnet.")
     x.vlan = body.vlan.strip()
+    if body.cloud is not None:  # 2.4c: a subnet can name the company cloud account it is in
+        from ..tables import CloudAccount
+        cloud = c.s.get(CloudAccount, body.cloud) if body.cloud else None
+        if body.cloud and (cloud is None or cloud.owner):
+            raise Stop(400, "The cloud account: one of the company's, in Administration, Clouds.")
+        x.cloud = body.cloud
     if x.vlan and not (x.vlan.isdigit() and 1 <= int(x.vlan) <= 4094):
         raise Stop(400, "The VLAN must be from 1 to 4094.")
     x.who, x.right = body.who, "take" if body.who == "all" else body.right
