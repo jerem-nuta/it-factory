@@ -1058,6 +1058,7 @@ class Base extends React.Component {
       mvOn: !!(S.mv && S.mv.on), // 2.3: the link to the Maintenance view
       bizOn: !!S.biz && S.role !== 'Business', // 2.3c: the link to the Business view
       backToApp: S.role !== 'Business',
+      bizOnly: S.role === 'Business', // 2.3c: someone with only the Business right: their own pages lead back to the Business view
       userName: S.me.name,
       version: S.pub.version ? 'Version ' + S.pub.version : '',
       waiting: (S.role === 'Admin' && n) || '',
