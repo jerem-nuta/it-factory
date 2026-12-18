@@ -545,14 +545,20 @@ def cluster_in(s, e: Element) -> tuple[Element, dict, dict] | None:
 
 
 def switches(inv: dict, cl: dict) -> list[dict]:
-    """2.5d: the switches of a cluster of a vCenter: the standard ones (one on each host) and the distributed ones, with how many of its hosts have each."""
+    """2.5d: the switches of a cluster of a vCenter: the standard ones (one on each host) and the distributed ones, with how many of its hosts have each.
+
+    "out": it has a network card of its hosts, so its VLANs leave them. vSwitchNutanix is left out: Nutanix keeps it between a host and its CVM.
+    """
     hosts = [h for h in inv.get("hosts") or [] if h["cluster"] == cl["id"]]
     out: dict[str, dict] = {}
     for h in hosts:
         for kind, vs in (("distributed", h.get("dvsn") or []), ("standard", h.get("vss") or [])):
             for v in vs:
-                row = out.setdefault(f"{kind}|{v['name']}", {"id": f"{kind}|{v['name']}", "name": v["name"], "kind": kind, "on": 0, "of": len(hosts)})
+                if v["name"] == "vSwitchNutanix":
+                    continue
+                row = out.setdefault(f"{kind}|{v['name']}", {"id": f"{kind}|{v['name']}", "name": v["name"], "kind": kind, "on": 0, "of": len(hosts), "out": False})
                 row["on"] += 1
+                row["out"] |= bool(v.get("nics"))
     return sorted(out.values(), key=lambda x: (x["kind"], x["name"].lower()))
 
 

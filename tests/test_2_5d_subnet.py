@@ -56,7 +56,8 @@ def test_the_switches_are_listed_without_the_form(lab, admin, user, w):
     dmz = d["clusters"][lab["vsphere-dmz"]]["switches"]
     assert {(x["name"], x["kind"], x["on"], x["of"]) for x in dmz} == {("vSwitch0", "standard", 3, 3), ("dvs-prod", "distributed", 3, 3), ("vSwitch1", "standard", 2, 3)}
     assert [(x["name"], x["kind"], x["vcName"]) for x in d["vmware"]] == [("angharad", "Nutanix ESXi cluster", "vcenter"), ("vsphere-dmz", "VMware cluster", "vcenter")]
-    assert {x["name"] for x in d["clusters"][lab["angharad"]]["switches"]} == {"vSwitch0", "dvs-prod"}  # tied to its vCenter by its hosts
+    ang = d["clusters"][lab["angharad"]]["switches"]  # tied to its vCenter by its hosts; vSwitchNutanix is never offered
+    assert {(x["name"], x["out"]) for x in ang} == {("vSwitch0", True), ("dvs-prod", True), ("vSwitch-inside", False)} and ang[-1]["name"] == "vSwitch-inside"
     assert user.get("/api/itops/switches").status_code == 403
     # a Prism Central that does not answer says it on its own clusters; the others are there
     w.down.add(fakepc.P1)
@@ -80,7 +81,7 @@ def test_a_cluster_left_out_of_the_list_is_asked_alone():
 def test_without_ipam_a_name_and_a_vlan_are_enough(lab, admin, w):
     p = look(admin, ipam=False, clusters=[{"cl": lab["anna"], "vs": u("vs1 anna")}, {"cl": lab["vortirgen"]}])
     assert p["errors"] == [] and [s["title"] for s in p["steps"]] == ["Create shop on anna", "Create shop on vortirgen", "Add its name to Network"]
-    assert p["steps"][0]["detail"] == "VLAN 146, without IPAM: the addresses are set in each VM, on vs1"
+    assert p["steps"][0]["detail"] == "VLAN 146 on vs1, no IPAM"
     x = go(admin, ipam=False, clusters=[{"cl": lab["anna"], "vs": u("vs1 anna")}, {"cl": lab["vortirgen"]}])
     assert x["st"] == "done", x["steps"]
     made = w.pcs[fakepc.P1].named("subnets", "shop")
@@ -141,6 +142,7 @@ def test_a_port_group_on_every_host_of_a_standard_switch(lab, admin, v):
     assert v.calls == [] and set(v.login) == {"svc-itf-read", fakevc.WRITER}  # the check writes nothing, and the two accounts stay apart
     x = go(admin, ipam=False, clusters=one)
     assert x["st"] == "done" and x["steps"][0]["note"] == "Created on vSwitch0 of esx-dmz-1.lab.test, esx-dmz-2.lab.test and esx-dmz-3.lab.test."
+    assert x["accNames"] == [fakevc.WRITER]  # the page of the change names the account of vCenter alone
     assert all(v.names(f"host-1{n}")["shop"] == 146 for n in (1, 2, 3)) and "shop" not in v.names("host-21")
     log = audit()
     assert any(" vCenter step written CHG-0001, step 1: Create shop on vsphere-dmz" in a for a in log) and any(" vCenter read vcenter" in a for a in log)  # read again after it
@@ -182,6 +184,7 @@ def test_one_port_group_on_a_distributed_switch_for_two_clusters(lab, admin, v):
     assert p["errors"] == [] and [s["title"] for s in p["steps"]] == ["Create shop on anna", "Create shop on vsphere-dmz and angharad", "Add its name to Network"]
     x = go(admin, ipam=False, clusters=both)
     assert x["st"] == "done", [s["note"] for s in x["steps"]]
+    assert x["accNames"] == ["svc-itf-write", fakevc.WRITER]
     assert x["steps"][1]["note"] == "Created on dvs-prod, for its 5 hosts." and len(v.calls) == 1, v.calls
     made = next(g for g in v.dvs[0].portgroup if g.name == "shop")
     assert made.config.defaultPortConfig.vlan.vlanId == 146

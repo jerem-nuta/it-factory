@@ -749,8 +749,10 @@ def view(c: Ctx, x: PrismChange, full: bool = False) -> dict:
         if t is not None:
             u = tasks.durations(c.s, {"itops"})
             out["task"] = tasks.view(t, u, now())
-        a = c.s.get(Account, account(c.s)) if account(c.s) else None
-        out["accName"] = a.name if a else ""
+        # 2.5d: the accounts of its steps, one in Prism Central, one in vCenter; none when it is written in IT Factory only
+        prism_ = any(o["do"] != "network" and not own_step(o) and not in_vcenter(o) for o in steps)
+        used = [account(c.s) if prism_ else "", setting(c.s).get("accVc") or "" if any(in_vcenter(o) for o in steps) else ""]
+        out["accNames"] = [a.name for a in (c.s.get(Account, i) for i in dict.fromkeys(used) if i) if a is not None]
     return out
 
 

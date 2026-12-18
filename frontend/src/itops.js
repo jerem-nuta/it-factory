@@ -687,13 +687,13 @@ const red = (t) => h('span', { role: 'alert', style: { color: C.redInk, fontWeig
 const swName = (x) =>
   x.kind === 'ahv'
     ? x.name + (x.default ? ' (default)' : '')
-    : x.name + (x.kind === 'standard' ? ', standard vSwitch' : ', dvSwitch') + (x.on < x.of ? ', on ' + x.on + ' of ' + n_of(x.of, 'host') : '');
+    : x.name + (x.kind === 'standard' ? ', standard vSwitch' : ', dvSwitch') + (x.on < x.of ? ', on ' + x.on + ' of ' + n_of(x.of, 'host') : x.out ? '' : ', no network card');
 
 function NewSubnet({ call, toast, done, demand }) {
   const { d, err } = useLists(call);
   const [sw, setSw] = useState(null), // the virtual switches of every cluster, asked as soon as the page opens
     [swErr, setSwErr] = useState('');
-  const [f, setF] = useState({ name: '', vlan: '', cidr: '', gw: '', ns: '', who: 'admins', ipam: true, stretched: true, ext: false, nat: true, adv: '' }),
+  const [f, setF] = useState({ name: '', vlan: '', long: false, cidr: '', gw: '', ns: '', who: 'admins', ipam: true, stretched: true, ext: false, nat: true, adv: '' }),
     [on, setOn] = useState({}),
     [pool, setPool] = useState({}),
     [vs, setVs] = useState({});
@@ -726,6 +726,7 @@ function NewSubnet({ call, toast, done, demand }) {
   // each switch name, with the clusters that have it: one click ticks them all
   const all = new Map();
   rows.forEach((c) => can(c) && of(c).switches.forEach((x) => (c.ahv || x.on === x.of) && all.set(x.name, [...(all.get(x.name) || []), [c, x]])));
+  const many = [...all].filter(([, list]) => list.length > 1); // one that a single cluster has is chosen on its own row
   const isAll = (list) => list.every(([c, x]) => on[c.id] && choice(c) === x.id);
   const takeAll = (list) => {
     const off = isAll(list);
@@ -751,7 +752,7 @@ function NewSubnet({ call, toast, done, demand }) {
   const ns = d && d.dns.find((x) => x.name === f.ns);
   const missing = [
     f.name.trim() ? '' : 'the name',
-    vlan >= 0 && vlan <= 4094 ? '' : 'the VLAN',
+    vlan >= 0 && vlan <= 4094 ? '' : vlan > 4094 ? 'a VLAN of 4094 at most' : 'the VLAN',
     r || (!ipam && !f.cidr.trim()) ? '' : 'the range',
     gwIn || (!ipam && !f.gw.trim()) ? '' : 'the gateway',
     picked.length ? '' : 'at least one cluster',
@@ -790,16 +791,18 @@ function NewSubnet({ call, toast, done, demand }) {
         label('Name', text(f.name, put('name')), '', 300),
         label(
           'VLAN',
-          text(f.vlan, (v) => put('vlan')(v.replace(/\D/g, '').slice(0, 4)), { mono: true }),
-          vlan > 4094 ? red('4094 at most') : vlan === 0 ? 'No tag: the native VLAN' : '1 to 4094',
+          text(f.vlan, (v) => setF((x) => (/^\d{0,4}$/.test(v.trim()) ? { ...x, vlan: v.trim(), long: false } : { ...x, long: true })), { mono: true }),
+          vlan > 4094 || f.long ? red(f.long ? 'Digits only, from 1 to 4094' : '4094 at most') : vlan === 0 ? 'No tag: the native VLAN' : '1 to 4094',
           180,
         ),
         h('span', { style: { flex: '3 1 200px' } }),
       ),
-      wrap(
-        radio('ip', 'The cluster gives the addresses (IPAM)', 'It needs a range and a gateway, with a pool on each cluster or none.', ipam, () => put('ipam')(true)),
-        f.ext ? null : radio('ip', 'No IPAM', 'A name and a VLAN are enough. The addresses are set in each VM, or come from your DHCP server.', !ipam, () => put('ipam')(false)),
-      ),
+      f.ext
+        ? muted('For VPCs, the cluster gives the addresses (IPAM): a range, a gateway, and a pool on each cluster.')
+        : wrap(
+            radio('ip', 'The cluster gives the addresses (IPAM)', 'It needs a range and a gateway, with a pool on each cluster or none.', ipam, () => put('ipam')(true)),
+            radio('ip', 'No IPAM', 'A name and a VLAN are enough. The addresses are set in each VM, or come from your DHCP server.', !ipam, () => put('ipam')(false)),
+          ),
       wrap(
         label(
           ipam ? 'Range' : 'Range, if you want',
@@ -854,12 +857,12 @@ function NewSubnet({ call, toast, done, demand }) {
       '',
       h2('Where'),
       swErr ? bad('The virtual switches could not be read: ' + swErr) : null,
-      all.size
+      many.length
         ? h(
             'div',
             { role: 'group', 'aria-label': 'One switch on every cluster that has it', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
             h('span', { style: { color: C.muted, marginRight: 4 } }, 'In one click:'),
-            [...all].map(([name, list]) =>
+            many.map(([name, list]) =>
               h(
                 'button',
                 {
@@ -890,15 +893,15 @@ function NewSubnet({ call, toast, done, demand }) {
             'Clusters',
             [
               ['', 5],
-              ['Cluster', ipam ? 27 : 42],
-              ['Virtual switch', ipam ? 26 : 37],
+              ['Cluster', ipam ? 25 : 42],
+              ['Virtual switch', ipam ? 25 : 37],
               ...(ipam
                 ? [
-                    ['Pool, from', 14],
-                    ['to', 14],
+                    ['Pool, from', 16],
+                    ['to', 16],
                   ]
                 : []),
-              ['Environment', ipam ? 14 : 16],
+              ['Environment', ipam ? 13 : 16],
             ],
             rows.map((c) => {
               const s = of(c),
@@ -936,17 +939,19 @@ function NewSubnet({ call, toast, done, demand }) {
                               small: true,
                               mono: true,
                             })
-                          : h('span', { style: { color: C.muted } }, c.ahv || k ? '–' : 'vCenter gives no address'),
+                          : h('span', { style: { color: C.muted } }, '–'),
                       )
                     : []),
                   chip(c.env),
                 ],
               };
             }),
-            ipam ? 920 : 680,
+            ipam ? 960 : 680,
           )
         : wait(),
-      ipam && ahv.length && !f.ext ? muted('No pool: empty its two fields. An address is then given by hand, VM by VM.', 14) : null,
+      ipam && ahv.length && !f.ext
+        ? muted('No pool: empty its two fields. An address is then given by hand, VM by VM.' + (picked.length > ahv.length ? ' vCenter gives no addresses.' : ''), 14)
+        : null,
       picked.some((c) => !c.ahv) && sw && !sw.accVc
         ? h(
             'p',
@@ -2386,7 +2391,7 @@ function Change({ call, toast, done, id }) {
     ['Asked by', x.whoName + ', ' + when(x.at, true)],
     ['Approved by', x.byName ? x.byName + (x.byAt ? ', ' + when(x.byAt, true) : '') : x.gate ? (x.waits ? 'Waiting for another admin' : 'Nobody') : 'Not needed'],
     ['Environments', x.envs.join(', ')],
-    ['Written with', x.accName + ', from the vault'],
+    ['Written with', x.accNames.length ? words(x.accNames) + ', from the vault' : 'No account: in IT Factory only'],
     ...(x.canBack ? [['The old names', 'Kept until ' + when(x.keepUntil)]] : []),
     ['In Activity', 'One line for each step, also sent to syslog'],
   ];
@@ -2647,9 +2652,9 @@ function Settings({ call, toast, done, d, accounts }) {
       ),
     ),
     card(
-      'The account that writes',
+      'The account that writes in Prism Central',
       '',
-      h2('The account that writes'),
+      h2('The account that writes in Prism Central'),
       h(
         'div',
         { style: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' } },

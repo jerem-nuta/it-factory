@@ -14,6 +14,7 @@ from pyVmomi import VmomiSupport, vim, vmodl
 from pyVmomi.SoapAdapter import StubAdapterBase
 
 URL, WRITER = "https://vcenter.lab.test", "svc-itf-vc"
+INSIDE = ("vSwitchNutanix", "vSwitch-inside")  # with no network card: nothing on them leaves the host
 
 
 class Stub(StubAdapterBase):
@@ -60,7 +61,7 @@ class World:
 
         def info():
             return vim.host.NetworkInfo(
-                pnic=[pn], vswitch=[vim.host.VirtualSwitch(key="key-" + v, name=v, mtu=1500, pnic=[pn.key]) for v in net["vss"]],
+                pnic=[pn], vswitch=[vim.host.VirtualSwitch(key="key-" + v, name=v, mtu=1500, pnic=[] if v in INSIDE else [pn.key]) for v in net["vss"]],
                 portgroup=[vim.host.PortGroup(key="key-" + g[0], spec=vim.host.PortGroup.Specification(name=g[0], vlanId=g[1], vswitchName=g[2], policy=vim.host.NetworkPolicy())) for g in net["pgs"]],
                 vnic=[vim.host.VirtualNic(key="key-" + d, device=d, portgroup=g, spec=vim.host.VirtualNic.Specification(ip=vim.host.IpConfig(ipAddress=a, subnetMask="255.255.255.0"))) for d, g, a in net["vmks"]])
 
@@ -212,7 +213,7 @@ def lab_vcenter() -> World:
     w = World()
     base = [("Management Network", 0, "vSwitch0"), ("pg-dmz-160", 160, "vSwitch0")]
     dmz = [w.host(f"host-1{n}", f"esx-dmz-{n}.lab.test", ("vSwitch0", "vSwitch1") if n < 3 else ("vSwitch0",), base, [("vmk0", "Management Network", f"10.68.40.9{n}")]) for n in (1, 2, 3)]
-    ang = [w.host(f"host-2{n}", f"angharad-{n}.lab.test", ("vSwitch0",), base, [("vmk0", "Management Network", f"10.68.40.8{n}")]) for n in (1, 2)]
+    ang = [w.host(f"host-2{n}", f"angharad-{n}.lab.test", ("vSwitch0", "vSwitchNutanix", "vSwitch-inside"), base, [("vmk0", "Management Network", f"10.68.40.8{n}")]) for n in (1, 2)]
     w.cluster("domain-c8", "vsphere-dmz", dmz)
     w.cluster("domain-c9", "angharad", ang)
     w.switch("dvs-21", "dvs-prod", [*dmz, *ang], [("dv-web-141", 141)])

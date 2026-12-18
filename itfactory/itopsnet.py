@@ -80,7 +80,7 @@ def switches(c: Ctx) -> dict:
         for _k, _e, v in lab.vms_of(cl=e):
             for n in v.get("nics") or []:
                 busy[n.get("sw", "")] = busy.get(n.get("sw", ""), 0) + 1
-        rows.sort(key=lambda x: (x["on"] < x["of"], -busy.get(x["name"], 0), x["kind"], x["name"].lower()))
+        rows.sort(key=lambda x: (x["on"] < x["of"], not x["out"], -busy.get(x["name"], 0), x["kind"], x["name"].lower()))
         none = f"The reading of {vc.name} gave no switch for {cl['name']}" + (f": {inv['wsErr']}" if inv.get("wsErr") else ".")
         out[e.id] = {"switches": [x | {"default": k == 0} for k, x in enumerate(rows)], "err": "" if rows else none}
         vmware.append({"id": e.id, "name": e.name, "kind": e.kind, "vc": vc.id, "vcName": vc.name, "env": lab.env(e), "hosts": len(cl.get("hosts") or [])})
@@ -180,7 +180,7 @@ def subnet(c: Ctx, body: dict) -> Plan:
         p.pcs.append(pc.id)
         vs = str(x.get("vs") or "")
         what = [tag, cidr if ipam else "", f"gateway {gw}" if gw and ipam else "",
-                f"pool {pool[0]} to {pool[1]}" if pool else "no pool: an address is given by hand" if ipam else "without IPAM: the addresses are set in each VM",
+                f"pool {pool[0]} to {pool[1]}" if pool else "no pool" if ipam else "no IPAM",
                 f"external connectivity for VPCs, {'with NAT' if nat else 'without NAT'}" if ext else "", {"basic": "VLAN basic networking", "controller": "network controller"}.get(adv, "")]
         given = {"cidr": cidr, "gw": gw, "dns": dns, "domain": str(body.get("domain") or "").strip()[:120]} if ipam else {"cidr": "", "gw": "", "dns": [], "domain": ""}
         st = p.step(f"Create {name} on {e.name}", ", ".join(t for t in what if t), "subnet", pc=pc.id, clExt=e.meta["ext"], clName=e.name, name=name, vlan=vlan, pool=pool, ipam=ipam, vs=vs,
@@ -199,7 +199,7 @@ def subnet(c: Ctx, body: dict) -> Plan:
             elif hit:
                 p.warn(f"{tag} is on {e.name} too, as {hit[0].get('name')}, on another virtual switch.")
             if one is not None:
-                st["detail"] = st["detail"] + f", on {one['name']}"
+                st["detail"] = st["detail"].replace(tag, f"{tag} on {one['name']}", 1)
             return not on
 
         if p.ask(pc, look):
