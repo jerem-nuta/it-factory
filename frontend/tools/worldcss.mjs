@@ -45,7 +45,9 @@ const CSS =
   '.wm-tree{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}' +
   '.wm-tree .wm-tree{margin:8px 0 0 20px;padding-left:16px;border-left:2px solid var(--m-line)}' +
   '.wm-tree .wm-tree>li{position:relative}.wm-tree .wm-tree>li:before{content:"";position:absolute;left:-16px;top:29px;width:16px;border-top:2px solid var(--m-line)}' +
-  '.wm-tree.wide{gap:18px}.wm-tree.wide>li>.wm-tree{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px 16px;align-items:start}' +
+  '.wm-tree.wide{gap:18px}.wm-tree.wide>li>:first-child{max-width:420px}' +
+  '.wm-tree.wide>li>.wm-tree{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px 14px;align-items:start}' +
+  '.wm-tree.wide>li>.wm-tree>li:before{display:none}' + // side by side: a line between two of them would say that one manages the other
   '.wm-h{margin:0;font-size:13px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--m-muted)}' +
   '.wm-muted{color:var(--m-muted);font-size:14px}' +
   '.wm-chip{display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:0 9px;border-radius:999px;font-size:12.5px;font-weight:600;background:var(--m-group);white-space:nowrap}' +

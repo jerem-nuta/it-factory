@@ -731,7 +731,7 @@ def site(c: Ctx, sid: str, view: str = "logical") -> dict:
     top = {e.id: e for e in here if not (e.part and e.part in w.els and w.els[e.part].kind in (*CLUSTERS, "Switch fabric"))}
     disp = {e.id: (e.part if e.id not in top and e.part in top else e.id) for e in here}
     shown = [e for e in top.values() if w.admin or w.el_mine(e) or (e.kind in CLUSTERS and w.has_vms(e))]
-    tiers = []
+    tiers, drawn = [], {}
     for k, label in TIERS:
         boxes = []
         for e in sorted((e for e in shown if tier(e) == k), key=lambda e: e.name.lower()):
@@ -742,9 +742,8 @@ def site(c: Ctx, sid: str, view: str = "logical") -> dict:
                 b["parts"] = len(parts)
             if k == "storage" or e.kind in CLUSTERS:
                 b |= storage_of(w, e)
-            if e.kind in MANAGERS and w.admin:
-                b["clusters"] = sum(1 for x in w.els.values() if e in w.managers(x))
             boxes.append(b)
+            drawn[e.id] = b
         if boxes:
             tiers.append({"id": k, "name": label, "boxes": boxes})
     ids = {e.id for e in shown}
@@ -760,11 +759,9 @@ def site(c: Ctx, sid: str, view: str = "logical") -> dict:
                     da, db = disp.get(e.id), disp.get(n.get("sw"))
                     if da in ids and db in ids and da != db:
                         links.add((da, db, "net"))
-    tied = {(a, b) for a, b, _k in links}
-    for e in shown:  # 2.5d: from what manages a cluster to it, through its vCenter when it has both
-        chain = [x.id for x in w.managers(e) if x.id in ids] + [e.id]
-        links |= {(a, b, "mgmt") for a, b in zip(chain, chain[1:], strict=False) if (a, b) not in tied and (b, a) not in tied}
-    return {"site": head, "view": "logical", "tiers": tiers, "links": [{"a": f"c:{a}", "b": f"c:{b}", "k": k} for a, b, k in sorted(links)], "admin": w.admin,
+    # 2.5d: the page draws this in place of the Management tier and of the clusters: each cluster is under what manages it
+    tree = managed(w, sid, [(e, drawn[e.id]) for e in sorted(shown, key=lambda e: e.name.lower()) if e.kind in CLUSTERS])
+    return {"site": head, "view": "logical", "tiers": tiers, "tree": tree, "links": [{"a": f"c:{a}", "b": f"c:{b}", "k": k} for a, b, k in sorted(links)], "admin": w.admin,
             "clouds": clouds_at(c, sid), "k8s": k8s_at(c, sid)}
 
 

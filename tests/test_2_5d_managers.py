@@ -73,17 +73,13 @@ def test_a_dot_says_why(esxi, admin):
     assert next(x for x in a["some"] if x["name"] == "angharad")["health"] == "ok"
 
 
-def test_the_site_draws_the_management_above_the_clusters(esxi, admin):
+def test_the_site_has_the_same_tree(esxi, admin):
     s = admin.get("/api/map/site?id=alien-site&view=logical").json()
     tiers = [t["id"] for t in s["tiers"]]
-    assert tiers.index("mgmt") == tiers.index("compute") - 1
-    box = {b["name"]: b for t in s["tiers"] for b in t["boxes"]}
-    assert (box["pc-1"]["clusters"], box["vcenter01"]["clusters"]) == (2, 2)
-    i = {k: f"c:{v}" for k, v in esxi.items()}
-    lines = {(x["a"], x["b"]) for x in s["links"] if x["k"] == "mgmt"}
-    # angharad through its vCenter; anna depends on pc-1 already, so it has that line and no second one
-    assert lines == {(i["pc-1"], i["vcenter01"]), (i["vcenter01"], i["angharad"]), (i["vcenter01"], i["vsan-1"])}
-    assert {"a": i["anna"], "b": i["pc-1"], "k": "limit"} in s["links"]
+    assert tiers.index("mgmt") == tiers.index("compute") - 1  # the rows a page before 2.5d draws
+    assert names(s["tree"]) == [("pc-1", [("vcenter01", ["angharad"]), "anna"]), ("vcenter01", ["vsan-1"]), "vort"]
+    anna = next(x for x in s["tree"][0]["kids"] if x["box"]["name"] == "anna")["box"]
+    assert anna["parts"] == 1 and [c["name"] for c in anna["containers"]] == ["ctr-gold", "ctr-silver"]  # the same box as in the rows
 
 
 def test_the_page_of_a_cluster_and_the_page_of_its_manager(esxi, admin):

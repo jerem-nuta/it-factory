@@ -465,22 +465,15 @@ function WorldLevel({ d, go, onlyMe }) {
 const few = (xs) => xs.slice(0, 3).join(', ') + (xs.length > 3 ? ' and ' + (xs.length - 3) + ' more' : '');
 const nameOf = (d, id) => ((d.regions || []).find((r) => r.id === id) || (d.sites || []).find((s) => s.id === id) || { name: id }).name;
 
-// 2.5d (Jerem, 18 December 19:26): Prism Central, then vCenter, then the clusters they manage. The page of one opens on a press.
-function Managed({ rows, go, onlyMe, wide }) {
+// 2.5d (Jerem, 18 December 19:26): Prism Central, then vCenter, then the clusters they manage. draw(box, needs a look): one of them
+const needs = (x) => (x.box.health || 'ok') !== 'ok' || x.kids.some(needs);
+function Managed({ rows, draw, wide }) {
   return h(
     'ul',
     { className: 'wm-tree' + (wide ? ' wide' : '') },
-    rows.map(({ box: b, kids }) =>
-      h(
-        'li',
-        { key: b.ref || b.name },
-        h(Box, { b, dim: onlyMe && (b.health || 'ok') === 'ok' && !kids.some(needs), open: () => go({ lv: 'focus', ref: b.ref }) }),
-        kids.length ? h(Managed, { rows: kids, go, onlyMe }) : null,
-      ),
-    ),
+    rows.map((x) => h('li', { key: x.box.ref || x.box.name }, draw(x.box, needs(x)), x.kids.length ? h(Managed, { rows: x.kids, draw }) : null)),
   );
 }
-const needs = (x) => (x.box.health || 'ok') !== 'ok' || x.kids.some(needs);
 
 function SiteCard({ s, go, onlyMe, admin, wide }) {
   return h(
@@ -502,7 +495,7 @@ function SiteCard({ s, go, onlyMe, admin, wide }) {
       s.notProtected ? h('span', { className: 'wm-chip wm-warn' }, s.notProtected + ' not protected') : null,
     ),
     admin && s.sto ? h('div', { className: 'wm-bs' }, 'Storage ' + size(s.stoUsed) + ' of ' + size(s.sto), bar(Math.round((100 * (s.stoUsed || 0)) / s.sto))) : null,
-    (s.tree || []).length ? h(Managed, { rows: s.tree, go, onlyMe, wide }) : null,
+    (s.tree || []).length ? h(Managed, { rows: s.tree, wide, draw: (b, look) => h(Box, { b, dim: onlyMe && !look, open: () => go({ lv: 'focus', ref: b.ref }) }) }) : null,
   );
 }
 
@@ -699,11 +692,48 @@ function SiteLevel({ d, go, onlyMe }) {
       ),
       d.notInRackN ? h('p', { className: 'wm-muted' }, 'On this site, not in a rack: ' + d.notInRack.join(', ') + (d.notInRackN > d.notInRack.length ? ' and more' : '') + '.') : null,
     );
+  // 2.5d: what manages the clusters and the clusters are one tree, in place of two rows with lines between them
+  const tree = (d.tree || []).some((x) => x.kids.length) ? d.tree : [],
+    drawn = new Set(),
+    tied = new Set();
+  const walk = (x, over) => {
+    drawn.add(x.box.ref);
+    over.forEach((o) => tied.add(o + ' ' + x.box.ref).add(x.box.ref + ' ' + o));
+    x.kids.forEach((k) => walk(k, over.concat(x.box.ref)));
+  };
+  tree.forEach((x) => walk(x, []));
+  const rows = d.tiers.flatMap((t) =>
+    t.id === 'mgmt' && tree.length
+      ? [{ ...t, name: 'Management and clusters', boxes: t.boxes.filter((b) => !drawn.has(b.ref)), tree }]
+      : t.id === 'compute' && tree.length
+        ? [{ ...t, name: 'Servers', boxes: t.boxes.filter((b) => !drawn.has(b.ref)) }].filter((x) => x.boxes.length)
+        : [t],
+  );
+  if (tree.length && !d.tiers.some((t) => t.id === 'mgmt')) {
+    const i = rows.findIndex((t) => ['compute', 'storage', 'services'].includes(t.id));
+    rows.splice(i < 0 ? rows.length : i, 0, { id: 'mgmt', name: 'Management and clusters', boxes: [], tree });
+  }
+  const box = (b, look) =>
+    h(
+      'div',
+      { key: b.ref, style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+      h(Box, { b, wire: b.ref, dim: onlyMe && !look, open: () => go({ lv: 'focus', ref: b.ref }) }),
+      b.containers
+        ? h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '0 6px' } },
+            b.containers.map((x) =>
+              h('div', { key: x.name, className: 'wm-bs' }, x.name + ' · ' + nOf(x.vms, 'VM', 'VMs') + (x.pct !== undefined && x.pct !== null ? ' · ' + x.pct + '% full' : ''), bar(x.pct)),
+            ),
+          )
+        : null,
+    );
   const edges = d.links
+    .filter((l) => !tied.has(l.a + ' ' + l.b))
     .map((l) => ({
       a: l.a,
       b: l.b,
-      color: l.k === 'net' || l.k === 'stop' ? 'var(--m-wire)' : l.k === 'mgmt' ? 'var(--m-sel)' : 'var(--m-line)', // 2.5d, mgmt: what manages it
+      color: l.k === 'net' || l.k === 'stop' ? 'var(--m-wire)' : 'var(--m-line)',
       dash: l.k === 'limit' ? '5 4' : undefined,
       faint: l.k === 'net',
     }))
@@ -717,31 +747,19 @@ function SiteLevel({ d, go, onlyMe }) {
       'div',
       { className: 'wm-layer', style: { display: 'flex', flexDirection: 'column', gap: 26 } },
       d.tiers.length || (d.clouds || []).length || (d.k8s || []).length ? null : h('p', { className: 'wm-muted' }, 'Nothing on this site that you may see.'),
-      d.tiers.map((t) =>
+      rows.map((t) =>
         h(
           'section',
           { key: t.id, 'aria-label': t.name },
           h('h3', { className: 'wm-h', style: { marginBottom: 8 } }, t.name),
-          h(
-            'div',
-            { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12 } },
-            t.boxes.map((b) =>
-              h(
+          t.tree ? h(Managed, { rows: t.tree, draw: box, wide: true }) : null,
+          t.boxes.length
+            ? h(
                 'div',
-                { key: b.ref, style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-                h(Box, { b, wire: b.ref, dim: onlyMe && (b.health || 'ok') === 'ok', open: () => go({ lv: 'focus', ref: b.ref }) }),
-                b.containers
-                  ? h(
-                      'div',
-                      { style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '0 6px' } },
-                      b.containers.map((x) =>
-                        h('div', { key: x.name, className: 'wm-bs' }, x.name + ' · ' + nOf(x.vms, 'VM', 'VMs') + (x.pct !== undefined && x.pct !== null ? ' · ' + x.pct + '% full' : ''), bar(x.pct)),
-                      ),
-                    )
-                  : null,
-              ),
-            ),
-          ),
+                { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12, marginTop: t.tree ? 12 : 0 } },
+                t.boxes.map((b) => box(b, (b.health || 'ok') !== 'ok')),
+              )
+            : null,
         ),
       ),
       h(K8sOnSite, { list: d.k8s, go, onlyMe }), // 2.4d: the Kubernetes clusters whose nodes run here; open one to go inside
@@ -1336,6 +1354,7 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
     const path = (data.region && data.region.path) || (data.site && data.site.path) || (data.rack && data.rack.path) || (data.center && data.above) || [];
     path.forEach((p) => {
       if (p.kind === 'region' || p.kind === 'site' || p.kind === 'rack') ctx[p.kind] = { id: p.id, name: p.name };
+      if (p.id === 'alien-site') ctx.region = { id: 'alien', name: p.name }; // 2.5d: its region has the same name, so the path says it once
     });
     if (data.center) ctx.focus = { ref: data.center.ref, name: data.center.name };
     if (data.cluster) ctx.k8s = { id: data.cluster.id, name: data.cluster.name, full: data.cluster.full };
