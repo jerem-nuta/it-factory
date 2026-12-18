@@ -19,9 +19,13 @@ pools of the clusters and the addresses taken in Network. A part NDB does not gi
 2.5d (Jerem, 18 December 20:35: "vmname can be see on ndb as well as database name, database name in ndb and so on and it can have a match on
 the vm in the nutanix based cluster"): Index ties each DB server to its VM, for the page of the VM, the map, Go to, and the page of the NDB
 server, which says the DB servers with no VM found too.
+
+2.5e: each database is a component of the Application view, added at each reading (apps.py), and the NDB itself, with its VMs, is in the
+Management view (ndbform.py). /clusters says the state of each cluster for NDB, and eraVersion of the DB servers the version of NDB on them.
 """
 
 import ipaddress
+import re
 import threading
 
 import httpx
@@ -85,12 +89,12 @@ def parse(raw: dict) -> dict:
     cls = {str(x.get("id")): str(x.get("name") or "")[:80] for x in raw.get("clusters") or [] if isinstance(x, dict)} if raw.get("clusters") is not None else {}
     out: dict = {k: None for k in PATHS}
     if raw.get("clusters") is not None:
-        out["clusters"] = [{"id": k, "name": v} for k, v in cls.items()][:100]
+        out["clusters"] = [{"id": str(x.get("id")), "name": str(x.get("name") or "")[:80], "status": str(x.get("status") or "")[:20]} for x in raw["clusters"] if isinstance(x, dict)][:100]
     if raw.get("dbservers") is not None:
         out["dbservers"] = [{"id": str(x.get("id") or ""), "name": str(x.get("name") or "")[:80], "ips": _ips(x.get("ipAddresses")),
                              "cluster": cls.get(str(x.get("nxClusterId") or ""), ""),
                              "vm": str(x.get("vmClusterName") or x.get("name") or "")[:80], "vmId": str(x.get("vmClusterUuid") or ""),
-                             "status": str(x.get("status") or ""), "engine": str(x.get("databaseType") or "")}
+                             "status": str(x.get("status") or ""), "engine": str(x.get("databaseType") or ""), "era": str(x.get("eraVersion") or "")[:40]}
                             for x in raw["dbservers"] if isinstance(x, dict) and not x.get("placeholder")][:KEEP]
     for k in ("databases", "clones"):
         if raw.get(k) is not None:
@@ -148,6 +152,11 @@ def fetch(c: httpx.Client, base: str, path: str, auth) -> tuple[int, object]:
         return r.status_code, {}
 
 
+def _parts(v: str) -> list[int]:
+    """2.10 is newer than 2.9."""
+    return [int(x) for x in re.findall(r"\d+", v)]
+
+
 def keep(s, e: Element, got: dict, when: str) -> list[str]:
     """Keep what was read; a part not given keeps what was kept before."""
     kept = get_setting(s, key(e), {})
@@ -156,12 +165,17 @@ def keep(s, e: Element, got: dict, when: str) -> list[str]:
             kept[k] = v
     kept["at"] = when
     put_setting(s, key(e), kept)
+    newest = max((x.get("era", "") for x in kept.get("dbservers") or []), key=_parts, default="")
+    if newest:  # 2.5e: NDB does not say its own version here; its DB servers say the one they have from it
+        from .prism import _set
+        _set(e, {"NDB": (newest, "")}, when, by="NDB")
     words = (("databases", "database(s)"), ("clones", "clone(s)"), ("dbservers", "DB server(s)"), ("tms", "time machine(s)"), ("networks", "network(s)"))
     return [f"{len(got[k])} {w}" for k, w in words if got.get(k) is not None and (k != "clones" or got[k])]
 
 
 def run_one(s, e: Element, who: str, ip: str = "") -> list[str]:
     """Read one NDB server now and keep it; Activity says what was read, or why not."""
+    from . import apps
     from .automation import _account
 
     cfg = (e.meta or {}).get("ndb") or {}
@@ -174,6 +188,7 @@ def run_one(s, e: Element, who: str, ip: str = "") -> list[str]:
         record(s, who, ip, "NDB not read", e.name, str(x)[:300])
         raise
     words = keep(s, e, got, when)
+    words += apps.apart(s, "Its databases", apps.from_ndb, e, got, when, who, ip)  # 2.5e: each is a component of the Application view
     e.meta = {**(e.meta or {}), "ndb": {**cfg, "err": "", "at": when, "seen": ", ".join(words)}}
     record(s, who, ip, "NDB read", e.name, ", ".join(words))
     return words

@@ -1,11 +1,14 @@
-"""2.3c: how to read an NDB server (itfactory/ndb.py): its address, a read-only vault account, at each automatic scan or not."""
+"""2.3c: how to read an NDB server (itfactory/ndb.py): its address, a read-only vault account, at each automatic scan or not.
+
+2.5e: how it is built (itfactory/ndbform.py), and what it deployed, each database with its component.
+"""
 
 import re
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from .. import ndb, tasks
+from .. import ndb, ndbform, tasks, views
 from ..automation import _account
 from ..companymap import World
 from ..core import Ctx, Stop, admin, client_ip, get_setting
@@ -22,6 +25,14 @@ class NdbIn(BaseModel):
     acc: str = Field(max_length=32)
     env: str = Field("", max_length=40)
     on: bool = True
+    add: bool = True  # 2.5e: its databases are components of the Application view, added at each reading
+
+
+class FormIn(BaseModel):
+    """How an NDB is built, when what was found is wrong: form empty takes what IT Factory finds again."""
+
+    form: str = Field("", pattern="^(|single|multi|ha)$")
+    vms: dict[str, list[str]] = Field(default_factory=dict)  # role -> references of VMs: server, proxy, api, repo, agent
 
 
 def _comp(c: Ctx, cid: str) -> Element:
@@ -57,7 +68,7 @@ def set_ndb(component_id: str, body: NdbIn, c: Ctx = Depends(admin)):
         _account(c.s, {"acc": body.acc, "env": body.env, "name": "NDB"})
     except Refused as e:
         raise Stop(400, str(e)) from None
-    x.meta = {**(x.meta or {}), "ndb": {**((x.meta or {}).get("ndb") or {}), "url": url, "acc": body.acc, "env": body.env, "on": body.on}}
+    x.meta = {**(x.meta or {}), "ndb": {**((x.meta or {}).get("ndb") or {}), "url": url, "acc": body.acc, "env": body.env, "on": body.on, "add": body.add}}
     c.audit("NDB reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}")
     return _read(c, x)
 
@@ -68,11 +79,37 @@ def names(component_id: str, c: Ctx = Depends(admin)):
     x = _comp(c, component_id)
     cfg = (x.meta or {}).get("ndb") or {}
     kept = get_setting(c.s, ndb.key(x), {})
-    rows = World(c).dbs().table(x)
+    w = World(c)
+    rows = w.dbs().table(x)
     run = {d["id"] for r in rows for d in r["dbs"]}
     loose = [{"name": d["name"], "engine": ndb.engine(d.get("engine", ""))} for d in ndb.Index.databases_of(kept) if d["id"] not in run]
     return {"at": kept.get("at", ""), "err": cfg.get("err", ""), "servers": [{k: v for k, v in r.items() if k != "ref"} for r in rows], "loose": loose[:200],
-            "noVm": sum(1 for r in rows if r["vm"] is None)}
+            "noVm": sum(1 for r in rows if r["vm"] is None), "form": ndbform.form(w, x, kept), "vms": ndbform.candidates(w, x), "dbs": views.deployed(c, w, x)}
+
+
+@router.put("/components/{component_id}/ndb/form")
+def set_form(component_id: str, body: FormIn, c: Ctx = Depends(admin)):
+    """2.5e, how an NDB is built, when what was found is wrong: PUT /api/components/{id}/ndb/form. Admins. Activity: "Form of NDB set"."""
+    x = _comp(c, component_id)
+    cfg = dict((x.meta or {}).get("ndb") or {})
+    if not cfg:
+        raise Stop(400, "Choose first how to read this NDB server.")
+    if not body.form:
+        cfg.pop("form", None)
+        c.audit("Form of NDB set", x.name, "as IT Factory finds it")
+    else:
+        roles = ("server", "agent") if body.form != ndbform.HA else ("proxy", "api", "repo", "agent")
+        w = World(c)
+        vms = {r: [v for v in dict.fromkeys(body.vms.get(r) or []) if v in w.vms][:50] for r in roles}
+        used = [v for r in roles for v in vms[r]]
+        if len(used) != len(set(used)):
+            raise Stop(400, "A VM has one role only.")
+        if not any(vms[r] for r in roles if r != "agent"):
+            raise Stop(400, "Choose at least one VM that is not an agent.")
+        cfg["form"] = {"form": body.form, "vms": vms}
+        c.audit("Form of NDB set", x.name, f"{ndbform.FORMS[body.form]}: " + "; ".join(f"{ndbform.ROLES[r][0]}: {', '.join(w.vms[v][1]['n'] for v in vms[r])}" for r in roles if vms[r]))
+    x.meta = {**(x.meta or {}), "ndb": cfg}
+    return c.done()
 
 
 @router.post("/components/{component_id}/ndb/read")

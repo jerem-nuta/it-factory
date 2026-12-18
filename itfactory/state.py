@@ -127,8 +127,12 @@ def servers(c: Ctx) -> list[dict]:
 
 
 def hidden(c: Ctx) -> set[str]:
-    """The components this person may not see."""
-    return set() if c.is_admin else set(c.s.scalars(select(Element.id).where(Element.restricted)))
+    """The components this person may not see: those for admins only; 2.5e: what a reading added for another team (a database of NDB, an application)."""
+    if c.is_admin:
+        return set()
+    mine = access.my_team_ids(c)
+    made = c.s.execute(select(Element.id, Element.team).where(Element.meta.op("?")("src")))
+    return set(c.s.scalars(select(Element.id).where(Element.restricted))) | {i for i, team in made if not team or team not in mine}
 
 
 def walk(start: str, links: dict[str, dict[str, str]], unseen: set[str]) -> tuple[dict[str, str], dict[str, str]]:

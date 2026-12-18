@@ -20,7 +20,7 @@ import time
 import httpx
 from sqlalchemy import delete, select
 
-from . import k8sinv, security, web
+from . import apps, k8sinv, security, web
 from .core import Stop
 from .tables import SecChange, SecGroup, SecMember, SecPolicy, SecRule, SecSource, SecWorkload
 from .tables import new_id, now
@@ -54,6 +54,9 @@ rules:
 - apiGroups: [cilium.io]
   resources: [ciliumnetworkpolicies, ciliumclusterwidenetworkpolicies]
   verbs: [get, list, watch]
+- apiGroups: [cluster.x-k8s.io]
+  resources: [clusters]
+  verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -105,6 +108,7 @@ KIND_WORDS = {"deploy": "Deployment", "sts": "StatefulSet", "ds": "DaemonSet", "
 INVENTORY = {"nodes": "/api/v1/nodes", "pvs": "/api/v1/persistentvolumes", "pvcs": "/api/v1/persistentvolumeclaims",
              "classes": "/apis/storage.k8s.io/v1/storageclasses", "csidrivers": "/apis/storage.k8s.io/v1/csidrivers",
              "node_metrics": "/apis/metrics.k8s.io/v1beta1/nodes", "pod_metrics": "/apis/metrics.k8s.io/v1beta1/pods"}
+CAPI = ("/apis/cluster.x-k8s.io/v1beta1/clusters", "/apis/cluster.x-k8s.io/v1beta2/clusters")  # 2.5e: the clusters a management cluster deployed (Cluster API, as NKP)
 
 
 class Refused(Exception):
@@ -219,6 +223,7 @@ def fetch(api: Api) -> dict:
     got["extras"] = {k: sum(len(api.items(p) or []) for p in paths) for k, paths in EXTRAS.items()}
     for k, path in INVENTORY.items():  # 2.4d
         got[k] = _optional(api, path)
+    got["capi"] = next((x for x in (_optional(api, p) for p in CAPI) if x is not None), None)
     got["took"], got["calls"] = round(time.monotonic() - started, 1), api.calls
     return got
 
@@ -386,7 +391,8 @@ def keep(s, src: SecSource, raw: dict) -> list[str]:
     if changes:
         s.info.setdefault("security", []).append((src.name, "; ".join(f"{n}: {w}" for _k, n, w, _lv in changes)[:3500]))
     k8sinv.keep(s, src, raw)  # 2.4d: the nodes, pods, storage and network, for the Dependency map
-    return [f"{len(nss)} namespaces, {sum(pods.values())} pods, {len(pols)} NetworkPolicies"] + ([f"{len(changes)} security change(s)"] if changes else [])
+    made = apps.apart(s, "Its component", apps.from_k8s, src)  # 2.5e: a component of the Management view
+    return [f"{len(nss)} namespaces, {sum(pods.values())} pods, {len(pols)} NetworkPolicies"] + ([f"{len(changes)} security change(s)"] if changes else []) + made
 
 
 SYSTEM_NS = {"kube-system", "kube-public", "kube-node-lease"}

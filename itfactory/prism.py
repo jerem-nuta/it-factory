@@ -256,6 +256,42 @@ def _itself(get, clusters: list[dict]) -> dict:
     return {"id": str(x.get("extId") or ""), "ver": str((cfg.get("buildInfo") or {}).get("version") or ""), "on": str(x.get("hostingClusterExtId") or "")}
 
 
+def cluster_state(cfg: dict) -> list[str]:
+    """2.5e: what Prism Central says of a cluster: [how it looks, the words]; nothing when it does not say."""
+    if cfg.get("isAvailable") is False:
+        return ["bad", "Not reachable"]
+    mode = str(cfg.get("operationMode") or "")
+    if mode == "READ_ONLY":
+        return ["bad", "Read only"]
+    return ["ok", "Running"] if cfg.get("isAvailable") else []
+
+
+def host_state(h: dict) -> list[str]:
+    """2.5e: what Prism Central says of a node.
+
+    A wrong "Running" is worse than none: nodeStatus NORMAL only says that nobody removes the node, and the connection to the hypervisor is
+    given for AHV. An ESXi host has its state from its vCenter.
+    """
+    hyp, node = h.get("hypervisor") or {}, str(h.get("nodeStatus") or "")
+    if "REMOVED" in node:
+        return ["warn", "Being removed"]
+    if "MAINTENANCE" in str(hyp.get("state") or "") or "MAINTENANCE" in str(h.get("maintenanceState") or "").upper():
+        return ["warn", "In maintenance"]
+    if hyp.get("acropolisConnectionState") == "DISCONNECTED":
+        return ["bad", "Disconnected"]
+    if h.get("isDegraded"):
+        return ["warn", "Degraded"]
+    return ["ok", "Running"] if hyp.get("acropolisConnectionState") == "CONNECTED" else []
+
+
+def cvm_state(h: dict) -> list[str]:
+    """2.5e: what Prism Central says of the CVM of a node: in maintenance or in service; a node that is not well says it for its CVM too."""
+    cvm, node = h.get("controllerVm") or {}, host_state(h)
+    if cvm.get("isInMaintenanceMode"):
+        return ["warn", "In maintenance"]
+    return node if node and node[0] != "ok" else ["ok", "In service"] if cvm.get("isInMaintenanceMode") is False else []
+
+
 def _v4(get, deep: bool = False) -> dict:
     clusters = []
     for x in _pages(get, "/api/clustermgmt/v4.0/config/clusters"):
@@ -263,7 +299,7 @@ def _v4(get, deep: bool = False) -> dict:
         soft = {s.get("softwareType"): s.get("version") for s in cfg.get("clusterSoftwareMap") or []}
         clusters.append({"id": x.get("extId", ""), "name": x.get("name", ""), "ip": _ip(netw.get("externalAddress")), "pc": "PRISM_CENTRAL" in (cfg.get("clusterFunction") or []),
                          "aos": (cfg.get("buildInfo") or {}).get("version", ""), "ncc": soft.get("NCC", ""), "pcv": soft.get("PRISM_CENTRAL", ""),
-                         "hyp": cfg.get("hypervisorTypes") or [], "dsip": _ip(netw.get("externalDataServiceIp")), "fqdn": str(netw.get("fqdn") or "")})
+                         "hyp": cfg.get("hypervisorTypes") or [], "dsip": _ip(netw.get("externalDataServiceIp")), "fqdn": str(netw.get("fqdn") or ""), "run": cluster_state(cfg)})
     own = _itself(get, clusters)
     hosts = []
     try:
@@ -274,7 +310,7 @@ def _v4(get, deep: bool = False) -> dict:
                           "cvm": _ip((h.get("controllerVm") or {}).get("externalAddress")), "ipmi": _ip((h.get("ipmi") or {}).get("ip")), "nics": [],
                           # 2.1: what each node has, added up for its cluster when Prism gives no statistics
                           "cores": _num(h.get("numberOfCpuCores")), "threads": _num(h.get("numberOfCpuThreads")), "hz": _num(h.get("cpuCapacityHz")),
-                          "mem": _num(h.get("memorySizeBytes")), "cpu": str(h.get("cpuModel") or "")[:80]})
+                          "mem": _num(h.get("memorySizeBytes")), "cpu": str(h.get("cpuModel") or "")[:80], "run": host_state(h), "cvmrun": cvm_state(h)})
     except Refused:
         pass  # older Prism Central: the clusters are enough
     vswitches: list[dict] | None = None
@@ -858,6 +894,26 @@ def _tell(pc: Element, got: dict, when: str) -> list[dict]:
     return out
 
 
+def states(target: Element, parts: list[Element], cl: dict, hosts: list[dict]) -> None:
+    """2.5e: what Prism says of the cluster, of its nodes and of its CVMs, for the Management view: meta run, [how it looks, the words]."""
+    def put(e: Element, run: list[str]) -> None:
+        if run != ((e.meta or {}).get("run") or []):
+            e.meta = {k: v for k, v in (e.meta or {}).items() if k != "run"} | ({"run": run} if run else {})
+    bad, nodes = 0, [e for e in parts if e.kind in ("Node", "ESXi host", "Hyper-V host")]
+    for h in hosts:
+        short = (h["name"] or "").lower().split(".")[0]
+        node = next((e for e in nodes if h["id"] and (e.meta or {}).get("ext") == h["id"]), None)
+        node = node or next((e for e in nodes if e.name.lower().split(".")[0] == short or (h["ip"] and h["ip"] in (e.ips or []))), None)
+        if node is not None:
+            put(node, h.get("run") or [])
+            bad += bool(h.get("run")) and h["run"][0] != "ok"
+        cvm = next((e for e in parts if e.kind == "CVM" and h["cvm"] and h["cvm"] in (e.ips or [])), None)
+        if cvm is not None:
+            put(cvm, h.get("cvmrun") or [])
+    run = cl.get("run") or []
+    put(target, ["warn", f"{bad} node{'s' if bad > 1 else ''} to look at"] if bad and (not run or run[0] == "ok") else run)
+
+
 def apply(s, pc: Element, got: dict) -> list[str]:
     """Put what one Prism answered into the components it matches. Gives the lines for Activity."""
     from .prism_import import _match
@@ -902,6 +958,7 @@ def apply(s, pc: Element, got: dict) -> list[str]:
         w = _set(target, found, when)
         lines += [f"{target.name}: " + ", ".join(w)] if w else []
         parts = [e for e in every if e.part == target.id]
+        states(target, parts, cl, [h for h in got["hosts"] if h["cluster"] == cl["id"]])
         for h in got["hosts"]:
             if h["cluster"] != cl["id"] or not clean(h["hyp"]):
                 continue
@@ -1203,7 +1260,7 @@ def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[s
     change at the automatic scan. A Prism set to "Add what the readings find" adds it, only what is new (adds.py, 2.5a: at each reading,
     and its subnets and VPCs too; the clusters first, so that this same reading keeps their versions and their VMs).
     """
-    from . import adds, prism_import, vcenter
+    from . import adds, apps, prism_import, vcenter
 
     cfg = (e.meta or {}).get("prism") or {}
     deep = bool(cfg.get("add"))
@@ -1222,6 +1279,8 @@ def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[s
     record(s, who, ip, "Versions read from Prism", e.name, "; ".join(lines) or "no change")
     for name, detail in s.info.pop("security", []):  # 2.4a: what the Flow rules changed since the last reading
         record(s, who, ip, "Security rules changed", name, detail)
+    if got["kind"] == "pc" and got.get("vms") is not None:  # 2.5e: the applications by AppType, and the databases that run on these VMs
+        lines = apps.apart(s, "Its applications", apps.from_vms, e, deep and bool(cfg.get("nets")), who, ip) + lines
     if new:
         if cfg.get("nets") and e.kind == "Prism Central":  # a Prism set before 2.5a adds its clusters only, until its form is saved again
             new.part("its subnets and VPCs", new.prism_nets)

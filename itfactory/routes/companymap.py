@@ -46,6 +46,13 @@ def rack(id: str, c: Ctx = Depends(signed_in)):  # noqa: A002
     return x
 
 
+@router.get("/apps")
+def apps(c: Ctx = Depends(signed_in)):
+    """2.5e, the Application view: the databases by engine, the applications and the namespaces: GET /api/map/apps."""
+    from .. import views
+    return views.board(c)
+
+
 @router.get("/focus")
 def focus(ref: str, depth: int = 1, c: Ctx = Depends(signed_in)):
     """Focus on a component (c:<id>) or a VM (v:<cluster id>:<VM id>): GET /api/map/focus?ref=&depth=1|2."""

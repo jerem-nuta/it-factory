@@ -77,6 +77,14 @@ def _meta(x: dict) -> dict:
 
 # ---------- what a reading keeps
 
+def _capi(rows) -> list[dict] | None:
+    """2.5e: the clusters this one manages (Cluster API), itself among them; None when it is no management cluster, or may not be asked."""
+    if rows is None:
+        return None
+    return [{"name": _meta(x).get("name", "")[:80], "ns": _meta(x).get("namespace", "")[:80], "phase": str((x.get("status") or {}).get("phase") or "")[:20],
+             "host": str(((x.get("spec") or {}).get("controlPlaneEndpoint") or {}).get("host") or "")[:200]} for x in rows][:500]
+
+
 def _workload(p: dict, deploys: set) -> tuple[str, str]:
     """The workload a pod belongs to, as the reading of 2.4c names it: (kind, name)."""
     m = _meta(p)
@@ -205,7 +213,7 @@ def inventory(raw: dict) -> dict:
     return {"at": now().isoformat(timespec="minutes"), "version": versions.most_common(1)[0][0] if versions else "",
             "nodes": nodes, "pods": pods, "services": services, "namespaces": namespaces,
             "classes": classes, "pending": pending, "vols": vols, "drivers": sorted(_meta(d).get("name", "") for d in raw.get("csidrivers") or []),
-            "cni": _cni(raw), "kube": kube["ip"] if kube else "",
+            "cni": _cni(raw), "kube": kube["ip"] if kube else "", "capi": _capi(raw.get("capi")),
             "read": {k: raw.get(k) is not None for k in ("nodes", "node_metrics", "pvs", "pvcs", "classes", "csidrivers")}}
 
 

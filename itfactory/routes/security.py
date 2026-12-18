@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
-from .. import crypto, k8s, prism, security, tasks
+from .. import apps, crypto, k8s, prism, security, tasks
 from ..core import Ctx, Stop, client_ip, signed_in
 from ..tables import Account, AccountPassword, Element, SecChange, SecGroup, SecMember, SecPolicy, SecRule, SecSource, SecWorkload, new_id
 
@@ -171,6 +171,7 @@ def k8s_remove(source_id: str, c: Ctx = Depends(full)):
     c.s.execute(delete(SecChange).where(SecChange.source == x.id))
     from .. import k8sinv
     k8sinv.forget(c.s, x.id)  # 2.4d: its inventory and the teams of its namespaces
+    apps.forget_k8s(c.s, x.id)  # 2.5e: its component stays, until an admin deletes it
     c.s.delete(x)
     c.audit("Kubernetes cluster removed", x.name)
     c.s.commit()

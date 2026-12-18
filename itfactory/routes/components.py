@@ -131,6 +131,7 @@ class ComponentIn(BaseModel):
     region: str | None = Field(None, max_length=60)
     pc: str | None = Field(None, max_length=32)
     vc: str | None = Field(None, max_length=32)
+    mgmt: str | None = Field(None, max_length=32)  # 2.5e: the Kubernetes cluster that manages this one
 
 
 def _cards(c: Ctx, x: Element, cards: list[CardIn]) -> list[dict]:
@@ -239,6 +240,11 @@ def _levels(c: Ctx, x: Element, body: "ComponentIn") -> None:
         if v and (o is None or o.kind != kind):
             raise Stop(400, f"Choose a {word} among the components.")
         meta[key] = v
+    if body.mgmt is not None and x.kind == "Kubernetes" and body.mgmt != (meta.get("mgmt") or ""):  # "" is kept: an admin said that nothing manages it
+        o = c.s.get(Element, body.mgmt) if body.mgmt else None
+        if body.mgmt and (o is None or o.kind != "Kubernetes" or o.id == x.id or (o.meta or {}).get("mgmt") == x.id):
+            raise Stop(400, "Choose another Kubernetes cluster, one that this cluster does not manage.")
+        meta["mgmt"] = body.mgmt
     meta = {k: v for k, v in meta.items() if v not in ("", None) or k not in ("region", "pc", "vc")}
     if meta != (x.meta or {}):
         x.meta = meta
@@ -421,6 +427,14 @@ def change_component(component_id: str, body: ComponentIn, c: Ctx = Depends(admi
     sw = follow_switches(c, x.part) + follow_switches(c, x.id)
     c.audit("Component changed", x.name, linked + _words(c, x) + (" Switches: " + ", ".join(sw) + "." if sw else "") + env_row(c, x, body))
     return c.done(id=x.id)
+
+
+@router.get("/components/views")
+def component_views(c: Ctx = Depends(admin)):
+    """2.5e: what the Management view and the Application view say of each component: GET /api/components/views. Admins."""
+    from .. import views
+
+    return views.look(c)
 
 
 class AccessIn(BaseModel):

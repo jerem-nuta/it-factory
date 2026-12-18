@@ -8,23 +8,28 @@ map. Admins build folders and subfolders (Nutanix, then Prism Central and Prism 
 and put component types in them. A component shows in the folder of its type, and the parts of a cluster (its nodes and
 CVMs) show under their cluster. A type sits in one folder at most; a type in no folder shows under "Not in a folder".
 Everyone sees the same folders, each with only the components they may see.
+
+2.5e: two views, Management (what runs the platform) and Application (what runs for people). The view is the one of the type (views.py), and an
+admin can move a type; a folder shows in the views of the types it holds. In Management a cluster sits under its Prism Central or its vCenter.
 """
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import tags
+from .. import tags, views
 from ..core import Ctx, Stop, admin, get_setting, put_setting
 from ..tables import Account, Element, Server
 
 router = APIRouter(prefix="/api")
 OTHER = "Other"
 ICONS = ("net", "shield", "cube", "hub", "globe", "group", "db", "disk", "server", "layers", "app", "box", "bolt")
-TYPE_MAINS = ["Network", "Compute", "Clusters", "Management", "Services", "Storage", "Power"]  # Power (a UPS, a PDU): 2.5a, for the start order
+TYPE_MAINS = ["Network", "Compute", "Clusters", "Management", "Services", "Databases", "Storage", "Power"]  # Power (a UPS, a PDU): 2.5a, for the start order
 TYPE_MAIN = {"Network": "Network", "Switch": "Network", "Firewall": "Network", "Node": "Compute", "CVM": "Compute", "Nodes": "Compute", "Server": "Compute",
              "AHV cluster": "Clusters", "VMware cluster": "Clusters", "Proxmox cluster": "Clusters", "Kubernetes": "Clusters", "Prism Central": "Management",
              "Nutanix Central": "Management", "vCenter": "Management", "DNS service": "Services", "Directory": "Services", "Database service": "Services", "Application": "Services",
+             "Oracle database": "Databases", "Oracle RAC": "Databases", "SQL Server": "Databases", "PostgreSQL": "Databases", "MySQL": "Databases", "MariaDB": "Databases",
+             "MongoDB": "Databases", "Database": "Databases",  # 2.5e: what NDB deploys
              "Storage": "Storage", "Object storage": "Storage", "Backup": "Storage", "Power": "Power"}
 TYPES = [*TYPE_MAIN, OTHER]
 USUAL_CATS = {"Directory": "Infrastructure", "DNS": "Infrastructure", "Network": "Infrastructure", "Databases": "Data", "Storage": "Data", "Backup": "Data",
@@ -37,37 +42,37 @@ def _folder(id_: str, name: str, parent: str = "", types: tuple = ()) -> dict:
     return {"id": id_, "name": name, "parent": parent, "types": list(types)}
 
 
-# The usual folders, until an admin saves others. A parent always comes before its subfolders.
+# The usual folders, until an admin saves others. A parent always comes before its subfolders. 2.5e: those of Management, then those of
+# Application, as the sample that Jerem validated on 18 December. A cluster with no Prism Central and no vCenter is in the folder itself.
 TREE = [
-    _folder("nutanix", "Nutanix"),
-    _folder("nutanix-pc", "Prism Central", "nutanix", ("Prism Central", "Nutanix Central")),
-    _folder("nutanix-pe", "Prism Element", "nutanix", ("AHV cluster", "Nutanix ESXi cluster", "Nutanix Hyper-V cluster")),
-    _folder("nutanix-ndb", "NDB", "nutanix", ("Database service",)),
-    _folder("vmware", "VMware"),
-    _folder("vmware-vc", "vCenter", "vmware", ("vCenter",)),
-    _folder("vmware-cl", "Clusters", "vmware", ("VMware cluster",)),
+    _folder("pc", "Prism Central", "", ("Prism Central", "Nutanix Central", "AHV cluster", "Nutanix ESXi cluster", "Nutanix Hyper-V cluster")),
+    _folder("vc", "vCenter", "", ("vCenter", "VMware cluster")),
+    _folder("ndb", "NDB", "", ("Database service",)),
+    _folder("k8s", "Kubernetes management", "", ("Kubernetes",)),
     _folder("hyperv", "Microsoft Hyper-V", "", ("Windows failover cluster",)),
-    _folder("k8s", "Kubernetes", "", ("Kubernetes",)),
-    _folder("db", "Database"),
+    _folder("clusters", "Other clusters", "", ("Proxmox cluster",)),
+    _folder("network", "Network", "", ("Network", "Switch fabric", "Switch", "Firewall")),
+    _folder("storage", "Storage", "", ("Storage", "Object storage", "Backup")),
+    _folder("services", "Services", "", ("DNS service", "Directory")),
+    _folder("servers", "Servers", "", ("Server", "VM", "Node", "Nodes", "CVM", "ESXi host", "Hyper-V host", "RAC node")),
+    _folder("power", "Power", "", ("Power",)),
+    _folder("db", "Databases", "", ("Database",)),
     _folder("db-oracle", "Oracle", "db", ("Oracle RAC", "Oracle database")),
     _folder("db-mssql", "Microsoft SQL Server", "db", ("SQL Server",)),
     _folder("db-pg", "PostgreSQL", "db", ("PostgreSQL",)),
     _folder("db-mysql", "MySQL", "db", ("MySQL",)),
     _folder("db-mariadb", "MariaDB", "db", ("MariaDB",)),
     _folder("db-mongo", "MongoDB", "db", ("MongoDB",)),
-    _folder("power", "Power", "", ("Power",)),
-    _folder("network", "Network", "", ("Network", "Switch fabric", "Switch", "Firewall")),
-    _folder("services", "Services", "", ("DNS service", "Directory", "Application")),
-    _folder("storage", "Storage", "", ("Storage", "Object storage", "Backup")),
-    _folder("servers", "Servers", "", ("Server", "Node", "Nodes", "CVM", "ESXi host", "Hyper-V host", "RAC node")),
-    _folder("clusters", "Other clusters", "", ("Proxmox cluster",)),
+    _folder("apps", "Applications", "", ("Application",)),
+    _folder("k8sapps", "Kubernetes applications"),  # the namespaces: no component, so no type
 ]
 
 
 def lists(s, which: str) -> dict:
     """The setting of a name list.
 
-    Returns {"items": names kept even when unused, "map": name -> main, "mains": main names in order, "icons": type -> icon}.
+    Returns {"items": names kept even when unused, "map": name -> main, "mains": main names in order, "icons": type -> icon}, and for the types
+    "views": the view of each type an admin moved (2.5e).
     """
     start = {"items": TYPES, "map": TYPE_MAIN, "mains": TYPE_MAINS, "icons": {}} if which == "type" else {"items": [], "map": {}, "mains": [], "icons": {}}
     return get_setting(s, "names." + which, start)
@@ -162,6 +167,7 @@ class ItemIn(BaseModel):
     name: str = Field(max_length=40)
     main: str = Field("", max_length=40)
     icon: str = Field("", max_length=10)
+    view: str = Field("", pattern="^(|management|application)$")  # 2.5e, a type: its view in Components; empty leaves it as it is
 
 
 @router.put("/names/{which}/items")
@@ -173,7 +179,8 @@ def save_item(which: str, body: ItemIn, c: Ctx = Depends(admin)):
     name, main = _name(body.name, what), " ".join(body.main.split()) or OTHER
     if body.icon and body.icon not in ICONS:
         raise Stop(400, "Choose an icon from the list.")
-    items, mp, mains, icons = list(L["items"]), dict(L["map"]), list(L["mains"]), dict(L["icons"])
+    items, mp, mains, icons, moved = list(L["items"]), dict(L["map"]), list(L["mains"]), dict(L["icons"]), dict(L.get("views") or {})
+    keep = lambda: put_setting(c.s, "names." + which, {"items": items, "map": mp, "mains": mains, "icons": icons} | ({"views": moved} if moved else {}))  # noqa: E731
     if main != OTHER:
         main = _find(mains, main) or main
         if main not in mains:
@@ -195,15 +202,18 @@ def save_item(which: str, body: ItemIn, c: Ctx = Depends(admin)):
         if to not in items:
             items.append(to)
         mp.pop(body.orig, None)
-        icon = icons.pop(body.orig, "")
+        icon, was = icons.pop(body.orig, ""), views.view_of(L, body.orig)
+        moved.pop(body.orig, None)
         if which == "type" and to != body.orig:
             _tree_type(c.s, body.orig, to)
         if other:  # joined: the other one keeps its own main and icon
             c.audit(f"{What} joined", to, f"{body.orig} joined into it, on {n} things")
-            put_setting(c.s, "names." + which, {"items": items, "map": mp, "mains": mains, "icons": icons})
+            keep()
             return c.done()
         if icon:
             icons[to] = icon
+        if which == "type" and views.view_of({}, to) != was:  # renamed: it stays in its view
+            moved[to] = was
         c.audit(f"{What} changed", to, f"was {body.orig}, renamed on {n} things" if to != body.orig else main)
         name = to
     if main == OTHER:
@@ -215,7 +225,12 @@ def save_item(which: str, body: ItemIn, c: Ctx = Depends(admin)):
             icons[name] = body.icon
         else:
             icons.pop(name, None)
-    put_setting(c.s, "names." + which, {"items": items, "map": mp, "mains": mains, "icons": icons})
+        if body.view and body.view != views.view_of({"views": moved}, name):
+            moved.pop(name, None)
+            if views.view_of({}, name) != body.view:
+                moved[name] = body.view
+            c.audit("Type moved", name, f"to the {body.view.capitalize()} view")
+    keep()
     return c.done()
 
 
@@ -245,7 +260,8 @@ def delete_item(which: str, name: str, everywhere: bool = False, c: Ctx = Depend
     mp, icons = dict(L["map"]), dict(L["icons"])
     mp.pop(name, None)
     icons.pop(name, None)
-    put_setting(c.s, "names." + which, {**L, "items": [i for i in L["items"] if i != name], "map": mp, "icons": icons})
+    put_setting(c.s, "names." + which, {**L, "items": [i for i in L["items"] if i != name], "map": mp, "icons": icons}
+                | ({"views": {k: v for k, v in L["views"].items() if k != name}} if L.get("views") else {}))
     if which == "type":
         _tree_type(c.s, name, None)
     taken = ", ".join(f"{n} {k[:-1] if n == 1 else k}" for k, n in off.items() if n)

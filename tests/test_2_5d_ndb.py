@@ -49,7 +49,7 @@ def lab(admin, monkeypatch):
         s.commit()
         ids["ndb"] = x.id
     r = admin.put(f"/api/components/{ids['ndb']}/ndb", json={"url": "https://10.0.0.70", "acc": acc, "on": False})
-    assert r.json()["lines"] == ["4 database(s)", "1 clone(s)", "4 DB server(s)", "1 time machine(s)", "0 network(s)"], r.text
+    assert r.json()["lines"] == ["4 database(s)", "1 clone(s)", "4 DB server(s)", "1 time machine(s)", "0 network(s)", "added: 5 databases"], r.text
     return ids | {"seen": seen}
 
 

@@ -447,9 +447,13 @@ class World:
         """2.5d: what manages a cluster, from the top: its Prism Central, then its vCenter (a Nutanix cluster on ESXi has both).
 
         As its readings or its form say, else the one it depends on. Above its Prism Central, the Nutanix Central that one depends on.
+        2.5e: for a Kubernetes cluster, the management cluster that deployed it (Cluster API, or its form).
         """
         if e.kind not in CLUSTERS:
             return []
+        if e.kind == "Kubernetes":
+            boss = self.els.get((e.meta or {}).get("mgmt") or "")
+            return [boss] if boss is not None and boss.kind == "Kubernetes" and boss is not e else []
         if not hasattr(self, "_mgr"):
             self._mgr = {(a, self.els[b].kind): self.els[b] for a, b, _k in self.deps if b in self.els and self.els[b].kind in MANAGERS}
         out = []
@@ -461,6 +465,13 @@ class World:
                 out.append(x)
         top = self._mgr.get((out[0].id, "Nutanix Central")) if out else None
         return [top, *out] if top is not None else out
+
+    def over(self, e: Element) -> list[Element]:
+        """2.5e: what manages a component and that it does not need to work: its own managers; for a database its NDB, and those of the clusters under it."""
+        src = (e.meta or {}).get("src") or {}
+        below = [self.els[i] for i in src.get("on") or [] if i in self.els] if e.kind != "Kubernetes" else []
+        rows = [self.els.get(src.get("ndb") or ""), *self.managers(e), *(m for x in below for m in self.managers(x))]
+        return list({x.id: x for x in rows if x is not None and x is not e}.values())
 
     def pc_part(self, pc: Element | None, part: str) -> dict:
         """A part of the last reading of a Prism Central (prism.PC_PARTS), read once per request."""
@@ -907,7 +918,9 @@ def _port(proto: str, port: int) -> str:
 
 def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
     """One thing in the centre: what comes in, what goes out, where it is, its ports, and for a VM its details."""
-    w = World(c)
+    from . import views
+
+    w, over = World(c), []
     kind, _, rest = ref.partition(":")
     if kind == "v":
         found = w.vms.get(ref)
@@ -924,7 +937,7 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
         if e is None or not w.el_mine(e):
             return {"missing": True}
         center = w.el_box(e) | {"details": el_details(w, e)}
-        ips = [str(a) for a in e.ips or []]
+        ips = [str(a) for a in e.ips or []] or views.addresses(w, e)
         sid = w.on_map(e)
         on = w.stands(e)
         above = w.path((w.place_of(e) if w.admin else "") or sid)
@@ -936,12 +949,12 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
         ins = [w.el_box(w.els[a], "needs it" if k == "stop" else "needs it, works with limits without") for a, b, k in w.deps if b == e.id]
         outs = [w.el_box(w.els[b], "stops without it" if k == "stop" else "works with limits without it") for a, b, k in w.deps if a == e.id]
         below = ports_of(w, e) if w.admin else []
-        # 2.5d: what manages a cluster is before it, and the clusters of a manager after it, when no dependency says it already
+        # 2.5d: the clusters of a manager are after it, when no dependency says it already. 2.5e: what manages the one in the middle is apart
+        # ("over"), never among what it needs: it goes on when they stop
         said = {a for a, b, _k in w.deps if b == e.id} | {b for a, b, _k in w.deps if a == e.id}
-        over = [x for x in w.managers(e) if w.admin or w.el_mine(x)]
-        above += [{"ref": f"c:{x.id}", "kind": x.kind, "name": x.name} for x in over]
-        ins += [w.el_box(x, "manages it") for x in over if x.id not in said]
-        if e.kind in MANAGERS:
+        over = [x for x in w.over(e) if w.admin or w.el_mine(x)]
+        above += [{"ref": f"c:{x.id}", "kind": x.kind, "name": x.name} for x in w.managers(e) if x in over]
+        if e.kind in MANAGERS or e.kind == "Kubernetes":
             outs += [w.el_box(x, "managed by it") for x in sorted(w.els.values(), key=lambda x: x.name.lower()) if x.id not in said and e in w.managers(x)]
         if (e.meta or {}).get("ndb"):  # 2.3c: an NDB server runs its databases on these VMs; 2.5d: found by their UUID, their address or their name
             rows = w.dbs().table(e)
@@ -958,8 +971,11 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
     who = owners(w) if ips else {}
     fl_in: dict[tuple, dict] = {}
     fl_out: dict[tuple, dict] = {}
+    own = set(ips)
     for r in _flows(c, ips) if ips else []:
-        out = r.src in ips
+        if r.src in own and r.dst in own:  # 2.5e: between the VMs of one application, or the DB servers of one database
+            continue
+        out = r.src in own
         other = r.dst if out else r.src
         o = who.get(other)
         p = _port(r.proto, r.port)
@@ -986,7 +1002,10 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
                 if x.get("ref", "").startswith("c:"):
                     eid = x["ref"][2:]
                     x["more"] = merge_locked([w.el_box(w.els[b]) for a, b, k in w.deps if a == eid][:8] + [w.el_box(w.els[a]) for a, b, k in w.deps if b == eid][:8])
-    return {"center": center, "in": ins, "out": outs, "above": above, "below": below, "admin": w.admin, "hours": HOURS} | ({"on": runs_on(w, e)} if kind == "c" and runs_vms(e) else {})
+    if kind == "c":
+        center["view"] = views.view_of(views.names(c.s), e.kind)
+    return ({"center": center, "in": ins, "out": outs, "above": above, "below": below, "admin": w.admin, "hours": HOURS, "over": [w.el_box(x) | {"why": views.why(w, e, x)} for x in over]}
+            | ({"on": runs_on(w, e)} if kind == "c" and runs_vms(e) else {}) | ({"app": views.around(w, e, ins, outs)} if center.get("view") == views.APPLICATION else {}))
 
 
 def runs_vms(e: Element) -> bool:
