@@ -213,6 +213,10 @@ def inventory(admin) -> list[str]:
     vms = {"anna": [vm(f"web-0{i}", f"10.68.50.{10 + i}", "Web", owner="claire.martin@emeagso2026.local") for i in range(1, 5)]
            + [vm("orders-db-01", "10.68.50.21", "Database", 8, 64, (80, 500)), vm("orders-db-02", "10.68.50.22", "Database", 8, 64, (80, 500))],
            "vortigern": [vm(f"kafka-0{i}", f"10.68.50.{30 + i}", "Kafka", 8, 32, (80, 1000)) for i in range(1, 4)] + [vm("reports-01", "10.68.50.41", "Reports", on=False)]}
+    # 2.5e: the VMs of ndb-prod, in high availability over the two clusters: 10.68.40.60 is the address that its two HAProxy share
+    for cl, rows in (("anna", (("ndb-haproxy-1", 61), ("ndb-api-1", 63), ("ndb-api-3", 65), ("ndb-repo-1", 66), ("ndb-repo-3", 68), ("ndb-agent-anna", 69))),
+                     ("vortigern", (("ndb-haproxy-2", 62), ("ndb-api-2", 64), ("ndb-repo-2", 67), ("ndb-agent-vortigern", 70)))):
+        vms[cl] += [vm(n, f"10.68.40.{i}", "Default", 4, 16) for n, i in rows]
     for i, name in enumerate(("anna", "vortigern")):
         e, mine = els[name], vms[name]
         for v, node in zip(mine, [f"{name}-n{1 + k % 3}" for k in range(len(mine))], strict=True):
@@ -238,11 +242,20 @@ def inventory(admin) -> list[str]:
         sql("INSERT INTO setting (key, value) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             k=f"pcrp:{els[pc_]['id']}", v=json.dumps({"at": now, "pc": pc_, "rps": rps}))
     ndb_prod(now)
-    comp = lambda body: ok(admin.post("/api/components", json=body))  # noqa: E731
-    need = lambda *xs: [{"id": els[n]["id"] if n in els else admin.state()["elements"][[e["name"] for e in admin.state()["elements"]].index(n)]["id"], "k": k} for n, k in xs]  # noqa: E731
-    comp({"name": "orders-db", "kind": "Database", "desc": "PostgreSQL of the orders, two VMs", "env": "Production", "needs": need(("anna", "stop"), ("DNS", "stop"))})
-    comp({"name": "orders-web", "kind": "Application", "desc": "The orders site, four VMs", "env": "Production", "needs": need(("orders-db", "stop"), ("anna", "stop"), ("harbor", "limit"))})
-    comp({"name": "reports", "kind": "Application", "desc": "Monthly reports", "env": "Production", "needs": need(("orders-db", "limit"), ("vortigern", "stop"))})
+    # 2.5e: the applications by the AppType of these VMs, as a reading adds them; an admin gave two of them a better name and what they need
+    from itfactory import apps
+    from itfactory.tables import Element
+    with db.session() as s:
+        for pc in ("pc-workload1", "pc-workload2"):
+            apps.from_vms(s, s.get(Element, els[pc]["id"]), True, "automatic scan")
+        s.commit()
+    els |= {e["name"]: e for e in admin.state()["elements"]}
+    need = lambda *xs: [{"id": els[n]["id"], "k": k} for n, k in xs]  # noqa: E731
+    for was, body in (("Web", {"name": "orders-web", "desc": "The orders site, four VMs", "needs": need(("orders-prod", "stop"), ("anna", "stop"), ("harbor", "limit"), ("DNS", "stop"))}),
+                      ("Reports", {"name": "reports", "desc": "Monthly reports", "needs": need(("orders-prod", "limit"), ("vortigern", "stop"))})):
+        ok(admin.put(f"/api/components/{els[was]['id']}", json={"kind": "Application", "env": "Production", **body}))
+    ok(admin.delete(f"/api/components/{els['Database']['id']}"))  # the AppType of the database VMs: NDB says these better
+    ok(admin.post("/api/components", json={"name": "wiki", "kind": "PostgreSQL", "desc": "The team wiki", "env": "Lab", "vers": [{"product": "PostgreSQL", "version": "16.4"}], "needs": need(("vortigern", "stop"))}))
     hour = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
     rows = [("10.68.50.11", "10.68.50.21", 5432, 1800), ("10.68.50.12", "10.68.50.21", 5432, 1500), ("10.68.50.13", "10.68.50.22", 5432, 900),
             ("10.68.50.11", "10.68.40.11", 53, 600), ("10.68.50.21", "10.68.40.11", 53, 120), ("10.68.50.12", "10.68.40.21", 443, 40),
@@ -261,29 +274,50 @@ def inventory(admin) -> list[str]:
 
 
 def ndb_prod(at: str) -> None:
-    """2.5d: an NDB server: the orders on two DB servers, the copy of the reports, and a DB server whose VM no reading has."""
-    from itfactory import ndb
-    from itfactory.core import put_setting
+    """2.5d: an NDB server: the orders on two DB servers, the copy of the reports, and a DB server whose VM no reading has. 2.5e: each is a component."""
+    from itfactory import apps, ndb
     from itfactory.tables import Element
+    year = dt.date.today().year
+    facts = lambda v, made, **more: {"properties": [{"name": "version", "value": v}], "dateCreated": made, "eraCreated": True, **more}  # noqa: E731
     inside = lambda *names: [{"name": n, "databaseName": n, "info": {"info": {"created_by": "user"}}} for n in names]  # noqa: E731
-    server = lambda i, name, vm, ip, cl, kind="postgres_database", state="UP": {"id": i, "name": name, "vmClusterName": vm, "ipAddresses": [ip], "nxClusterId": cl, "status": state, "databaseType": kind}  # noqa: E731
+    server = lambda i, name, vm, ip, cl, kind="postgres_database", state="UP": {"id": i, "name": name, "vmClusterName": vm, "ipAddresses": [ip], "nxClusterId": cl, "status": state, "databaseType": kind, "eraVersion": "2.9"}  # noqa: E731
     got = ndb.parse({
         "clusters": [{"id": "n1", "name": "anna"}, {"id": "n2", "name": "vortigern"}],
         "dbservers": [server("s1", "pg-orders-1", "orders-db-01", "10.68.50.21", "n1"), server("s2", "pg-orders-2", "orders-db-02", "10.68.50.22", "n1"),
                       server("s3", "pg-reports", "reports-01", "10.68.50.41", "n2"), server("s4", "ora-hr-old", "ora-hr-old", "10.68.61.9", "n2", "oracle_database", "DOWN")],
         "databases": [{"id": "d1", "name": "orders-prod", "databaseName": "orders", "type": "postgres_database", "status": "READY", "timeMachineId": "t1", "clustered": True,
-                       "databaseNodes": [{"dbserverId": "s1", "primary": True}, {"dbserverId": "s2", "primary": False}], "linkedDatabases": inside("orders", "invoices", "stock")},
-                      {"id": "d2", "name": "HRPRD", "databaseName": "HRPRD", "type": "oracle_database", "status": "READY", "databaseNodes": [{"dbserverId": "s4"}]}],
-        "clones": [{"id": "c1", "name": "orders-reports", "databaseName": "orders", "type": "postgres_database", "status": "READY", "clone": True, "parentDatabaseId": "d1",
-                    "databaseNodes": [{"dbserverId": "s3", "primary": True}], "linkedDatabases": inside("orders", "invoices")}],
+                       "databaseNodes": [{"dbserverId": "s1", "primary": True}, {"dbserverId": "s2", "primary": False}], "linkedDatabases": inside("orders", "invoices", "stock"),
+                       **facts("18.1", f"{year}-03-04 08:30:00")},
+                      {"id": "d2", "name": "HRPRD", "databaseName": "HRPRD", "type": "oracle_database", "status": "READY", "databaseNodes": [{"dbserverId": "s4"}], **facts("19.0.0.0", f"{year - 1}-11-20 16:02:00")}],
+        "clones": [{"id": "c1", "name": "orders-reports", "databaseName": "orders", "type": "postgres_database", "status": "READY", "clone": True, "parentTimeMachineId": "t1",
+                    "databaseNodes": [{"dbserverId": "s3", "primary": True}], "linkedDatabases": inside("orders", "invoices"),
+                    **facts("18.1", f"{year}-06-11 09:12:00", metadata={"lastRefreshTimestamp": (dt.datetime.now() - dt.timedelta(days=2)).strftime("%Y-%m-%d 02:00:11")})}],
         "tms": [{"id": "t1", "name": "orders-prod_TM", "databaseId": "d1", "sla": {"name": "Gold"}}]})
     with db.session() as s:
         e = Element(name="ndb-prod", kind="Database service", env="Production", ips=["10.68.40.60"], fqdns=["ndb.emeagso2026.local"], descr="Nutanix Database Service",
                     meta={"pc": "", "ndb": {"url": "https://ndb.emeagso2026.local", "err": "", "at": at, "on": True, "seen": "2 database(s), 1 clone(s), 4 DB server(s), 1 time machine(s)"}})
         s.add(e)
         s.flush()
-        put_setting(s, ndb.key(e), {k: v for k, v in got.items() if v is not None} | {"at": at, "networks": []})
+        ndb.keep(s, e, got | {"networks": []}, at)
+        apps.from_ndb(s, e, got, at, "automatic scan")
         s.commit()
+
+
+def two_five_e(admin, monkeypatch) -> list[str]:
+    """2.5e: an NSX Manager (tests/fakensx.py), and the team of the orders: its databases and its applications are on the map of Bob too. Gives the addresses to record."""
+    import fakensx
+    fakensx.Nsx().install(monkeypatch)
+    acc = ok(admin.post("/api/accounts", json={"name": fakensx.LOGIN, "desc": "NSX, role Auditor", "passwords": {"": "Demo-Nsx-Passw0rd"}}))["id"]
+    monkeypatch.setattr(fakensx, "PW", "Demo-Nsx-Passw0rd")
+    nsx = ok(admin.post("/api/components", json={"name": "nsx-prod", "kind": "NSX Manager", "env": "Production", "fqdns": ["nsx-prod.emeagso2026.local"], "ips": ["10.68.40.31"]}))["id"]
+    assert ok(admin.put(f"/api/components/{nsx}/nsx", json={"url": "https://nsx-prod.emeagso2026.local", "acc": acc, "env": "", "on": True, "add": True}))["ok"]
+    team = next(t["id"] for t in admin.state()["teams"] if t["name"] == "App developers")
+    for e in admin.state()["elements"]:
+        if e["name"] in ("orders-web", "orders-prod", "orders-reports", "reports"):
+            body = {k: e[k] for k in ("name", "kind", "desc", "env", "fqdns", "ips", "restricted", "all", "part")}
+            ok(admin.put(f"/api/components/{e['id']}", json=body | {"team": team, "needs": [{"id": d["id"], "k": d["k"]} for d in e["deps"] if d.get("id")],
+                                                                     "groups": [{"ids": d["ids"], "need": d["need"], "k": d["k"]} for d in e["deps"] if d.get("ids")]}))
+    return ["/api/components/views", "/api/map/apps", f"/api/components/{nsx}/nsx"]
 
 
 def gone_nets(admin) -> tuple[list[str], dict]:
@@ -377,7 +411,7 @@ def two_three_c(admin, maint) -> dict:
     p = {x["name"]: x["id"] for x in st["places"]["places"]}
     els = {e["name"]: e["id"] for e in st["elements"]}
     rows = [{"id": els["anna"], "place": p["DC1"]}, {"id": els["vortigern"], "place": p["DC2"]}, {"id": els["tor-a"], "place": p["B12"], "u": 40, "uh": 1},
-            {"id": els["tor-b"], "place": p["B12"], "u": 41, "uh": 1}, {"id": els["orders-db"], "place": p["DC1"]}, {"id": els["orders-web"], "place": p["DC1"]},
+            {"id": els["tor-b"], "place": p["B12"], "u": 41, "uh": 1}, {"id": els["orders-web"], "place": p["DC1"]},
             {"id": els["reports"], "place": p["DC2"]}]
     ok(admin.put("/api/places/where", json={"rows": rows}))
     acc = next(a["id"] for a in st["accounts"] if a["name"] == "svc-prism-net")  # writes recovery plans after an approval
@@ -686,12 +720,13 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     c24b = two_four_b(monkeypatch, tmp_path)
     c24c = two_four_c(admin, user, monkeypatch)
     c24d = two_four_d(admin, monkeypatch)
-    adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"] + c24["admin"] + c24c["admin"] + c24d["admin"]
+    c25e = two_five_e(admin, monkeypatch)
+    adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"] + c24["admin"] + c24c["admin"] + c24d["admin"] + c25e
     adm += map_pages(admin)
     places, nets = gone_nets(admin)  # 2.5d
     adm += places + [f"/api/components/{e['id']}/ndb" for e in admin.state()["elements"] if e["name"] == "ndb-prod"] + ["/api/map/find?q=orders", "/api/map/find?q=invoices"]
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
-            "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + map_pages(user)) | c24c["kube"],
+            "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + ["/api/map/apps"] + map_pages(user)) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
@@ -705,7 +740,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
         text = json.dumps({"_recorded": at, **rec}, ensure_ascii=False, sort_keys=True, indent=0).replace('"testclient"', '"10.68.40.50"')
         assert "strongbox" not in text.lower() and "adminbox" not in text.lower(), f"an old name is in the {role} recording"
         for secret in ("Demo-Runner-Passw0rd-1", "Demo-Harbor-Passw0rd-2", "Demo-Backup-Passw0rd-3", "Demo-Viewer-Passw0rd-4", cd.IPMI_PW, cd.FC_PW, lab.pe_pw,
-                       "Demo-Cloud-Passw0rd", "client-key-data: LS0t", "stand-in-service-account-token"):  # 2.4c: no cloud password, no kubeconfig key, no token
+                       "Demo-Cloud-Passw0rd", "Demo-Nsx-Passw0rd", "client-key-data: LS0t", "stand-in-service-account-token"):  # 2.4c: no cloud password, no kubeconfig key, no token
             assert secret not in text, f"a password of the sample vault is in the {role} recording"
         (OUT / f"{role}.json").write_text(text + "\n", encoding="utf-8")
     bad = [f"{role}: {k} answered {v['status']}" for role, rec in data.items() for k, v in rec.items() if v["status"] != 200]

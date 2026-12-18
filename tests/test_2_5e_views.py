@@ -269,6 +269,7 @@ def test_the_page_of_an_ndb_lists_what_it_deployed(lab, admin, answers):  # noqa
     e = els()
     assert [(x["name"], x["engine"], x["servers"], x["on"], x["id"]) for x in d][3] == ("orders", "PostgreSQL, high availability · 2 servers", ["other-01", "app-01"], ["anna"], e["orders"]["id"])
     assert next(x for x in admin.state()["elements"] if x["id"] == lab["ndb"])["meta"]["vers"] == [{"product": "NDB", "version": "2.10.1"}]
+    assert next(x["on"] for x in d if x["name"] == "lostdb") == ["EraCluster-B"]  # no VM found: the cluster that NDB names
     admin.delete(f"/api/components/{e['HRPRD']['id']}")
     assert [(x["name"], x["id"], x["servers"]) for x in admin.get(f"/api/components/{lab['ndb']}/ndb").json()["dbs"]][0] == ("HRPRD", "", ["db-01"])
 

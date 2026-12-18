@@ -282,11 +282,13 @@ class Look:
             y = called.get(i, {})
             rows.append(self.row(ref, "DB server · VM") or {"key": f"{e.id}|{i}", "name": y.get("name") or "DB server", "as": "DB server", "a": "No VM found",
                                                             "m": (y.get("ips") or [""])[0], "st": []})
+        # the cluster of each one: the one of its VM, else the one NDB names
+        where = [self.w.els[r["vm"]["cl"]].name if r.get("vm") else str(called.get(i, {}).get("cluster") or "") for i, r in zip(servers, rows, strict=True)]
         if d.get("clone") and d.get("fresh") and not users:
             x["b"] = f"Refreshed on {day(d['fresh'])}"
         return x | {"as": dots(form_of(d), f"a clone of {of or 'another database'}" if d.get("clone") else n_of(len(servers), "server") if servers else ""),
                     "a": "Deployed by" if d.get("own", True) else "Registered in", "by": {"id": by.id, "name": by.name}, "rows": rows, "servers": [r["name"] for r in rows],
-                    "on": sorted({self.w.els[r["vm"]["cl"]].name for r in rows if r.get("vm")})}
+                    "on": sorted(set(where) - {""})}
 
     def application(self, e) -> dict:
         """An application: its VMs (those of its AppType), its databases, its namespaces."""
