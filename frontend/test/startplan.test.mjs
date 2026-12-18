@@ -14,7 +14,7 @@ const order = (list, links) => {
 const c = (id, kind, o = {}) => ({ id, kind, name: id, ips: [], fqdns: [], ...o });
 const needs = (a, b, k = 'stop') => ({ a, b, k });
 
-test('power, network, storage, nodes, CVMs, clusters, names, management, databases, the rest', () => {
+test('power, network, storage, nodes, CVMs, clusters, names, management, databases, Kubernetes, the rest', () => {
   const list = [
     c('pc-anna', 'Prism Central'),
     c('vcenter', 'vCenter'),
@@ -63,8 +63,8 @@ test('power, network, storage, nodes, CVMs, clusters, names, management, databas
       ['DNS and directories', ['dns']],
       ['Prism Central, vCenter and NDB', ['ndb', 'pc-anna', 'vcenter']],
       ['Databases', ['hrdb', 'shopdb']],
-      ['Applications and the other VMs, 1 of 2', ['k8s', 'web-01']],
-      ['Applications and the other VMs, 2 of 2', ['shop']],
+      ['Kubernetes clusters', ['k8s']], // 2.5e: before the applications that run in them
+      ['Applications and the other VMs', ['shop', 'web-01']],
     ],
   );
   assert.deepEqual(late, []);

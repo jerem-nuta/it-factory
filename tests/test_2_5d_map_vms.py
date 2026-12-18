@@ -31,7 +31,10 @@ def test_a_node_shows_its_own_vms(ids, admin):
 
 
 def test_each_person_sees_their_own_vms_on_it(ids, admin, carol):
-    assert "not for you" in focus(carol, f"c:{ids['anna']}")["error"]  # the cluster of nobody is for the admins
+    # 2.5e: the cluster of nobody, where she has VMs: these VMs, and no word on the others; one where she has none is refused
+    d = focus(carol, f"c:{ids['anna']}")
+    assert [x["name"] for x in d["on"]] == ["app-01", "web-01"] and not any(x.get("locked") for x in d["on"]) and "db-01" not in str(d) and d["center"]["details"] == {"kind": "AHV cluster", "vms": 2}
+    assert "not for you" in focus(carol, f"c:{ids['vort']}")["error"] and "not for you" in focus(carol, f"c:{ids['tor-a']}")["error"]
     with db.session() as s:
         s.get(Element, ids["anna"]).team = ids["team"]
         s.commit()

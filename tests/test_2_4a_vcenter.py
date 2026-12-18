@@ -138,6 +138,17 @@ def test_look_first_then_add_the_ticked_clusters(admin, user, vc):
     assert el(admin, "vsphere-prod")["meta"]["vcsrc"]["storage"] == "vSAN"
 
 
+def test_a_nutanix_cluster_on_esxi_is_known_by_its_hosts(admin, vc):
+    """2.5e: its datastores were not read, and its name in the vCenter is another one: its nodes in Components say which cluster it is."""
+    ws = {**WS, "clusters": {**WS["clusters"], "domain-c9": {"name": "angharad", "ds": []}}}
+    vc["ws"] = ws
+    cid = admin.post("/api/components", json={"name": "ntnx-esxi", "kind": "Nutanix ESXi cluster"}).json()["id"]
+    assert admin.post("/api/components", json={"name": "ntnx-esxi-1", "kind": "Node", "ips": ["10.10.30.11"], "part": cid}).status_code == 200
+    vid, _ = setup(admin)
+    rows = {r["name"]: r["state"] for r in admin.post(f"/api/components/{vid}/vcenter/clusters").json()["clusters"]}
+    assert rows == {"vsphere-prod": "new", "angharad": "nutanix"}
+
+
 def test_port_groups_are_matched_to_network_by_vlan(admin, user, vc):
     admin.post("/api/subnets", json={"name": "prod-120", "cidr": "10.120.0.0/24", "vlan": "120"})
     setup(admin)

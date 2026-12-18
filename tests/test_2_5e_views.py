@@ -297,6 +297,53 @@ def test_focus_in_the_application_view(lab, admin):  # noqa: F811
     assert [(x["name"], x["ref"]) for x in admin.get("/api/map/find", params={"q": "shopdb"}).json()["hits"]] == [("shopdb", f"c:{e['orders']['id']}")]
 
 
+def test_focus_for_a_user(lab, admin, carol, user):  # noqa: F811
+    """The clusters where they have VMs, by name and with their VMs; nothing of the cluster itself, and no cluster twice."""
+    e = els()
+    with db.session() as s:
+        s.get(Element, e["orders"]["id"]).team = lab["team"]
+        s.commit()
+    f = carol.get("/api/map/focus", params={"ref": f"c:{e['orders']['id']}"}).json()
+    a = f["app"]
+    assert a["on"] == [{"ref": f"c:{lab['anna']}", "name": "anna", "kind": "AHV cluster", "vms": 2, "health": "ok"}] and a["needs"] == [] and f["over"] == []
+    assert [(x.get("name"), x.get("locked", False)) for x in a["parts"]] == [("app-01", False), (None, True)]  # other-01 is of somebody else
+    f = carol.get("/api/map/focus", params={"ref": f"c:{lab['anna']}"}).json()  # a click on it opens it
+    assert f["center"]["details"] == {"kind": "AHV cluster", "vms": 2} and "sto" not in f["center"] and f["out"] == [] and f["below"] == []
+    assert [x["name"] for x in f["in"]] == ["orders"] and [x["name"] for x in f["on"]] == ["app-01", "web-01"]
+    assert carol.get("/api/map/focus", params={"ref": f"c:{lab['vort']}"}).status_code == 404  # no VM of hers there
+    assert [x["name"] for x in user.get("/api/map/focus", params={"ref": f"c:{lab['anna']}"}).json()["on"]] == ["db-01"]
+
+
+def test_an_application_needs_the_databases_its_vms_talk_to(lab, admin):  # noqa: F811
+    with db.session() as s:
+        web = Element(name="Web", kind="Application")
+        s.add(web)
+        s.commit()
+        wid = web.id
+    a = admin.get("/api/map/focus", params={"ref": f"c:{wid}"}).json()["app"]  # web-01 talks to db-01, TCP 5432: HRPRD and the clone are there
+    assert [(x["name"], x["ports"], x["flow"]) for x in a["needs"]] == [("HRPRD", ["TCP 5432"], True), ("orders-test", ["TCP 5432"], True)]
+    assert admin.put(f"/api/components/{wid}", json={"name": "Web", "kind": "Application", "needs": [{"id": els()["HRPRD"]["id"], "k": "limit"}]}).status_code == 200
+    a = admin.get("/api/map/focus", params={"ref": f"c:{wid}"}).json()["app"]
+    assert [(x["name"], x["port"], x["ports"]) for x in a["needs"] if x["name"] == "HRPRD"] == [("HRPRD", "works with limits without it", ["TCP 5432"])]  # once
+
+
+def test_focus_on_an_ndb(lab, admin):  # noqa: F811
+    vms(lab, [("ndb-haproxy-1", "ON", "10.0.0.71"), ("ndb-api-1", "ON", "10.0.0.81"), ("ndb-repo-1", "ON", "10.0.0.91"), ("ndb-agent-1", "ON", "10.0.0.75")])
+    f = admin.get("/api/map/focus", params={"ref": f"c:{lab['ndb']}"}).json()
+    assert {r["name"]: [x["name"] for x in r["boxes"]] for r in f["built"]} == {"HAProxy": ["ndb-haproxy-1"], "API nodes": ["ndb-api-1"], "Repository": ["ndb-repo-1"], "Agents": ["ndb-agent-1"]}
+    assert {x["port"] for x in f["out"]} == {"deployed by it"} and f["center"]["view"] == "management"
+
+
+def test_an_admin_gives_a_database_its_team(lab, admin, carol):  # noqa: F811
+    e = els()["orders"]
+    body = {"name": "orders", "kind": "PostgreSQL", "needs": [{"id": lab["anna"], "k": "stop"}]}
+    assert admin.put(f"/api/components/{e['id']}", json=body | {"team": "nobody"}).status_code == 400
+    assert admin.put(f"/api/components/{e['id']}", json=body | {"team": lab["team"]}).status_code == 200
+    assert els()["orders"]["team"] == "Network" and any("Team: Network" in x for x in audit()) and carol.get("/api/map/focus", params={"ref": f"c:{e['id']}"}).status_code == 200
+    assert admin.put(f"/api/components/{e['id']}", json=body).status_code == 200 and els()["orders"]["team"] == "Network"  # a page that does not say it keeps it
+    assert admin.put(f"/api/components/{e['id']}", json=body | {"team": ""}).status_code == 200 and els()["orders"]["team"] == ""
+
+
 def test_the_vms_of_two_ndbs_are_not_mixed(lab, admin):  # noqa: F811
     """Jerem, 18 December 19:54: "we should be able to add several ndb environment"."""
     with db.session() as s:

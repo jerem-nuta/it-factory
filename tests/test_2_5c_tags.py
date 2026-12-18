@@ -39,10 +39,11 @@ def test_each_type_gets_its_categories(admin, user):
     comp(admin, "vcenter", "vCenter")
     comp(admin, "esx-alone", "ESXi host")
     comp(admin, "web01", "Server")
+    comp(admin, "ndb01", "Database service")  # 2.5e: NDB is a product of Nutanix
     cluster(admin, "nx", "AHV cluster", "nutanix")
     cluster(admin, "esx-nx", "Nutanix ESXi cluster", "nutanix-esxi")
     cluster(admin, "vmw", "VMware cluster", "vmware", node="ESXi host", cvm=False)
-    assert tags_of(admin, "pc01", "vcenter", "esx-alone", "web01") == [["Nutanix"], ["VMware"], ["ESXi"], []]
+    assert tags_of(admin, "pc01", "vcenter", "esx-alone", "web01", "ndb01") == [["Nutanix"], ["VMware"], ["ESXi"], [], ["Nutanix"]]
     assert tags_of(admin, "nx", "nx-1", "nx-2-cvm") == [["Nutanix", "AHV"]] * 3
     assert tags_of(admin, "esx-nx", "esx-nx-2", "esx-nx-1-cvm") == [["Nutanix", "ESXi"]] * 3
     assert tags_of(admin, "vmw", "vmw-1") == [["ESXi"]] * 2

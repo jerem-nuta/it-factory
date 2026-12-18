@@ -12,6 +12,7 @@ export const STAGES = [
   ['dns', 'DNS and directories', 'The VMs that all the others ask for a name or a sign-in.'],
   ['mgmt', 'Prism Central and vCenter', ''],
   ['db', 'Databases', ''],
+  ['k8s', 'Kubernetes clusters', 'Their nodes are VMs. Wait until the nodes are ready: the applications in them start by themselves.'], // 2.5e
   ['app', 'Applications and the other VMs', ''],
 ];
 const CLUSTER = /cluster$/i;
@@ -31,7 +32,7 @@ const KIND = {
   vCenter: 'mgmt',
   'Database service': 'mgmt', // 2.5e: NDB deploys the databases, it is not one; they go on without it
   'Oracle RAC': 'db',
-  Kubernetes: 'app',
+  Kubernetes: 'k8s',
   Application: 'app',
 };
 
@@ -43,7 +44,7 @@ export function stageOf(c, on, needsCluster) {
   if (/\b(power|ups|pdu|generator)\b/i.test(k)) return 'power';
   if (vm && (KIND[k] === 'net' || KIND[k] === 'host' || KIND[k] === 'sto')) return 'app';
   if (KIND[k]) return KIND[k];
-  if (/\bkubernetes\b/i.test(k)) return 'app';
+  if (/\bkubernetes\b/i.test(k)) return 'k8s';
   if (CLUSTER.test(k)) return 'cl';
   if (/\bhost$/i.test(k)) return 'host';
   if (/database|\bsql\b|oracle|postgres|\brac\b|mysql|mariadb|mongo/i.test(k)) return 'db';

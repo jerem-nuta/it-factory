@@ -176,7 +176,7 @@ def _version(x: Element, d: dict, when: str) -> None:
     from .prism import _set
     eng = ndb.engine(d.get("engine", ""))
     if d.get("ver") and eng in ENGINES:
-        _set(x, {"Oracle Database" if eng == "Oracle" else eng: (d["ver"], "")}, when, by="NDB")
+        _set(x, {"Oracle Database" if eng == "Oracle" else eng: (d["ver"], None)}, when, by="NDB")
 
 
 def some(names: list[str], most: int = 12) -> str:
@@ -318,6 +318,9 @@ def from_k8s(s, source: SecSource, who: str = "automatic scan", ip: str = "") ->
         m.said("Component added", x.name, "Kubernetes, read in Security")
         out.append(f"{x.name} added to Components")
     put_setting(s, K8S, {"ids": sorted({*(offered.get("ids") or []), source.id})[-2000:]})
+    if x is not None and inv.get("version"):
+        from .prism import _set
+        _set(x, {"Kubernetes": (inv["version"], None)}, inv.get("at", ""), by="Security")
     if x is not None and inv.get("capi"):
         _managed(m, x, inv["capi"], host, out)
     s.flush()

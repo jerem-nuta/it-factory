@@ -157,7 +157,7 @@ export function AppFocus({ d, go, by: chosen, onlyMe, openComp }) {
     on.filter((x) => x.name === p.on).forEach((x) => [of(p), folded(p)].forEach((k) => wire('r:' + x.name, k)));
     [of(p), folded(p)].forEach((k) => wire(k, 'center'));
   });
-  on.filter((x) => !a.parts.some((p) => p.on === x.name)).forEach((x) => wire('r:' + x.name, 'center'));
+  on.filter((x) => x.name && !a.parts.some((p) => p.on === x.name)).forEach((x) => wire('r:' + x.name, 'center'));
   [...Array(40).keys()].forEach((i) => wire('center', 'u' + i));
   const side = { by: chosen, go, onlyMe, sel, setSel },
     names = a.db && line(dbNames(a.db), a.db.tm && 'time machine ' + a.db.tm, a.db.sla && 'SLA ' + a.db.sla);
@@ -166,7 +166,7 @@ export function AppFocus({ d, go, by: chosen, onlyMe, openComp }) {
     { style: { display: 'flex', flexDirection: 'column', gap: 18 } },
     h(
       'div',
-      { ref: root, style: { position: 'relative' } },
+      { ref: root, className: 'wm-fours', style: { position: 'relative' } },
       h(Wires, { root, edges, dep: JSON.stringify([c.ref, on.length, a.parts.length, a.users.length, by, onlyMe]), moving: true }),
       h(
         'div',

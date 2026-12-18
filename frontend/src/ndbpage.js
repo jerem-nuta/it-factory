@@ -332,7 +332,7 @@ export function NdbPage({ comp, call, act, openVm, href, seeAll, tell }) {
               h(
                 React.Fragment,
                 { key: r.id },
-                i ? h('span', { style: { flex: 'none', alignSelf: 'center', color: USER.muted, display: 'flex' } }, part('arrow', 22)) : null,
+                i ? h('span', { className: 'ndb-arrow', style: { flex: 'none', alignSelf: 'center', color: USER.muted } }, part('arrow', 22)) : null,
                 h(Part, { r, form: f, openVm }),
               ),
             ),

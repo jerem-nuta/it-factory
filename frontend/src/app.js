@@ -7408,6 +7408,12 @@ class TreeEdit extends React.Component {
         boxSizing: 'border-box',
       },
       field = { minHeight: 42, boxSizing: 'border-box', padding: '0 12px', font: 'inherit', color: t.ink, background: '#ffffff', border: '1px solid ' + t.line, borderRadius: 10 };
+    // the views a folder shows in: the one of its types, and of those of its subfolders
+    const sees = (f) =>
+      f.types
+        .map((k) => viewName(viewOf(S.tree, k)))
+        .concat(f.id === 'k8sapps' ? [viewName('application')] : [])
+        .concat(folders.filter((x) => x.parent === f.id).flatMap(sees));
     const sibs = (folders_, f) => folders_.filter((x) => (x.parent || '') === (f.parent || ''));
     const ops = {
       up: (id) =>
@@ -7525,7 +7531,7 @@ class TreeEdit extends React.Component {
               h('span', { style: { color: t.accent, display: 'flex' } }, FOLDER_SVG),
               h('label', { htmlFor: 'tn-' + f.id, style: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' } }, 'Name of folder ' + (i + 1)),
               h('input', { id: 'tn-' + f.id, value: f.name, maxLength: 60, onChange: (e) => ops.name(f.id, e.target.value), style: { ...field, flex: '1 1 220px', fontWeight: 600 } }),
-              f.types.length ? h('span', { style: { color: t.muted, fontSize: 15 } }, uniq(f.types.map((k) => viewName(viewOf(S.tree, k)))).join(' and ')) : null,
+              h('span', { style: { color: t.muted, fontSize: 15 } }, uniq(sees(f)).join(' and ')),
               icoBtn('Move ' + f.name + ' up', () => ops.up(f.id), '↑', j < 1),
               icoBtn('Move ' + f.name + ' down', () => ops.down(f.id), '↓', j >= s.length - 1),
               icoBtn('Move ' + f.name + ' out of its folder', () => ops.out(f.id), '←', !f.parent),
@@ -7536,7 +7542,13 @@ class TreeEdit extends React.Component {
             h(
               'div',
               { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 } },
-              f.types.length ? null : h('span', { style: { color: t.muted, fontSize: 15 } }, 'No type: only its subfolders show in it.'),
+              f.types.length
+                ? null
+                : h(
+                    'span',
+                    { style: { color: t.muted, fontSize: 15 } },
+                    f.id === 'k8sapps' ? 'The namespaces of the Kubernetes clusters that Security reads show in it.' : 'No type: only its subfolders show in it.',
+                  ),
               f.types.map((k) =>
                 h(
                   'span',
@@ -8756,6 +8768,7 @@ class CompEdit extends Base {
         'Add',
       ),
       visAll: !d.restricted,
+      visAllText: this.old && (this.old.meta || {}).src ? (d.team && teamName(d.team) ? 'The team ' + teamName(d.team) : 'Its team, once it has one') + ', and the admins' : 'Everyone', // 2.5e: what a reading added
       visAdm: d.restricted,
       setAll: () => up({ restricted: false }),
       setAdm: () => up({ restricted: true }),

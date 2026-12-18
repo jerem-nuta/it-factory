@@ -9,8 +9,8 @@ blocked between the sites of a region, from Flow logs.
 The cut is made here, before anything leaves the server (Jerem, 16 December 19:35: "the same dependency map for the users view,
 just maybe some filters based on RBAC"). Admins see everything. Anyone else sees in full their own VMs (the Prism owner is them,
 or the Prism project has the name of one of their teams) and the components of their teams; the places only where they have
-something; no rack, host or switch port. Any other end of a flow or a dependency is a locked box: what it is, its port and its
-team, never its name or address. Restricted components stay out entirely, as everywhere.
+something; the name of a cluster where they have VMs, with these VMs and nothing else of it (2.5d, 2.5e); no rack, host or switch port.
+Any other end of a flow or a dependency is a locked box: what it is, its port and its team, never its name or address. Restricted components stay out entirely, as everywhere.
 
 Until an admin types the places (Administration, Places and links), the sites are drawn from the regions of the Prism Centrals
 ("Paris · DC1"), each in a region named by its first part.
@@ -402,6 +402,12 @@ class World:
                 x["cpu"], x["mem"] = cap.get("cpuPct"), pct(cap.get("memUsed"), cap.get("mem"))
         return x
 
+    def cluster_box(self, e: Element) -> dict:
+        """A cluster as a box. For a user with VMs on it: its name and their VMs, nothing of the cluster itself (2.5d); else as any component."""
+        if self.admin or self.el_mine(e) or not self.has_vms(e):
+            return self.el_box(e)
+        return {"ref": f"c:{e.id}", "name": e.name, "kind": e.kind, "vms": sum(1 for cl, v in self.vms.values() if cl.id == e.id and self.vm_mine(v)), "health": "ok"}
+
     def vm_box(self, e: Element, v: dict, port: str = "") -> dict:
         """A VM as a box: in full if it is this person's, else locked."""
         if not self.vm_mine(v):
@@ -473,6 +479,10 @@ class World:
                 out.append(x)
         top = self._mgr.get((out[0].id, "Nutanix Central")) if out else None
         return [top, *out] if top is not None else out
+
+    def needs(self, e: Element, but=()) -> list[dict]:
+        """What it needs, as boxes. but: the ids of those to leave out."""
+        return [self.el_box(self.els[b], "stops without it" if k == "stop" else "works with limits without it") for a, b, k in self.deps if a == e.id and b not in but]
 
     def over(self, e: Element) -> list[Element]:
         """2.5e: what manages a component and that it does not need to work: its own managers; for a database its NDB, and those of the clusters under it."""
@@ -636,9 +646,7 @@ def region(c: Ctx, rid: str) -> dict:
     for s in sites:
         b = w.place_box(s) | w.site_counts(s)
         here = [e for e in sorted(w.els.values(), key=lambda e: e.name.lower()) if e.kind in CLUSTERS and w.on_map(e) == s and (w.admin or w.el_mine(e) or w.has_vms(e))]
-        # the clusters a user has VMs on: their name and their VMs, nothing of the cluster itself (2.5d: as in a site; they were locked boxes here)
-        b["clusters"] = [w.el_box(e) if w.admin else {"ref": f"c:{e.id}", "name": e.name, "kind": e.kind, "vms": sum(1 for cl, v in w.vms.values() if cl.id == e.id and w.vm_mine(v)),
-                                                      "health": "ok"} for e in here]
+        b["clusters"] = [w.cluster_box(e) for e in here]
         b["tree"] = managed(w, s, list(zip(here, b["clusters"], strict=True)))
         boxes.append(b)
     metros: dict[str, list] = {}
@@ -764,8 +772,7 @@ def site(c: Ctx, sid: str, view: str = "logical") -> dict:
     for k, label in TIERS:
         boxes = []
         for e in sorted((e for e in shown if tier(e) == k), key=lambda e: e.name.lower()):
-            b = w.el_box(e) if (w.admin or w.el_mine(e)) else {"ref": f"c:{e.id}", "name": e.name, "kind": e.kind, "vms": sum(1 for cl, v in w.vms.values() if cl.id == e.id and w.vm_mine(v)),
-                                                               "health": "ok", "tier": k}
+            b = w.cluster_box(e) | {"tier": k}
             parts = [p for p in here if p.part == e.id]
             if parts and w.admin:
                 b["parts"] = len(parts)
@@ -943,10 +950,13 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
         ins, outs, below = [], [], []
     elif kind == "c":
         e = w.els.get(rest)
-        if e is None or not w.el_mine(e):
+        # 2.5e: a cluster where this user has VMs opens too, from "Runs on" and from its site: its name, its place and their VMs there, nothing more
+        mine = e is not None and w.el_mine(e)
+        if e is None or not (mine or (e.kind in CLUSTERS and w.has_vms(e))):
             return {"missing": True}
-        center = w.el_box(e) | {"details": el_details(w, e)}
-        ips = [str(a) for a in e.ips or []] or views.addresses(w, e)
+        center = w.cluster_box(e)
+        center["details"] = el_details(w, e) if mine else {"kind": e.kind, "vms": center["vms"]}
+        ips = ([str(a) for a in e.ips or []] or views.addresses(w, e)) if mine else []
         sid = w.on_map(e)
         on = w.stands(e)
         above = w.path((w.place_of(e) if w.admin else "") or sid)
@@ -955,8 +965,8 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
             above.append({"ref": f"c:{host.id}", "kind": host.kind, "name": host.name})
         if e.u and w.admin:
             above.append({"kind": "unit", "name": f"U{e.u}" + (f"-U{e.u + e.uh - 1}" if (e.uh or 1) > 1 else "")})
-        ins = [w.el_box(w.els[a], "needs it" if k == "stop" else "needs it, works with limits without") for a, b, k in w.deps if b == e.id]
-        outs = [w.el_box(w.els[b], "stops without it" if k == "stop" else "works with limits without it") for a, b, k in w.deps if a == e.id]
+        ins = [w.el_box(w.els[a], "needs it" if k == "stop" else "needs it, works with limits without") for a, b, k in w.deps if b == e.id and (mine or w.el_mine(w.els[a]))]
+        outs = w.needs(e) if mine else []
         below = ports_of(w, e) if w.admin else []
         # 2.5d: the clusters of a manager are after it, when no dependency says it already. 2.5e: what manages the one in the middle is apart
         # ("over"), never among what it needs: it goes on when they stop
@@ -1023,7 +1033,7 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
     if built:
         out["built"] = built
     if kind == "c" and runs_vms(e):
-        out["on"] = runs_on(w, e)
+        out["on"] = [x for x in runs_on(w, e) if w.el_mine(e) or not x.get("locked")]  # on a cluster that is not theirs: their own only
     if center.get("view") == views.APPLICATION:
         out["app"] = views.around(w, e, ins, outs)
     return out

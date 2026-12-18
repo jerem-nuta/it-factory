@@ -394,7 +394,7 @@ function Row({ r, t, toggle, act }) {
       alignItems: 'center',
       gap: 12,
       minHeight: 52,
-      flex: '1 1 250px',
+      flex: '1 1 auto',
       minWidth: 0,
       color: t.ink,
       textDecoration: 'none',
@@ -407,20 +407,24 @@ function Row({ r, t, toggle, act }) {
   return h(
     'li',
     { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 12px', padding: '6px 8px 6px ' + pad + 'px', borderBottom: '1px solid ' + t.rule } },
-    r.n
-      ? h(
-          'button',
-          {
-            type: 'button',
-            'aria-expanded': r.open,
-            'aria-label': (r.open ? 'Close ' : 'Open ') + x.name + ' in the tree',
-            onClick: toggle,
-            style: { ...btnOf(t), padding: 0, width: 44, border: 0, background: 'transparent', flex: 'none' },
-          },
-          chev(r.open),
-        )
-      : h('span', { style: { width: 44, flex: 'none' } }),
-    !open ? h('span', { style }, face) : open.href ? h('a', { href: open.href, style }, face) : h('button', { type: 'button', onClick: open.onClick, style: { ...style, cursor: 'pointer' } }, face),
+    h(
+      'span',
+      { style: { display: 'flex', alignItems: 'center', gap: 12, flex: '1 1 306px', minWidth: 0 } },
+      r.n
+        ? h(
+            'button',
+            {
+              type: 'button',
+              'aria-expanded': r.open,
+              'aria-label': (r.open ? 'Close ' : 'Open ') + x.name + ' in the tree',
+              onClick: toggle,
+              style: { ...btnOf(t), padding: 0, width: 44, border: 0, background: 'transparent', flex: 'none' },
+            },
+            chev(r.open),
+          )
+        : h('span', { style: { width: 44, flex: 'none' } }),
+      !open ? h('span', { style }, face) : open.href ? h('a', { href: open.href, style }, face) : h('button', { type: 'button', onClick: open.onClick, style: { ...style, cursor: 'pointer' } }, face),
+    ),
     h(
       'span',
       { style: { flex: '1 1 290px', minWidth: 0, fontSize: 15, lineHeight: 1.45, overflowWrap: 'anywhere' } },

@@ -152,6 +152,7 @@ def test_a_kubernetes_cluster_is_a_component(admin, carol, lab_k8s):  # noqa: F8
     assert k["kind"] == "Kubernetes" and k["needs"] == [("anna", "stop")] and said("Component added") == ["nkp-prod Kubernetes, read in Security"]
     v = admin.get("/api/components/views").json()
     x = v["els"][k["id"]]
+    assert k["meta"]["vers"] == [{"product": "Kubernetes", "version": x["as"].rsplit(" · ", 1)[1]}] and k["meta"]["vby"] == {"Kubernetes": "Security"}  # in Versions in use too
     assert x["as"].startswith("Kubernetes · ") and x["b"].endswith("on anna") and x["st"] == ["ok", "Running"] and all(r["as"] == "Node · VM" for r in x["rows"]) and x["rows"]
     ns = {n["name"]: n for n in v["ns"]}
     assert "kube-system" not in ns and ns["shop"]["a"] == "On nkp-prod" and ns["shop"]["b"] == "Part of no application yet" and ns["shop"]["as"].startswith("Namespace · ")

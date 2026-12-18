@@ -443,8 +443,20 @@ def around(w: World, e, ins: list[dict], outs: list[dict]) -> dict:
     parts = [w.vm_box(*w.vms[r], "DB server" if db else "") for r in sorted(refs, key=lambda r: w.vms[r][1]["n"].lower())]
     if w.admin:
         parts += [{"ref": "", "name": v.get("name") or "DB server", "kind": "DB server", "health": "ok", "notes": ["no VM found"]} for ref, v in servers(w, e) if not ref]
-    used = {f"c:{x.id}" for x in on}
-    needs = [x for x in outs if not x.get("flow") and x.get("ref", "") not in used]
+    needs = merge_locked(w.needs(e, {x.id for x in on}))
+    said = {x["ref"]: x for x in needs if x.get("ref")}
+    made = {(src["ndb"], src["id"]): x for x in w.els.values() if (src := apps.src(x)).get("ndb") and x is not e}
+    for x in outs:  # its VMs talked to a DB server of a database: it needs it, as far as the traffic says
+        for d in w.dbs().databases(x.get("ref", "")) if x.get("flow") else []:
+            y = made.get((d["ndbId"], d["id"]))
+            if y is None or not w.el_mine(y):
+                continue
+            row = said.get(f"c:{y.id}")
+            if row is None:
+                needs.append(row := w.el_box(y) | {"flow": True})
+                said[row["ref"]] = row
+            row["ports"] = list(dict.fromkeys([*(row.get("ports") or []), *(x.get("ports") or [])]))
+            row["n"], row["blocked"] = row.get("n", 0) + x.get("n", 0), row.get("blocked", 0) + x.get("blocked", 0)
     by_app = {str(apps.src(x).get("app") or x.name).lower(): x for x in w.els.values() if apps.is_app(x)}
     users: dict[str, dict] = {}
     for x in ins:
@@ -458,7 +470,7 @@ def around(w: World, e, ins: list[dict], outs: list[dict]) -> dict:
         else:
             was["ports"] = list(dict.fromkeys([*(was.get("ports") or []), *(x.get("ports") or [])]))
             was["n"], was["blocked"] = was.get("n", 0) + x.get("n", 0), was.get("blocked", 0) + x.get("blocked", 0)
-    return {"on": [w.el_box(x) for x in sorted(on, key=lambda x: x.name.lower())], "parts": merge_locked(parts), "partsName": "DB servers" if db else "Its VMs",
+    return {"on": merge_locked([w.cluster_box(x) for x in sorted(on, key=lambda x: x.name.lower())]), "parts": merge_locked(parts), "partsName": "DB servers" if db else "Its VMs",
             "needs": needs, "users": list(users.values()), "db": described(w, e) if db and w.el_mine(e) else None,
             "ns": [] if db else [n | {"rows": []} for n in _spaces(w.c, w) if n["appId"] == e.id]}
 
