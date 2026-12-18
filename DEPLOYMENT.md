@@ -400,7 +400,7 @@ cd /opt/it-factory
 sudo docker compose up -d --build
 ```
 
-The first time takes a few minutes.
+The first time takes a few minutes. If it stops on `429 Too Many Requests`, take the same two images from Amazon: [Docker Hub refuses](#docker-hub-refuses-429-too-many-requests).
 
 **Check:** wait 30 seconds, then:
 
@@ -2626,6 +2626,7 @@ sudo docker compose logs --tail 50 app
 | `Too many wrong passwords` | Wait 15 minutes. For the emergency account, step 6.1 removes the pause |
 | `port is already allocated` at start | Something else uses port 80 or 443. Change `HTTP_PORT` and `HTTPS_PORT` in `.env`, then `sudo docker compose up -d` |
 | `git pull` says that local files would be overwritten | Someone changed a file in `/opt/it-factory`. `sudo git stash`, then try again |
+| The build stops on `429 Too Many Requests`, from `registry-1.docker.io` | Docker Hub limits the downloads of your network: [Docker Hub refuses](#docker-hub-refuses-429-too-many-requests) |
 | The build cannot download Python packages | The server has no Internet access. In `.env`, use your own mirror: `PIP_INDEX_URL`, `BASE_IMAGE`, `POSTGRES_IMAGE` |
 | `No matching distribution found for pyvmomi==8.0.3.0.1` | A Dockerfile of 2.4a to 2.4d: install 2.4e or later. With 2.4e or later, your mirror lacks the source package of pyVmomi, or `setuptools` or `wheel` |
 | `denied` when pulling the image, option B | `sudo docker login` again, with a token that can read the registry |
@@ -2660,6 +2661,27 @@ sudo docker compose logs --tail 50 app
 | Replication page: `PostgreSQL hides the details from the it-factory user` | With your own PostgreSQL: `GRANT pg_monitor TO itfactory;` as a superuser |
 | `Export to S3 failed: The clock of this server and the clock of the S3 endpoint differ` | Set the time with NTP on the server ([Step 16](#step-16-phone-codes-mfa-optional)) |
 | `Export to S3 failed: … not signed by a trusted CA` | Publish the CA of Objects in **Certificates**: [Step 26](#step-26-trust-the-ca-of-a-server-optional) |
+
+## Docker Hub refuses: 429 Too Many Requests
+
+Docker Hub counts the downloads of people who are not signed in by public address: 100 in 6 hours, so for your whole network together. Nothing is wrong on the server. Docker publishes the same official images on Amazon ECR Public too. First, download the two images from there:
+
+```bash
+cd /opt/it-factory
+sudo docker pull public.ecr.aws/docker/library/python:3.13-slim
+sudo docker pull public.ecr.aws/docker/library/postgres:18
+```
+
+When both are there, tell IT Factory to use them, then build:
+
+```bash
+sudo sed -i -E '/^(BASE_IMAGE|POSTGRES_IMAGE)=/d' .env
+echo 'BASE_IMAGE=public.ecr.aws/docker/library/python:3.13-slim' | sudo tee -a .env
+echo 'POSTGRES_IMAGE=public.ecr.aws/docker/library/postgres:18' | sudo tee -a .env
+sudo docker compose up -d --build
+```
+
+The next updates use them too. If your network does not let Amazon through, sign in to Docker Hub with a free account (200 downloads in 6 hours, for you alone): `sudo docker login`, then build again. Copies of the two images in your own registry need neither.
 
 ## Docker does not start
 
