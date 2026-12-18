@@ -50,6 +50,14 @@ function read(rec, path, query) {
       });
     return answer(200, { rows, n: rows.length });
   }
+  const dir = rec[Object.keys(rec).find((k) => /^GET \/api\/dirs\/[^/]+\/groups\?q=$/.test(k))];
+  if (path === '/api/maint-admins/groups' && dir) {
+    // 2.5b: the groups of the sample directory, found by a part of their name as the server does
+    const q = (new URLSearchParams(query).get('q') || '').trim().toLowerCase(),
+      at = (g) => g.n.toLowerCase().indexOf(q);
+    const found = dir.body.groups.filter((g) => at(g) >= 0).sort((a, b) => (at(a) > 0) - (at(b) > 0) || a.n.localeCompare(b.n));
+    return answer(200, { groups: found.slice(0, 20).map((g) => ({ n: g.n, ou: g.ou })) });
+  }
   const hit = rec['GET ' + path + query] || rec[Object.keys(rec).find((k) => k.split('?')[0] === 'GET ' + path)];
   if (hit) return answer(hit.status, hit.body, hit.type || 'application/json');
   return answer(404, { error: 'Not in the demo: this page reads live data from your lab.' });

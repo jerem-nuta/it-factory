@@ -2,6 +2,7 @@
 // between regions and sites, and where each component is. Typed here, or read from CSV text pasted here; the server checks
 // everything when it is saved (routes/places.py) and refuses to empty a place that holds components until it is confirmed.
 import React from 'react';
+import { Values, COMMAS } from './values.js';
 
 const h = React.createElement;
 const C = { ink: '#2a1210', muted: '#6b5552', line: '#ecd9d7', soft: '#fbf3f2', red: '#b3161f', pale: '#fff7f6', sel: '#ffe9e6' };
@@ -402,9 +403,22 @@ export function PlacesEditor({ data, elements, teams, call, act, toast }) {
                   field('Name', h('input', { value: s.name, maxLength: 80, onChange: (e) => put(s.id, { name: e.target.value }), style: input() })),
                   s.kind === 'region'
                     ? [
-                        field(
-                          'Countries, separated by commas',
-                          h('input', { key: 'c', value: (s.meta.countries || []).join(', '), onChange: (e) => put(s.id, { meta: { countries: e.target.value.split(/\s*,\s*/) } }), style: input() }),
+                        h(
+                          'div',
+                          { key: 'c' + s.id, style: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 } },
+                          h('label', { htmlFor: 'pl-ctry', style: { fontSize: 14, color: C.muted } }, 'Countries'),
+                          h(Values, {
+                            id: 'pl-ctry',
+                            one: 'Country',
+                            many: 'Countries',
+                            add: 'Add a country',
+                            list: s.meta.countries || [],
+                            onList: (l) => put(s.id, { meta: { countries: l } }),
+                            cut: COMMAS,
+                            most: 40,
+                            plain: true,
+                            width: 150,
+                          }),
                         ),
                         field(
                           'Business owners',

@@ -1,6 +1,7 @@
 // 2.4c: Administration, Clouds (admins), My clouds (everyone), kubeconfigs in My secrets, and the cloud accounts of a site on the map,
 // as screens 14 to 16 of the 2.4 sample. Typed and kept: IT Factory calls no cloud API in 2.4c, and never uses a person's kubeconfig.
 import React from 'react';
+import { Values, COMMAS } from './values.js';
 
 const h = React.createElement;
 const C = {
@@ -211,7 +212,24 @@ function AccountForm({ d, x, mine, save, cancel }) {
     h(
       'div',
       { style: { display: 'flex', flexWrap: 'wrap', gap: 18 } },
-      label('Regions', h('input', { type: 'text', value: f.regions, placeholder: 'eu-west-3, eu-central-1', onChange: (e) => up({ regions: e.target.value }), style: field }), 'Separated by commas'),
+      h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: '1 1 240px', minWidth: 0 } },
+        h('label', { htmlFor: 'cl-reg', style: { fontWeight: 600 } }, 'Regions'),
+        h(Values, {
+          id: 'cl-reg',
+          one: 'Region',
+          many: 'Regions',
+          add: 'Add a region',
+          list: f.regions.split(','),
+          onList: (l) => up({ regions: l.join(', ') }),
+          cut: COMMAS,
+          look: 'user',
+          plain: true,
+          width: 160,
+          ph: azure ? 'westeurope' : gcp ? 'europe-west9' : 'eu-west-3',
+        }),
+      ),
       label('What it is for', h('input', { type: 'text', value: f.purpose, onChange: (e) => up({ purpose: e.target.value.slice(0, 200) }), style: field })),
       mine
         ? multi(

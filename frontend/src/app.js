@@ -25,6 +25,7 @@ import { LintNote, lintFirst, filled, CheckView } from './lint.js';
 import { FormFromSample } from './formsample.js';
 import { ItopsView } from './itops.js';
 import { OpsAskView } from './opsask.js';
+import { Values, COMMAS, LINES } from './values.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
 const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'BreakGlass', 'Keys', 'Maintenance', 'Logs']; // 2.4b: Keys
@@ -1740,7 +1741,17 @@ class Environments extends Base {
       startEdit: () => this.setState({ draft: { ...sel }, add: null, aq: '', del: '' }),
       cancelNew: () => this.setState({ draft: null, add: null }),
       onF: (e) => upd({ f: e.target.value }),
-      onIp: (e) => upd({ ip: e.target.value }),
+      curIps: h(Values, {
+        id: 'nip',
+        one: 'IP address',
+        many: 'IP addresses',
+        add: 'Add an IP address',
+        list: split(cur.ip || ''),
+        onList: (l) => upd({ ip: l.join(', ') }),
+        most: 10,
+        look: 'user',
+        wrong: notIp,
+      }),
       onEnv: (e) => upd({ env: e.target.value }),
       cantSave: !cur.f.trim() || !cur.ip.trim(),
       saveNew: async () => {
@@ -1953,6 +1964,7 @@ const isV6 = (x) => {
   }
 };
 const isIp = (x) => isV4(x) || isV6(x);
+const notIp = (x) => (isIp(x) ? '' : x + ' is not an IP address.');
 const LABEL = '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?';
 const isName = (x) => x.length < 254 && new RegExp('^' + LABEL + '(\\.' + LABEL + ')*$', 'i').test(x) && !/^[0-9.]+$/.test(x);
 const isFqdn = (x) => isName(x) && /\..*[a-z]/i.test(x);
@@ -3805,14 +3817,6 @@ const NET_KINDS = [
 ];
 const portName = (p) => (S.portNames[p] ? p + ' ' + S.portNames[p] : String(p));
 const foundText = (r) => [r.ping ? 'Ping' : '', ...r.ports.map(portName)].filter(Boolean).join(', ') || 'Something';
-const parsePorts = (v) => [
-  ...new Set(
-    String(v)
-      .split(/[\s,;]+/)
-      .map(Number)
-      .filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535),
-  ),
-];
 const moment_ = (iso) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 class Network extends Base {
   // the form that adds an address found by a scan to Environments
@@ -4766,14 +4770,25 @@ class Network extends Base {
         name: f.name,
         on: !s.scOff[f.name],
         flip: () => this.setState({ scOff: { ...s.scOff, [f.name]: !s.scOff[f.name] } }),
-        ports: s.scPorts[f.name] !== undefined ? s.scPorts[f.name] : f.ports.join(', '),
-        portsLabel: 'Ports for ' + f.name,
-        onPorts: (e) => this.setState({ scPorts: { ...s.scPorts, [f.name]: e.target.value } }),
+        ports: h(Values, {
+          id: 'scp-' + n,
+          one: 'Port of ' + f.name,
+          many: 'Ports of ' + f.name,
+          add: 'Add a port to ' + f.name,
+          list: s.scPorts[f.name] || f.ports.map(String),
+          onList: (l) => this.setState({ scPorts: { ...s.scPorts, [f.name]: l } }),
+          clean: (x) => x.replace(/\D/g, '').slice(0, 5),
+          most: 60,
+          width: 84,
+          small: true,
+          look: 'user',
+          wrong: (x) => (+x >= 1 && +x <= 65535 ? '' : x + ' is not a port.'),
+        }),
         names: f.ports.map(portName).join(' · '),
       })),
       samePorts: !Object.keys(s.scPorts).length,
       savePorts: async () => {
-        if (await act('PUT', '/api/scan-families', { families: fams.map((f) => ({ name: f.name, ports: s.scPorts[f.name] !== undefined ? parsePorts(s.scPorts[f.name]) : f.ports })) }, 'Ports saved'))
+        if (await act('PUT', '/api/scan-families', { families: fams.map((f) => ({ name: f.name, ports: s.scPorts[f.name] ? s.scPorts[f.name].map(Number) : f.ports })) }, 'Ports saved'))
           this.setState({ scPorts: {}, mk: null });
       },
       go: async () => {
@@ -8253,13 +8268,24 @@ class CompEdit extends Base {
               }),
           })),
         tnone: S.subnets.filter((k) => k.id !== x.subnet).length === 0,
-        vtext: x.vtext != null ? x.vtext : (x.vlans || []).join(', '),
-        onVtext: (e) =>
-          setC((l) => {
-            l[i].vtext = e.target.value.replace(/[^0-9,\- ]/g, '').slice(0, 200);
-            return l;
-          }),
-        vl: 'Other VLANs of ' + (x.nic || 'card ' + (i + 1)),
+        vtext: h(Values, {
+          id: 'cr-v-' + i,
+          one: 'Other VLAN of ' + (x.nic || 'card ' + (i + 1)),
+          many: 'Other VLANs of ' + (x.nic || 'card ' + (i + 1)),
+          add: 'Add a VLAN',
+          list: split(x.vtext != null ? x.vtext : (x.vlans || []).join(',')),
+          onList: (v) =>
+            setC((l) => {
+              l[i].vtext = v.join(', ');
+              return l;
+            }),
+          clean: (v) => v.replace(/[^0-9-]/g, '').slice(0, 9),
+          most: 30,
+          width: 110,
+          small: true,
+          ph: '200-205',
+          wrong: (v) => (vlanList(v) ? '' : v + ' is not a VLAN.'),
+        }),
         native: (() => {
           const n = S.subnets.find((k) => k.id === x.subnet);
           return n ? n.name + (n.vlan ? ' (VLAN ' + n.vlan + ')' : '') + ' untagged' : 'no untagged subnet';
@@ -8736,6 +8762,9 @@ const myAccount = () => {
   const l = S.dirs.filter((d) => d.on && isLdap(d));
   return l.some((d) => me().endsWith('@' + d.name.toLowerCase())) ? me() : l.length ? '@' + l[0].name : '';
 };
+// 2.5b: a field that takes a list: a box for each value. It is kept as it always was, the values separated by commas
+const apiList = (id, name, value, put) =>
+  h(Values, { id, one: name + ', value', many: name, add: 'Add a value to ' + name, list: String(value || '').split(','), onList: (l) => put(l.join(', ')), cut: COMMAS, most: 60, look: 'user' });
 // turns saved fields into inputs
 const optsOf = (f) => (f.enum || (f.type === 'bool' ? ['true', 'false'] : [])).map((v, i) => ({ v, t: f.names ? f.names[i] : f.type === 'bool' ? (v === 'true' ? 'Yes' : 'No') : v }));
 const given = (x, f, vals) => {
@@ -8789,7 +8818,8 @@ function inputs(form, op, vals, put, pre) {
         isBool: f.type === 'bool',
         isBox: f.type !== 'bool',
         isEnum: f.type === 'enum',
-        isText: !['bool', 'enum'].includes(f.type),
+        isText: !['bool', 'enum', 'list'].includes(f.type),
+        listBox: f.type === 'list' ? apiList(pre + f.id.replace(/[^a-z0-9]/gi, '-'), x.label || f.label, v, (t) => put(f.id, t)) : null,
         itype: f.secret ? 'password' : 'text',
         enums: optsOf(f),
         val: f.type === 'bool' ? v === true : v === undefined ? '' : v,
@@ -11134,7 +11164,8 @@ class FormEdit extends Base {
                 onMode: (e) => upd(x.id, { mode: e.target.value }),
                 fixed: x.mode === 'fixed',
                 choices: ch,
-                free: !ch,
+                free: !ch && f.type !== 'list',
+                listBox: f.type === 'list' ? apiList('fv-' + f.id.replace(/[^a-z0-9]/gi, '-'), x.label, x.value, (t) => setVal(x, t)) : null,
                 value: x.value,
                 onValue: (e) => setVal(x, e.target.value),
                 err: x.mode === 'fixed' && String(x.value).trim() ? fixErr(x) : '',
@@ -12183,12 +12214,25 @@ class NameList extends Base {
 // ---------- Administration, Updates: the updater service of the server checks, installs and goes back; this page asks and watches
 // 2.3: Maintenance, Maintenance admins: the directory group of the Maintenance view, and the named local accounts
 class MaintAdmins extends Base {
-  state = { v: null, dir: '', name: '', newName: '', shown: '', shownName: '', busy: false };
+  state = { v: null, dir: '', name: '', newName: '', shown: '', shownName: '', busy: false, open: false, found: null, fErr: '' };
   componentDidMount() {
     this.load();
   }
   componentWillUnmount() {
     this.gone = true;
+    clearTimeout(this.timer);
+  }
+  // 2.5b: the groups of the directory, while the name is typed
+  find(name, dir) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(async () => {
+      try {
+        const r = await call('GET', '/api/maint-admins/groups?dir=' + encodeURIComponent(dir) + '&q=' + encodeURIComponent(name.trim()));
+        if (!this.gone && name === this.state.name && dir === this.state.dir) this.setState({ found: r.groups, fErr: '' });
+      } catch (e) {
+        if (!this.gone && name === this.state.name && dir === this.state.dir) this.setState({ found: [], fErr: e.message });
+      }
+    }, 250);
   }
   async load() {
     try {
@@ -12201,7 +12245,8 @@ class MaintAdmins extends Base {
   renderVals() {
     const s = this.state,
       v = s.v || { dirs: [], locals: [], group: {}, me: '' },
-      d = v.dirs.find((x) => x.id === s.dir) || { groups: [] };
+      d = v.dirs.find((x) => x.id === s.dir) || {},
+      found = s.found || [];
     const g = v.group || {};
     const changed = s.name.trim() && (s.name.trim() !== g.name || s.dir !== g.dir);
     const locals = [
@@ -12236,17 +12281,36 @@ class MaintAdmins extends Base {
       groupNow: g.name ? 'Today: ' + g.name + ' in ' + ((v.dirs.find((x) => x.id === g.dir) || {}).name || '?') + '.' : 'No group yet: only the local accounts are maintenance admins.',
       dirs: v.dirs,
       dir: s.dir,
-      onDir: (e) => this.setState({ dir: e.target.value }),
+      onDir: (e) => this.setState({ dir: e.target.value, found: null, open: false }),
       name: s.name,
-      onName: (e) => this.setState({ name: e.target.value }),
-      seen: d.groups,
+      onName: (e) => {
+        this.setState({ name: e.target.value, open: true });
+        this.find(e.target.value, s.dir);
+      },
+      onFind: () => {
+        if (s.open || !s.dir) return;
+        this.setState({ open: true });
+        this.find(s.name, s.dir);
+      },
+      finding: s.open && !!s.dir,
+      noFind: () => this.setState({ open: false }),
+      found: found.map((x) => ({ name: x.n, ou: x.ou ? 'In ' + x.ou : '', pick: () => this.setState({ name: x.n, open: false }) })),
+      fSays:
+        s.fErr ||
+        (!s.found
+          ? 'Looking in ' + (d.name || 'the directory') + '…'
+          : found.length
+            ? found.length < 20
+              ? ''
+              : 'The first 20. Type more letters to find another.'
+            : 'No group of ' + d.name + ' has this in its name.'),
       cantSave: !changed || s.busy,
       saveGroup: async () => {
         this.setState({ busy: true });
         try {
           const nv = await call('PUT', '/api/maint-admins', { dir: s.dir, name: s.name.trim() });
-          this.setState({ v: nv, busy: false });
-          toast('Saved: ' + s.name.trim() + ' sees the Maintenance view');
+          this.setState({ v: nv, name: nv.group.name, busy: false, open: false });
+          toast(nv.unread ? 'Saved. ' + nv.unread : 'Saved: ' + nv.group.name + ' sees the Maintenance view');
         } catch (e) {
           this.setState({ busy: false });
           toast(e.message);
@@ -12715,7 +12779,7 @@ class AdPasswords extends Base {
       approve: c.approve !== false,
       team: c.team || '',
       time: c.time || '1 working hour',
-      dirs: Object.fromEntries((a.dirs || []).map((d) => [d.id, { acc: d.acc || '', ous: (d.ous || []).join('\n') }])),
+      dirs: Object.fromEntries((a.dirs || []).map((d) => [d.id, { acc: d.acc || '', ous: d.ous || [] }])),
       checks: {},
       busy: '',
     };
@@ -12740,10 +12804,7 @@ class AdPasswords extends Base {
           id,
           {
             acc: d.acc,
-            ous: d.ous
-              .split('\n')
-              .map((x) => x.trim())
-              .filter(Boolean),
+            ous: d.ous,
           },
         ]),
       ),
@@ -12794,7 +12855,7 @@ class AdPasswords extends Base {
       time: s.time,
       onTime: (e) => this.setState({ time: e.target.value }),
       dirs: (a.dirs || []).map((d) => {
-        const x = s.dirs[d.id] || { acc: '', ous: '' },
+        const x = s.dirs[d.id] || { acc: '', ous: [] },
           up = (o) => this.setState({ dirs: { ...s.dirs, [d.id]: { ...x, ...o } } }),
           r = s.checks[d.id];
         return {
@@ -12804,9 +12865,18 @@ class AdPasswords extends Base {
           acc: x.acc,
           onAcc: (e) => up({ acc: e.target.value }),
           accs: [{ v: '', t: 'None: no resets, no rotation' }].concat(free.map((y) => ({ v: y.id, t: y.name }))),
-          ous: x.ous,
-          onOus: (e) => up({ ous: e.target.value }),
-          ouHint: 'OU=Service Accounts,' + d.base,
+          ous: h(Values, {
+            id: 'ap-ou-' + d.id,
+            one: 'OU',
+            many: 'OUs where it may reset',
+            add: 'Add an OU',
+            list: x.ous,
+            onList: (l) => up({ ous: l }),
+            cut: LINES,
+            full: true,
+            ph: 'OU=Service Accounts,' + d.base,
+            wrong: (v) => (/^(OU|CN)=[^,]+(,\s*(OU|CN|DC)=[^,]+)*$/i.test(v) ? '' : v + ' is not an OU: write it as OU=Service Accounts,' + d.base + '.'),
+          }),
           check: () => this.check(d.id),
           checking: s.busy === d.id,
           checkLabel: s.busy === d.id ? 'Checking' : 'Check now',
@@ -12950,7 +13020,7 @@ class Addons extends Base {
       tcp: !!c.tcp,
       udp: !!c.udp,
       pcs: Object.fromEntries(v.flows.pcs.map((p) => [p.id, p.ips.length > 0 && p.ips.every((ip) => allow.includes(ip))])),
-      others: allow.filter((ip) => !mine.has(ip) || !v.flows.pcs.some((p) => p.ips.includes(ip) && p.ips.every((x) => allow.includes(x)))).join(' '),
+      others: allow.filter((ip) => !mine.has(ip) || !v.flows.pcs.some((p) => p.ips.includes(ip) && p.ips.every((x) => allow.includes(x)))),
       keep: !!c.keep,
       fw: !!c.fw,
       vm: String(c.vm),
@@ -12959,7 +13029,7 @@ class Addons extends Base {
   }
   async saveFlows(f) {
     const v = this.state.v,
-      others = f.others.split(/[\s,;]+/).filter(Boolean),
+      others = f.others,
       bad = others.filter((x) => !aoIp(x)),
       n = (x) => (/^\d+$/.test(x) ? +x : NaN);
     if (bad.length) return this.setState({ fErr: bad.join(', ') + (bad.length > 1 ? ' are not addresses.' : ' is not an address.') });
@@ -13086,7 +13156,7 @@ class Addons extends Base {
             aria: 'Allow ' + ip,
             allow: () => {
               const pc = fv.pcs.find((p) => p.ips.includes(ip));
-              this.saveFlows(pc ? { ...f, pcs: { ...f.pcs, [pc.id]: true } } : { ...f, others: (f.others + ' ' + ip).trim() });
+              this.saveFlows(pc ? { ...f, pcs: { ...f.pcs, [pc.id]: true } } : { ...f, others: f.others.concat(ip) });
             },
           })),
         pcs: fv.pcs.map((p) => ({
@@ -13097,8 +13167,16 @@ class Addons extends Base {
           pick: (e) => up({ pcs: { ...f.pcs, [p.id]: e.target.checked } }),
         })),
         noPcs: !fv.pcs.length,
-        others: f.others,
-        onOthers: (e) => up({ others: e.target.value }),
+        others: h(Values, {
+          id: 'ao-oth',
+          one: 'Other address',
+          many: 'Other addresses',
+          add: 'Add an address',
+          list: f.others,
+          onList: (l) => up({ others: l }),
+          most: 60,
+          wrong: (x) => (aoIp(x) ? '' : x + ' is not an address.'),
+        }),
         vm: f.vm,
         onVm: (e) => up({ vm: e.target.value.trim() }),
         day: f.day,
@@ -13198,8 +13276,8 @@ class ClusterDeploy extends Base {
       adm: 'gen',
       admAcc: '',
       pc: '',
-      dns: '',
-      ntp: '',
+      dns: [],
+      ntp: [],
       domain: '',
       err: '',
     };
@@ -13211,17 +13289,16 @@ class ClusterDeploy extends Base {
       subnet: d.subnetId,
       ipmiPer: (d.ipmiPer || []).concat(['', '', '', '']).slice(0, 4),
       ipmiNew: ['', '', '', ''],
-      dns: (d.dns || []).join(' '),
-      ntp: (d.ntp || []).join(' '),
+      dns: d.dns || [],
+      ntp: d.ntp || [],
       err: '',
     };
   }
   async saveDef() {
     const f = this.state.f,
-      words = (v) => v.split(/[\s,]+/).filter(Boolean),
       n = +f.n,
       body = Object.fromEntries(CD_KEYS.map((k) => [k, f[k]]));
-    Object.assign(body, { n, dns: words(f.dns), ntp: words(f.ntp), ipmiPer: f.ipmiPer.slice(0, n), ipmiNew: f.ipmiNew.slice(0, n).map((x, k) => (f.ipmiPer[k] === 'new' ? x : '')) });
+    Object.assign(body, { n, dns: f.dns, ntp: f.ntp, ipmiPer: f.ipmiPer.slice(0, n), ipmiNew: f.ipmiNew.slice(0, n).map((x, k) => (f.ipmiPer[k] === 'new' ? x : '')) });
     this.setState({ busy: true });
     try {
       const d = await call(f.id ? 'PUT' : 'POST', '/api/cluster-defs' + (f.id ? '/' + f.id : ''), body);
@@ -13418,10 +13495,18 @@ class ClusterDeploy extends Base {
       rotate: f.ipmiRotate,
       onRotate: (e) => up({ ipmiRotate: e.target.checked }),
       rows,
-      dns: f.dns,
-      onDns: val('dns'),
-      ntp: f.ntp,
-      onNtp: val('ntp'),
+      dns: h(Values, { id: 'cd-dns', one: 'DNS server', many: 'DNS servers', add: 'Add a DNS server', list: f.dns, onList: (l) => up({ dns: l }), most: 3, width: 160, wrong: notIp }),
+      ntp: h(Values, {
+        id: 'cd-ntp',
+        one: 'NTP server',
+        many: 'NTP servers',
+        add: 'Add an NTP server',
+        list: f.ntp,
+        onList: (l) => up({ ntp: l }),
+        most: 3,
+        width: 160,
+        wrong: (x) => (isIp(x) || isName(x) ? '' : x + ' is not an address or a name.'),
+      }),
       domain: f.domain,
       onDomain: (e) => up({ domain: e.target.value.trim().toLowerCase() }),
       pc: f.pc,
@@ -13742,7 +13827,7 @@ class Dns extends Base {
   async read() {
     try {
       const d = await call('GET', '/api/dns');
-      this.setState({ d, list: d.namespaces.map((n, k) => ({ ...n, key: 'k' + k, servers: n.servers.join(' ') })), note: '' });
+      this.setState({ d, list: d.namespaces.map((n, k) => ({ ...n, key: 'k' + k })), note: '' });
     } catch (e) {
       toast(e.message);
     }
@@ -13755,7 +13840,6 @@ class Dns extends Base {
     const used = new Set(list.flatMap((n) => n.subnets)),
       byId = Object.fromEntries(d.subnets.map((x) => [x.id, x])),
       free = d.subnets.filter((x) => !used.has(x.id));
-    const ips = (t) => t.split(/[\s,;]+/).filter(Boolean);
     return {
       title: 'DNS',
       subtitle: 'Namespaces: the domain and DNS servers each subnet uses for its scans and for Create in Prism.',
@@ -13772,16 +13856,24 @@ class Dns extends Base {
           onName: (e) => set(n.key, { name: e.target.value.slice(0, 40) }),
           domain: n.domain,
           onDomain: (e) => set(n.key, { domain: e.target.value.replace(/\s/g, '').toLowerCase().slice(0, 200) }),
-          servers: n.servers,
-          onServers: (e) => set(n.key, { servers: e.target.value.slice(0, 200) }),
-          cantTest: st.busy || !n.domain || !ips(n.servers).length,
+          servers: h(Values, {
+            id: 'dn-s-' + n.key,
+            one: 'DNS server',
+            many: 'DNS servers',
+            add: 'Add a DNS server',
+            list: n.servers,
+            onList: (l) => set(n.key, { servers: l }),
+            most: 4,
+            wrong: notIp,
+          }),
+          cantTest: st.busy || !n.domain || !n.servers.length,
           testNote: tr ? 'Asked from ' + tr.server + ', ' + tr.at : 'Asks each server for the domain, from this IT Factory server.',
           hasResults: !!(tr && tr.results.length),
           results: tr ? tr.results.map((r) => ({ server: r.server, says: r.says, bg: r.ok ? '#e6f6ee' : '#fde8e6', fg: r.ok ? '#07452f' : '#7a0f15' })) : [],
           test: async () => {
             this.setState({ busy: true });
             try {
-              const r = await call('POST', '/api/dns/test', { domain: n.domain, servers: ips(n.servers) });
+              const r = await call('POST', '/api/dns/test', { domain: n.domain, servers: n.servers });
               this.setState((z) => ({ tests: { ...z.tests, [n.key]: { ...r, at: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) } } }));
             } catch (e) {
               toast(e.message);
@@ -13809,16 +13901,16 @@ class Dns extends Base {
         };
       }),
       full: list.length >= 40,
-      add: () => this.setState({ list: [...list, { key: 'n' + Date.now(), id: '', name: '', domain: '', servers: '', subnets: [] }], note: 'Changes not saved yet' }),
+      add: () => this.setState({ list: [...list, { key: 'n' + Date.now(), id: '', name: '', domain: '', servers: [], subnets: [] }], note: 'Changes not saved yet' }),
       cantSave: st.busy || !st.d,
       note: st.note,
       save: async () => {
         this.setState({ busy: true });
         try {
-          const d2 = await call('PUT', '/api/dns', { namespaces: list.map((n) => ({ id: n.id || '', name: n.name, domain: n.domain, servers: ips(n.servers), subnets: n.subnets })) });
+          const d2 = await call('PUT', '/api/dns', { namespaces: list.map((n) => ({ id: n.id || '', name: n.name, domain: n.domain, servers: n.servers, subnets: n.subnets })) });
           this.setState({
             d: d2,
-            list: d2.namespaces.map((n, k) => ({ ...n, key: 'k' + k, servers: n.servers.join(' ') })),
+            list: d2.namespaces.map((n, k) => ({ ...n, key: 'k' + k })),
             note: 'Saved. The next scans of these subnets ask these servers.',
             tests: {},
           });
@@ -15428,8 +15520,17 @@ class Vpcs extends Base {
       torB: u.torB || '',
       onTorA: (e) => up({ torA: e.target.value }),
       onTorB: (e) => up({ torB: e.target.value }),
-      excl: u.excl,
-      onExcl: (e) => up({ excl: e.target.value }),
+      excl: h(Values, {
+        id: 'un-excl',
+        one: 'Prefix kept out of BGP',
+        many: 'Prefixes kept out of BGP',
+        add: 'Add a prefix',
+        list: split(u.excl || ''),
+        onList: (l) => up({ excl: l.join(', ') }),
+        most: 30,
+        ph: '10.100.10.0/24',
+        wrong: (x) => (cidrOf(x) ? '' : x + ' is not a prefix.'),
+      }),
       extRows: V.externals.map((x) => ({
         name: x.name,
         cidr: x.cidr,
@@ -18226,9 +18327,9 @@ class FreeSubnets extends Base {
   renderVals() {
     const s = this.state,
       A = DEM().subnetAsk || { on: false, approve: true, team: '', time: '', regions: [] },
-      ask = s.ask || { on: A.on, approve: A.approve, team: A.team, time: A.time, prismAcc: A.prismAcc || '', dns: (A.dns || []).join(', '), domain: A.domain || '' },
+      ask = s.ask || { on: A.on, approve: A.approve, team: A.team, time: A.time, prismAcc: A.prismAcc || '', dns: A.dns || [], domain: A.domain || '' },
       upAsk = (o) => this.setState({ ask: { ...ask, ...o } }),
-      keysAsk = (o) => JSON.stringify([o.on, o.approve, o.team, o.time, o.prismAcc || '', typeof o.dns === 'string' ? o.dns : (o.dns || []).join(', '), o.domain || '']),
+      keysAsk = (o) => JSON.stringify([o.on, o.approve, o.team, o.time, o.prismAcc || '', (o.dns || []).join(', '), o.domain || '']),
       changedAsk = keysAsk(ask) !== keysAsk(A);
     const R = A.regions,
       clName = (id) => (R.flatMap((g) => g.clusters).find((c) => c.id === id) || {}).name,
@@ -18365,21 +18466,14 @@ class FreeSubnets extends Base {
       askAcc: ask.prismAcc,
       onAskAcc: (e) => upAsk({ prismAcc: e.target.value }),
       accOpts: [{ v: '', t: 'None: give without creating in Prism' }].concat(S.accounts.filter((a) => !a.approval).map((a) => ({ v: a.id, t: a.name }))),
-      askDns: ask.dns,
-      onAskDns: (e) => upAsk({ dns: e.target.value }),
+      askDns: h(Values, { id: 'fs-dns', one: 'DNS server', many: 'DNS servers', add: 'Add a DNS server', list: ask.dns, onList: (l) => upAsk({ dns: l }), most: 6, ph: '10.68.40.11', wrong: notIp }),
       askDomain: ask.domain,
       onAskDomain: (e) => upAsk({ domain: e.target.value }),
       cantSaveAsk: !changedAsk,
       askNote: A.on ? 'Offered now. People find it in IT demands, Forms, Network.' : 'Not offered yet.',
       saveAsk: async () => {
         if (readOnly()) return roToast();
-        const body = {
-          ...ask,
-          dns: String(ask.dns || '')
-            .split(/[\s,;]+/)
-            .filter(Boolean),
-        };
-        if (await act('PUT', '/api/subnet-ask', body, ask.on ? 'Ask for a subnet is offered' : 'Ask for a subnet is not offered')) this.setState({ ask: null });
+        if (await act('PUT', '/api/subnet-ask', ask, ask.on ? 'Ask for a subnet is offered' : 'Ask for a subnet is not offered')) this.setState({ ask: null });
       },
       hasStock: stock.length > 0,
       noStock: stock.length ? '' : 'No free subnet yet. Mark some free below, or among those that look free.',
@@ -19199,8 +19293,20 @@ class DemandForms extends Base {
           onKind: (e) => setK({ kind: e.target.value, opts: e.target.value === 'list' ? (k.opts.length ? k.opts : ['A', 'B']) : [] }),
           isList: k.kind === 'list',
           isNum: k.kind === 'number',
-          opts: (k.opts || []).join(', '),
-          onOpts: (e) => setK({ opts: e.target.value.split(',').map((x) => x.trimStart().slice(0, 80)) }),
+          opts: h(Values, {
+            id: 'df-ko-' + k.id,
+            one: 'Choice of ' + (k.label || 'this column'),
+            many: 'Choices of ' + (k.label || 'this column'),
+            add: 'Add a choice',
+            list: k.opts,
+            onList: (l) => setK({ opts: l }),
+            cut: COMMAS,
+            clean: (x) => x.slice(0, 80),
+            most: 60,
+            width: 130,
+            small: true,
+            plain: true,
+          }),
           min: k.min ?? '',
           max: k.max ?? '',
           onMin: (e) => setK({ min: demNum(e.target.value) }),

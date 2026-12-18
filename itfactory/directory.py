@@ -2,6 +2,7 @@
 
 import contextlib
 import datetime as dt
+import logging
 import re
 import ssl
 import time
@@ -14,6 +15,7 @@ from ldap3.utils.conv import escape_filter_chars
 
 from . import web
 
+log = logging.getLogger("itfactory")
 TIMEOUT = 5
 AD, LDAP = "Active Directory", "LDAP"
 NESTED = "1.2.840.113556.1.4.1941"  # Active Directory: also look inside groups that are members of groups
@@ -134,7 +136,17 @@ def _why(e: Exception) -> str:
         return "its name is unknown to the DNS"
     if "timed out" in text or "timeout" in text.lower():
         return "it does not answer"
-    return "it does not answer" if isinstance(e, LDAPSocketOpenError) else f"unexpected answer: {text[:120]}"
+    return "it does not answer" if isinstance(e, LDAPSocketOpenError) else f"unexpected answer: {_plain(text)[:120]}"
+
+
+def _plain(text: str) -> str:
+    """Text that can always be sent to a browser."""
+    return text.encode("utf-8", "replace").decode()
+
+
+def _unexpected(e: Exception) -> str:
+    """An error nothing here foresaw, in words: its kind and what it says, for whoever reads the page."""
+    return f"unexpected error, {type(e).__name__}: {_plain(str(e))[:160]}. The log of the server has the details"
 
 
 @contextlib.contextmanager
@@ -172,12 +184,12 @@ def service(d: Directory, write: bool = False, user: str | None = None, password
             conn.unbind()
 
 
-def _search(conn: Connection, base: str, query: str, attributes: list[str], scope=SUBTREE, limit: int = 0) -> list[dict]:
+def _search(conn: Connection, base: str, query: str, attributes: list[str], scope=SUBTREE, limit: int = 0, page: int = 500) -> list[dict]:
     """All results, page by page, without referrals."""
     out, cookie = [], None
     while True:
         try:
-            conn.search(base, query, search_scope=scope, attributes=attributes, paged_size=500, paged_cookie=cookie)
+            conn.search(base, query, search_scope=scope, attributes=attributes, paged_size=page, paged_cookie=cookie)
         except LDAPException as e:
             if out:
                 break
@@ -363,6 +375,33 @@ def list_groups(d: Directory, search: str = "", limit: int = 400) -> list[dict]:
     return sorted((g for g in out if g["n"]), key=lambda g: g["n"].lower())
 
 
+def find_groups(d: Directory, search: str = "", limit: int = 20) -> list[dict]:
+    """2.5b: the groups whose name starts with this text, then those that hold it, for a list under a box while someone types.
+
+    Light: the name only, never the members (list_groups counts them, for Groups and rights).
+    """
+    name = "sAMAccountName" if d.is_ad else "cn"
+    safe = escape_filter_chars(search.strip())
+    out: dict[str, dict] = {}
+    with service(d) as conn:
+        for text in ([f"{safe}*", f"*{safe}*"] if safe else ["*"]):
+            for g in _search(conn, d.base, f"(&{_group_filter(d)}({name}={text}))", [name], limit=limit, page=limit):
+                parent = re.split(r"(?<!\\),", g["dn"], maxsplit=1)[1] if "," in g["dn"] else ""
+                if _one(g, name):
+                    out.setdefault(_one(g, name).lower(), {"n": _one(g, name), "ou": rdn(parent) or parent, "first": text[0] != "*" or not safe})
+            if len(out) >= limit:
+                break
+    return [{"n": g["n"], "ou": g["ou"]} for g in sorted(out.values(), key=lambda g: (not g["first"], g["n"].lower()))[:limit]]
+
+
+def group_named(d: Directory, name: str) -> str:
+    """2.5b: the name of this group as the directory writes it, or "" when there is none."""
+    attr = "sAMAccountName" if d.is_ad else "cn"
+    with service(d) as conn:
+        found = _search(conn, d.base, f"(&{_group_filter(d)}({attr}={escape_filter_chars(name.strip())}))", [attr], limit=1, page=1)
+    return _one(found[0], attr) if found else ""
+
+
 def people_in(d: Directory, groups: list[str]) -> list[dict]:
     """Everyone in these groups, with their login, status and all their groups. Used by the export."""
     name = "sAMAccountName" if d.is_ad else "cn"
@@ -407,18 +446,24 @@ def test(d: Directory) -> list[dict]:
     if not servers:
         steps[0].update(s="Add a server first", ok=False)
         return steps
+    user = d.config.get("user", "").strip()
+    known = bool(user and d.password) or not (user or d.is_ad)  # an LDAP server may let anyone read, AD does not
     reached, trusted, signed = [], [], []
     for host, port in servers:
         try:
-            _open(d, host, port, d.config.get("user", ""), d.password).unbind()
-            reached.append(None), trusted.append(None), signed.append(None)
+            _open(d, host, port, user if known else "", d.password if known else "").unbind()
+            reached.append(None), trusted.append(None)
+            signed.append(None if known else "Type the service account and its password")  # 2.5b: the servers are tried without them
         except LDAPInvalidCredentialsResult as e:
             reached.append(None), trusted.append(None), signed.append(f"{host}: {_why(e)}")
         except (LDAPException, OSError, ssl.SSLError, ValueError) as e:
             why = _why(e)
             (trusted if "certificate" in why else reached).append(f"{host}: {why}")
+        except Exception as e:  # 2.5b: a test says what went wrong, whatever it is; the log has the rest
+            log.exception("Test of the directory %s, server %s", d.name, host)
+            reached.append(f"{host}: {_unexpected(e)}")
     for step, result in zip(steps[:3], (reached, trusted, signed), strict=True):  # 2.4f: the fourth step, the search, comes after
-        bad = [r for r in result if r]
+        bad = list(dict.fromkeys(r for r in result if r))
         if bad:
             step.update(s="; ".join(bad), ok=False)
         elif result:
@@ -433,4 +478,7 @@ def test(d: Directory) -> list[dict]:
             steps[3].update(s=f"{len(users)} people and {len(groups)} groups found" if users and groups else "Nothing found. Check the search base.", ok=bool(users and groups))
         except DirectoryProblem as e:
             steps[3].update(s=str(e), ok=False)
+        except Exception as e:  # 2.5b: as above
+            log.exception("Test of the directory %s, its search", d.name)
+            steps[3].update(s=_unexpected(e), ok=False)
     return steps

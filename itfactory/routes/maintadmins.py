@@ -12,12 +12,14 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
+from .. import directory
 from ..core import EMERGENCY, Ctx, Stop, maint, maint_group, put_setting
 from ..tables import Directory, LocalAccount, PersonCode, Session
-from .sign_in import hasher
+from .sign_in import hasher, open_directory
 
 router = APIRouter(prefix="/api")
 NAME = re.compile(r"^[a-z][a-z0-9.-]{1,30}$")
+LDAP_TYPES = (directory.AD, directory.LDAP)
 EASY = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
 
 
@@ -29,7 +31,7 @@ def _last(c: Ctx, person: str) -> str:
 def view(c: Ctx) -> dict:
     """The group, the directories it may come from, the local accounts."""
     g = maint_group(c.s)
-    dirs = [{"id": d.id, "name": d.name, "groups": sorted(d.config.get("seen", []))[:300]} for d in c.s.scalars(select(Directory).order_by(Directory.name)) if d.type in ("Active Directory", "LDAP")]
+    dirs = [{"id": d.id, "name": d.name} for d in c.s.scalars(select(Directory).order_by(Directory.name)) if d.type in LDAP_TYPES]
     locals_ = [{"name": f"{a.name}@local", "on": a.on, "code": bool((pc := c.s.get(PersonCode, f"{a.name}@local")) and pc.on), "by": a.by, "at": a.at.isoformat(timespec="minutes"),
                 "last": _last(c, f"{a.name}@local")} for a in c.s.scalars(select(LocalAccount).order_by(LocalAccount.name))]
     return {"group": g, "dirs": dirs, "locals": locals_, "me": c.me, "emergencyLast": _last(c, EMERGENCY)}
@@ -39,6 +41,29 @@ def view(c: Ctx) -> dict:
 def get_view(c: Ctx = Depends(maint)):
     """Maintenance admins: GET /api/maint-admins. Maintenance admins only."""
     return view(c)
+
+
+def _ldap(c: Ctx, dir_id: str) -> Directory:
+    d = c.s.get(Directory, dir_id)
+    if d is None or d.type not in LDAP_TYPES:
+        raise Stop(400, "Choose a directory.")
+    return d
+
+
+@router.get("/maint-admins/groups")
+def find_groups(dir: str = "", q: str = "", c: Ctx = Depends(maint)):
+    """Find a group in the directory while its name is typed: GET /api/maint-admins/groups. Maintenance admins only.
+
+    2.5b: until 2.5a the page offered only the groups seen in SAML and OpenID sign-ins, so none of an Active Directory
+    (Jerem, 18 December 17:14).
+    """
+    d = _ldap(c, dir[:32])
+    opened = open_directory(c.s, d)
+    c.s.commit()
+    try:
+        return {"groups": directory.find_groups(opened, q[:100])}
+    except directory.DirectoryProblem as e:
+        raise Stop(503, f"{d.name} cannot be read. {e}") from None
 
 
 class GroupIn(BaseModel):
@@ -54,19 +79,24 @@ def set_group(body: GroupIn, c: Ctx = Depends(maint)):
     Whoever changes it must still be a maintenance admin after it (a local account, or in the new group).
     Activity: "Maintenance group changed".
     """
-    d = c.s.get(Directory, body.dir)
-    if d is None or d.type not in ("Active Directory", "LDAP"):
-        raise Stop(400, "Choose a directory.")
-    name = body.name.strip()
+    d = _ldap(c, body.dir)
+    name, unread = body.name.strip(), ""
+    try:  # 2.5b: a name with a mistake gave a group nobody is in
+        real = directory.group_named(open_directory(c.s, d), name)
+        if not real:
+            raise Stop(400, f"There is no group named {name} in {d.name}. Choose it in the list.")
+        name = real
+    except directory.DirectoryProblem:
+        unread = f"{d.name} does not answer: the name of the group was not checked."
     old = maint_group(c.s)
     new = {"dir": d.id, "name": name}
     mine = {g.partition("|")[2].lower() for g in c.groups if g.startswith(d.id + "|")}
     if c.row.dir_id != "local" and (c.row.dir_id != d.id or name.lower() not in mine):
         raise Stop(409, f"You are not in {name}: you would no longer be a maintenance admin. Sign in with a local account to choose another group.")
     put_setting(c.s, "maintgroup", new)
-    c.audit("Maintenance group changed", f"{d.name}\\{name}", f"before: {old.get('name') or 'none'}")
+    c.audit("Maintenance group changed", f"{d.name}\\{name}", f"before: {old.get('name') or 'none'}" + ("; not checked in the directory" if unread else ""))
     c.s.commit()
-    return view(c)
+    return {**view(c), "unread": unread}
 
 
 class LocalIn(BaseModel):

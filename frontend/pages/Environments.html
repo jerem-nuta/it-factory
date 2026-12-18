@@ -90,7 +90,7 @@
 <sc-if value="{{ editing }}">
 <div style="display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 24px; line-height: 1.2; letter-spacing: -0.02em">{{ formTitle }}</h2>
 <div style="display: flex; flex-direction: column; gap: 6px"><label for="nf" style="font-weight: 500">Server name</label><input id="nf" type="text" value="{{ cur.f }}" onChange="{{ onF }}" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; font-size: 14px; color: #101a3a; background: #ffffff; border: 1px solid #8a94b3; border-radius: 12px; font-family: 'JetBrains Mono', Consolas, monospace"></div>
-<div style="display: flex; flex-direction: column; gap: 6px"><label for="nip" style="font-weight: 500">IP addresses</label><input id="nip" type="text" value="{{ cur.ip }}" onChange="{{ onIp }}" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; font-size: 14px; color: #101a3a; background: #ffffff; border: 1px solid #8a94b3; border-radius: 12px; font-family: 'JetBrains Mono', Consolas, monospace"></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="nip" style="font-weight: 500">IP addresses</label>{{ curIps }}</div>
 <div style="display: flex; flex-direction: column; gap: 6px"><label for="nenv" style="font-weight: 500">Environment</label><select id="nenv" value="{{ cur.env }}" onChange="{{ onEnv }}" style="width: 100%; min-height: 46px; box-sizing: border-box; padding: 0 14px; font: inherit; color: #101a3a; background: #ffffff; border: 1px solid #8a94b3; border-radius: 12px"><sc-for list="{{ envNames }}" as="o"><option>{{ o }}</option></sc-for></select></div></div>
 </sc-if>
 <div style="display: flex; flex-direction: column; gap: 10px">

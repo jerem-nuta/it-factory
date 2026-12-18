@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from itfactory import db, directory
+from itfactory import crypto, db, directory
 from itfactory.tables import Directory
 
 AD_BODY = {"id": DIR, "name": "lab.test", "type": "Active Directory", "servers": ["dc1.lab.test", "dc2.lab.test"], "enc": "LDAPS",
@@ -74,7 +74,12 @@ def test_a_refused_certificate_is_said_not_a_500(admin, monkeypatch):
 
 def test_the_line_in_the_list_of_directories(admin, played):
     with db.session() as s:
-        s.get(Directory, DIR).config = {"servers": ["dc1.lab.test"], "enc": "LDAPS", "user": "svc-it-factory@lab.test"}
+        d = s.get(Directory, DIR)
+        d.config = {"servers": ["dc1.lab.test"], "enc": "LDAPS", "user": "svc-it-factory@lab.test"}
+        s.commit()
+        r = admin.get(f"/api/dirs/{DIR}/status")
+        assert r.json() == {"status": "Type the service account and its password"}  # 2.5b: saved without its password
+        d.secret = crypto.box().seal("played", f"directory:{DIR}")
         s.commit()
     r = admin.get(f"/api/dirs/{DIR}/status")
     assert r.status_code == 200, r.text
