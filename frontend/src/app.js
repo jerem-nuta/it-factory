@@ -568,6 +568,14 @@ function genPw(len = 24, sym = true) {
 }
 const color = (p) => Array.from(p || '').map((c) => ({ c, k: /[0-9]/.test(c) ? '#2346e8' : /[A-Za-z]/.test(c) ? '#101a3a' : '#a34700' }));
 const stepList = (steps) => steps.map((x) => ({ t: x.t, s: x.s, k: x.ok === true ? '#0b6b4a' : x.ok === false ? '#9b1219' : '#6b5552' }));
+// 2.4f: the first server of a directory whose certificate IT Factory does not trust, as address:port, for "Look at its
+// certificates". StartTLS starts on the LDAP port: its certificates are read on 636, where a domain controller sends the same.
+const untrustedAt = (text, d) => {
+  const m = /([A-Za-z0-9._-]+): its certificate is not signed by a trusted CA/.exec(text || '');
+  if (!m) return '';
+  const set = ((d && d.servers) || []).map((x) => String(x).trim()).find((x) => x.split(':')[0].toLowerCase() === m[1].toLowerCase());
+  return set && set.includes(':') && d.enc !== 'StartTLS' ? set : m[1] + ':636';
+};
 
 // ---------- base
 // ---------- teams, approvals, projects: the server decides, these only say it in words
@@ -2541,6 +2549,7 @@ class Connection extends Base {
     const names = sso
       ? ['Reach the provider', 'Check its certificate', 'Read its settings']
       : ['Reach every server', 'Check their certificates', 'Sign in with the service account', 'Find users and groups'];
+    const certAt = sso ? '' : untrustedAt((s.steps || []).map((x) => x.s).join('; '), d);
     return {
       title: this.isNew ? 'New directory' : d.name,
       type: d.type,
@@ -2598,6 +2607,9 @@ class Connection extends Base {
       backUrl: at + (d.type === 'SAML' ? '/acs' : '/callback'),
       spId: at,
       steps: stepList(s.steps || names.map((t) => ({ t, s: s.testing ? 'Testing' : 'Not tested', ok: null }))),
+      certErr: !!certAt,
+      // in a new tab: this form, its password included, stays as typed
+      lookCerts: () => window.open(tabHref('#CertAdmin/' + encodeURIComponent(certAt)), '_blank', 'noopener'),
       test: () => this.test(),
       testing: s.testing,
       testLabel: s.testing ? 'Testing' : s.steps ? 'Test again' : 'Test connection',
@@ -2651,8 +2663,17 @@ class Groups extends Base {
       ous = uniq(s.list.map((g) => g.ou).filter(Boolean)).sort(),
       shown = s.list.filter((g) => (s.ou === 'all' || g.ou === s.ou) && (!q || g.n.toLowerCase().includes(q))),
       sel = s.list.find((g) => g.n === s.sel),
-      cur = sel ? s.map[key(sel.n)] || '' : '';
+      cur = sel ? s.map[key(sel.n)] || '' : '',
+      certAt = untrustedAt(
+        s.gErr,
+        S.dirs.find((x) => x.id === s.dir),
+      );
     return {
+      certErr: !!certAt,
+      lookCerts: () => {
+        S.trustAddr = certAt;
+        go('CertAdmin');
+      },
       dir: s.dir,
       q: s.q,
       noAdmin: !Object.values(s.map).includes('Admin'),
@@ -13760,7 +13781,9 @@ class FirstStart extends Base {
   }
   async read() {
     try {
-      this.setState({ d: await call('GET', '/api/first-start') });
+      const d = await call('GET', '/api/first-start');
+      S.fsSteps = d.steps; // 2.4f: for the way back from the page a step opens
+      this.setState({ d });
     } catch (e) {
       toast(e.message);
     }
@@ -19402,6 +19425,7 @@ class App extends React.Component {
         }
       });
     if (p === 'CompPage' && a) S.compId = a;
+    if (p === 'CertAdmin' && a) S.trustAddr = a; // 2.4f: opened by "Look at its certificates" of a directory, in a new tab
     if (p === 'DepMap') {
       S.focus = a ? { id: a, lv: ['1', '2', 'all'].includes(b) ? b : '1' } : null;
       if (a) {
@@ -19457,7 +19481,16 @@ class App extends React.Component {
     });
   }
   move() {
-    const page = this.read();
+    const from = this.state.page,
+      page = this.read();
+    // 2.4f: a page that a step of First start opened shows the way back (Jerem, 18 December 12:43)
+    if (page === 'FirstStart') S.fsBack = null;
+    else if (from === 'FirstStart' && S.fsSteps) {
+      const on = (x) => x.page === page || x.page2 === page,
+        i = S.fsSteps.findIndex((x) => !x.done && on(x)),
+        j = i >= 0 ? i : S.fsSteps.findIndex(on);
+      if (j >= 0) S.fsBack = { n: j + 1, title: S.fsSteps[j].title };
+    }
     this.setState({ page, n: this.state.n + 1 });
     window.scrollTo(0, 0);
   }
@@ -19489,6 +19522,17 @@ class App extends React.Component {
             h('button', { type: 'button', onClick: () => act('PUT', '/api/maintenance', { on: false, mode: m.mode, msg: m.msg }, 'Maintenance is off') }, 'Turn off'),
         ),
       S.ready && !S.closed && roBanner(S.ro, go, !!(S.mv && S.mv.on)), // 2.4b: a read-only server's banner; the alarms of the read-only servers on the primary
+      S.ready &&
+        !S.closed &&
+        admin &&
+        S.fsBack &&
+        p !== 'FirstStart' &&
+        h(
+          'div',
+          { className: 'maint', role: 'status', style: { background: '#eef2f7', color: '#1f3a5a' } },
+          h('span', null, h('strong', null, 'First start, step ' + S.fsBack.n + ': '), S.fsBack.title + '.'),
+          h('button', { type: 'button', onClick: () => go('FirstStart') }, 'Back to First start'),
+        ),
       S.ready &&
         !S.closed &&
         adBanner() &&

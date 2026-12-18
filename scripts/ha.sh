@@ -89,6 +89,13 @@ $(if [ $# -gt 0 ]; then
 CONF
 }
 
+# The VRRP password: Keepalived takes 8 characters at most, and its config test refuses a longer one. 2.3a to 2.4e wrote 12
+# (found on Jerem's first server, 18 December): an existing one is cut to its first 8, the same on every server.
+vrrp_pass() {
+  local p=${1:-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')}
+  echo "${p:0:8}"
+}
+
 check_script() {
   install -d -m 755 "$(dirname "$CHECK")"
   cat > "$CHECK" <<'CHK'
@@ -116,7 +123,7 @@ vip() {
   command -v keepalived >/dev/null || dnf -y -q install keepalived || die "Keepalived could not be installed: check the lab mirror (dnf repolist)."
   # shellcheck source=/dev/null
   if [ -f "$SECRET" ]; then . "$SECRET"; fi
-  pass=${VIP_PASS:-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')}
+  pass=$(vrrp_pass "${VIP_PASS:-}")
   port=$(get HTTP_PORT); port=${port:-80}
   prio=${want_prio:-${VIP_PRIORITY:-150}}
   if [ "$want_peers" = unset ]; then peers=${VIP_PEERS:-}; else peers=$want_peers; fi

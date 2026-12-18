@@ -87,7 +87,8 @@ def wipe(connection) -> None:
 def _explain(e: Exception) -> str:
     t = str(getattr(e, "orig", e) or e).lower()
     if "certificate verify failed" in t or "root certificate" in t:
-        return "Its certificate is not signed by a trusted CA. Publish that CA under Certificates first."
+        # 2.4f: PostgreSQL wants the whole chain, up to a root CA: a published sub CA alone is not enough for it
+        return "Its certificate is not signed by a trusted CA. Publish its root CA under Certificates first (a sub CA alone is not enough here)."
     if "does not match host name" in t or "hostname" in t and "match" in t:
         return "Its certificate is for another name."
     if "does not support ssl" in t or "server does not support" in t:

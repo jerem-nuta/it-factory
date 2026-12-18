@@ -140,3 +140,16 @@ def test_check_reads_the_rights(admin, samba):
     assert all(x["ok"] for x in r["lines"]), r["lines"]
     assert [x["ok"] for x in r["ous"]] == [True, False]
     assert r["ous"][1]["cmd"].startswith('dsacls "OU=Admin accounts,DC=lab,DC=test" /I:S /G "svc-it-factory-reset@lab.test:CA;Reset Password;user"')
+
+
+def test_test_connection_on_the_real_domain(admin, samba):
+    """2.4f: Test connection pressed on a real AD (it ended in a 500 from 2.2 to 2.4e), then the line of the list of directories."""
+    body = {"id": DIR, "name": "lab.test", "type": "Active Directory", "servers": ["dc1.lab.test"], "enc": "LDAPS", "user": "svc-it-factory@lab.test",
+            "password": "ItfRead-Lab-Pass-2026!"}
+    steps = admin.post("/api/dirs/test", json=body).json()["steps"]
+    assert [x["ok"] for x in steps] == [True, True, True, True], steps
+    assert steps[3]["s"].endswith("groups found")
+    assert admin.get(f"/api/dirs/{DIR}/status").json() == {"status": "The server answers"}
+    body["password"] = "Wrong-Pass-2026!"
+    steps = admin.post("/api/dirs/test", json=body).json()["steps"]
+    assert steps[2] == {"t": "Sign in with the service account", "s": "dc1.lab.test: it refused the service account or its password", "ok": False}

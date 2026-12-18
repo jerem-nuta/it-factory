@@ -9,7 +9,10 @@ import time
 from ldap3 import BASE, NONE, SUBTREE, Connection, Server, Tls
 from ldap3.core.exceptions import (LDAPBindError, LDAPCertificateError, LDAPException, LDAPInvalidCredentialsResult,
                                    LDAPSocketOpenError, LDAPStartTLSError)
+from ldap3.core.tls import check_hostname
 from ldap3.utils.conv import escape_filter_chars
+
+from . import web
 
 TIMEOUT = 5
 AD, LDAP = "Active Directory", "LDAP"
@@ -79,8 +82,25 @@ class Directory:
         return sorted(out, key=lambda s: time.monotonic() - _down.get(f"{s[0]}:{s[1]}", -1e9) < 60)
 
 
+class _Tls(Tls):
+    """ldap3's TLS, with the certificate check of every other call of IT Factory (web.tls).
+
+    The system CAs and the published ones, where a published sub CA is enough. 2.4f: ldap3 built its own check, which also
+    wanted the root CA above a sub CA, so the directory failed while Certificates said "Calls to it will work" (Jerem's first
+    install, 18 December 13:02).
+    """
+
+    def wrap_socket(self, connection, do_handshake=False):
+        ctx = web.tls(self.ca_certs_data or "")
+        ctx.check_hostname = False  # ldap3 checks the name just below, as it always did
+        wrapped = ctx.wrap_socket(connection.socket, server_side=False, do_handshake_on_connect=do_handshake, server_hostname=self.sni)
+        if do_handshake:
+            check_hostname(wrapped, connection.server.host, self.valid_names)
+        connection.socket = wrapped
+
+
 def _open(d: Directory, host: str, port: int, user: str, password: str, write: bool = False) -> Connection:
-    tls = Tls(validate=ssl.CERT_REQUIRED, version=ssl.PROTOCOL_TLS_CLIENT, ca_certs_data=d.ca or None, sni=host)
+    tls = _Tls(validate=ssl.CERT_REQUIRED, ca_certs_data=d.ca or None, sni=host)
     server = Server(host, port=port, use_ssl=not d.starttls, tls=tls, get_info=NONE, connect_timeout=TIMEOUT)
     c = Connection(server, user=user, password=password, receive_timeout=TIMEOUT * 2, raise_exceptions=True, read_only=not write,
                    auto_referrals=False, client_strategy="SYNC")
@@ -397,7 +417,7 @@ def test(d: Directory) -> list[dict]:
         except (LDAPException, OSError, ssl.SSLError, ValueError) as e:
             why = _why(e)
             (trusted if "certificate" in why else reached).append(f"{host}: {why}")
-    for step, result in zip(steps, (reached, trusted, signed), strict=True):
+    for step, result in zip(steps[:3], (reached, trusted, signed), strict=True):  # 2.4f: the fourth step, the search, comes after
         bad = [r for r in result if r]
         if bad:
             step.update(s="; ".join(bad), ok=False)
