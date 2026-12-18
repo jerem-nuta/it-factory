@@ -3,7 +3,7 @@ import struct
 import zlib
 
 import pytest
-from conftest import DIR, PEOPLE, Browser, sql
+from conftest import DIR, PEOPLE, sql
 
 from itfactory import pictures
 
@@ -84,17 +84,14 @@ def test_sign_in_page_settings(admin, user, anyone):
 
 
 def test_notice_must_be_accepted(admin, anyone):
+    """2.5d: once for each person, see test_2_5d_notice.py. A script, or a page of 2.5c still open, accepts it in the same call."""
     assert save(admin, notice="Authorized use only.", accept=True).status_code == 200
     r = anyone.post("/api/login", json={"dir": DIR, "user": "bob", "password": PEOPLE["bob"][0]})
-    assert r.status_code == 400 and "I have read and accept this notice" in r.json()["error"]
+    assert r.status_code == 200 and r.json() == {"notice": "Authorized use only."} and anyone.get("/api/state").status_code == 401
     r = anyone.post("/api/login", json={"dir": DIR, "user": "bob", "password": PEOPLE["bob"][0], "accepted": True})
-    assert r.status_code == 200
+    assert r.status_code == 200 and anyone.get("/api/state").status_code == 200
     rows = admin.get("/api/audit", params={"q": "bob"}).json()["rows"]
-    assert next(x for x in rows if x["action"] == "Signed in")["detail"] == "User, notice accepted"
-    # sign-in through a provider must say so too
-    sso = Browser().get(f"/sso/{DIR}/start", follow_redirects=False)
-    assert sso.status_code in (302, 303) and "itfactory_message" in sso.headers.get("set-cookie", "")
-    assert "accept" in sso.headers.get("set-cookie", "").lower()
+    assert next(x for x in rows if x["action"] == "Signed in")["detail"] == "User" and any(x["action"] == "Notice accepted" for x in rows)
 
 
 # ---------- VPCs

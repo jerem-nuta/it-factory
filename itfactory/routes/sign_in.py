@@ -16,8 +16,7 @@ from .. import config, crypto, db, directory, sso, state, totp, web
 from ..core import (EMERGENCY, Ctx, Stop, check_caller, client_ip, count, failed, find_session, general, get_setting, in_maint_group, put_setting, record, role_for, rules,
                     signed_in, start_session, succeeded, wait_before)
 from ..tables import Directory, PendingSignIn, PersonCode, SsoState, now
-from . import adpasswords
-from .look import must_accept
+from . import adpasswords, look
 
 router = APIRouter()
 hasher = PasswordHasher()
@@ -40,7 +39,7 @@ class Login(BaseModel):
     dir: str = Field(max_length=32)
     user: str = Field(min_length=1, max_length=320)
     password: str = Field(min_length=1, max_length=1024)
-    accepted: bool = False  # the notice of the sign-in page, when people must accept it
+    accepted: bool = False  # a script, or a page of 2.5c still open: the notice of the sign-in page is accepted in the same call
 
 
 @router.get("/api/public")
@@ -52,13 +51,10 @@ def public():
 
 @router.post("/api/login")
 def login(body: Login, request: Request, response: Response):
-    """Login: POST /api/login."""
+    """Login: POST /api/login. {"role"} when it is done; else what is missing: {"notice"}, {"code"} or {"change"}."""
     check_caller(request)
     ip, user = client_ip(request), body.user.strip()
     with db.session() as s:
-        notice = must_accept(s)
-        if notice and not body.accepted:
-            raise Stop(400, "Tick “I have read and accept this notice” first.")
         d = None if body.dir == "local" else s.get(Directory, body.dir)
         if body.dir != "local" and (d is None or not d.on or d.type not in (directory.AD, directory.LDAP)):
             raise Stop(400, "Choose a directory.")
@@ -120,11 +116,21 @@ def login(body: Login, request: Request, response: Response):
             count(s, typed, way, "wrong_password", ip)
             s.commit()
             raise Stop(401, WRONG)
-        return _go_on(s, request, response, found, body.dir, d, name, ip, typed, way, where, notice)
+        return _go_on(s, request, response, found, body.dir, d, name, ip, way, where, body.accepted)
 
 
-def _go_on(s, request: Request, response: Response, found: dict, dir_id: str, d, name: str, ip: str, typed: str, way: str, where: str, notice) -> dict:
-    """The end of a sign-in once the password is right: the right, the phone code, then the session."""
+def _wait(s, request: Request, response: Response, p: PendingSignIn) -> None:
+    """The password was right and something is missing, the notice or the phone code: five minutes to give it, with this cookie only."""
+    token = secrets.token_urlsafe(32)
+    s.execute(delete(PendingSignIn).where(PendingSignIn.created < now() - PENDING))
+    p.token = crypto.box().token_hash(token)
+    s.add(p)
+    s.commit()
+    response.set_cookie(PENDING_COOKIE, token, max_age=int(PENDING.total_seconds()), httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/api/login")
+
+
+def _go_on(s, request: Request, response: Response, found: dict, dir_id: str, d, name: str, ip: str, way: str, where: str, accepted: bool) -> dict:
+    """The end of a sign-in once the password is right: the right, the notice (once for each text), the phone code, then the session."""
     groups = [f"{dir_id}|{g}" for g in found["groups"]]
     role = role_for(s, found["id"], dir_id, groups)
     if role is None:
@@ -133,29 +139,59 @@ def _go_on(s, request: Request, response: Response, found: dict, dir_id: str, d,
         count(s, found["id"], way, "no_right", ip)
         s.commit()
         raise Stop(403, NO_RIGHT)
-    if d is not None and d.type == directory.AD:
-        adpasswords.remember_end(s, found["id"], found.get("ends"))  # 2.2: for the banner before the password ends
+    if d is not None and d.type == directory.AD and "ends" in found:
+        adpasswords.remember_end(s, found["id"], found["ends"])  # 2.2: for the banner before the password ends
+    notice = look.to_accept(s, found["id"])
+    if notice and not accepted:  # 2.5d: read and accepted on its own page, then POST /api/login/accept comes back here
+        _wait(s, request, response, PendingSignIn(person=found["id"], name=found["name"][:200], attempt=name, dir_id=dir_id, groups=groups, way=way))
+        return {"notice": notice}
+    if notice:
+        look.accept(s, found["id"])
+        record(s, found["id"], ip, "Notice accepted", where, "the notice of the sign-in page, as it is today")
     need = code_needed(s, found["id"], role, way, in_maint_group(s, dir_id, groups))
     if need:
         # The password was right; the name stays counted until the code is right too.
-        token = secrets.token_urlsafe(32)
-        s.execute(delete(PendingSignIn).where(PendingSignIn.created < now() - PENDING))
-        p = PendingSignIn(token=crypto.box().token_hash(token), person=found["id"], name=found["name"][:200], attempt=name, dir_id=dir_id, groups=groups, way=way)
+        p = PendingSignIn(person=found["id"], name=found["name"][:200], attempt=name, dir_id=dir_id, groups=groups, way=way)
         out = {"code": need}
         if need == "setup":
             secret = totp.new_secret()
             p.secret = crypto.box().seal(secret, "pending_sign_in.secret")
             out |= {"key": secret, "uri": totp.uri(secret, found["id"], general(s)["name"])}
-        s.add(p)
-        s.commit()
-        response.set_cookie(PENDING_COOKIE, token, max_age=int(PENDING.total_seconds()), httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/api/login")
+        _wait(s, request, response, p)
         return out
     succeeded(s, name)
     start_session(s, response, request, found["id"], found["name"], dir_id, groups)
-    record(s, found["id"], ip, "Emergency sign-in" if found["id"] == EMERGENCY else "Signed in", where, role + (", notice accepted" if notice else ""))
+    record(s, found["id"], ip, "Emergency sign-in" if found["id"] == EMERGENCY else "Signed in", where, role)
     count(s, found["id"], way, "ok", ip)
     s.commit()
     return {"role": role}
+
+
+def _pending(s, request: Request) -> PendingSignIn:
+    """The sign-in this browser began: its password was right, less than five minutes ago."""
+    token = request.cookies.get(PENDING_COOKIE, "")
+    p = s.get(PendingSignIn, crypto.box().token_hash(token)) if token else None
+    if p is None or now() - p.created > PENDING:
+        raise Stop(401, "This sign-in took too long. Enter your password again.", again=True)
+    return p
+
+
+@router.post("/api/login/accept")
+def login_accept(request: Request, response: Response):
+    """The notice is accepted: POST /api/login/accept, after the right password. Kept with the person: not asked again until its text changes.
+
+    Activity: "Notice accepted". The answer is the one of POST /api/login: signed in, or the phone code is still asked.
+    """
+    check_caller(request)
+    ip = client_ip(request)
+    with db.session() as s:
+        p = _pending(s, request)
+        d = s.get(Directory, p.dir_id)
+        where = d.name if d else "emergency account" if p.person == EMERGENCY else "local account"
+        found = {"id": p.person, "name": p.name, "groups": [g.partition("|")[2] for g in p.groups]}
+        s.delete(p)
+        response.delete_cookie(PENDING_COOKIE, path="/api/login")
+        return _go_on(s, request, response, found, p.dir_id, d, p.attempt, ip, p.way, where, True)
 
 
 class NewPasswordIn(Login):
@@ -177,9 +213,6 @@ def login_new_password(body: NewPasswordIn, request: Request, response: Response
     with db.session() as s:
         if not adpasswords.cfg(s).get("expired"):
             raise Stop(404, "Changing an expired password here is not turned on. Change it in Windows, then sign in again.")
-        notice = must_accept(s)
-        if notice and not body.accepted:
-            raise Stop(400, "Tick “I have read and accept this notice” first.")
         d = s.get(Directory, body.dir)
         if d is None or not d.on or d.type != directory.AD:
             raise Stop(400, "Choose a directory.")
@@ -225,7 +258,7 @@ def login_new_password(body: NewPasswordIn, request: Request, response: Response
                 found = None
             if found is None:  # AD may need a moment on another domain controller
                 raise Stop(409, "Your password is changed. Sign in again with the new one.")
-        return _go_on(s, request, response, found, body.dir, d, name, ip, typed, way, where, notice)
+        return _go_on(s, request, response, found, body.dir, d, name, ip, way, where, body.accepted)
 
 
 def code_needed(s, person: str, role: str, way: str, person_in_maint: bool = False) -> str:
@@ -257,12 +290,11 @@ def login_code(body: CodeIn, request: Request, response: Response):
     When the code was set up during this sign-in, the answer holds the recovery codes, shown once.
     """
     check_caller(request)
-    ip, token = client_ip(request), request.cookies.get(PENDING_COOKIE, "")
-    box = crypto.box()
+    ip, box = client_ip(request), crypto.box()
     with db.session() as s:
-        p = s.get(PendingSignIn, box.token_hash(token)) if token else None
-        if p is None or now() - p.created > PENDING:
-            raise Stop(401, "This sign-in took too long. Enter your password again.", again=True)
+        p = _pending(s, request)
+        if not config.READONLY and look.to_accept(s, p.person):  # the page asks the notice first; a read-only server keeps nothing, and asked it just before
+            raise Stop(401, "Accept the notice first. Enter your password again.", again=True)
         d = s.get(Directory, p.dir_id)
         where = d.name if d else p.dir_id
         wait = wait_before(s, p.attempt, ip)
@@ -367,10 +399,8 @@ def _back(request: Request, message: str) -> RedirectResponse:
 
 @router.get("/sso/{dir_id}/start")
 def sso_start(dir_id: str, request: Request, accepted: str = ""):
-    """Sso start: GET /sso/{dir_id}/start."""
+    """Sso start: GET /sso/{dir_id}/start. accepted: sent by a page of 2.5c still open; since 2.5d the notice comes after the provider."""
     with db.session() as s:
-        if must_accept(s) and accepted != "1":
-            return _back(request, "Tick “I have read and accept this notice” first.")
         d = _provider(s, dir_id)
         state_id = secrets.token_urlsafe(24)
         try:
@@ -424,6 +454,11 @@ def _finish(request: Request, dir_id: str, state_id: str, check) -> RedirectResp
             count(s, person, WAYS[d.type], "no_right", ip)
             s.commit()
             return _back(request, NO_RIGHT)
+        if look.to_accept(s, person):  # 2.5d: once, before anything opens: the page Notice, then POST /api/login/accept
+            out = RedirectResponse("/#Notice", status_code=303)
+            _wait(s, request, out, PendingSignIn(person=person, name=found["name"][:200], attempt=f"{dir_id}|{login}", dir_id=dir_id, groups=groups, way=WAYS[d.type]))
+            out.delete_cookie("itfactory_sso", path="/sso")
+            return out
         out = RedirectResponse("/#Main", status_code=303)
         start_session(s, out, request, person, found["name"], dir_id, groups)
         record(s, person, ip, "Signed in", d.name, role)

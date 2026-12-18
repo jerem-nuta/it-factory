@@ -5,7 +5,7 @@ from conftest import APP
 from fastapi.routing import APIRoute
 from itfactory import core
 
-OPEN = {"GET /api/public", "POST /api/login", "POST /api/login/code", "POST /api/logout",
+OPEN = {"GET /api/public", "POST /api/login", "POST /api/login/code", "POST /api/login/accept", "POST /api/logout",
         "POST /api/login/new-password",  # 2.2: an expired AD password changed at sign-in; AD checks the current one
         # 2.4b: a read-only server asks and reports, signed with its identity key; its locked page, and the key shares typed there
         "POST /api/readonly/ask", "POST /api/readonly/status", "GET /api/readonly/here", "POST /api/readonly/here/share"}

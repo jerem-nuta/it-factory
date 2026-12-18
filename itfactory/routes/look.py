@@ -1,4 +1,4 @@
-"""General settings, Sign-in page: a picture or the usual characters, a logo, a welcome text, and a notice that people may have to accept before they sign in (system use notice, NIST 800-53 AC-8).
+"""General settings, Sign-in page: a picture or the usual characters, a logo, a welcome text, and a notice that people may have to accept before anything opens (system use notice, NIST 800-53 AC-8).
 
 The pictures are served by IT Factory itself, so the sign-in page still loads nothing from outside.
 """
@@ -6,12 +6,12 @@ The pictures are served by IT Factory itself, so the sign-in page still loads no
 import hashlib
 
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from .. import pictures
-from ..core import Ctx, Stop, admin, get_setting, put_setting
-from ..tables import Audit, Directory, LookFile, Setting, now
+from ..core import EMERGENCY, Ctx, Stop, admin, get_setting, put_setting
+from ..tables import Audit, Directory, LookFile, Person, Setting, now
 
 router = APIRouter()
 LIMITS = {"pic": (2 * 1024 * 1024, "2 MB"), "logo": (300 * 1024, "300 KB")}
@@ -48,12 +48,40 @@ def look_admin(s) -> dict:
     """The same, with the names and sizes of the pictures and the default texts, for General settings."""
     files = {f.kind: f for f in s.scalars(select(LookFile))}
     about = lambda f: f"{f.name}, {f.width} × {f.height} pixels, {max(1, round(len(f.data) / 1024))} KB" if f else ""  # noqa: E731
-    return {**look(s), "picName": about(files.get("pic")), "logoName": about(files.get("logo")), "first": FIRST}
+    v = look(s)
+    said = s.scalar(select(func.count()).where(Person.prefs["notice"]["h"].astext == _mark(v["notice"]))) if v["accept"] else 0
+    return {**v, "picName": about(files.get("pic")), "logoName": about(files.get("logo")), "first": FIRST, "said": said}
 
 
-def must_accept(s) -> bool:
-    """Whether people must accept the notice of the sign-in page before signing in."""
-    return look(s)["accept"]
+# 2.5d (Jerem, 18 December 20:34: "Once someone accepts the disclaimer you don't have to keep it no ?"): each person accepts the notice once,
+# after the right password and before anything opens, and once more when an admin changes its text. Until 2.5c: a tick at each sign-in.
+
+def _mark(text: str) -> str:
+    """Which text was accepted."""
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def to_accept(s, person: str) -> str:
+    """The notice this person still has to accept; nothing once it is done."""
+    v = look(s)
+    if not v["accept"]:
+        return ""
+    p = s.get(Person, person)
+    done = get_setting(s, "notice:emergency", {}) if person == EMERGENCY else ((p.prefs or {}) if p is not None else {}).get("notice") or {}
+    return "" if done.get("h") == _mark(v["notice"]) else v["notice"]
+
+
+def accept(s, person: str) -> None:
+    """Kept with the person: which text, and when."""
+    done = {"h": _mark(look(s)["notice"]), "at": now().isoformat(timespec="seconds")}
+    if person == EMERGENCY:
+        put_setting(s, "notice:emergency", done)
+        return
+    p = s.get(Person, person)
+    if p is None:
+        p = Person(id=person)
+        s.add(p)
+    p.prefs = {**(p.prefs or {}), "notice": done}
 
 
 def _read(kind: str, upload: UploadFile) -> LookFile:

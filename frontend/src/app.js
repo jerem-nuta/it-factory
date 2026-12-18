@@ -99,6 +99,7 @@ const TITLES = {
   Dns: 'DNS',
   MyCode: 'Phone code',
   Code: 'Sign in',
+  Notice: 'Sign in',
   ClusterNew: 'New cluster',
   Categories: 'Categories',
   Types: 'Component types',
@@ -430,7 +431,7 @@ async function signOut(e) {
 // The page asked for before signing in, such as a link to a component: kept for this tab, even through a sign-in provider.
 const keepAfter = (h_) => {
   try {
-    if (h_ && !/^(Login|Main|Code)?$/.test(h_)) sessionStorage.setItem('it-factory-after', h_);
+    if (h_ && !/^(Login|Main|Code|Notice)?$/.test(h_)) sessionStorage.setItem('it-factory-after', h_);
   } catch (e) {}
 };
 // 2.3b: an admin lands on First start until it is hidden
@@ -1410,7 +1411,7 @@ class Login extends Base {
   constructor(p) {
     super(p);
     const l = S.pub.dirs.filter(isLdap);
-    this.state = { dir: l.length ? l[0].id : 'local', em: !l.length && !S.pub.dirs.length, user: '', pass: '', error: S.loginMsg, busy: false, ok: false };
+    this.state = { dir: l.length ? l[0].id : 'local', em: !l.length && !S.pub.dirs.length, user: '', pass: '', error: S.loginMsg, busy: false };
     S.loginMsg = '';
   }
   async submit(e) {
@@ -1419,7 +1420,7 @@ class Login extends Base {
     if (s.busy) return;
     this.setState({ busy: true, error: '' });
     try {
-      const d = await call('POST', '/api/login', { dir: s.em ? 'local' : s.dir, user: s.em && !s.user.trim() ? 'emergency' : s.user.trim(), password: s.pass, accepted: !!s.ok });
+      const d = await call('POST', '/api/login', { dir: s.em ? 'local' : s.dir, user: s.em && !s.user.trim() ? 'emergency' : s.user.trim(), password: s.pass });
       if (d.change) {
         // 2.2: the password is right but AD wants a new one. The typed password stays in this page only, for the next call.
         this.setState({ busy: false, newPw: d.change, n1: '', n2: '' });
@@ -1431,6 +1432,14 @@ class Login extends Base {
     }
   }
   async signedIn(d) {
+    if (d.notice) {
+      // 2.5d: the notice of the sign-in page, accepted once by each person
+      S.pending = d;
+      this.setState({ busy: false, pass: '' });
+      if (location.hash === '#Notice') root.move();
+      else go('Notice');
+      return;
+    }
     if (d.code) {
       S.pending = d;
       S.codeSetup = null;
@@ -1450,7 +1459,7 @@ class Login extends Base {
     if (s.busy) return;
     this.setState({ busy: true, error: '' });
     try {
-      const d = await call('POST', '/api/login/new-password', { dir: s.dir, user: s.user.trim(), password: s.pass, new: s.n1, accepted: !!s.ok });
+      const d = await call('POST', '/api/login/new-password', { dir: s.dir, user: s.user.trim(), password: s.pass, new: s.n1 });
       toast('Your AD password is changed');
       await this.signedIn(d);
     } catch (x) {
@@ -1463,19 +1472,15 @@ class Login extends Base {
       sso = S.pub.dirs.filter((d) => !isLdap(d)),
       m = S.pub.maint || {},
       hasForm = s.em ? S.pub.emergency : ldap.length > 0;
-    const lk = S.pub.look || {},
-      must = !!lk.accept,
-      blocked = must && !s.ok;
+    const lk = S.pub.look || {};
     return {
       logo: lk.logo ? '/look/logo?v=' + lk.logo : '',
       welcome: lk.welcome || '',
-      notice: lk.notice || '',
-      mustAccept: must,
-      ok: s.ok,
-      onOk: (e) => this.setState({ ok: e.target.checked }),
+      notice: lk.accept ? '' : lk.notice || '',
+      again: lk.accept ? lk.notice : '', // asked once, after the password: here for who wants to read it again
       version: S.pub.version ? 'Version ' + S.pub.version : '',
       maintMsg: m.on ? (m.mode === 'ro' ? 'Read only. ' : 'Maintenance in progress. ') + m.msg + ' ' + endText(m.until) : '',
-      sso: s.em ? [] : sso.map((d) => ({ name: d.name, url: '/sso/' + d.id + '/start' + (must ? '?accepted=1' : ''), on: !blocked, off: blocked })),
+      sso: s.em ? [] : sso.map((d) => ({ name: d.name, url: '/sso/' + d.id + '/start' })),
       orText: !s.em && sso.length > 0 && ldap.length > 0,
       hasForm,
       isEm: s.em,
@@ -1505,7 +1510,7 @@ class Login extends Base {
       newLabel: s.busy ? 'Changing' : 'Change it and sign in',
       submitNew: (e) => this.submitNew(e),
       backToSignIn: () => this.setState({ newPw: '', pass: '', n1: '', n2: '', error: '' }),
-      cant: s.busy || !s.user.trim() || !s.pass || blocked,
+      cant: s.busy || !s.user.trim() || !s.pass,
       label: s.busy ? 'Signing in' : 'Sign in',
       nothing: !hasForm && !sso.length && !s.error,
       msgOnly: !hasForm && !!s.error,
@@ -3355,6 +3360,8 @@ class General extends Base {
       lkIsFirst: !(S.look || {}).first || (lk.welcome === S.look.first.welcome && lk.notice === S.look.first.notice),
       lkNoNotice: !lk.notice.trim(),
       lkAccept: lk.accept && !!lk.notice.trim(),
+      lkShown: lk.accept ? '' : lk.notice,
+      lkSaid: (S.look || {}).accept && lk.notice.trim() === S.look.notice ? ' ' + nOf(S.look.said || 0, 'person has', 'people have') + ' accepted the text of today.' : '',
       onAccept: (e) => up({ accept: e.target.checked }),
       lkBad: mine && !hasPic,
     };
@@ -12719,6 +12726,47 @@ function QR(text) {
   );
 }
 const recFile = (codes) => download(S.app + '-recovery-codes.txt', S.app + ' recovery codes for ' + (S.me.id || '') + '\nEach one works once, instead of a phone code.\n\n' + codes.join('\n') + '\n');
+// 2.5d (Jerem, 18 December 20:34: "Once someone accepts the disclaimer you don't have to keep it no ?"): the notice of the sign-in page, after
+// the right password and before anything opens; once for each person, and again when its text changes. After a provider (single sign-on) the
+// page is opened from its address, and the text comes from the sign-in page.
+class Notice extends Base {
+  state = { busy: false, bad: '' };
+  async accept() {
+    if (this.state.busy) return;
+    this.setState({ busy: true, bad: '' });
+    try {
+      const d = await call('POST', '/api/login/accept');
+      if (d.code) {
+        S.pending = d;
+        S.codeSetup = null;
+        return go('Code');
+      }
+      S.pending = null;
+      await load();
+      const to = takeAfter() || landing();
+      if (location.hash === '#' + to) root.move();
+      else go(to);
+    } catch (x) {
+      if (/password again/.test(x.message)) return this.leave(x.message);
+      this.setState({ busy: false, bad: x.message });
+    }
+  }
+  leave(msg) {
+    S.pending = null;
+    S.loginMsg = msg || '';
+    go('Login');
+    set({});
+  }
+  renderVals() {
+    return {
+      text: (S.pending && S.pending.notice) || (S.pub.look || {}).notice || '',
+      busy: this.state.busy,
+      bad: this.state.bad,
+      accept: () => this.accept(),
+      leave: () => this.leave(),
+    };
+  }
+}
 class Code extends Base {
   constructor(p) {
     super(p);
@@ -19672,6 +19720,7 @@ const PAGES = {
   Dns,
   MyCode,
   Code,
+  Notice,
   ClusterNew,
   Updates,
   Categories: NameList,
@@ -19867,6 +19916,8 @@ function overlay() {
     go: to,
   });
 }
+// before someone is signed in: the sign-in page, the notice to accept, or the phone code
+const before = (p) => (p === 'Code' && S.pending && S.pending.code ? p : p === 'Notice' && ((S.pending && S.pending.notice) || (S.pub.look || {}).accept) ? p : 'Login');
 class App extends React.Component {
   componentDidUpdate() {
     setTimeout(sizeTables);
@@ -19903,7 +19954,7 @@ class App extends React.Component {
     }
     if (S.ready && MAINT_PAGES.includes(p) && PAGES[p] && !(S.mv && S.mv.on)) return 'MaintLocked';
     if (S.ready && S.role === 'Business' && !['Business', 'MyText', 'MyCode', 'MyAdPassword', 'Code', 'Login'].includes(p)) return 'Business'; // 2.3c: the Business view only
-    return !S.ready ? (p === 'Code' && S.pending ? 'Code' : 'Login') : !PAGES[p] || p === 'Login' || (S.role === 'User' && RED.includes(p)) ? 'Main' : p;
+    return !S.ready ? before(p) : !PAGES[p] || p === 'Login' || p === 'Notice' || (S.role === 'User' && RED.includes(p)) ? 'Main' : p;
   }
   async componentDidMount() {
     let pend = 0;
@@ -19961,7 +20012,7 @@ class App extends React.Component {
   }
   render() {
     if (!S.started) return h('div', { className: 'wait' }, 'Opening');
-    const p = !S.ready ? (this.state.page === 'Code' && S.pending ? 'Code' : 'Login') : this.state.page === 'Login' ? 'Main' : this.state.page,
+    const p = !S.ready ? before(this.state.page) : ['Login', 'Notice'].includes(this.state.page) ? 'Main' : this.state.page,
       m = S.maint,
       admin = S.role === 'Admin';
     document.title = TITLES[S.closed ? 'Closed' : p] + ', ' + S.app;
@@ -20051,7 +20102,7 @@ class App extends React.Component {
           ? h(LockedPage, { key: 'locked', pub: S.pub, call })
           : h(PAGES[p], { page: p, key: p + this.state.n + S.role + (p === 'Login' ? S.loginMsg : '') }),
       S.ready && !S.closed && S.over && overlay(),
-      S.ready && !S.closed && p !== 'Login' && p !== 'Code' && h(TasksPanel, { key: 'tasks' }),
+      S.ready && !S.closed && !['Login', 'Code', 'Notice'].includes(p) && h(TasksPanel, { key: 'tasks' }),
       h('div', { className: 'toast', role: 'status', style: { opacity: S.toast ? 1 : 0 } }, S.toast),
     );
   }
