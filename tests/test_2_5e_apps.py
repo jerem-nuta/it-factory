@@ -169,7 +169,7 @@ def test_a_kubernetes_cluster_is_a_component(admin, carol, lab_k8s):  # noqa: F8
 
 def test_a_management_cluster_and_those_it_deployed(admin, lab_k8s, monkeypatch):  # noqa: F811
     d = full_cluster()
-    d["/apis/cluster.x-k8s.io/v1beta1/clusters"] = capi(("nkp-mgmt", "nkp-mgmt-api.lab.test"), ("nkp-prod", "nkp-prod-api.lab.test"), ("nkp-dev", "10.9.9.9"))
+    d["/apis/cluster.x-k8s.io/v1beta1/clusters"] = capi(("nkp-mgmt", "nkp-mgmt-api.lab.test"), ("nkp-prod", "nkp-prod-api.lab.test"), ("nkp-dev", "10.9.9.9"), ("edge-1", "10.9.9.10"), ("new-1", ""))
     monkeypatch.setattr(k8s, "http", Stand(data=d))
     with db.session() as s:
         s.add(Element(name="nkp-dev", kind="Kubernetes"))
@@ -178,7 +178,8 @@ def test_a_management_cluster_and_those_it_deployed(admin, lab_k8s, monkeypatch)
     k = made("k8s")
     v = admin.get("/api/components/views").json()["els"]
     boss = k["nkp-mgmt"]["id"]
-    assert v[boss]["as"].startswith("Kubernetes management cluster") and v[boss]["a"] == "Manages nkp-dev and nkp-prod" and v[k["nkp-prod"]["id"]]["up"] == boss
+    assert v[boss]["as"].startswith("Kubernetes management cluster") and v[k["nkp-prod"]["id"]]["up"] == boss
+    assert v[boss]["a"] == "Manages nkp-dev, nkp-prod, edge-1 (not in Security yet) and new-1 (not in Security yet)"  # itself is not one of them
     assert tags("nkp-mgmt") == [] and v[boss]["as"] == "Kubernetes management cluster · 1.31.4"
     f = admin.get("/api/map/focus", params={"ref": f"c:{k['nkp-prod']['id']}"}).json()
     assert [(x["name"], x["why"]) for x in f["over"]] == [("nkp-mgmt", "manages it")]

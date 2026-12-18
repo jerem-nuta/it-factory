@@ -229,12 +229,21 @@ class Look:
                 "b": (n_of(len(own), "VM") + where if own else "Its VMs are not known") + (f", and an agent on {words(sorted(set(agents)))}" if agents else ""), "st": st, "rows": rows,
                 "start": [x["name"] for x in f["start"]]}  # for Start order on the map
 
+    def _unread(self, src, inv: dict) -> list[str]:
+        """The clusters that a management cluster deployed and that Components has not: nobody added them in Security. It does not say itself."""
+        rows = inv.get("capi") or []
+        known = {str(a).lower() for e in self.w.els.values() if e.kind == "Kubernetes" and rows for a in (e.name, *(e.ips or []), *(e.fqdns or []))}
+        if src is not None:
+            known.add(apps.host_of((src.meta or {}).get("url", "")))
+        return sorted({r["name"] for r in rows if r.get("name") and r["name"].lower() not in known and str(r.get("host") or "-").lower() not in known}, key=str.lower)
+
     def kubernetes(self, e) -> dict:
         """A Kubernetes cluster: what it manages, its nodes."""
         mine = sorted((x.name for x in self.down.get(e.id, []) if x.kind == "Kubernetes"), key=str.lower)
         src, inv = self.k8s.get(apps.k8s_source(e), (None, {}))
         called = "NKP" if (e.meta or {}).get("nkp") else "Kubernetes"
-        x: dict = {"as": dots(f"{called} management cluster" if mine or inv.get("capi") else f"{called} cluster", inv.get("version", "")), "a": f"Manages {words(mine)}" if mine else ""}
+        more = mine + [f"{n} (not in Security yet)" for n in self._unread(src, inv)]
+        x: dict = {"as": dots(f"{called} management cluster" if mine or inv.get("capi") else f"{called} cluster", inv.get("version", "")), "a": f"Manages {words(more)}" if more else ""}
         if src is None:
             return x | {"as": dots(x["as"], version(e, "Kubernetes").removeprefix("Kubernetes ")), "st": env_of(e.env)}
         _site, vm = k8sinv.place(self.w, src, inv)

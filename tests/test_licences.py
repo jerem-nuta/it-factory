@@ -171,7 +171,8 @@ def test_a_1_3_database_is_upgraded_without_losing_anything(admin, user, ext):
     assert keep(after) == before and user.state()["accounts"] == before_user["accounts"]
     assert after["lic"]["list"] == [] and len(after["lic"]["products"]) == 7
     assert after["vpc"]["list"][0]["name"] == "prod-vpc" and after["look"]["notice"] == "Authorized use only."
-    assert after["names"]["type"]["items"] == ["Switch", "Other", "vCenter"] and after["names"]["type"]["map"]["vCenter"] == "Management"
+    types = after["names"]["type"]
+    assert types["items"][:4] == ["Switch", "Other", "vCenter", "NSX Manager"] and types["map"]["vCenter"] == types["map"]["NSX Manager"] == "Management"  # NSX and the databases: 2.5e
 
 
 def test_a_new_master_key_opens_licences_and_phone_codes(admin, user):

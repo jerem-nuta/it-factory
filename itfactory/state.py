@@ -253,7 +253,7 @@ def build(c: Ctx) -> dict:
                   "key": "From a CSR" if r.own_key else "RSA 4096, created here", "status": r.status, "reason": r.reason}
                  for r in s.scalars(select(CertRequest).order_by(CertRequest.sent.desc())) if mine or r.who == c.me],
         "elements": components(c),
-        "names": {w: name_lists.lists(s, w) for w in ("cat", "type")},
+        "names": {w: {k: v for k, v in name_lists.lists(s, w).items() if k != "had"} for w in ("cat", "type")},
         "tree": name_lists.tree(s),
         "subnets": subnets(c),
         "vlans": get_setting(s, "vlans", {"list": []}).get("list") or [],  # 2.1: VLANs Prism has without addresses

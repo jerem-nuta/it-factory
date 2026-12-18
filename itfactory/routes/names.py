@@ -33,6 +33,8 @@ TYPE_MAIN = {"Network": "Network", "Switch": "Network", "Firewall": "Network", "
              "MongoDB": "Databases", "Database": "Databases",  # 2.5e: what NDB deploys
              "Storage": "Storage", "Object storage": "Storage", "Backup": "Storage", "Power": "Power"}
 TYPES = [*TYPE_MAIN, OTHER]
+# the types that came with 2.5e: a list that an admin saved before has not heard of them (_newer)
+NEW_25E = ["NSX Manager", "Oracle database", "Oracle RAC", "SQL Server", "PostgreSQL", "MySQL", "MariaDB", "MongoDB", "Database"]
 USUAL_CATS = {"Directory": "Infrastructure", "DNS": "Infrastructure", "Network": "Infrastructure", "Databases": "Data", "Storage": "Data", "Backup": "Data",
               "Web apps": "Applications", "Virtualization": "Platforms", "Monitoring": "Operations", "Remote access": "Operations"}
 WHAT = {"cat": ("category", "Category"), "type": ("type", "Type")}
@@ -76,8 +78,24 @@ def lists(s, which: str) -> dict:
     Returns {"items": names kept even when unused, "map": name -> main, "mains": main names in order, "icons": type -> icon}, and for the types
     "views": the view of each type an admin moved (2.5e).
     """
-    start = {"items": TYPES, "map": TYPE_MAIN, "mains": TYPE_MAINS, "icons": {}} if which == "type" else {"items": [], "map": {}, "mains": [], "icons": {}}
-    return get_setting(s, "names." + which, start)
+    if which == "type":
+        return _newer(get_setting(s, "names.type", {"items": TYPES, "map": TYPE_MAIN, "mains": TYPE_MAINS, "icons": {}}))
+    return get_setting(s, "names." + which, {"items": [], "map": {}, "mains": [], "icons": {}})
+
+
+def _newer(L: dict) -> dict:
+    """A list of types saved before 2.5e: the types that came since join it, once ("had" says which ones did). One deleted after that stays away."""
+    fresh = [t for t in NEW_25E if t not in (L.get("had") or ())]
+    if not fresh:
+        return L
+    there, mains, mp = {t.lower() for t in L["items"]}, list(L["mains"]), dict(L["map"])
+    add = [t for t in fresh if t.lower() not in there]
+    for t in add:
+        main = (mp.get("vCenter") if t == "NSX Manager" else "") or TYPE_MAIN[t]  # beside the vCenter, under the name an admin gave
+        mp[t] = _find(mains, main) or main
+        if mp[t] not in mains:
+            mains.append(mp[t])
+    return {**L, "items": [*L["items"], *add], "map": mp, "mains": mains, "had": NEW_25E}
 
 
 def tree(s) -> dict:
@@ -185,7 +203,7 @@ def save_item(which: str, body: ItemIn, c: Ctx = Depends(admin)):
     if body.icon and body.icon not in ICONS:
         raise Stop(400, "Choose an icon from the list.")
     items, mp, mains, icons, moved = list(L["items"]), dict(L["map"]), list(L["mains"]), dict(L["icons"]), dict(L.get("views") or {})
-    keep = lambda: put_setting(c.s, "names." + which, {"items": items, "map": mp, "mains": mains, "icons": icons} | ({"views": moved} if moved else {}))  # noqa: E731
+    keep = lambda: put_setting(c.s, "names." + which, {"items": items, "map": mp, "mains": mains, "icons": icons} | ({"views": moved} if moved else {}) | ({"had": NEW_25E} if which == "type" else {}))  # noqa: E731
     if main != OTHER:
         main = _find(mains, main) or main
         if main not in mains:

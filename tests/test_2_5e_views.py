@@ -4,7 +4,7 @@ Each database of NDB, each AppType and each Kubernetes cluster that is read is a
 a CVM on its host. The lab of test_2_5d_ndb.py: anna with four VMs, an NDB with four databases and a clone."""
 
 import pytest
-from itfactory import db, ndb, prism
+from itfactory import apps, db, ndb, prism
 from itfactory.core import now, put_setting
 from itfactory.tables import Dependency, Element, Team
 from sqlalchemy import select
@@ -99,6 +99,31 @@ def test_its_team_its_environment_and_its_clusters_follow_the_readings(lab, admi
     assert e["groups"] == [{"ids": sorted([lab["anna"], lab["vort"]]), "need": 1, "k": "stop"}]  # it stops when both stop
     f = admin.get("/api/map/focus", params={"ref": f"c:{lab['vort']}"}).json()  # the map of the cluster names it
     assert [(x["name"], x["port"]) for x in f["in"] if x["kind"] == "PostgreSQL"] == [("orders", "needs it, works with limits without")]
+
+
+def test_a_reading_kept_by_2_5d(lab, admin):  # noqa: F811
+    """After the update, before NDB is read again: every page opens with what 2.5d kept, and a reading of the Prism Central adds the databases."""
+    new = {"databases": ("ver", "made", "own", "from", "fresh"), "clones": ("ver", "made", "own", "from", "fresh"), "dbservers": ("era", "ver"), "clusters": ("status",)}
+    with db.session() as s:
+        for e in s.scalars(select(Element)).all():
+            if (e.meta or {}).get("src"):
+                s.delete(e)
+        kept = prism.get_setting(s, ndb.key(lab["ndb"]), {})
+        put_setting(s, ndb.key(lab["ndb"]), kept | {k: [{a: b for a, b in x.items() if a not in gone} for x in kept[k]] for k, gone in new.items()})
+        put_setting(s, f"adds:{lab['ndb']}", {})
+        s.commit()
+    v = admin.get("/api/components/views").json()["els"][lab["ndb"]]
+    assert v["a"] == "5 databases deployed"
+    d = admin.get(f"/api/components/{lab['ndb']}/ndb").json()
+    assert len(d["servers"]) == 4 and [x["name"] for x in d["dbs"]] == ["HRPRD", "lostdb", "nowhere", "orders", "orders-test"] and not any(x["id"] for x in d["dbs"])
+    assert admin.get("/api/map/focus", params={"ref": f"c:{lab['ndb']}"}).status_code == 200
+    assert admin.get("/api/map/apps").json()["dbs"] == []
+    with db.session() as s:
+        assert apps.from_vms(s, s.scalar(select(Element).where(Element.name == "pc-1")), True, "automatic scan") == ["Added: 2 applications by AppType: Database, Web"]
+        s.commit()
+    e = {k: x for k, x in els().items() if x["src"].get("ndb")}
+    assert sorted(e) == ["HRPRD", "lostdb", "nowhere", "orders", "orders-test"] and e["orders"]["needs"] == [("anna", "stop")]
+    assert all(admin.get("/api/map/focus", params={"ref": f"c:{x['id']}"}).status_code == 200 for x in els().values())
 
 
 def test_an_ndb_set_to_add_nothing(lab, admin, answers):  # noqa: F811
@@ -212,6 +237,22 @@ def test_an_admin_moves_a_type(lab, admin):  # noqa: F811
     assert admin.state()["names"]["type"]["views"] == {"Postgres": "application"}  # a name of its own is in Management unless it is said
     assert save(orig="", name="Mainframe", view="other").status_code == 400
     assert said("Type moved") == ["Directory to the Application view", "LDAP server to the Management view", "MySQL to the Management view"]
+
+
+def test_the_new_types_join_a_list_saved_before(admin):
+    """A list that New cluster, a switch fabric or an admin saved on 2.5d: NSX Manager and the databases join it once, beside what is there."""
+    with db.session() as s:
+        put_setting(s, "names.type", {"items": ["Prism Central", "vCenter", "postgresql", "Other"], "map": {"vCenter": "Managers", "Prism Central": "Managers"}, "mains": ["Managers"], "icons": {}})
+        s.commit()
+    names = lambda: admin.state()["names"]["type"]  # noqa: E731
+    t = names()
+    assert "had" not in t and t["map"]["NSX Manager"] == "Managers" and t["map"]["Oracle RAC"] == "Databases" and t["mains"] == ["Managers", "Databases"]
+    assert "PostgreSQL" not in t["items"] and t["items"].count("MySQL") == 1
+    assert admin.delete("/api/names/type/items/MongoDB").status_code == 200
+    assert admin.put("/api/names/type/items", json={"orig": "MySQL", "name": "MySQL 8", "main": "Databases"}).status_code == 200
+    assert not {"MongoDB", "MySQL"} & set(names()["items"]) and "MySQL 8" in names()["items"]  # deleted or renamed: the usual one stays away
+    assert admin.put("/api/names/type/mains", json={"orig": "Databases", "name": "Data"}).status_code == 200
+    assert names()["map"]["SQL Server"] == "Data" and names()["mains"] == ["Managers", "Data"]
 
 
 # ---------- how an NDB is built
