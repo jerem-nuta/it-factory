@@ -195,7 +195,7 @@ def check(dir_id: str, c: Ctx = Depends(admin)):
                                 "cmd": "" if ok or not o["exists"] else adpw.dsacls(o["ou"], acc.name, conf.name)})
     except directory.DirectoryProblem as e:
         lines.append({"ok": False, "t": str(e)})
-    except LDAPException as e:  # 2.5b: a search base that is not there, or a read the account may not do, ended in a 500
+    except LDAPException as e:  # 2.5c: a search base that is not there, or a read the account may not do, ended in a 500
         lines.append({"ok": False, "t": f"The directory refused a read ({type(e).__name__.removeprefix('LDAP').removesuffix('Result')}): check the search base "
                                         f"({conf.base}) and the service account of {conf.name}, in Directories"})
     if acc is not None:

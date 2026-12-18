@@ -175,10 +175,112 @@ def _draft(s, cl: Element) -> dict:
             "meta": {k: v for k, v in (cl.meta or {}).items() if k in ("platform", "dist", "cni") and isinstance(v, str)}, "take": True, "servers": [], "cats": []}
 
 
-def _match(every: list[Element], name: str, ip: str) -> Element | None:
-    low = (name or "").strip().lower()
-    e = next((x for x in every if x.kind in NX_KINDS and x.name in (low, short(low))), None)
-    return e or next((x for x in every if x.kind in NX_KINDS and ip and ip in (x.ips or [])), None)
+def _match(every: list[Element], name: str, ip: str, cid: str = "") -> Element | None:
+    """The cluster of Components that this one is: by the uuid Prism gave it at an earlier reading (2.5c), by its name, by its address.
+
+    A component of the same name that has another uuid is another cluster: two Prism Centrals may each have a "prod".
+    """
+    low, mine = (name or "").strip().lower(), [x for x in every if x.kind in NX_KINDS]
+    e = next((x for x in mine if cid and (x.meta or {}).get("ext") == cid), None)
+    e = e or next((x for x in mine if x.name in (low, short(low)) and not (cid and (x.meta or {}).get("ext"))), None)
+    return e or next((x for x in mine if ip and ip in (x.ips or [])), None)
+
+
+def _know(s, cl: Element, hosts: dict[str, str]) -> None:
+    """2.5c: keep the uuid Prism gives each node (hosts: its name here, its uuid). The next reading knows it, whatever its name and its addresses are here."""
+    s.flush()
+    for e in s.scalars(select(Element).where(Element.part == cl.id)):
+        hid = hosts.get(e.name)
+        if hid and (e.meta or {}).get("ext") != hid:
+            e.meta = {**(e.meta or {}), "ext": hid}
+
+
+def has(parts: list[Element], h: dict) -> bool:
+    """One of these components is this host of Prism: by its uuid (2.5c), its name or one of its addresses."""
+    n = short(h["name"])
+    return any((h["id"] and (e.meta or {}).get("ext") == h["id"]) or (n and e.name in (n, f"{n}-ahv")) or any(ip and ip in (e.ips or []) for ip in (h["ip"], h["ipmi"])) for e in parts)
+
+
+def fit(c, d: dict, target: Element | None = None) -> tuple[list[str], list[str]]:
+    """2.5c: make a cluster that a reading found fit in Components, in place: the cluster is there, so it comes in. Gives what to check, and what is good to know.
+
+    Until 2.5a one detail refused all of it (Jerem, 18 December 17:39: "Cannot be added ... 10.68.230.70 is in the ipam pool of prism on
+    blanchefleur"; 17:57: "it should be added directly as there are no overlapping addresses"). Now:
+    - an address inside a pool or a range of Network is no overlap: it is kept. Good to know: whoever serves that pool can give it to a new VM;
+    - to check: an address another component has, or given twice, or the gateway of a subnet, is left out;
+    - to check: a name another component has gets the name of the cluster after it;
+    - to check: a switch port given twice, or used by another component, is left out: the card keeps its switch.
+    What the cluster has already (target) is never touched.
+    """
+    from .routes.clusters import Place
+
+    p, out, know = Place(c), [], []
+    own = [e for e in p.elements if target is not None and (e.id == target.id or e.part == target.id)]
+    p.mine = {e.id for e in own}
+    others = [e for e in p.elements if e.id not in p.mine]
+    had = {ip for e in own for ip in e.ips or []}
+    where = {ip: e.name for e in others for ip in e.ips or []}
+    kinds = {e.name.lower(): e.kind for e in others}
+    taken = set(kinds) | {m["name"].strip().lower() for m in [*d["nodes"], *d["ctls"]] if "id" in m}
+
+    def free(name: str, kind: str) -> str:
+        """A name nobody has: anna-1 of vortirgen gives anna-1-vortirgen, its CVM anna-1-vortirgen-cvm, the cluster anna gives anna-cluster."""
+        stem, end = (name[:-4], "-cvm") if kind == "CVM" and name.endswith("-cvm") else (name, "")
+        base = f"{stem}-{'cluster' if kind == d['kind'] else d['name']}"[:55].strip("-")
+        return next(n for n in (f"{base}{i}{end}" for i in ["", *(f"-{k}" for k in range(2, 99))]) if n not in taken)
+
+    names = [(d, d["kind"])] if target is None else []
+    for m, kind in names + [(m, m["kind"]) for m in [*d["nodes"], *d["ctls"]] if "id" not in m]:
+        low = m["name"].strip().lower()
+        if low in taken:
+            m["name"] = free(low, kind)
+            out.append(f"{low} is the name of another component{f' ({kinds[low]})' if low in kinds else ' of this cluster'}: it is {m['name']} here. "
+                       "If it is the same machine, keep only one of the two.")
+        taken.add(m["name"])
+    d["servers"] = [d["name"]] if d.get("servers") else []
+    # the addresses: those of the cluster first, then each node, each CVM
+    seen: set[str] = set()
+    pools: dict[str, list[str]] = {}
+    for m in [d, *d["nodes"], *d["ctls"]]:
+        keep = []
+        for x in m["ips"]:
+            ip, what = x["ip"], f"{m['name']}: its {x['role']} {x['ip']}"
+            sub = p.subnet_of(ip) if net.is_v4(ip) else None
+            if not net.is_v4(ip):
+                out.append(f"{what} is not an IPv4 address: left out.")
+            elif ip in seen:
+                out.append(f"{what} is given twice by the reading: left out.")
+            elif ip in had:
+                keep.append(x)
+            elif ip in where:
+                out.append(f"{what} is on {where[ip]} already: left out.")
+            elif sub and (ip == sub.gw or net.num(ip) in (sub.lo, sub.hi)):
+                out.append(f"{what} is {'the gateway' if ip == sub.gw else 'the network or broadcast address'} of {sub.name}: left out.")
+            else:
+                keep.append(x)
+                if sub and (r := p.inside(ip)):
+                    pools.setdefault(f"{r} ({sub.name})", []).append(ip)
+            seen.add(ip)
+        m["ips"] = keep
+    for r, ips in pools.items():
+        one = len(ips) == 1
+        know.append(f"{', '.join(ips[:8])}{f' and {len(ips) - 8} more' if len(ips) > 8 else ''} {'is' if one else 'are'} inside {r}. Nothing else has "
+                    f"{'it' if one else 'them'} here, but a new VM could get {'it' if one else 'one'}: best to take {'it' if one else 'them'} out of that pool.")
+    # the switch ports
+    used = {(n["sw"], n["port"]): f"{e.name} ({n['nic']})" for e in others for v in e.net or [] for n in v["nics"] if n["sw"] and n["port"]}
+    sw_name = {e.id: e.name for e in p.elements}
+    for m in d["nodes"]:
+        for v in m["net"]:
+            for n in v["nics"]:
+                at = (n["sw"], (n.get("port") or "").strip())
+                if not all(at):
+                    continue
+                if at in used:
+                    out.append(f"{m['name']} {n['nic']}: {at[1]} on {sw_name.get(at[0], 'its switch')} is already used by {used[at]}: its port is left out.")
+                    n["port"] = ""
+                else:
+                    used[at] = f"{m['name']} ({n['nic']})"
+    return out, know
 
 
 def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_new: bool) -> None:
@@ -187,7 +289,7 @@ def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_
 
     s = c.s
     every = list(s.scalars(select(Element)))
-    target = pc if got["kind"] == "pe" else _match(every, pcl["name"], pcl["ip"])
+    target = pc if got["kind"] == "pe" else _match(every, pcl["name"], pcl["ip"], pcl["id"])
     sw, vsw = Switches(s), got.get("vswitches")
     hosts = sorted(hosts, key=lambda h: nat(h["name"]))
     # 2.0d: AHV, ESXi or Hyper-V. Prism gives the virtual switches of AHV only (OVS): on ESXi they are in vCenter
@@ -211,12 +313,15 @@ def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_
         body = {"platform": plat, "name": name, "kind": ckind, "domain": dom, "env": pc.env if pc.env in config.ENVIRONMENTS else "",
                 "desc": f"Read from {pc.name}", "ips": ips, "nodes": nodes, "ctls": ctls if any(x["ips"] for x in ctls) else [], "need": max(1, len(nodes) - 1),
                 "deps": [], "access": usual_ways(ckind, fq(name), pcl["ip"]), "take": True, "servers": [name], "meta": {"platform": plat}}
+        r["clash"], r["know"] = fit(c, body)
+        name, ips = body["name"], body["ips"]
         r["state"], r["as"] = "new", name
         r["changes"] = [f"New {ckind} {name}: {len(nodes)} node{'s' * (len(nodes) != 1)}" + (f", {len(body['ctls'])} CVMs" if body["ctls"] else "")
                         + (" · " + ", ".join(f"{x['role']} {x['ip']}" for x in ips) if ips else "")]
-        r["changes"] += [f"{x['name']}: " + ", ".join(f"{y['role']} {y['ip']}" for y in x["ips"]) + (f"; CVM {ctls[i]['ips'][0]['ip']}" if ctls[i]["ips"] else "")
-                         + "".join(f"; {v['name']} {v['mode']}: " + (", ".join(f"{k['nic']} {_sw_name(sw, k['sw'])} {k['port']}" for k in v["nics"]) or "no card with a known switch")
+        r["changes"] += [f"{x['name']}: " + (", ".join(f"{y['role']} {y['ip']}" for y in x["ips"]) or "no address") + (f"; CVM {ctls[i]['ips'][0]['ip']}" if ctls[i]["ips"] else "")
+                         + "".join(f"; {v['name']} {v['mode']}: " + (", ".join(f"{k['nic']} {_sw_name(sw, k['sw'])} {k['port']}".rstrip() for k in v["nics"]) or "no card with a known switch")
                                    for v in x["net"]) for i, x in enumerate(nodes)]
+        r["notes"] += r["clash"] + r["know"]
         if hyp != "AHV":
             r["notes"].append(f"Its hosts run {hyp}: their virtual switches are not in Prism ({'vCenter' if hyp == 'ESXi' else 'Windows'} has them). "
                               "Fill in the network of the nodes in Network of the nodes.")
@@ -229,6 +334,9 @@ def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_
             r["changes"].append("Switches found by LLDP, added: " + ", ".join(f"{e.name}" + (f" ({e.ips[0]})" if e.ips else "") for e in sw.added))
         body["takeover"] = [x["ip"] for x in ips] + [y["ip"] for m in nodes + ctls for y in m["ips"]]
         cl, _, _ = create(c, ClusterIn.model_validate(body))
+        if pcl["id"]:  # 2.5c: its uuid at once, so that the next reading knows it whatever its name here
+            cl.meta = {**(cl.meta or {}), "ext": pcl["id"]}
+        _know(s, cl, {m["name"]: h["id"] for m, h in zip(nodes, hosts, strict=True)})
         _cvm_cards(s, cl)
         return
     # a cluster Components has: what is missing, and (unless only_new) what differs
@@ -250,19 +358,23 @@ def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_
                 d["ips"] = _ips(d["ips"], role, ip)
                 words.append(f"{target.name} {role}: {was or 'none'} → {ip}")
     by_ip = {x["ip"]: m for m in d["nodes"] for x in m["ips"]}
+    known = {(e.meta or {}).get("ext"): e.id for e in every if e.part == target.id and (e.meta or {}).get("ext")}
+    same: list[tuple[dict, str]] = []  # each node of the form with the uuid of its host
     seen: set[str] = set()
     cvm_of = {m["on"]: m for m in d["ctls"]}
     dom = d["domain"]
     old_n = len(d["nodes"])
     for h in hosts:
         n = short(h["name"])
-        m = next((x for x in d["nodes"] if n and x["name"] in (n, n + "-ahv")), None) or by_ip.get(h["ip"]) or by_ip.get(h["ipmi"])
+        m = next((x for x in d["nodes"] if h["id"] in known and x.get("id") == known[h["id"]]), None)
+        m = m or next((x for x in d["nodes"] if n and x["name"] in (n, n + "-ahv")), None) or by_ip.get(h["ip"]) or by_ip.get(h["ipmi"])
         if m is None:
             n = n or f"{target.name}-{len(d['nodes']) + 1}"
             vss, lo = _vss_of(h, vsw, sw, [])
             notes += [f"No switch from LLDP for {n} {x}: fill in its switch and port in Network of the nodes." for x in lo[:4]]
             d["nodes"].append({"name": n, "kind": "Node", "ips": _ips(_ips([], hrole, h["ip"]), "IPMI", h["ipmi"]), "net": vss or [], "on": -1,
                                "access": usual_ways("Node", f"{n}.{dom}" if dom else "", h["ip"], h["ipmi"], hyp)})
+            same.append((d["nodes"][-1], h["id"]))
             words.append(f"New node {n}: {hrole} {h['ip'] or '?'}" + (f", IPMI {h['ipmi']}" if h["ipmi"] else ""))
             if d["ctls"] or not old_n:
                 k = {"name": cvm_name(n), "kind": "CVM", "on": len(d["nodes"]) - 1, "ips": _ips([], "CVM", h["cvm"]), "access": usual_ways("CVM", "", h["cvm"])}
@@ -270,6 +382,7 @@ def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_
                 words.append(f"New CVM {k['name']}" + (f": {h['cvm']}" if h["cvm"] else ""))
             continue
         seen.add(m["name"])
+        same.append((m, h["id"]))
         i = d["nodes"].index(m)
         k = cvm_of.get(i)
         if k is None and h["cvm"] and (d["ctls"] or not only_new):
@@ -310,9 +423,12 @@ def _one(c, pc: Element, got: dict, pcl: dict, hosts: list[dict], r: dict, only_
         r["state"] = "same"
         return
     r["state"], r["changes"] = "changes", words
-    d["takeover"] = [x["ip"] for x in d["ips"]] + [y["ip"] for m in d["nodes"] + d["ctls"] if "id" not in m for y in m["ips"]]
+    r["clash"], r["know"] = fit(c, d, target)
+    r["notes"] += r["clash"] + r["know"]
+    d["takeover"] = [x["ip"] for x in d["ips"]] + [y["ip"] for m in d["nodes"] + d["ctls"] for y in m["ips"]]
     r["notes"] += _taken_over(c, d)
     change(c, target.id, ClusterIn.model_validate(d))
+    _know(s, target, {m["name"]: hid for m, hid in same})
     _cvm_cards(s, target)
 
 
@@ -344,8 +460,6 @@ def _taken_over(c, body: dict) -> list[str]:
 
     p, out = Place(c), []
     for m in [body, *body["nodes"], *body["ctls"]]:
-        if "id" in m and m is not body:
-            continue
         for x in m["ips"]:
             sub = net.is_v4(x["ip"]) and p.subnet_of(x["ip"])
             t = sub and p.taken.get((sub.id, x["ip"]))
@@ -380,7 +494,7 @@ def run(c, pc: Element, got: dict, pick: set[str] | None = None, only_new: bool 
     out = []
     for pcl in [x for x in got["clusters"] if not x["pc"]]:
         key = pcl["id"] or pcl["name"]
-        r = {"key": key, "name": pcl["name"], "as": "", "state": "", "changes": [], "notes": [], "problem": "", "done": False}
+        r = {"key": key, "name": pcl["name"], "as": "", "state": "", "changes": [], "notes": [], "clash": [], "know": [], "problem": "", "done": False}
         sp = c.s.begin_nested()
         try:
             _one(c, pc, got, pcl, [h for h in got["hosts"] if h["cluster"] == pcl["id"]], r, only_new)
@@ -404,15 +518,13 @@ def news(s, pc: Element, got: dict) -> list[str]:
     every = list(s.scalars(select(Element)))
     out = []
     for pcl in [x for x in got["clusters"] if not x["pc"]]:
-        target = pc if got["kind"] == "pe" else _match(every, pcl["name"], pcl["ip"])
+        target = pc if got["kind"] == "pe" else _match(every, pcl["name"], pcl["ip"], pcl["id"])
         hosts = [h for h in got["hosts"] if h["cluster"] == pcl["id"]]
         if target is None:
             out.append(f"cluster {pcl['name']} ({len(hosts)} nodes)")
             continue
         parts = [e for e in every if e.part == target.id]
-        names = {e.name for e in parts}
-        ips = {ip for e in parts for ip in e.ips or []}
-        miss = [h["name"] for h in hosts if short(h["name"]) not in names and short(h["name"]) + "-ahv" not in names and h["ip"] not in ips]
+        miss = [h["name"] for h in hosts if not has(parts, h)]
         if miss:
             out.append(f"{target.name}: node{'s' * (len(miss) != 1)} " + ", ".join(miss[:8]))
     return out

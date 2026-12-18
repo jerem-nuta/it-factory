@@ -26,6 +26,7 @@ import { FormFromSample } from './formsample.js';
 import { ItopsView } from './itops.js';
 import { OpsAskView } from './opsask.js';
 import { Values, COMMAS, LINES } from './values.js';
+import { ReadAll } from './readall.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
 const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'BreakGlass', 'Keys', 'Maintenance', 'Logs']; // 2.4b: Keys
@@ -1094,7 +1095,7 @@ class Base extends React.Component {
       version: S.pub.version ? 'Version ' + S.pub.version : '',
       waiting: (S.role === 'Admin' && n) || '',
       opsN: (S.role === 'Admin' && S.opsN) || '', // 2.5a: changes of Prism Central this admin can approve
-      drN: (S.role === 'Admin' && S.drN) || '', // 2.5b: requests of Disaster recovery that wait for an admin
+      drN: (S.role === 'Admin' && S.drN) || '', // 2.5c: requests of Disaster recovery that wait for an admin
       demBadge: S.dem.list.filter((d) => d.canApprove || (d.canWork && d.st === 'todo' && (d.myTeam || !d.team))).length || '',
       signOut,
       demoMenu: !DEMO,
@@ -3236,6 +3237,9 @@ class General extends Base {
       onWelcome: (e) => up({ welcome: e.target.value.slice(0, 200) }),
       lkNotice: lk.notice,
       onNotice: (e) => up({ notice: e.target.value.slice(0, 800) }),
+      // 2.5c: the texts a new IT Factory starts with
+      lkFirst: () => up({ ...(S.look || {}).first }),
+      lkIsFirst: !(S.look || {}).first || (lk.welcome === S.look.first.welcome && lk.notice === S.look.first.notice),
       lkNoNotice: !lk.notice.trim(),
       lkAccept: lk.accept && !!lk.notice.trim(),
       onAccept: (e) => up({ accept: e.target.checked }),
@@ -6615,6 +6619,7 @@ class CompAdmin extends Base {
       // while a fabric is edited, only its editor shows
       ...(fab ? { tabList: false, tabVers: false } : {}),
       fabricOpen: !!fab,
+      readAll: fab ? null : h(ReadAll, { elements: S.elements, call, set, toast }), // 2.5c: the sources set before 2.5a
       notFab: !fab,
       fabricEdit: fab ? h(FabricEdit, { key: fab.id || 'new', draft: fab, onDone: () => this.setState({ fabric: null }) }) : null,
       newFabric: fabEdit(null),
@@ -8762,7 +8767,7 @@ const myAccount = () => {
   const l = S.dirs.filter((d) => d.on && isLdap(d));
   return l.some((d) => me().endsWith('@' + d.name.toLowerCase())) ? me() : l.length ? '@' + l[0].name : '';
 };
-// 2.5b: a field that takes a list: a box for each value. It is kept as it always was, the values separated by commas
+// 2.5c: a field that takes a list: a box for each value. It is kept as it always was, the values separated by commas
 const apiList = (id, name, value, put) =>
   h(Values, { id, one: name + ', value', many: name, add: 'Add a value to ' + name, list: String(value || '').split(','), onList: (l) => put(l.join(', ')), cut: COMMAS, most: 60, look: 'user' });
 // turns saved fields into inputs
@@ -12222,7 +12227,7 @@ class MaintAdmins extends Base {
     this.gone = true;
     clearTimeout(this.timer);
   }
-  // 2.5b: the groups of the directory, while the name is typed
+  // 2.5c: the groups of the directory, while the name is typed
   find(name, dir) {
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
@@ -13729,7 +13734,7 @@ const syForm = (y) => ({
 // 2.3c: Disaster recovery, for everyone (admins see the plans, the pairs, the requests to answer and the settings)
 class Recovery extends Base {
   renderVals() {
-    return { drView: h(DrView, { key: 'dr', call, accounts: S.accounts || [], toast, onAnswered: load }) }; // 2.5b: load, for the number in the menu
+    return { drView: h(DrView, { key: 'dr', call, accounts: S.accounts || [], toast, onAnswered: load }) }; // 2.5c: load, for the number in the menu
   }
 }
 // 2.3c: Check a file (Administration): the checks of what people paste, for any file
@@ -14062,7 +14067,7 @@ class FirstStart extends Base {
         this.setState({ busy: true, [k + 'Lines']: [], [k + 'Note']: 'Reading ' + f.fqdn + ' with this account' + (f.add ? ', then adding what it finds' : '') + '. It can take a few minutes…' });
         try {
           const r = await call('POST', '/api/first-start/' + (pc ? 'prism' : 'vcenter'), { ...f, env: f.env || d.envs[0] || '' }),
-            came = (r.lines || []).filter((x) => /^(Added|Not added)/.test(x));
+            came = (r.lines || []).filter((x) => /^(Added|To check|Good to know|Not added)/.test(x));
           const said = !r.ok ? 'Added, but the reading failed: ' + r.error : came.length ? 'Added and read. This came with it:' : 'Added and read. ' + (r.lines || []).slice(0, 3).join('. ');
           this.setState({ d: r, [k]: { ...f, fqdn: '', ip: '', password: '' }, [k + 'Note']: said, [k + 'Lines']: came });
           load();

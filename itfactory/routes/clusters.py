@@ -96,7 +96,8 @@ class Place:
         self.elements = list(c.s.scalars(select(Element)))
         self.names = {e.id: e.name for e in self.elements}
         self.on_component = {ip: e.name for e in self.elements for ip in e.ips}
-        self.over: set[str] = set()  # addresses whose record under another name is taken over
+        self.over: set[str] = set()  # addresses whose record under another name, or whose pool, is taken over
+        self.own: set[str] = set()  # 2.5c, Edit the whole cluster: the addresses it has already, inside a pool or not
         self.gone: set[str] = set()  # names of the components being replaced: their records are taken over
         self.mine: set[str] = set()  # 1.7, Edit the whole cluster: its own ranges are not in its way
         self.ports = {(n["sw"], n["port"]): f"{e.name} ({n['nic']})" for e in self.elements for v in e.net for n in v["nics"] if n["sw"] and n["port"]}
@@ -111,7 +112,10 @@ class Place:
         if r["type"] == "dhcp":
             return f"the DHCP range of {x.name}"
         if r["type"] == "ipam":
-            return f"the {(r.get('note') or 'address pool').lower()} of {self.names.get(r.get('el'), x.name)}"
+            note, who = r.get("note") or "address pool", self.names.get(r.get("el"), x.name)
+            if note.startswith("IPAM pool of Prism"):  # 2.5c: "the ipam pool of prism on blanchefleur of blanchefleur" until 2.5a
+                return f"the IPAM pool of Prism on {who}"
+            return f"the {note.lower()} of {who}"
         return f"a reserved range of {x.name}" + (f" ({r['note']})" if r.get("note") else "")
 
     def clash(self, ip: str, name: str = "") -> str:
@@ -133,8 +137,17 @@ class Place:
             t = self.taken[(x.id, ip)]
             same = (name.strip().lower() and name.strip().lower() in (t.host.lower(), t.fqdn.lower().partition(".")[0])) or t.host.lower() in self.gone
             return "" if same or ip in self.over else f"taken in {x.name} by {t.host or t.owner}"
-        r = next((r for r in x.ranges if r.get("el") not in self.mine and net.is_v4(r["from"]) and net.is_v4(r["to"]) and net.num(r["from"]) <= n <= net.num(r["to"])), None)
-        return f"in {self.range_name(r, x)}" if r else ""
+        if ip in self.over or ip in self.own:  # 2.5c: a cluster that a reading found has its addresses, whatever pool holds them
+            return ""
+        r = self.inside(ip)
+        return f"in {r}" if r else ""
+
+    def inside(self, ip: str) -> str:
+        """The range of its subnet that holds this address, as messages name it, or an empty text."""
+        x = self.subnet_of(ip)
+        n = net.num(ip)
+        r = x and next((r for r in x.ranges if r.get("el") not in self.mine and net.is_v4(r["from"]) and net.is_v4(r["to"]) and net.num(r["from"]) <= n <= net.num(r["to"])), None)
+        return self.range_name(r, x) if r else ""
 
 
 # 2.5a: a cluster works without what manages it. Its VMs run, only its management is gone.
@@ -629,6 +642,7 @@ def change(c: Ctx, cluster_id: str, body: ClusterIn) -> tuple[Element, int, int,
     p.on_component = {ip: e.name for e in p.elements for ip in e.ips}
     p.ports = {(n["sw"], n["port"]): f"{e.name} ({n['nic']})" for e in p.elements for v in e.net for n in v["nics"] if n["sw"] and n["port"]}
     p.gone = {e.name.lower() for e in [cl, *parts.values()]}
+    p.own = {ip for e in [cl, *parts.values()] for ip in e.ips or []}
     p.over = {ip.strip() for ip in body.takeover if net.is_v4(ip.strip())}
     if any(d in mine for d in body.deps) or body.runs_on in mine:
         raise Stop(400, "A cluster cannot depend on itself or on its own parts.")

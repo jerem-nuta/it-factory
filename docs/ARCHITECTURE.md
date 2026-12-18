@@ -499,7 +499,7 @@ IT operations (Jerem, 18 December 09:53 to 11:00; fifteen screens shown before a
 - **The menu of Administration is in groups** ("it starts to bit too much entry in administration, can we regroup some elements together ?"): nine entries in place of twenty-two, `frontend/tools/menus.py`. **Check a file** is in the main menu (15:37: "check a file is for all the users"): its route was open to everyone signed in already.
 - **One update file for every server since 2.2** ("The update bundle must work from older versions too if possible"): the `.update` and the signed file continue from 2.2. `sign-update.sh FILE` takes the version out of the file and signs it without touching the files of the folder; the updater says when a file is not signed yet.
 
-## 24. Decisions of 2.5b
+## 24. Decisions of 2.5c
 
 - **One option for the approval, wherever an admin changes Prism Central** (Jerem, 18 December 16:28, about Disaster recovery: "Same option as it operations true"). `approval.py` holds it: the environments where another admin approves (the setting `itops`, chosen in IT operations, Settings), who can approve, the environment of a VM. IT operations and Disaster recovery both ask it. Off at first, so an admin's own request for a recovery plan is written at once; until 2.5a it always waited for another admin.
 - **What a user asks is another matter:** it always waits for an admin, whatever the option says. The owner of a VM still takes it out of its plan alone, with a reason (16 December 13:44).

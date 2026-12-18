@@ -123,7 +123,7 @@ def badge(value: str, words: str) -> str:
 
 
 OPS_N = badge(*BADGE["Operations"])
-DR_N = badge("drN", "waiting for an admin")  # 2.5b: the requests of Disaster recovery, in the main menu
+DR_N = badge("drN", "waiting for an admin")  # 2.5c: the requests of Disaster recovery, in the main menu
 RECOVERY = re.compile(r'(<a href="Recovery"[^>]*>(?:<svg.*?</svg>)Disaster recovery)(?:<sc-if value="\{\{ drN \}\}">.*?</sc-if>)?(</a>)', re.S)
 CHEVRON = ('<svg class="chev" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" '
            'stroke-linejoin="round" style="flex: none; margin-left: auto"><path d="M9 6l6 6-6 6"/></svg>')
@@ -185,7 +185,7 @@ def main() -> None:
         before = t
         t = strip_switches(t)
         t = main_nav(t, p.stem)  # 2.4a: every page with the main menu (EditAccount has it without the switch to Administration)
-        t = RECOVERY.sub(lambda m: m[1] + DR_N + m[2], t)  # 2.5b
+        t = RECOVERY.sub(lambda m: m[1] + DR_N + m[2], t)  # 2.5c
         if NAV.search(t):  # a page of Administration or of Maintenance
             cur = current(t) or p.stem
             if p.stem in names:

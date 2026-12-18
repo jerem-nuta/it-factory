@@ -52,7 +52,7 @@ function read(rec, path, query) {
   }
   const dir = rec[Object.keys(rec).find((k) => /^GET \/api\/dirs\/[^/]+\/groups\?q=$/.test(k))];
   if (path === '/api/maint-admins/groups' && dir) {
-    // 2.5b: the groups of the sample directory, found by a part of their name as the server does
+    // 2.5c: the groups of the sample directory, found by a part of their name as the server does
     const q = (new URLSearchParams(query).get('q') || '').trim().toLowerCase(),
       at = (g) => g.n.toLowerCase().indexOf(q);
     const found = dir.body.groups.filter((g) => at(g) >= 0).sort((a, b) => (at(a) > 0) - (at(b) > 0) || a.n.localeCompare(b.n));

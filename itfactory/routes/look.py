@@ -7,15 +7,32 @@ import hashlib
 
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
 from .. import pictures
 from ..core import Ctx, Stop, admin, get_setting, put_setting
-from ..tables import LookFile, now
+from ..tables import Audit, Directory, LookFile, Setting, now
 
 router = APIRouter()
 LIMITS = {"pic": (2 * 1024 * 1024, "2 MB"), "logo": (300 * 1024, "300 KB")}
 WORDS = {"pic": "picture", "logo": "logo"}
 DEFAULT = {"side": "chars", "welcome": "", "notice": "", "accept": False}
+# 2.5c: the texts a new IT Factory starts with (Jerem, 18 December 17:06: "write a default notice and welcome text (beta etc ..)"), and the
+# ones "Use the default texts" puts back. One that is updated keeps its own, empty or not.
+FIRST = {"welcome": "Beta version. The inventory, service accounts and IT operations of the lab, in one place. Sign in with your lab account.",
+         "notice": "\n".join(("• Beta: pages can change or be wrong, and data may be reset. Never keep your only copy here.",
+                              "• Authorized users only, for work on this lab.",
+                              "• Your actions are recorded with your name and IP address, each password you show or copy included.",
+                              "• Do not share the passwords you see here.",
+                              "• Found a problem? Tell the lab admins."))}
+
+
+def first_texts(s) -> bool:
+    """At the start of a new IT Factory (nothing in Activity, no directory, no sign-in page saved): its sign-in page gets its first texts."""
+    if s.get(Setting, "look") is not None or s.scalar(select(Audit.id).limit(1)) is not None or s.scalar(select(Directory.id).limit(1)) is not None:
+        return False
+    s.execute(insert(Setting).values(key="look", value={**DEFAULT, **FIRST}).on_conflict_do_nothing())  # several servers may start together
+    return True
 
 
 def look(s) -> dict:
@@ -28,10 +45,10 @@ def look(s) -> dict:
 
 
 def look_admin(s) -> dict:
-    """The same, with the names and sizes of the pictures, for General settings."""
+    """The same, with the names and sizes of the pictures and the default texts, for General settings."""
     files = {f.kind: f for f in s.scalars(select(LookFile))}
     about = lambda f: f"{f.name}, {f.width} × {f.height} pixels, {max(1, round(len(f.data) / 1024))} KB" if f else ""  # noqa: E731
-    return {**look(s), "picName": about(files.get("pic")), "logoName": about(files.get("logo"))}
+    return {**look(s), "picName": about(files.get("pic")), "logoName": about(files.get("logo")), "first": FIRST}
 
 
 def must_accept(s) -> bool:

@@ -413,8 +413,9 @@ def versions(s, vc: Element, when: str) -> list[str]:
     hosts = list(s.scalars(select(Element).where(Element.kind == "ESXi host")))
     names = {n.lower(): e for e in hosts for n in (e.name, *(e.fqdns or []))}
     ips = {a: e for e in hosts for a in e.ips or []}
+    known = {src["id"]: e for e in hosts if (src := (e.meta or {}).get("vcsrc") or {}).get("vc") == vc.id}
     for h in inv.get("hosts") or []:
-        e = names.get(h["name"].lower()) or names.get(short(h["name"])) or next((ips[k["ip"]] for k in h.get("vmks") or [] if k.get("ip") in ips), None)
+        e = known.get(h["id"]) or names.get(h["name"].lower()) or names.get(short(h["name"])) or next((ips[k["ip"]] for k in h.get("vmks") or [] if k.get("ip") in ips), None)
         if e is not None and built(h):
             put(e, "ESXi", built(h))
     for cl in inv.get("clusters") or []:
@@ -581,38 +582,47 @@ def _node(h: dict, fallback: str, net: list[dict]) -> dict:
             "access": [{"kind": "web", "label": "Host client", "host": fq or h.get("mgmt", ""), "port": 443, "extra": "/ui", "url": "", "user": "root"}] if fq or h.get("mgmt") else []}
 
 
-def _missing(s, e: Element, hosts: list[dict]) -> list[dict]:
-    """The hosts of a vCenter cluster that its component does not have, by name or by management address."""
+def _missing(s, vc: Element, e: Element, hosts: list[dict]) -> list[dict]:
+    """The hosts of a vCenter cluster that its component does not have: by the id vCenter gives (2.5c), by name or by management address."""
     parts = list(s.scalars(select(Element).where(Element.part == e.id)))
     names, ips = {x.name.lower() for x in parts}, {ip for x in parts for ip in x.ips or []}
-    return [h for h in hosts if short(h["name"].split(".")[0]) not in names and not (h.get("mgmt") and h["mgmt"] in ips) and (h.get("mgmt") or not _ipish(h["name"]))]
+    known = {src["id"] for x in parts if (src := (x.meta or {}).get("vcsrc") or {}).get("vc") == vc.id}
+    return [h for h in hosts if h["id"] not in known and short(h["name"].split(".")[0]) not in names and not (h.get("mgmt") and h["mgmt"] in ips) and (h.get("mgmt") or not _ipish(h["name"]))]
 
 
-def _apply(c, vc: Element, cl: dict, e: Element | None, hosts: list[dict], r: dict, cards: bool) -> Element:
+def _apply(c, vc: Element, cl: dict, e: Element | None, hosts: list[dict], r: dict) -> Element:
     """Add a cluster with its hosts, or the hosts a cluster misses, through the cluster form. Stop: the problem, in words."""
-    from .prism_import import Switches, _draft
+    from .prism_import import Switches, _draft, fit
     from .routes.clusters import ClusterIn, change, create
 
     sw = Switches(c.s, "Found by CDP or LLDP in vCenter")
-    net = lambda h: _host_net(h, sw) if cards else []  # noqa: E731
     if e is None:
         name = short(cl["name"]) or "vmware-cluster"
-        nodes = [_node(h, f"{name}-{i + 1}", net(h)) for i, h in enumerate(hosts)]
+        nodes = more = [_node(h, f"{name}-{i + 1}", _host_net(h, sw)) for i, h in enumerate(hosts)]
         # its vCenter is a component already: the cluster depends on it (deps), its address stays on the vCenter
         body = {"platform": "vmware", "name": name, "kind": "VMware cluster", "domain": (vc.fqdns or [""])[0].partition(".")[2], "env": vc.env or "",
                 "desc": f"Read from {vc.name}", "ips": [], "nodes": nodes, "ctls": [], "need": max(1, len(nodes) - 1), "deps": [vc.id], "take": True,
-                "servers": [name], "meta": {"platform": "vmware"}, "takeover": [x["ip"] for n in nodes for x in n["ips"]]}
+                "servers": [name], "meta": {"platform": "vmware"}}
+        r["clash"], r["know"] = fit(c, body)
+        r["notes"] += r["clash"] + r["know"]
+        body["takeover"] = [x["ip"] for n in nodes for x in n["ips"]]
         e, _, _ = create(c, ClusterIn.model_validate(body))
     else:
         d = _draft(c.s, e)
-        had, more = len(d["nodes"]), [_node(h, f"{e.name}-{len(d['nodes']) + i + 1}", net(h)) for i, h in enumerate(hosts)]
+        had, more = len(d["nodes"]), [_node(h, f"{e.name}-{len(d['nodes']) + i + 1}", _host_net(h, sw)) for i, h in enumerate(hosts)]
         d["nodes"] += more
         if d["need"] == max(1, had - 1):  # one host may stop: still true with more hosts
             d["need"] = max(1, len(d["nodes"]) - 1)
-        d["takeover"] = [x["ip"] for n in more for x in n["ips"]]
+        r["clash"], r["know"] = fit(c, d, e)
+        r["notes"] += r["clash"] + r["know"]
+        d["takeover"] = [x["ip"] for n in d["nodes"] for x in n["ips"]]
         change(c, e.id, ClusterIn.model_validate(d))
         r["changes"] = [f"New host {n['name']}" + (f": {n['ips'][0]['ip']}" if n["ips"] else "") for n in more]
     e.meta = {**(e.meta or {}), "vc": vc.id, "vcsrc": {"vc": vc.id, "id": cl["id"], "storage": cl["storage"]}}
+    c.s.flush()
+    ids = {n["name"]: h["id"] for n, h in zip(more, hosts, strict=True)}
+    for x in c.s.scalars(select(Element).where(Element.part == e.id, Element.name.in_(ids))):  # 2.5c: so that the next reading knows it whatever its name here
+        x.meta = {**(x.meta or {}), "vcsrc": {"vc": vc.id, "id": ids[x.name]}}
     if sw.added:
         r["notes"].append("Switches found by CDP or LLDP, added: " + ", ".join(x.name + (f" ({x.ips[0]})" if x.ips else "") for x in sw.added) + ".")
     return e
@@ -631,7 +641,7 @@ def look(c, vc: Element, pick: set[str] | None, skip: set[str] | None = None) ->
     for cl in inv["clusters"]:
         hosts = [h for h in inv["hosts"] if h["cluster"] == cl["id"]]
         r = {"key": cl["id"], "name": cl["name"], "storage": cl["storage"], "ha": cl["ha"], "drs": cl["drs"], "vms": cl["vms"], "hosts": [], "state": "", "as": "", "problem": "",
-             "done": False, "notes": [], "changes": []}
+             "done": False, "notes": [], "clash": [], "know": [], "changes": []}
         out.append(r)
         for h in hosts:
             r["hosts"].append({"name": h["name"], "version": " ".join(x for x in (h.get("version") or "", h.get("build") and f"({h['build']})" or "") if x), "model": h.get("model") or "",
@@ -641,7 +651,7 @@ def look(c, vc: Element, pick: set[str] | None, skip: set[str] | None = None) ->
         e = _target(c.s, vc, cl)
         if e is not None:
             r["state"], r["as"] = "there", e.name
-            hosts = [h for h in _missing(c.s, e, hosts) if h["id"] not in (skip or ())]
+            hosts = [h for h in _missing(c.s, vc, e, hosts) if h["id"] not in (skip or ())]
             if not hosts:
                 continue
             r["state"] = "changes"
@@ -654,25 +664,20 @@ def look(c, vc: Element, pick: set[str] | None, skip: set[str] | None = None) ->
             if not hosts:
                 r["problem"] = "No host in this cluster."
                 continue
-        for cards in (True, False):
-            sp, keep_it, r["problem"], notes = c.s.begin_nested(), False, "", list(r["notes"])
-            try:
-                r["as"] = _apply(c, vc, cl, e, hosts, r, cards).name
-                keep_it = pick is not None and cl["id"] in pick
-            except Stop as x:
-                r["problem"] = x.message
-            except ValidationError as x:
-                err = x.errors()[0]
-                r["problem"] = "vCenter gave a value IT Factory cannot keep: " + " ".join(str(p) for p in err["loc"]) + ", " + err["msg"] + "."
-            if keep_it:
-                sp.commit()
-                r["done"] = True
-            else:
-                sp.rollback()
-            if cards and r["problem"] and re.search(r"already used by|is used twice: ", r["problem"]):  # two cards on one switch port: LLDP is wrong somewhere
-                r["notes"] = [*notes, f"The network of its hosts is left out: {r['problem']}"]
-                continue
-            break
+        sp, keep_it = c.s.begin_nested(), False
+        try:
+            r["as"] = _apply(c, vc, cl, e, hosts, r).name
+            keep_it = pick is not None and cl["id"] in pick
+        except Stop as x:
+            r["problem"] = x.message
+        except ValidationError as x:
+            err = x.errors()[0]
+            r["problem"] = "vCenter gave a value IT Factory cannot keep: " + " ".join(str(p) for p in err["loc"]) + ", " + err["msg"] + "."
+        if keep_it:
+            sp.commit()
+            r["done"] = True
+        else:
+            sp.rollback()
         if not any(h.get("mgmt") for h in hosts):
             r["notes"].append("No management address read for its hosts: fill them in after adding it.")
     return out

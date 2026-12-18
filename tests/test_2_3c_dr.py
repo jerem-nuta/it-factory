@@ -133,7 +133,7 @@ def lab(admin):
 
 
 def approval(*envs):
-    """2.5b: another admin approves in these environments (IT operations, Settings); adam is the other admin."""
+    """2.5c: another admin approves in these environments (IT operations, Settings); adam is the other admin."""
     from conftest import Browser
     adam = Browser()
     adam.login("adam")
@@ -225,7 +225,7 @@ def test_a_user_asks_another_admin_approves_and_it_is_written(admin, carol, pris
 
 def test_an_admin_never_approves_their_own_request_where_another_admin_does(admin, prisms):
     fake, ids = prisms
-    approval("No environment")  # 2.5b: an option of each environment, as in IT operations (test_2_5b_dr_option.py)
+    approval("No environment")  # 2.5c: an option of each environment, as in IT operations (test_2_5c_dr_option.py)
     body = {"kind": "new", "plan": "rp-pay", "pc": ids["pc-north"], "toPc": ids["pc-south"], "toCls": [ids["bertha"]], "cat": {"key": "AppType", "value": "Payroll", "new": True},
             "vms": [{"cl": ids["anna"], "id": "v-pay"}], "order": "tier", "tests": True, "policy": "pp-gold", "why": "Payroll must run on the 25th, whatever happens."}
     r = admin.post("/api/dr/requests", json=body)

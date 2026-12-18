@@ -1,4 +1,4 @@
-// 2.5b: one box for each value, with a + to add one (Jerem, 18 December 17:08: "add a + to add a new value but not ip space and ip2").
+// 2.5c: one box for each value, with a + to add one (Jerem, 18 December 17:08: "add a + to add a new value but not ip space and ip2").
 // It takes the place of every box where several values were typed together, separated by spaces or commas.
 //   list     the values of the page; onList(list) gives the new ones. An empty box stays here: the page never sees it
 //   one      what one value is, for the name of its box: "DNS server" (DNS server 1, DNS server 2); many: "DNS servers"

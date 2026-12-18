@@ -2,7 +2,7 @@
 
 It is chosen in Administration, IT operations, Settings (Jerem, 18 December 10:43: "just add the approval as an option first (not
 mandatory). For each environment we can define if we need an approval or not"). It is about what admins do themselves in Prism Central:
-IT operations since 2.5a, Disaster recovery since 2.5b (16:28: "Same option as it operations true"). What users ask for always waits for
+IT operations since 2.5a, Disaster recovery since 2.5c (16:28: "Same option as it operations true"). What users ask for always waits for
 someone else, whatever the option says: a manager in IT demands, an admin in Disaster recovery.
 
 Any admin approves but the one who asked; the emergency account cannot: it has no name behind it.

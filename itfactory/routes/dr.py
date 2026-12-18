@@ -43,7 +43,7 @@ class AskIn(BaseModel):
 def ask(body: AskIn, c: Ctx = Depends(signed_in)):
     """Ask for a recovery plan: POST /api/dr/requests. Anyone, for their own VMs; an admin approves what a user asks.
 
-    An admin's own request is written at once, unless another admin approves in the environment of its VMs: the option of IT operations (2.5b).
+    An admin's own request is written at once, unless another admin approves in the environment of its VMs: the option of IT operations (2.5c).
     With dry, the request is checked: its steps and who approves it are given back, and nothing is kept.
     """
     if body.dry:
@@ -115,7 +115,7 @@ class OutIn(BaseModel):
 def take_out(body: OutIn, c: Ctx = Depends(signed_in)):
     """Take my VM out of its recovery plan, with a reason, without approval: POST /api/dr/out.
 
-    An admin takes out the VM of someone else too: it waits where another admin approves (2.5b).
+    An admin takes out the VM of someone else too: it waits where another admin approves (2.5c).
     """
     r = dr.take_out(c, body.ref, body.reason)
     return _done(c, request=r.id, num=dr.label(r), st=r.st)

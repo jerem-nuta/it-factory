@@ -717,6 +717,8 @@ def _set(e: Element, found: dict[str, tuple[str, str]], when: str, by: str = "")
 
 def apply(s, pc: Element, got: dict) -> list[str]:
     """Put what one Prism answered into the components it matches. Gives the lines for Activity."""
+    from .prism_import import _match
+
     when = now().isoformat(timespec="minutes")
     every = list(s.scalars(select(Element)))
     low = lambda v: (v or "").strip().lower()  # noqa: E731
@@ -739,7 +741,7 @@ def apply(s, pc: Element, got: dict) -> list[str]:
                 w = _set(target, {"Prism Central": (cl["pcv"] or cl["aos"], avail.get((cl["id"], "Prism Central"), "")), "NCC": (cl["ncc"], avail.get((cl["id"], "NCC"), ""))}, when)
                 lines += [f"{target.name}: " + ", ".join(w)] if w else []
             continue
-        target = pc if got["kind"] == "pe" else match(cl["name"], cl["ip"], NX_KINDS)
+        target = pc if got["kind"] == "pe" else _match(every, cl["name"], cl["ip"], cl["id"])  # 2.5c: as the clusters are added
         if target is None:
             continue
         targets[cl["id"]] = target
@@ -759,7 +761,9 @@ def apply(s, pc: Element, got: dict) -> list[str]:
             if h["cluster"] != cl["id"] or not clean(h["hyp"]):
                 continue
             short = low(h["name"]).split(".")[0]
-            node = next((e for e in parts if e.kind == "Node" and (low(e.name) in (low(h["name"]), short) or low(e.name).split(".")[0] == short or (h["ip"] and h["ip"] in (e.ips or [])))), None)
+            node = next((e for e in parts if e.kind == "Node" and h["id"] and (e.meta or {}).get("ext") == h["id"]), None)  # 2.5c: whatever its name here
+            called = lambda e: low(e.name) in (low(h["name"]), short) or low(e.name).split(".")[0] == short or (h["ip"] and h["ip"] in (e.ips or []))  # noqa: E731, B023
+            node = node or next((e for e in parts if e.kind == "Node" and called(e)), None)
             if node is not None:
                 fw = [{"model": x["model"], "version": x["version"], "avail": _newest(x["avail"])} for x in got["entities"]
                       if x["type"] == "FIRMWARE" and x["cluster"] == cl["id"] and x["where"] == "NODE" and low(x["place"]).split(".")[0] == low(h["name"]).split(".")[0]]

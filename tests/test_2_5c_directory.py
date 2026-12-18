@@ -1,4 +1,4 @@
-"""2.5b: a test of a directory says what is wrong and never ends in a 500, and the group of the maintenance admins is found while it is typed.
+"""2.5c: a test of a directory says what is wrong and never ends in a 500, and the group of the maintenance admins is found while it is typed.
 
 Jerem, 18 December, on his new install: "active drirectory test still 500 errors when not save" (17:12; his server ran 2.4e), and "for
 maintenance group, the group is not shown when we type it" (17:14). The same on a real Samba AD in test_2_2_ad_samba.py, when one is given.

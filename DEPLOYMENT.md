@@ -1279,7 +1279,7 @@ sudo bash scripts/logs.sh --all --since 24h
 
 1. **Places and links** (Administration): **Make them from the Prism Central regions**, then add rooms, rows and racks, and the lines between sites and regions (kind, provider, bandwidth, latency, a pair key for redundant lines). **Where components are**: each component's place, and in a rack its unit. From 2.5a, **only machines go in a rack**: a node, a host, a switch, a firewall, a storage array, a UPS. A CVM is where its node is (“On anna-1”), a VM where its cluster is: both follow it. A cluster or a VM can still have a site or a room. CSV in and out for a big site.
 2. **Dependency map** opens on **The whole company**: World, Region, Site (Logical or Physical), Rack, and **Focus** on any component or VM. Users see their own VMs and their team's components; the rest is a locked box.
-3. **Disaster recovery**, **Settings**: the vault account that writes recovery plans, categories and protection policies (in both Prism Centrals, opening without approval), and the first VLAN of the test subnets. From 2.5a, choose it once: IT operations and Disaster recovery use the same account when only one of them has it ([step 50](#step-50-it-operations-25a)). With no account at all, the page says it before the button, and keeps nothing. **Subnet pairs**: where each subnet recovers. Owners ask for a plan in the page; an admin approves, then IT Factory writes it. From 2.5b, what an admin asks follows the option of IT operations ([step 50](#step-50-it-operations-25a), 50.2): written at once, or approved by another admin, as the environment of its VMs says. The number beside **Disaster recovery** in the menu says how many requests wait for an admin. IT Factory never removes anything in Prism Central.
+3. **Disaster recovery**, **Settings**: the vault account that writes recovery plans, categories and protection policies (in both Prism Centrals, opening without approval), and the first VLAN of the test subnets. From 2.5a, choose it once: IT operations and Disaster recovery use the same account when only one of them has it ([step 50](#step-50-it-operations-25a)). With no account at all, the page says it before the button, and keeps nothing. **Subnet pairs**: where each subnet recovers. Owners ask for a plan in the page; an admin approves, then IT Factory writes it. From 2.5c, what an admin asks follows the option of IT operations ([step 50](#step-50-it-operations-25a), 50.2): written at once, or approved by another admin, as the environment of its VMs says. The number beside **Disaster recovery** in the menu says how many requests wait for an admin. IT Factory never removes anything in Prism Central.
 4. **Storage** and **Backup and replication**: read from Prism Central at each reading; nothing to set. From 2.5a, **Details** under a policy opens its VMs: the last copy of each one, its age when Prism Central was read, and the longest it may be. `1 missed` counts the VMs whose last copy was too old at that moment. **Read it again** asks Prism Central now.
 5. **NDB**: a component of the type **Database service**, section **NDB (Nutanix Database Service)** (from 2.5a it shows on this type only, no more on a Prism Central or a cluster): its address, a read-only vault account, **Read at each automatic scan**, **Save and read now**.
 6. **Business view**: in **Groups and rights**, give the right **Business** to the group of the business people. Alone, it gives the Business view only.
@@ -1555,7 +1555,7 @@ It shows at the next reading.
 - Any admin but the one who asks can approve. The emergency account cannot. The number beside **IT operations** in the menu says how many wait for you (**To approve**). Once approved, the change goes on by itself.
 - The environment of a VM is its category `Environment` in Prism Central, or else its cluster's. A subnet has those of Network, or else its clusters'. A container has its cluster's, a policy or a plan those of its VMs. One environment that needs it is enough.
 - Turning it off again waits for another admin too. It can be turned on only once another admin has signed in since 2.5a.
-- **Disaster recovery follows the same choice** (from 2.5b): a recovery plan an admin asks for, VMs an admin adds to one, and the VM of someone else an admin takes out. The check says it before the last button. What users ask always waits for an admin, and the owner of a VM still takes it out alone, with a reason.
+- **Disaster recovery follows the same choice** (from 2.5c): a recovery plan an admin asks for, VMs an admin adds to one, and the VM of someone else an admin takes out. The check says it before the last button. What users ask always waits for an admin, and the owner of a VM still takes it out alone, with a reason.
 
 **50.3 The operations.**
 
@@ -1824,7 +1824,7 @@ You need two accounts: yours, in `GG-ITFactory-Admins`, and a test one in `GG-IT
 | 151 | Admin: **Administration, Components, List** | One line for each cluster. **Show its parts** opens one. The search finds a node |
 | 152 | **Dependency map, Start order** | Power, network, nodes, CVMs, clusters, then the rest. No node in the step of the switches |
 | 153 | Admin: **Administration, Components**, the name of a component, **Edit**, **Save component**, then **Back to Components** | You are back in the list, in Administration |
-| 154 | Admin who owns a VM: **Disaster recovery**, **My applications**, **Ask for a recovery plan**, **Check** (2.5b) | Where no approval is asked: **Write it in Prism Central**, then each step under **Requests**. With **Another admin approves** on its environment ([step 50](#step-50-it-operations-25a), 50.2): **Send for approval**, and who can approve |
+| 154 | Admin who owns a VM: **Disaster recovery**, **My applications**, **Ask for a recovery plan**, **Check** (2.5c) | Where no approval is asked: **Write it in Prism Central**, then each step under **Requests**. With **Another admin approves** on its environment ([step 50](#step-50-it-operations-25a), 50.2): **Send for approval**, and who can approve |
 
 ## Test 4. API forms
 
@@ -1977,7 +1977,7 @@ The fifth line asks for the passphrase of your signing key, and writes `it-facto
 
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
-bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.5b.update
+bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.5c.update
 ```
 
 **When the server is several versions behind:** from 2.5a, the same signed file works on a server on 2.2 or on any version after it, in one step. For a smaller file, give the version the server has now:
@@ -2650,7 +2650,7 @@ sudo docker compose logs --tail 50 app
 | Updates: `It does not continue from the version in use` | The code on the server was changed by hand. Put it back on GitLab's version, as in [Keep the copies in step](#keep-the-copies-in-step) |
 | Updates: the page waits and nothing happens | The updater is not running. `sudo systemctl status it-factory-updater.path`, then `sudo journalctl -u it-factory-updater -n 50 --no-pager` |
 | Updates: the new version failed, and going back failed too | IT Factory may be down. Put back the version that worked and the backup the page named: `cd /opt/it-factory`, `sudo git reset --hard v1.0f`, `sudo docker compose up -d --build`, `sudo bash scripts/restore.sh backups/THE-FILE-THE-PAGE-NAMED.dump`, `sudo bash scripts/check.sh` |
-| `sign-update.sh`: `Your folder has no version 2.5b` | Give it the file: `bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.5b.update` |
+| `sign-update.sh`: `Your folder has no version 2.5c` | Give it the file: `bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.5c.update` |
 | `sign-update.sh`: `error: Load key … incorrect passphrase` | The passphrase of your signing key. If it is lost, make a new key ([Your signing key](#your-signing-key)) |
 | `the database cannot connect out` is a PROBLEM in check.sh | Docker is too old to remove the server's address from the internal network. Update Docker, then `sudo docker compose down` and `sudo docker compose up -d` |
 | `standby.sh send`: `Not sent: Permission denied (publickey)` | On server B, `standby.sh receiver` was not run with the line of this server A, or it was run again since. Run it again on B and paste the line of `sudo cat /root/.ssh/it-factory-standby.pub` |

@@ -1,6 +1,6 @@
-"""2.5b: one box for each value, with a + (Jerem, 18 December 17:08: "To enter dns or others add a + to add a new value but not ip space and ip2").
+"""2.5c: one box for each value, with a + (Jerem, 18 December 17:08: "To enter dns or others add a + to add a new value but not ip space and ip2").
 
-The control is frontend/src/values.js, tried in a browser (checks/2.5b). Here: no page asks for several values in one box any more.
+The control is frontend/src/values.js, tried in a browser (checks/2.5c). Here: no page asks for several values in one box any more.
 """
 
 import pathlib

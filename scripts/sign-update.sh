@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # On your PC, in your it-factory folder (Git Bash on Windows): sign a version and make the file to upload in Maintenance, Updates.
-#   bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.5b.update
+#   bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.5c.update
 #                                             -> 2.5a: takes the version out of the .update file, signs it, and writes
-#                                                it-factory-2.5b-signed.bundle beside it. Your files are not touched
+#                                                it-factory-2.5c-signed.bundle beside it. Your files are not touched
 #   bash scripts/sign-update.sh 2.5a          -> the same for a version your folder has already, in your Downloads folder
 #   bash scripts/sign-update.sh 2.5a --from 2.4e -> a smaller file, for a server on 2.4e or any version after it
 #   bash scripts/sign-update.sh --new-key     -> creates your signing key, once
@@ -31,7 +31,7 @@ case "${1:-}" in
     echo
     echo "echo '$WHO namespaces=\"git\" $(cut -d' ' -f1,2 "$KEY.pub")' | sudo tee /etc/it-factory/update-signers"
     exit 0 ;;
-  ""|-*) echo "Give the .update file I sent you, or a version: bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.5b.update" >&2; exit 1 ;;
+  ""|-*) echo "Give the .update file I sent you, or a version: bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.5c.update" >&2; exit 1 ;;
 esac
 [ -f "$KEY" ] || { echo "No signing key yet. Run: bash scripts/sign-update.sh --new-key" >&2; exit 1; }
 

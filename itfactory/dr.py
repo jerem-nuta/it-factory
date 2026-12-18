@@ -6,11 +6,11 @@ Recovery plans between two Prism Centrals, read at each reading of Prism Central
   Prism maps today. Then an admin writes what is missing, after looking at the steps (Check before running);
 - takes requests for a new plan, or for VMs added to a plan, built from a category, existing or new (13:42), with a business
   justification (13:43). The request of a user always waits for an admin. The one of an admin is written at once, unless one of its
-  VMs is in an environment where another admin approves: the option of IT operations, off at first (2.5b, approval.py; before, it
+  VMs is in an environment where another admin approves: the option of IT operations, off at first (2.5c, approval.py; before, it
   always waited). Then IT Factory writes every step in Prism Central: the category value on both Prism Centrals, the category on
   the VMs, the protection policy, the missing subnets, the plan;
 - lets the owner of a VM take it out of its plan, with a reason, without approval (13:44); an admin who takes out the VM of someone
-  else follows the same option (2.5b), as Take VMs out of IT operations does. Only the category RecoveryPlan of the
+  else follows the same option (2.5c), as Take VMs out of IT operations does. Only the category RecoveryPlan of the
   plan is taken off; when the plan starts its VMs by another category (AppType, which security policies use too), the plan first
   gets categories of its own, RecoveryPlan: <plan> (one per stage), put on its other VMs, so the VM keeps every category it has,
   its security policy and its copies (14:32).
@@ -229,7 +229,7 @@ def fix_steps(maps: list[dict], src_pc: Element | None, dst_cls: list[Element], 
     return out
 
 
-# ---------- who approves a request (2.5b)
+# ---------- who approves a request (2.5c)
 
 def envs_of(lab: Lab, vms: list[dict]) -> list[str]:
     """The environments of the VMs of a request, from the last reading. A VM that is no longer there counts for its cluster."""
@@ -829,7 +829,7 @@ def fix(c: Ctx, pc_id: str, plan_id: str, write: bool) -> dict:
 def take_out(c: Ctx, ref: str, reason: str) -> DrRequest:
     """The owner takes a VM out of its plan, with a reason, without approval (13:44). Its other categories stay.
 
-    An admin who is not its owner does it too, at once or after the answer of another admin, as the environment of the VM says (2.5b).
+    An admin who is not its owner does it too, at once or after the answer of another admin, as the environment of the VM says (2.5c).
     """
     lab = Lab(c)
     found = lab.w.vms.get(ref)

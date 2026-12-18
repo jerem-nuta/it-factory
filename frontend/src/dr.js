@@ -1,7 +1,7 @@
 // 2.3c, Disaster recovery (Jerem, 16 December 13:07 to 14:34, as the 2.4 sample showed it): for admins the overview, the
 // recovery plans with their network mappings, the subnet pairs, the requests to answer and the settings; for everyone their
 // applications, Ask for a recovery plan (built from a category, existing or new, with a business justification) and Take it out (the
-// owner of a VM, with a reason). Everything comes from /api/dr. Who approves (2.5b): an admin, what a user asks; another admin, what an
+// owner of a VM, with a reason). Everything comes from /api/dr. Who approves (2.5c): an admin, what a user asks; another admin, what an
 // admin asks in an environment where IT operations says so (Settings), and nobody elsewhere.
 import React from 'react';
 import { words } from './kit.js';

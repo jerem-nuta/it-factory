@@ -274,7 +274,7 @@ def build(c: Ctx) -> dict:
     out["biz"] = c.is_business  # 2.3c: the Business view in the menu
     out["bgChanged"] = breakglass.changed(c) if c.is_maint else 0  # 2.3c: the break-glass file is out of date (Maintenance menu)
     out["opsN"] = itops.to_approve(c)  # 2.5a: changes of Prism Central this admin can approve (Administration, IT operations)
-    out["drN"] = dr.to_answer(c)  # 2.5b: requests of Disaster recovery this admin can answer
+    out["drN"] = dr.to_answer(c)  # 2.5c: requests of Disaster recovery this admin can answer
     if c.role == "Business":  # 2.3c: someone with only the Business right: the shape of the page, nothing of the lab
         out |= {"servers": [], "accounts": [], "secrets": [], "certs": [], "reqs": [], "elements": [], "subnets": [], "vlans": [], "vpcFlows": None, "calls": [],
                 "forms": [], "apiEnvs": [], "models": [], "people": []}

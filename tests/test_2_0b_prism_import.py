@@ -137,12 +137,22 @@ def test_look_first_then_add_the_clusters_ticked(admin, user, fake):
     assert {x["state"] for x in admin.post(f"/api/components/{pc}/prism/clusters").json()["clusters"]} == {"same"}
 
 
-def test_a_problem_stops_that_cluster_only(admin, fake):
+def test_a_problem_stops_that_cluster_only(admin, fake, monkeypatch):
+    """Until 2.5c a name already taken was such a problem: now it comes in under another one (test_2_5c_fit.py)."""
+    from itfactory.core import Stop
+    from itfactory.routes import clusters
+
     pc, _ = setup(admin)
-    admin.post("/api/components", json={"name": "vortirgen-2", "kind": "Server", "ips": ["10.99.0.2"]})  # the name of a node to come
+    create = clusters.create
+
+    def stops(c, body):
+        if body.name == "vortirgen":
+            raise Stop(409, "A reason that the form gives.")
+        return create(c, body)
+    monkeypatch.setattr(clusters, "create", stops)
     r = admin.post(f"/api/components/{pc}/prism/clusters/add", json={"keys": [VORT, ANNA]})
     got = {x["name"]: x for x in r.json()["clusters"]}
-    assert got["Vortirgen"]["problem"] == "A component is already called vortirgen-2." and not got["Vortirgen"]["done"]
+    assert got["Vortirgen"]["problem"] == "A reason that the form gives." and not got["Vortirgen"]["done"]
     assert got["anna"]["done"] and el(admin, "anna-2") and not el(admin, "vortirgen") and not el(admin, "tor-b-x")
 
 

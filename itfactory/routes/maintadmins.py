@@ -54,7 +54,7 @@ def _ldap(c: Ctx, dir_id: str) -> Directory:
 def find_groups(dir: str = "", q: str = "", c: Ctx = Depends(maint)):
     """Find a group in the directory while its name is typed: GET /api/maint-admins/groups. Maintenance admins only.
 
-    2.5b: until 2.5a the page offered only the groups seen in SAML and OpenID sign-ins, so none of an Active Directory
+    2.5c: until 2.5a the page offered only the groups seen in SAML and OpenID sign-ins, so none of an Active Directory
     (Jerem, 18 December 17:14).
     """
     d = _ldap(c, dir[:32])
@@ -81,7 +81,7 @@ def set_group(body: GroupIn, c: Ctx = Depends(maint)):
     """
     d = _ldap(c, body.dir)
     name, unread = body.name.strip(), ""
-    try:  # 2.5b: a name with a mistake gave a group nobody is in
+    try:  # 2.5c: a name with a mistake gave a group nobody is in
         real = directory.group_named(open_directory(c.s, d), name)
         if not real:
             raise Stop(400, f"There is no group named {name} in {d.name}. Choose it in the list.")

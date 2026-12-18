@@ -107,16 +107,15 @@ def test_what_an_admin_deletes_stays_deleted_and_what_is_new_is_added(admin, pc)
 
 
 def test_what_cannot_be_added_is_said_once_and_tried_again(admin, pc):
-    admin.post("/api/components", json={"name": "vortirgen-2", "kind": "Server", "ips": ["10.99.0.2"]})  # the name of a node to come
+    """A name already taken was one of those until 2.5c: the cluster comes in now (test_2_5c_fit.py)."""
     admin.post("/api/subnets", json={"name": "old", "cidr": "10.130.0.0/16", "vlan": "", "envs": [], "ranges": []})  # overlaps backup-130
     v = first(admin)
     bad = [x for x in v["lines"] if x.startswith("Not added")]
-    assert bad == ["Not added: Vortirgen: A component is already called vortirgen-2.", "Not added: subnet backup-130 on anna: Overlaps old (10.130.0.0/16) in Network."]
-    assert el(admin, "anna") and not el(admin, "vortirgen")
+    assert bad == ["Not added: subnet backup-130 on anna: Overlaps old (10.130.0.0/16) in Network."]
     again(admin, v["id"])
     assert len([x for x in audit() if "Not added by the reading pc01" in x]) == 1
-    admin.delete(f"/api/components/{el(admin, 'vortirgen-2')['id']}")
-    assert "Added: vortirgen, AHV cluster with 2 nodes and 2 CVMs" in again(admin, v["id"])
+    admin.delete(f"/api/subnets/{next(x['id'] for x in admin.state()['subnets'] if x['name'] == 'old')}")
+    assert "Added: 1 subnet, in Network" in again(admin, v["id"])
 
 
 def test_without_the_tick_nothing_is_added(admin, pc):
@@ -200,7 +199,9 @@ def test_a_new_esxi_host_joins_its_cluster(admin, vc):
     look = admin.post(f"/api/components/{i}/vcenter/read").json()
     assert "Added: esx03 in vsphere-prod" in look["lines"], look["lines"]
     esx = el(admin, "esx03")
-    assert esx["part"] == el(admin, "vsphere-prod")["id"] and esx["net"] == []  # its network is left out, the host is there
+    assert esx["part"] == el(admin, "vsphere-prod")["id"]
+    assert [(n["sw"] != "", n["port"]) for v in esx["net"] for n in v["nics"]] == [(True, "")]  # the switch is kept, that port is left out
+    assert any(x.startswith("To check: esx03 ") and "is already used by esx01" in x for x in look["lines"]), look["lines"]
     # deleted here: not added again by itself
     d = admin.delete(f"/api/components/{esx['id']}")
     assert d.status_code == 200, d.text

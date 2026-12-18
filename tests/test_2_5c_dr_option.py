@@ -1,4 +1,4 @@
-"""2.5b: Disaster recovery follows the option of IT operations (Jerem, 18 December 16:28: "Same option as it operations true").
+"""2.5c: Disaster recovery follows the option of IT operations (Jerem, 18 December 16:28: "Same option as it operations true").
 
 What an admin asks is written at once, unless one of its VMs is in an environment where another admin approves. What a user asks always
 waits for an admin. The owner of a VM still takes it out of its plan by themselves. The laboratory is the one of 2.3c.

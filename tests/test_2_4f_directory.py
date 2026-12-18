@@ -78,7 +78,7 @@ def test_the_line_in_the_list_of_directories(admin, played):
         d.config = {"servers": ["dc1.lab.test"], "enc": "LDAPS", "user": "svc-it-factory@lab.test"}
         s.commit()
         r = admin.get(f"/api/dirs/{DIR}/status")
-        assert r.json() == {"status": "Type the service account and its password"}  # 2.5b: saved without its password
+        assert r.json() == {"status": "Type the service account and its password"}  # 2.5c: saved without its password
         d.secret = crypto.box().seal("played", f"directory:{DIR}")
         s.commit()
     r = admin.get(f"/api/dirs/{DIR}/status")

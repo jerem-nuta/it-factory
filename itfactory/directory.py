@@ -376,7 +376,7 @@ def list_groups(d: Directory, search: str = "", limit: int = 400) -> list[dict]:
 
 
 def find_groups(d: Directory, search: str = "", limit: int = 20) -> list[dict]:
-    """2.5b: the groups whose name starts with this text, then those that hold it, for a list under a box while someone types.
+    """2.5c: the groups whose name starts with this text, then those that hold it, for a list under a box while someone types.
 
     Light: the name only, never the members (list_groups counts them, for Groups and rights).
     """
@@ -395,7 +395,7 @@ def find_groups(d: Directory, search: str = "", limit: int = 20) -> list[dict]:
 
 
 def group_named(d: Directory, name: str) -> str:
-    """2.5b: the name of this group as the directory writes it, or "" when there is none."""
+    """2.5c: the name of this group as the directory writes it, or "" when there is none."""
     attr = "sAMAccountName" if d.is_ad else "cn"
     with service(d) as conn:
         found = _search(conn, d.base, f"(&{_group_filter(d)}({attr}={escape_filter_chars(name.strip())}))", [attr], limit=1, page=1)
@@ -453,13 +453,13 @@ def test(d: Directory) -> list[dict]:
         try:
             _open(d, host, port, user if known else "", d.password if known else "").unbind()
             reached.append(None), trusted.append(None)
-            signed.append(None if known else "Type the service account and its password")  # 2.5b: the servers are tried without them
+            signed.append(None if known else "Type the service account and its password")  # 2.5c: the servers are tried without them
         except LDAPInvalidCredentialsResult as e:
             reached.append(None), trusted.append(None), signed.append(f"{host}: {_why(e)}")
         except (LDAPException, OSError, ssl.SSLError, ValueError) as e:
             why = _why(e)
             (trusted if "certificate" in why else reached).append(f"{host}: {why}")
-        except Exception as e:  # 2.5b: a test says what went wrong, whatever it is; the log has the rest
+        except Exception as e:  # 2.5c: a test says what went wrong, whatever it is; the log has the rest
             log.exception("Test of the directory %s, server %s", d.name, host)
             reached.append(f"{host}: {_unexpected(e)}")
     for step, result in zip(steps[:3], (reached, trusted, signed), strict=True):  # 2.4f: the fourth step, the search, comes after
@@ -478,7 +478,7 @@ def test(d: Directory) -> list[dict]:
             steps[3].update(s=f"{len(users)} people and {len(groups)} groups found" if users and groups else "Nothing found. Check the search base.", ok=bool(users and groups))
         except DirectoryProblem as e:
             steps[3].update(s=str(e), ok=False)
-        except Exception as e:  # 2.5b: as above
+        except Exception as e:  # 2.5c: as above
             log.exception("Test of the directory %s, its search", d.name)
             steps[3].update(s=_unexpected(e), ok=False)
     return steps

@@ -11,9 +11,11 @@ at the automatic scan, what IT Factory has not:
 
 The VMs, the storage containers, the policies and the plans need nothing: each page shows them from the last reading.
 
-Only what is new is added, through the code of the pages that add it by hand; nothing is changed, nothing is removed. What an admin
-deletes here stays deleted: the setting adds:<component> keeps what each source offered once, and it is not added again. What cannot
-be added is said with its reason, once in Activity, and tried again at the next reading.
+Only what is new is added, through the code of the pages that add it by hand; nothing is changed, nothing is removed. A detail that clashes
+(an address or a name another component has, a switch port given twice) never keeps a cluster out (2.5c): it is left out and said, "To
+check"; an address inside a pool is no clash, it is kept and said, "Good to know". What an admin deletes here stays deleted: the setting
+adds:<component> keeps what each source offered once, and it is not added again. What cannot be added is said with its reason, once in
+Activity, and tried again at the next reading.
 
 A Prism set before 2.5a to add its new clusters at each automatic scan keeps adding those only, until its form is saved again (meta
 prism.nets): a subnet added to Network is seen by every user.
@@ -48,11 +50,13 @@ class Adding:
         self.s, self.e, self.c = s, e, prism_import.Auto(s, who, ip)
         self.kept = get_setting(s, key(e), {})
         self.said: list[str] = []
+        self.check: list[str] = []  # 2.5c: added, with a detail to look at (prism_import.fit)
+        self.know: list[str] = []
         self.bad: list[str] = []
 
     def part(self, what: str, f, *a) -> None:
         """One part, apart from the others: an error nobody expected undoes this part only and is said. The reading itself is never lost."""
-        before = copy.deepcopy(self.kept), list(self.said), list(self.bad)
+        before = copy.deepcopy(self.kept), list(self.said), list(self.check), list(self.know), list(self.bad)
         sp = self.s.begin_nested()
         try:
             f(*a)
@@ -60,7 +64,7 @@ class Adding:
         except Exception:  # noqa: BLE001  the versions, the VMs and the rules of this reading are worth more than one odd line of a source
             log.exception("%s of %s: not added", what, self.e.name)
             sp.rollback()
-            self.kept, self.said, self.bad = before
+            self.kept, self.said, self.check, self.know, self.bad = before
             self.bad.append(f"{what}: an error that IT Factory did not expect. Send the lines of Maintenance, Logs at this time.")
         else:
             sp.commit()
@@ -78,9 +82,17 @@ class Adding:
         if self.bad and self.bad != self.kept.get("said"):
             self.c.audit("Not added by the reading", self.e.name, "; ".join(self.bad)[:3000])
         self.kept["said"] = self.bad
+        for action, rows in (("Added by the reading, to check", self.check), ("Added by the reading, good to know", self.know)):
+            if rows:
+                self.c.audit(action, self.e.name, " ".join(rows)[:3000])
         put_setting(self.s, key(self.e), self.kept)
-        more = len(self.bad) - 6
-        return [f"Added: {x}" for x in self.said] + [f"Not added: {x}" for x in self.bad[:6]] + ([f"Not added: {more} more, in Activity"] if more > 0 else [])
+        some = lambda word, rows: [f"{word}: {x}" for x in rows[:6]] + ([f"{word}: {len(rows) - 6} more, in Activity"] if len(rows) > 6 else [])  # noqa: E731
+        return [f"Added: {x}" for x in self.said] + some("To check", self.check) + some("Good to know", self.know) + some("Not added", self.bad)
+
+    def notes(self, done: list[dict]) -> None:
+        """What the clusters just added bring to say."""
+        self.check += [x for r in done for x in r["clash"]]
+        self.know += [x for r in done for x in r["know"]]
 
     # ---------- Prism
     def prism_clusters(self, got: dict) -> None:
@@ -90,18 +102,15 @@ class Adding:
         seen, pick = self.once("cl"), set()
         for x in got["clusters"]:
             k = x["id"] or x["name"]
-            there = e if got["kind"] == "pe" else prism_import._match(every, x["name"], x["ip"])
+            there = e if got["kind"] == "pe" else prism_import._match(every, x["name"], x["ip"], x["id"])
             if not x["pc"] and (there is not None or k not in seen):
                 pick.add(k)
         parts = [x for x in every if x.part]
-        names, ips = {x.name for x in parts}, {a for x in parts for a in x.ips or []}
-
-        def mine(h: dict) -> bool:  # a host offered once and not there any more was deleted here
-            n = prism_import.short(h["name"])
-            return h["id"] not in self.once("hosts") or n in names or f"{n}-ahv" in names or h["ip"] in ips or h["ipmi"] in ips
+        mine = lambda h: h["id"] not in self.once("hosts") or prism_import.has(parts, h)  # noqa: E731  a host offered once and not there any more was deleted here
         before = {x.id for x in every}
         res = [r for r in prism_import.run(self.c, e, got | {"hosts": [h for h in got["hosts"] if mine(h)]}, pick=pick, only_new=True) if r["key"] in pick]
         done = [r for r in res if r["done"]]
+        self.notes(done)
         self.bad += [f"{r['name']}: {r['problem']}" for r in res if r["problem"]]
         fine = {r["key"] for r in res if not r["problem"]}
         self.keep("cl", fine)
@@ -170,6 +179,7 @@ class Adding:
         fine = {r["key"] for r in res if not r["problem"] and r["state"] != "nutanix"}
         self.keep("cl", fine)
         done = [r for r in res if r["done"]]
+        self.notes(done)
         if done:
             self.c.audit("Clusters added from vCenter", e.name, "; ".join(f"{r['as']}: " + ("; ".join(r["changes"]) or f"{words(len(r['hosts']), 'host')}, {r['storage'] or 'storage not read'}")
                                                                           for r in done)[:3000])
