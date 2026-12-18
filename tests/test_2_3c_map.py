@@ -113,10 +113,10 @@ def test_before_any_place_the_sites_come_from_the_prism_central_regions(admin, c
     lab()
     w = admin.get("/api/map/world").json()
     assert w["virtual"] is True
-    assert [r["name"] for r in w["regions"]] == ["Paris"]
+    assert [r["name"] for r in w["regions"]] == ["Paris", "Alien world"]  # 2.5c: what has no place (test_2_5c_alien.py)
     site = w["regions"][0]["sites"][0]
     assert site["name"] == "Paris · DC1" and site["clusters"] == 1 and site["vms"] == 4
-    assert w["unplaced"] == ["vort"]  # no Prism Central: not placed
+    assert w["regions"][1]["some"][0]["name"] == "vort"  # no Prism Central: not placed
     # carol sees her VM's site, and counts only her own VM
     w = carol.get("/api/map/world").json()
     assert [s["vms"] for s in w["regions"][0]["sites"]] == [2]  # web-01 (hers) and app-01 (her team's project)
@@ -189,7 +189,7 @@ def test_removing_a_place_with_components_needs_a_confirmation(placed, admin):
 def test_the_world_and_a_region_for_an_admin(placed, admin):
     ids, p = placed
     w = admin.get("/api/map/world").json()
-    assert [r["name"] for r in w["regions"]] == ["EMEA", "Americas"]
+    assert [r["name"] for r in w["regions"]] == ["EMEA", "Americas", "Alien world"]  # 2.5c: pc-1, whose region "Paris" is no place here
     emea = w["regions"][0]
     assert emea["countries"] == ["France", "Germany"] and emea["owners"] == "Retail"
     dc1 = next(s for s in emea["sites"] if s["name"] == "DC1")

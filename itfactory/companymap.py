@@ -29,6 +29,9 @@ from .tables import Dependency, Element, Place, PlaceLink, Setting, Subnet, Team
 KINDS = ("region", "site", "room", "row", "rack")
 PARENTS = {"region": ("",), "site": ("region",), "room": ("site",), "row": ("site", "room"), "rack": ("site", "room", "row")}
 SITE_TYPES = {"dc": "Datacenter", "cloud": "Cloud", "edge": "Edge", "office": "Office"}
+# 2.5c, Jerem, 18 December 18:04: "for the world (map) , if not assigned create and add a component in "alien world" as default". A region and a
+# site that only the map has: nothing is saved, a component leaves them as soon as it has a place.
+ALIEN, ALIEN_SITE, ALIEN_NAME = "alien", "alien-site", "Alien world"
 LINE_KINDS = {"dedicated": "Dedicated line", "vpn": "Internet VPN", "satellite": "Satellite", "mpls": "MPLS", "sdwan": "SD-WAN", "fiber": "Fiber"}
 BLOCKED = {"DROP", "DROPPED", "DENY", "DENIED", "BLOCK", "BLOCKED", "REJECT", "REJECTED"}
 CLUSTERS = (*prism.NX_KINDS, "VMware cluster", "Proxmox cluster", "Kubernetes")
@@ -40,6 +43,7 @@ ALWAYS_VM = ("Prism Central", "Nutanix Central", "vCenter", "Database service")
 NO_DEVICE = ("Application", "Switch fabric")  # like a cluster: made of other components
 SIDE = 200  # boxes sent on each side of Focus
 FIND = 30
+SOME = 6  # names on the card of Alien world
 HOURS = 24
 MAX_FLOWS = 20000
 TIERS = [("edge", "Edge: firewalls and load balancers"), ("core", "Core"), ("leaf", "Leaf"), ("compute", "Servers and clusters"),
@@ -155,6 +159,7 @@ class World:
                         self._vsites.setdefault("vr:" + reg, {"id": "vr:" + reg, "kind": "region", "name": reg, "parent": "", "meta": {}})
                         self._vsites.setdefault("vs:" + t, {"id": "vs:" + t, "kind": "site", "name": t, "parent": "vr:" + reg, "meta": {"type": "dc"}})
         self._mine_sites: set[str] | None = None
+        self._lost: bool | None = None
         self._pcs = {}
 
     # ---------- who sees what
@@ -190,8 +195,8 @@ class World:
             if self.admin:
                 self._mine_sites = set(self.sites())
             else:
-                out = {self.site_of(e) for e in self.els.values() if self.el_mine(e)}
-                out |= {self.site_of(e) for e, v in self.vms.values() if self.vm_mine(v)}
+                out = {self.on_map(e) for e in self.els.values() if self.el_mine(e)}
+                out |= {self.on_map(e) for e, v in self.vms.values() if self.vm_mine(v)}
                 from . import k8sinv  # 2.4d: the sites of the clusters where their team owns a namespace
                 out |= k8sinv.user_sites(self)
                 self._mine_sites = {x for x in out if x}
@@ -201,6 +206,8 @@ class World:
 
     def place(self, pid: str):
         """A place, typed or drawn from the regions of the Prism Centrals, as a dict; None when there is none."""
+        if pid in (ALIEN, ALIEN_SITE):
+            return {"id": pid, "kind": "region" if pid == ALIEN else "site", "name": ALIEN_NAME, "parent": "" if pid == ALIEN else ALIEN, "meta": {}}
         p = self.places.get(pid)
         if p is not None:
             return {"id": p.id, "kind": p.kind, "name": p.name, "parent": p.parent, "meta": p.meta or {}}
@@ -208,15 +215,13 @@ class World:
 
     def sites(self) -> list[str]:
         """Every site."""
-        if self.virtual:
-            return [k for k, x in self._vsites.items() if x["kind"] == "site"]
-        return [p.id for p in self.places.values() if p.kind == "site"]
+        out = [k for k, x in self._vsites.items() if x["kind"] == "site"] if self.virtual else [p.id for p in self.places.values() if p.kind == "site"]
+        return out + [ALIEN_SITE] * self.lost()
 
     def regions(self) -> list[str]:
         """Every region."""
-        if self.virtual:
-            return [k for k, x in self._vsites.items() if x["kind"] == "region"]
-        return [p.id for p in self.places.values() if p.kind == "region"]
+        out = [k for k, x in self._vsites.items() if x["kind"] == "region"] if self.virtual else [p.id for p in self.places.values() if p.kind == "region"]
+        return out + [ALIEN] * self.lost()
 
     def up(self, pid: str, kind: str) -> str:
         """The place of a kind above a place (or the place itself)."""
@@ -234,7 +239,7 @@ class World:
         out = []
         for _ in range(6):
             x = self.place(pid)
-            if x is None:
+            if x is None or (out and pid == ALIEN):  # its one site has the same name
                 break
             out.insert(0, {"id": x["id"], "kind": x["kind"], "name": x["name"]})
             pid = x["parent"]
@@ -325,6 +330,16 @@ class World:
         self._site[e.id] = out
         return out
 
+    def on_map(self, e: Element) -> str:
+        """The site the map draws a component on: its own, else Alien world (2.5c). The other pages keep site_of: they say "no site"."""
+        return self.site_of(e) or ALIEN_SITE
+
+    def lost(self) -> bool:
+        """Something has no place: Alien world is on the map."""
+        if self._lost is None:
+            self._lost = any(not self.site_of(e) for e in self.els.values())
+        return self._lost
+
     # ---------- boxes
 
     def health_cl(self, e: Element) -> tuple[str, list[str]]:
@@ -400,6 +415,8 @@ class World:
                     "provider": meta.get("provider", "")}
         if x["kind"] == "region":
             out |= {"countries": meta.get("countries") or [], "owners": meta.get("owners", "")}
+        if pid in (ALIEN, ALIEN_SITE):
+            out |= {"alien": True} | ({"type": "No place yet"} if pid == ALIEN_SITE else {})
         return out
 
     # ---------- protection
@@ -433,12 +450,12 @@ class World:
 
     def site_counts(self, sid: str) -> dict:
         """What a site holds: clusters, VMs, not protected; for admins also racks, devices and storage. And its health."""
-        cls = [e for e in self.els.values() if e.kind in CLUSTERS and self.site_of(e) == sid and (self.admin or self.el_mine(e) or self.has_vms(e))]
-        vms = [v for e, v in self.vms.values() if self.site_of(e) == sid and self.vm_mine(v)]
-        out = {"clusters": len(cls), "vms": len(vms), "notProtected": sum(1 for e, v in self.vms.values() if self.site_of(e) == sid and self.vm_mine(v) and not self.protected(e, v))}
+        cls = [e for e in self.els.values() if e.kind in CLUSTERS and self.on_map(e) == sid and (self.admin or self.el_mine(e) or self.has_vms(e))]
+        vms = [v for e, v in self.vms.values() if self.on_map(e) == sid and self.vm_mine(v)]
+        out = {"clusters": len(cls), "vms": len(vms), "notProtected": sum(1 for e, v in self.vms.values() if self.on_map(e) == sid and self.vm_mine(v) and not self.protected(e, v))}
         if self.admin:
             racks = [p for p in self.places.values() if p.kind == "rack" and self.up(p.id, "site") == sid]
-            out |= {"racks": len(racks), "devices": sum(1 for e in self.els.values() if e.place and self.site_of(e) == sid and not e.part)}
+            out |= {"racks": len(racks), "devices": sum(1 for e in self.els.values() if e.place and self.on_map(e) == sid and not e.part)}
             sto = [((e.meta or {}).get("cap") or {}) for e in cls]
             out["sto"], out["stoUsed"] = sum(x.get("sto") or 0 for x in sto) or None, sum(x.get("stoUsed") or 0 for x in sto) or None
         worst = "ok"
@@ -491,16 +508,25 @@ def world(c: Ctx) -> dict:
         r["sites"] = boxes
         r["health"] = "bad" if any(b["health"] == "bad" for b in boxes) else "warn" if any(b["health"] == "warn" for b in boxes) else "ok"
         r["vms"] = sum(b["vms"] for b in boxes)
+        if rid == ALIEN:
+            r |= aliens(w)
         regions.append(r)
     seen = {r["id"] for r in regions}
     out = {"regions": regions, "lines": [x for x in w.lines(lambda p: w.up(p, "region")) if x["a"] in seen and x["b"] in seen],
            "virtual": w.virtual, "admin": w.admin}
-    if w.admin:
-        out["unplaced"] = sorted(e.name for e in w.els.values() if e.kind in CLUSTERS and not w.site_of(e))[:50]
     if not regions:
         out["empty"] = "Nothing of yours on the map yet. VMs whose Prism owner is you, or whose project has the name of one of your teams, show here." if not w.admin \
             else "No site yet. Type the regions and sites in Administration, Places and links, or give each Prism Central a region in Components."
     return out
+
+
+def aliens(w: World) -> dict:
+    """What lives in Alien world, as its card says it: the clusters first, then the rest; the parts of a cluster are in it."""
+    here = [e for e in w.els.values() if not w.site_of(e) and not (e.part and e.part in w.els) and (w.admin or w.el_mine(e) or (e.kind in CLUSTERS and w.has_vms(e)))]
+    here.sort(key=lambda e: (e.kind not in CLUSTERS, e.name.lower()))
+    n = sum(1 for e in here if e.kind in CLUSTERS)
+    return {"clusters": n, "others": len(here) - n, "some": [{"ref": f"c:{e.id}", "name": e.name, "kind": e.kind, "health": w.health_cl(e)[0] if w.admin and e.kind in CLUSTERS else "ok"}
+                                                             for e in here[:SOME]]}
 
 
 def region(c: Ctx, rid: str) -> dict:
@@ -517,7 +543,7 @@ def region(c: Ctx, rid: str) -> dict:
     for s in sites:
         b = w.place_box(s) | w.site_counts(s)
         b["clusters"] = [w.el_box(e) for e in sorted(w.els.values(), key=lambda e: e.name.lower())
-                         if e.kind in CLUSTERS and w.site_of(e) == s and (w.admin or w.el_mine(e) or w.has_vms(e))]
+                         if e.kind in CLUSTERS and w.on_map(e) == s and (w.admin or w.el_mine(e) or w.has_vms(e))]
         if not w.admin:  # the clusters a user has VMs on: their name and their VMs, nothing of the cluster itself
             b["clusters"] = [{"ref": x.get("ref", ""), "name": x.get("name", ""), "kind": x["kind"], "vms": x.get("vms", 0), "health": "ok"}
                              if not x.get("locked") else x for x in b["clusters"]]
@@ -550,9 +576,9 @@ def copies(w: World, sites: set[str]) -> list[dict]:
     names = {e.name: e for e in w.els.values() if e.kind in CLUSTERS}
     pairs: dict[tuple, dict] = {}
     for e in w.els.values():
-        if e.kind not in CLUSTERS or w.site_of(e) not in sites:
+        if e.kind not in CLUSTERS or w.on_map(e) not in sites:
             continue
-        a = w.site_of(e)
+        a = w.on_map(e)
         pr = (e.meta or {}).get("prot") or {}
         mine = [v for cl, v in w.vms.values() if cl.id == e.id and w.vm_mine(v)]
         part = w.pc_part(w.pc_of(e), "rp")
@@ -563,7 +589,7 @@ def copies(w: World, sites: set[str]) -> list[dict]:
                 continue
             for to in w.goes_to(p):
                 t = names.get(to)
-                b = w.site_of(t) if t is not None else ""
+                b = w.on_map(t) if t is not None else ""
                 k = (a, b or "?")
                 row = pairs.setdefault(k, {"a": a, "b": b, "toName": "" if b else to, "policies": {}, "met": 0, "missed": 0, "unknown": 0, "vms": 0})
                 if p["name"] in row["policies"]:
@@ -616,7 +642,7 @@ def site(c: Ctx, sid: str, view: str = "logical") -> dict:
         if not w.admin:
             return {"site": head, "refused": "The racks are shown to admins only."}
         return {"site": head, "view": "physical", **physical(w, sid)}
-    here = [e for e in w.els.values() if w.site_of(e) == sid]
+    here = [e for e in w.els.values() if w.on_map(e) == sid]
     # the parts of a cluster fold into it, the switches of a fabric into the fabric
     top = {e.id: e for e in here if not (e.part and e.part in w.els and w.els[e.part].kind in (*CLUSTERS, "Switch fabric"))}
     disp = {e.id: (e.part if e.id not in top and e.part in top else e.id) for e in here}
@@ -729,7 +755,7 @@ def physical(w: World, sid: str) -> dict:
     direct = rows_of(sid)
     if direct:
         rooms.append({"id": "", "name": "Not in a room" if rooms else "Racks", "rows": direct})
-    loose = sorted(e.name for e in w.els.values() if w.stands(e)["as"] == "device" and w.site_of(e) == sid and not (e.place in w.places and w.places[e.place].kind == "rack"))
+    loose = sorted(e.name for e in w.els.values() if w.stands(e)["as"] == "device" and w.on_map(e) == sid and not (e.place in w.places and w.places[e.place].kind == "rack"))
     return {"rooms": rooms, "notInRack": loose[:60], "notInRackN": len(loose)}
 
 
@@ -794,7 +820,7 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
         e, v = found
         center = w.vm_box(e, v) | {"details": vm_details(w, e, v)}
         ips = [a for a in v.get("ips") or [] if a]
-        sid = w.site_of(e)
+        sid = w.on_map(e)
         above = w.path(sid) + [{"ref": f"c:{e.id}", "kind": e.kind, "name": e.name}] if sid else [{"ref": f"c:{e.id}", "kind": e.kind, "name": e.name}]
         ins, outs, below = [], [], []
     elif kind == "c":
@@ -803,7 +829,7 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
             return {"missing": True}
         center = w.el_box(e) | {"details": el_details(w, e)}
         ips = [str(a) for a in e.ips or []]
-        sid = w.site_of(e)
+        sid = w.on_map(e)
         on = w.stands(e)
         above = w.path((w.place_of(e) if w.admin else "") or sid)
         host = w.els.get(on.get("id") or "") if w.admin or on["as"] == "vm" else None
@@ -999,7 +1025,7 @@ def find(c: Ctx, q: str) -> dict:
             hits.append({"ref": f"p:{pid}", "level": x["kind"], "name": x["name"], "kind": x["kind"].capitalize(), "where": " › ".join(p["name"] for p in w.path(pid)[:-1])})
     for e in w.els.values():
         if w.el_mine(e) and (q in e.name.lower() or any(str(a).startswith(q) for a in e.ips or []) or any(q in str(f).lower() for f in e.fqdns or [])):
-            sid = w.site_of(e)
+            sid = w.on_map(e)
             hits.append({"ref": f"c:{e.id}", "level": "focus", "name": e.name, "kind": e.kind, "where": w.place(sid)["name"] if sid else ""})
     vlan = q.removeprefix("vlan").strip()
     groups: dict[tuple, int] = {}
@@ -1066,7 +1092,7 @@ def talk(c: Ctx, rid: str, by: str = "site") -> dict:
         if by == "env":
             env = next((x.split(": ", 1)[1] for x in (o[2].get("cats") or []) if x.startswith("Environment: ")), "") if o[0] == "v" else (e.env or "")
             return env or "none", own
-        s = w.site_of(e)
+        s = w.on_map(e)
         if s not in sites:
             return "out", own
         return (s if (w.admin or s in mine) else "other"), own
@@ -1109,7 +1135,7 @@ def talk(c: Ctx, rid: str, by: str = "site") -> dict:
         for a, b, _k in w.deps:
             if not (w.admin or w.el_mine(w.els[a]) or w.el_mine(w.els[b])):
                 continue
-            sa, sb = w.site_of(w.els[a]), w.site_of(w.els[b])
+            sa, sb = w.on_map(w.els[a]), w.on_map(w.els[b])
             if sa != sb and sa in seen and sb in seen:
                 pairs[(sa, sb)] = pairs.get((sa, sb), 0) + 1
         declared = [{"a": a, "b": b, "n": n} for (a, b), n in pairs.items()]

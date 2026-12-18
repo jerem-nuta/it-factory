@@ -12,6 +12,8 @@ const MONO = "'JetBrains Mono', Consolas, monospace";
 // The colours, dark and day: tools/worldvars.json (checked for 4.5:1 text and 3:1 marks on their own surfaces, as in the samples).
 // The look is in app.css (.wm, from tools/worldcss.mjs): the pages allow no inline style element (style-src 'self').
 const ICON = {
+  alien:
+    '<path d="M12 3c5 0 8 3.2 8 7.4 0 5-4.8 10.6-8 10.6S4 15.4 4 10.4C4 6.2 7 3 12 3z"/><path d="M7.2 10.5c2 .1 3.3 1.2 3.6 3.2-2-.1-3.3-1.2-3.6-3.2zM16.8 10.5c-2 .1-3.3 1.2-3.6 3.2 2-.1 3.3-1.2 3.6-3.2z"/><path d="M11 17.5h2"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   dc: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h8"/>',
   cloud: '<path d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.2 9.2 4.5 4.5 0 0 0 7 18z"/>',
@@ -46,6 +48,7 @@ const icon = (n, size = 18) =>
   });
 const iconOf = (b) => {
   if (b.group) return 'group';
+  if (b.alien) return 'alien';
   const k = (b.kind || '').toLowerCase();
   if (b.kind === 'VM') return 'vm';
   if (b.kind === 'Address') return 'addr';
@@ -340,6 +343,54 @@ const lineText = (x) =>
 
 // ---------- levels
 
+// 2.5c (Jerem, 18 December 18:04): what has no place yet lives in "Alien world", the last region of the map, until it has one.
+function AlienWorld({ r, go, admin, onlyMe }) {
+  const site = r.sites[0],
+    open = () => go({ lv: 'site', id: site.id, view: 'logical' }),
+    more = r.clusters + r.others - r.some.length;
+  return h(
+    'section',
+    { 'data-wire': 'p:' + r.id, className: 'wm-band wm-alien', 'aria-label': 'Region ' + r.name },
+    h(
+      'button',
+      { type: 'button', className: 'wm-box', style: { border: 0, background: 'transparent', minHeight: 44, padding: 0 }, onClick: open },
+      h('span', { style: { color: 'var(--m-sel)', display: 'flex' } }, icon('alien', 26)),
+      h(
+        'span',
+        { style: { flex: 1, minWidth: 0 } },
+        h('span', { className: 'wm-bn', style: { fontSize: 18 } }, r.name),
+        h(
+          'span',
+          { className: 'wm-bs' },
+          [
+            r.clusters ? nOf(r.clusters, 'cluster', 'clusters') : '',
+            r.others ? nOf(r.others, r.clusters ? 'other component' : 'component', r.clusters ? 'other components' : 'components') : '',
+            r.vms ? nOf(r.vms, 'VM', 'VMs') : '',
+          ]
+            .filter(Boolean)
+            .join(' · ') + ' with no place yet',
+        ),
+      ),
+      dot(r.health),
+    ),
+    h(
+      'div',
+      { style: { display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 } },
+      r.some.map((b) => h(Box, { key: b.ref, b, dim: onlyMe && b.health === 'ok', open: () => go({ lv: 'focus', ref: b.ref }) })),
+      more > 0 ? h('button', { type: 'button', className: 'wm-crumb', style: { alignSelf: 'flex-start', minHeight: 32 }, onClick: open }, 'And ' + more + ' more') : null,
+    ),
+    admin
+      ? h(
+          'p',
+          { className: 'wm-muted', style: { margin: '10px 0 0' } },
+          'They leave when you give them a place: ',
+          h('a', { href: '#Places', style: { color: 'var(--m-sel)', fontWeight: 600 } }, 'Places and links'),
+          '.',
+        )
+      : null,
+  );
+}
+
 function WorldLevel({ d, go, onlyMe }) {
   const root = React.useRef(null);
   if (!d.regions.length) return h('p', { className: 'wm-muted', style: { maxWidth: '70ch' } }, d.empty || 'Nothing on the map yet.');
@@ -352,34 +403,36 @@ function WorldLevel({ d, go, onlyMe }) {
       'div',
       { className: 'wm-layer', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '48px 96px', alignItems: 'start', paddingTop: 24 } },
       d.regions.map((r) =>
-        h(
-          'section',
-          { key: r.id, 'data-wire': 'p:' + r.id, className: 'wm-band', 'aria-label': 'Region ' + r.name },
-          h(
-            'button',
-            { type: 'button', className: 'wm-box', style: { border: 0, background: 'transparent', minHeight: 44, padding: 0 }, onClick: () => go({ lv: 'region', id: r.id }) },
-            h('span', { style: { color: 'var(--m-sel)', display: 'flex' } }, icon('globe', 22)),
-            h(
-              'span',
-              { style: { flex: 1, minWidth: 0 } },
-              h('span', { className: 'wm-bn', style: { fontSize: 18 } }, r.name),
-              h('span', { className: 'wm-bs' }, [nOf(r.sites.length, 'site', 'sites'), nOf(r.vms, 'VM', 'VMs'), (r.countries || []).join(', '), r.owners].filter(Boolean).join(' · ')),
+        r.alien
+          ? h(AlienWorld, { key: r.id, r, go, admin: d.admin, onlyMe })
+          : h(
+              'section',
+              { key: r.id, 'data-wire': 'p:' + r.id, className: 'wm-band', 'aria-label': 'Region ' + r.name },
+              h(
+                'button',
+                { type: 'button', className: 'wm-box', style: { border: 0, background: 'transparent', minHeight: 44, padding: 0 }, onClick: () => go({ lv: 'region', id: r.id }) },
+                h('span', { style: { color: 'var(--m-sel)', display: 'flex' } }, icon('globe', 22)),
+                h(
+                  'span',
+                  { style: { flex: 1, minWidth: 0 } },
+                  h('span', { className: 'wm-bn', style: { fontSize: 18 } }, r.name),
+                  h('span', { className: 'wm-bs' }, [nOf(r.sites.length, 'site', 'sites'), nOf(r.vms, 'VM', 'VMs'), (r.countries || []).join(', '), r.owners].filter(Boolean).join(' · ')),
+                ),
+                dot(r.health),
+              ),
+              h(
+                'div',
+                { style: { display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 } },
+                r.sites.map((s) =>
+                  h(Box, {
+                    key: s.id,
+                    b: { ...s, kind: 'site', name: s.name, health: s.health },
+                    dim: onlyMe && s.health === 'ok',
+                    open: () => go({ lv: 'site', id: s.id, view: 'logical' }),
+                  }),
+                ),
+              ),
             ),
-            dot(r.health),
-          ),
-          h(
-            'div',
-            { style: { display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 } },
-            r.sites.map((s) =>
-              h(Box, {
-                key: s.id,
-                b: { ...s, kind: 'site', name: s.name, health: s.health },
-                dim: onlyMe && s.health === 'ok',
-                open: () => go({ lv: 'site', id: s.id, view: 'logical' }),
-              }),
-            ),
-          ),
-        ),
       ),
     ),
     d.lines.length
@@ -403,7 +456,6 @@ function WorldLevel({ d, go, onlyMe }) {
           ),
         )
       : null,
-    d.unplaced && d.unplaced.length ? h('p', { className: 'wm-muted wm-layer' }, 'Not on a site yet: ' + d.unplaced.join(', ') + '. Place them in Administration, Places and links.') : null,
   );
 }
 const nameOf = (d, id) => ((d.regions || []).find((r) => r.id === id) || (d.sites || []).find((s) => s.id === id) || { name: id }).name;
@@ -415,7 +467,7 @@ function SiteCard({ s, go, onlyMe, admin }) {
     h(
       'button',
       { type: 'button', className: 'wm-box', style: { border: 0, background: 'transparent', padding: 0, minHeight: 40 }, onClick: () => go({ lv: 'site', id: s.id, view: 'logical' }) },
-      h('span', { style: { color: 'var(--m-sel)', display: 'flex' } }, icon(iconOf({ kind: 'site', type: s.type }), 22)),
+      h('span', { style: { color: 'var(--m-sel)', display: 'flex' } }, icon(iconOf({ kind: 'site', type: s.type, alien: s.alien }), 22)),
       h('span', { style: { flex: 1 } }, h('span', { className: 'wm-bn' }, s.name), h('span', { className: 'wm-bs' }, [s.type, s.city, s.provider].filter(Boolean).join(' · '))),
       dot(s.health),
     ),
@@ -583,7 +635,15 @@ function SiteLevel({ d, go, onlyMe }) {
     return h(
       'div',
       { style: { display: 'flex', flexDirection: 'column', gap: 16 } },
-      d.rooms.length ? null : h('p', { className: 'wm-muted' }, 'No room, row or rack typed for this site yet (Administration, Places and links).'),
+      d.rooms.length
+        ? null
+        : h(
+            'p',
+            { className: 'wm-muted' },
+            (d.site && d.site.alien ? 'No rack in Alien world: give these a place in ' : 'No room, row or rack typed for this site yet (') +
+              'Administration, Places and links' +
+              (d.site && d.site.alien ? '.' : ').'),
+          ),
       d.rooms.map((room, i) =>
         h(
           'section',

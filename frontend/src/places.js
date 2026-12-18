@@ -313,10 +313,10 @@ export function PlacesEditor({ data, elements, teams, call, act, toast }) {
     );
   };
   // where components are: what the page holds, then what was changed on it
-  const placeOptions = [h('option', { key: '', value: '' }, 'Not placed')].concat(
+  const placeOptions = [h('option', { key: '', value: '' }, 'Alien world (no place yet)')].concat(
     list.filter((p) => p.kind !== 'region' && !String(p.id).startsWith('new:')).map((p) => h('option', { key: p.id, value: p.id }, pathOf(p.id))),
   );
-  const siteOptions = [h('option', { key: '', value: '' }, 'Not placed')].concat(
+  const siteOptions = [h('option', { key: '', value: '' }, 'Alien world (no place yet)')].concat(
     list.filter((p) => ['site', 'room'].includes(p.kind) && !String(p.id).startsWith('new:')).map((p) => h('option', { key: p.id, value: p.id }, pathOf(p.id))),
   );
   const cur = (e) => {

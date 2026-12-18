@@ -323,9 +323,11 @@ def clusters(lab) -> list[Cluster]:
 
 def at_site(lab, sid: str) -> list[dict]:
     """The clusters whose nodes run on this site, for the band Kubernetes clusters of the site's logical view."""
+    from .companymap import ALIEN_SITE
+
     out = []
     for k in clusters(lab):
-        if k.site != sid or not k.mine():
+        if (k.site or ALIEN_SITE) != sid or not k.mine():  # 2.5c: a cluster with no site is in Alien world
             continue
         nodes = k.inv.get("nodes") or []
         on = sorted({x[0].name for x in k.vm.values() if x})
