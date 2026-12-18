@@ -48,6 +48,11 @@ def account(s) -> str:
     return setting(s).get("acc") or dr.setting(s).get("acc") or ""
 
 
+def own_step(st: dict) -> bool:
+    """2.5d: a step on IT Factory's own Network: nothing is written in Prism Central."""
+    return st["do"] == "netgone" or (st["do"] == "again" and st.get("what") == "net")
+
+
 def label(x: PrismChange) -> str:
     """How a change is shown: CHG-0041."""
     return f"CHG-{x.num:04d}"
@@ -154,9 +159,46 @@ def _delete(s, x: PrismChange, st: dict) -> dict:
             if n:
                 return {"state": "failed", "detail": f"Nothing was deleted: {n} VM card{'s are' if n > 1 else ' is'} on it now."}
         r = prismwrite.remove(get, st["what"], st["id"], st["name"], f"delete {st['name']}")
+    if st["what"] == "subnet" and r["state"] in ("done", "exists"):
+        _follow(s, st, st.get("where") or "", st["name"])
     if st.get("soft") and r["state"] == "failed":
         return {"state": "later", "detail": f"{r['detail']} It is not empty yet (a recovery point or an image can be in it): use Delete when it is."}
     return r
+
+
+def same_net(n: dict, row: Subnet) -> bool:
+    """A subnet of Prism is this one of Network: the same range, or the same VLAN when Prism has no range for it."""
+    return n.get("cidr") == row.cidr if n.get("cidr") else bool(row.vlan) and n.get("vlan") == row.vlan
+
+
+def _follow(s, st: dict, on: str, old: str, new: str = "") -> None:
+    """2.5d: Network follows what was just written: the name a subnet has on this cluster, or a cluster where it is no more.
+
+    Without this the old name stayed there, beside the new one: a reading adds what it finds, and takes nothing away.
+    """
+    e = s.scalars(select(Element).where(func.lower(Element.name) == on.lower())).first()
+    here = lambda a: a.get("name") == old and ((e is not None and a.get("cl") == e.id) or (a.get("clname") or "").lower() == on.lower())  # noqa: E731
+
+    def names(xs: list) -> list:
+        out = []
+        for a in xs:
+            a = {**a, "name": new} if here(a) and new else a
+            if (not here(a) or new) and a not in out:
+                out.append(a)
+        return out
+
+    left = [n for n in get_setting(s, prism.nets_key(s.get(Element, st["pc"])), {}).get("nets") or [] if n.get("id") != st["id"] and (n.get("clname") or "").lower() == on.lower()]
+    for row in s.scalars(select(Subnet)):
+        named = any(here(a) for a in row.aliases or [])
+        if named:
+            row.aliases = names(row.aliases)
+        if not new and e is not None and (named or same_net(st, row)) and not any(same_net(n, row) for n in left):  # no other subnet of this cluster is this network
+            row.els = [x for x in row.els or [] if x != e.id]
+            row.ranges = [r for r in row.ranges or [] if not (r.get("type") == "ipam" and r.get("el") == e.id)]
+    vlans = get_setting(s, "vlans", {}).get("list") or []
+    if any(here(a) for v in vlans for a in v.get("names") or []):
+        put_setting(s, "vlans", {"list": [v for v in ({**v, "names": names(v.get("names") or [])} for v in vlans) if v["names"]]})
+    s.commit()
 
 
 def _network(s, st: dict) -> dict:
@@ -218,6 +260,10 @@ def _do(s, x: PrismChange, st: dict, work, i: int) -> dict:
         return _network(s, st)
     if do == "delete":
         return _delete(s, x, st)
+    if do == "netgone" or (do == "again" and st["what"] == "net"):  # 2.5d: IT Factory's own Network
+        from . import itopsclean
+
+        return itopsclean.gone(s, st["id"]) if do == "netgone" else itopsclean.back(s, st["doc"])
     if do == "setting":
         cfg = setting(s)
         put_setting(s, "itops", {**cfg, "approve": {**(cfg.get("approve") or {}), st["env"]: st["on"]}})
@@ -225,7 +271,10 @@ def _do(s, x: PrismChange, st: dict, work, i: int) -> dict:
         return {"state": "done", "detail": ""}
     with writer(s, st["pc"]) as get:
         if do == "rename":
-            return prismwrite.rename_subnet(get, st["id"], st["old"], st["new"])
+            r = prismwrite.rename_subnet(get, st["id"], st["old"], st["new"])
+            if r["state"] in ("done", "exists"):
+                _follow(s, st, st.get("cl") or "", st["old"], st["new"])
+            return r
         if do == "planmap":
             return prismdr.plan_change(get, st["plan"], lambda spec: prismwrite.plan_subnet(spec, st["az"], st["old"], st["new"]))
         if do == "subnet":
@@ -283,6 +332,7 @@ def attempt(x_id: str, i: int, work) -> dict:
             if tries >= len(RETRY):
                 return {
                     "state": "failed",
+                    "down": True,
                     "detail": f"Prism Central stopped answering, after {tries + 1} tries. {web.why(e)} Write it again: IT Factory first looks at what is there, so nothing is written twice.",
                 }
             work.beat()
@@ -321,6 +371,8 @@ def run(change_id: str, by: str, ip: str, tid: str) -> None:
             _save(change_id, i, st | {"state": "run", "at": now().isoformat(timespec="seconds")})
             res = attempt(change_id, i, work)
             st = res.pop("step", st)
+            if res["state"] == "failed" and st.get("alone") and not res.get("down"):  # 2.5d, Clean up: the others go on
+                res["state"] = "later"
             st |= {"state": "" if res["state"] == "stop" else res["state"], "note": mask(res.get("detail") or "")[:600], "at": now().isoformat(timespec="seconds")}
             with db.session() as s:
                 x = s.get(PrismChange, change_id, with_for_update=True)
@@ -330,6 +382,8 @@ def run(change_id: str, by: str, ip: str, tid: str) -> None:
                     x.kept = [*x.kept, {"what": st["what"], "name": st["name"], "pc": st["pc"], "where": st.get("where", ""), "doc": res["kept"]}]
                 if res["state"] != "stop":
                     words = {"failed": "Prism Central change stopped", "exists": "Prism Central step not needed", "later": "Prism Central step left for later"}
+                    if own_step(st) and res["state"] == "done":  # 2.5d: a step in IT Factory only, under the name it always had
+                        words["done"] = "Subnet deleted" if st["do"] == "netgone" else "Subnet created"
                     record(s, by, ip, words.get(res["state"], "Prism Central step written"), f"{name}, step {n}: {st['title']}"[:400], "; ".join(t for t in (st.get("detail", ""), st["note"]) if t))
                 s.commit()
             if res["state"] in ("failed", "stop"):
@@ -338,12 +392,13 @@ def run(change_id: str, by: str, ip: str, tid: str) -> None:
         with db.session() as s:
             x = s.get(PrismChange, change_id, with_for_update=True)
             x.st, x.changed = st_, now()
-            if st_ == "done":
+            own = all(own_step(o) for o in x.steps)
+            if st_ == "done" and not own:
                 record(s, by, ip, "Prism Central change done", f"{label(x)}: {x.title}"[:400], n_of(len(x.steps), "step"))
                 if x.demand:
                     _answer(s, x)
             s.commit()
-        work.end("done" if st_ == "done" else "stopped" if work.stop else "failed", "Written in Prism Central." if st_ == "done" else why)
+        work.end("done" if st_ == "done" else "stopped" if work.stop else "failed", ("Done in IT Factory." if own else "Written in Prism Central.") if st_ == "done" else why)
         _finish(change_id, by, ip, st_)
     finally:
         _SECRETS.reset(token)
@@ -458,7 +513,7 @@ def waits(x: PrismChange) -> bool:
 
 def typed(x: PrismChange) -> str:
     """The name to type before a delete is approved, or nothing."""
-    return next((st["name"] for st in x.steps if st["do"] == "delete" and st.get("gate") and not st.get("soft")), "")
+    return (x.info or {}).get("typed") or next((st["name"] for st in x.steps if st["do"] == "delete" and st.get("gate") and not st.get("soft")), "")
 
 
 def approve(c: Ctx, cid: str, name: str) -> PrismChange:

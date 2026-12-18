@@ -2,6 +2,7 @@
 // already cut for the person (itfactory/stores.py): admins see every container and policy with their capacity; anyone else
 // the containers, policies and copies of their own VMs.
 import React from 'react';
+import { NotUsed, useUnused } from './kit.js';
 
 const h = React.createElement;
 const C = {
@@ -193,9 +194,10 @@ function Stored({ call, r, openVm, admin }) {
         keyOf: (v) => v.ref,
         initial: { i: 0, dir: 1 },
         cols: [
-          ['VM', '34%', (v) => v.n.toLowerCase(), (v) => (openVm ? link(v.n, () => openVm(v.ref)) : v.n)],
-          ['Power', '12%', (v) => v.p, (v) => (v.p === 'ON' ? 'On' : v.p === 'OFF' ? 'Off' : v.p || '–')],
-          ['Disks here', '38%', (v) => v.disks.length, (v) => h('span', { style: { fontSize: 14 } }, v.disks.map((x) => x.disk + ' (' + size(x.size) + ')').join(', '))],
+          ['VM', '30%', (v) => v.n.toLowerCase(), (v) => (openVm ? link(v.n, () => openVm(v.ref)) : v.n)],
+          ['Power', '10%', (v) => v.p, (v) => (v.p === 'ON' ? 'On' : v.p === 'OFF' ? 'Off' : v.p || '–')],
+          ['System', '18%', (v) => v.os || '~', (v) => v.os || '–'],
+          ['Disks here', '26%', (v) => v.disks.length, (v) => h('span', { style: { fontSize: 14 } }, v.disks.map((x) => x.disk + ' (' + size(x.size) + ')').join(', '))],
           ['In all', '16%', (v) => v.size, (v) => size(v.size)],
         ],
       }),
@@ -203,7 +205,7 @@ function Stored({ call, r, openVm, admin }) {
   );
 }
 
-function StorageTree({ d, by, setBy, shown, setShown, call, openVm }) {
+function StorageTree({ d, by, setBy, shown, setShown, call, openVm, mark }) {
   const cols = d.admin
     ? [
         ['name', 'Name', '32%'],
@@ -235,7 +237,7 @@ function StorageTree({ d, by, setBy, shown, setShown, call, openVm }) {
   });
   const groups = [...tops.values()].sort((a, b) => (!a.name ? 1 : !b.name ? -1 : a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1));
   const alone = groups.length === 1 && !groups[0].name;
-  const sum = (xs, k) => xs.reduce((n, x) => n + (x[k] || 0), 0);
+  const sum = (xs, k) => (xs.some((x) => x[k] !== null && x[k] !== undefined) ? xs.reduce((n, x) => n + (x[k] || 0), 0) : null);
   const cell = (r, k) => (k === 'vms' ? String(r.vms || 0) : k === 'used' ? size(d.admin ? r.used : r.mine) : k === 'size' ? size(r.sto === undefined ? r.max : r.sto) : k === 'full' ? full(r) : '');
   const lines = [];
   groups.forEach((g) => {
@@ -299,8 +301,13 @@ function StorageTree({ d, by, setBy, shown, setShown, call, openVm }) {
             'tr',
             { key: 'b' + boxKey(r) },
             td(
-              link(r.name, () => setShown(on ? '' : boxKey(r)), { open: on, aria: 'The VMs in ' + r.name + ' on ' + r.cluster }),
-              { th: 1, k: 'n', s: { paddingLeft: alone ? 34 : 54, borderBottom: on ? 0 : undefined } },
+              h(
+                React.Fragment,
+                null,
+                link(r.name, () => setShown(on ? '' : boxKey(r)), { open: on, aria: 'The VMs in ' + r.name + ' on ' + r.cluster }),
+                mark(r),
+              ),
+              { th: 1, k: 'n', s: { paddingLeft: alone ? 34 : 54, ...(on ? { borderBottom: 0 } : {}) } },
             ),
             cols.slice(1).map(([k], i) => td(k ? cell(r, k) : h('span', { style: { fontSize: 14 } }, how(r)), { k: i, s: on ? { borderBottom: 0 } : {} })),
           ),
@@ -359,6 +366,8 @@ function StorageTree({ d, by, setBy, shown, setShown, call, openVm }) {
 
 export function StorageView({ call, openVm }) {
   const d = useRead(call, '/api/storage');
+  const idle = useUnused(call, !!d && !!d.admin),
+    mark = (r) => h(NotUsed, { rows: idle, what: 'container', is: (x) => x.cl === r.cl && x.name === r.name });
   const [view, setView] = React.useState('tree'),
     [by, setBy] = React.useState({ k: 'name', dir: 1 }),
     [shown, setShown] = React.useState(''),
@@ -415,7 +424,7 @@ export function StorageView({ call, openVm }) {
     !any
       ? muted(w ? 'Nothing found.' : 'No container read yet: they come with each reading of a Prism Central or a vCenter.')
       : view === 'tree' || !d.admin
-        ? h(StorageTree, { d: seen, by, setBy, shown, setShown, call, openVm })
+        ? h(StorageTree, { d: seen, by, setBy, shown, setShown, call, openVm, mark })
         : h(Sorted, {
             rows: seen.containers,
             min: 900,
@@ -428,7 +437,13 @@ export function StorageView({ call, openVm }) {
                 'Storage',
                 '20%',
                 (r) => r.name.toLowerCase(),
-                (r) => link(r.name, () => setShown(shown === boxKey(r) ? '' : boxKey(r)), { open: shown === boxKey(r), aria: 'The VMs in ' + r.name + ' on ' + r.cluster }),
+                (r) =>
+                  h(
+                    React.Fragment,
+                    null,
+                    link(r.name, () => setShown(shown === boxKey(r) ? '' : boxKey(r)), { open: shown === boxKey(r), aria: 'The VMs in ' + r.name + ' on ' + r.cluster }),
+                    mark(r),
+                  ),
               ],
               ['VMs', '7%', (r) => r.vms, (r) => String(r.vms)],
               ['Used', '10%', (r) => r.used || 0, (r) => size(r.used)],
@@ -581,6 +596,7 @@ export function BackupsView({ call, openVm, onMap }) {
     [busy, setBusy] = React.useState(false),
     [bad, setBad] = React.useState('');
   const d = useRead(call, '/api/backups', rev);
+  const idle = useUnused(call, !!d && !!d.admin);
   const again = async (ids) => {
     setBusy(true);
     setBad('');
@@ -617,6 +633,7 @@ export function BackupsView({ call, openVm, onMap }) {
                 (r) => [
                   h(React.Fragment, { key: 'n' }, link(r.name, turn(r), { plain: true, open: open === r.name })),
                   h('div', { key: 'c', style: { color: C.grey, fontSize: 13, fontWeight: 400 } }, r.cats.join(', ')),
+                  h(NotUsed, { key: 'u', rows: idle, what: 'protect', is: (x) => x.name === r.name }),
                 ],
               ],
               ['Every', '10%', (r) => r.rpoSec || 0, (r) => r.rpo || '–'],
@@ -664,6 +681,7 @@ export function BackupsView({ call, openVm, onMap }) {
             ],
           })
         : muted('No protection domain.'),
+      d.domains.some((r) => !r.on) ? muted('An inactive domain is normal on the cluster that receives the copies. IT Factory never proposes to delete it: its copies would go with it.') : null,
     ),
     h(
       'section',

@@ -28,7 +28,7 @@ import httpx
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from . import crypto, tasks, web
+from . import crypto, osname, tags, tasks, web
 from .core import Stop, get_setting, put_setting, record
 from .net import Refused
 from .tables import Account, AccountPassword, Element, Subnet, now
@@ -135,6 +135,10 @@ def _rest(get) -> dict:
                 if row is not None:
                     row["ips"] = [str(a["ip_address"]) for a in had][:4]
                     row["nets"] = [n for n in dict.fromkeys(span(str(a["ip_address"]), a.get("prefix_length")) for a in had) if n][:4]  # 2.5a
+            st, who = get(f"/api/vcenter/vm/{vid}/guest/identity")  # 2.5d: VMware Tools say the system that runs, not the one chosen for the VM
+            if st == 200 and isinstance(who, dict):
+                said = str((who.get("full_name") or {}).get("default_message") or who.get("name") or "")[:120]
+                v |= {"os": said or v["os"], "osby": "VMware Tools", "osfam": str(who.get("family") or "")}
             for name in {r["net"] for r in v["nics"] if r.get("nets") and r["net"] not in gws}:  # 2.5a: one VM of each network says its gateway
                 st, routes = get(f"/api/vcenter/vm/{vid}/guest/networking/routes")
                 default = [x for x in routes if isinstance(x, dict) and not x.get("prefix_length") and _v4(str(x.get("gateway_address")))] if st == 200 and isinstance(routes, list) else []
@@ -459,8 +463,9 @@ def keep(s, vc: Element, got: dict, when: str) -> list[str]:
             host = next((h["name"] for h in inv["hosts"] if h["id"] == v["host"]), "")
             rows.append({"n": v["name"], "p": v["power"], "h": "ESXi", "cpu": v["cpu"], "mem": v["mem"], "ips": [a for n in v["nics"] for a in n["ips"]][:8], "o": "", "pj": "",
                          "subs": [{k: n[k] for k in ("name", "vlan", "cidr", "type")} for n in nics], "id": v["id"], "cats": [], "host": host, "nics": nics,
-                         "d": v["disks"], "os": v["os"]})
+                         "d": v["disks"], **osname.kept(v["os"], v.get("osby") or "declared", v.get("osfam", ""))})
         put_setting(s, f"vms:{e.id}", {"at": when, "pc": vc.name, "cluster": cl["name"], "vms": rows, "from": "vCenter"})
+        tags.systems(s, rows)
         meta = dict(e.meta or {})
         cap = dict(meta.get("cap") or {})
         mine = [h for h in inv["hosts"] if h["cluster"] == cl["id"]]

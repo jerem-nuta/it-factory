@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from .. import itops, itopsask, itopsplan, prism, tasks
+from .. import itops, itopsask, itopsclean, itopsplan, prism, tasks
 from ..core import Ctx, Stop, admin
 from ..tables import Element, PrismChange
 
@@ -61,6 +61,36 @@ def names(c: Ctx = Depends(admin)):
     """
     pcs = c.s.scalars(select(Element.id).where(Element.kind == "Prism Central"))
     return itopsplan.names_view(c) | {"reading": sum(1 for i in pcs if tasks.live(c.s, "prism", i) is not None)}
+
+
+class LockIn(BaseModel):
+    """2.5d: a line of Same name on every cluster that stays as it is, and why."""
+    key: str = Field(min_length=1, max_length=100)
+    why: str = Field("", max_length=300)
+    on: bool = True
+
+
+@router.put("/names/lock")
+def lock(body: LockIn, c: Ctx = Depends(admin)):
+    """Leave the names of a VLAN or of a container as they are, or allow their change again: PUT /api/itops/names/lock. Admins only.
+
+    Activity: "Names left as they are", "Names may change again".
+    """
+    itopsplan.lock(c, body.key, body.why, body.on)
+    c.s.commit()
+    return names(c)
+
+
+@router.get("/unused")
+def unused(c: Ctx = Depends(admin)):
+    """2.5d, Clean up: what nothing uses on every Prism Central, from the last readings: GET /api/itops/unused. Admins only."""
+    return itopsclean.unused(c)
+
+
+@router.get("/places")
+def places(ids: str = Query("", max_length=2000), c: Ctx = Depends(admin)):
+    """2.5d, where subnets of Network are, to choose where to delete them: GET /api/itops/places?ids=a,b. Admins only."""
+    return itopsclean.places(c, [x for x in ids.split(",") if x])
 
 
 @router.get("/lists")

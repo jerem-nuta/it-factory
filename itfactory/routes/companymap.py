@@ -60,9 +60,9 @@ def find(q: str = "", c: Ctx = Depends(signed_in)):
 
 @router.get("/group")
 def group(key: str, value: str, c: Ctx = Depends(signed_in)):
-    """The VMs of an AppType, an owner or a project: GET /api/map/group?key=AppType|Owner|Project&value=."""
-    if key not in ("AppType", "Owner", "Project"):
-        raise Stop(400, "Group by AppType, Owner or Project.")
+    """The VMs of an AppType, an owner, a project or a system: GET /api/map/group?key=AppType|Owner|Project|System&value=."""
+    if key not in ("AppType", "Owner", "Project", "System"):
+        raise Stop(400, "Group by AppType, Owner, Project or System.")
     return m.group(c, key, value[:120])
 
 

@@ -4,6 +4,7 @@
 // see everything; a user sees the rules that touch their own VMs, the far end outside their team as a locked box.
 // The map looks like the map of the whole company (.wm in app.css, tools/worldvars.json), Dark or Day, the same choice for both.
 import React from 'react';
+import { NotUsed, useUnused } from './kit.js';
 import { Wires, mapIcon, theme0 } from './world.js';
 
 const h = React.createElement;
@@ -702,8 +703,9 @@ function PolicyRules({ one, openRef }) {
   );
 }
 
-function ProtTab({ call, openRef, pick, setPick, rev }) {
+function ProtTab({ call, openRef, pick, setPick, rev, admin }) {
   const [d, setD] = React.useState(null);
+  const idle = useUnused(call, admin);
   const [q, setQ] = React.useState('');
   const [only, setOnly] = React.useState(false);
   const [src, setSrc] = React.useState('');
@@ -791,7 +793,17 @@ function ProtTab({ call, openRef, pick, setPick, rev }) {
             rows,
             keyOf: (p) => p.id,
             cols: [
-              ['Policy', '17%', (p) => linkBtn(p.name, () => setPick(p.id))],
+              [
+                'Policy',
+                '17%',
+                (p) =>
+                  h(
+                    React.Fragment,
+                    null,
+                    linkBtn(p.name, () => setPick(p.id)),
+                    h(NotUsed, { rows: idle, what: 'policy', is: (x) => x.ref === p.id }),
+                  ),
+              ],
               ['Type', '10%', (p) => KIND[p.kind] || p.kind],
               [
                 'Mode',
@@ -1168,7 +1180,7 @@ function K8sAdd({ call, toast, d, bump }) {
 
 // ---------- the page
 
-export function SecurityView({ call, toast }) {
+export function SecurityView({ call, toast, admin }) {
   const k0 = keep('nav') || {};
   const [tab, setTab] = React.useState(k0.tab || 'map');
   const [hist, setHist] = React.useState({ list: [k0.ref || ''], at: 0 });
@@ -1287,7 +1299,7 @@ export function SecurityView({ call, toast }) {
           ),
         ]
       : tab === 'prot'
-        ? h(ProtTab, { call, openRef: go, pick, setPick, rev })
+        ? h(ProtTab, { call, openRef: go, pick, setPick, rev, admin })
         : h(SourcesTab, { call, toast, rev, bump: () => setRev(rev + 1) }),
   );
 }

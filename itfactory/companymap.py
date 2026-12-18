@@ -393,7 +393,7 @@ class World:
         x = {"ref": f"v:{e.id}:{v.get('id') or v['n']}", "name": v["n"], "kind": "VM", "on": e.name, "power": v.get("p", ""),
              "app": next((c.split(": ", 1)[1] for c in cats if c.startswith("AppType: ")), ""), "cats": cats[:20], "owner": v.get("o", ""),
              "project": v.get("pj", ""), "team": self.vm_team(v), "health": "ok" if self.protected(e, v) else "warn",
-             "notes": [] if self.protected(e, v) else ["not protected"]}
+             "notes": [] if self.protected(e, v) else ["not protected"], "os": v.get("ost") or []}
         env = next((c.split(": ", 1)[1] for c in cats if c.startswith("Environment: ")), "")
         if env:
             x["env"] = env
@@ -1124,7 +1124,8 @@ def vm_details(w: World, e: Element, v: dict) -> dict:
                 uses.setdefault(k, []).append("recovery plan " + p["name"])
     comp = next((x for x in w.els.values() if x.kind == "VM" and ((x.meta or {}).get("vm") or {}).get("id") == v.get("id")), None)
     from . import ndb
-    out = {"cpu": v.get("cpu"), "mem": v.get("mem"), "power": v.get("p", ""), "cluster": e.name, "pc": pc.name if pc else "", "disks": disks,
+    out = {"os": v.get("os", ""), "osby": v.get("osby", ""), "ost": v.get("ost") or [],  # 2.5d: its system, as its guest tools say it
+           "cpu": v.get("cpu"), "mem": v.get("mem"), "power": v.get("p", ""), "cluster": e.name, "pc": pc.name if pc else "", "disks": disks,
            "databases": ndb.on_vm(w.c.s, v["n"], v.get("ips") or []),  # 2.3c: what NDB runs on it
            "cats": [{"cat": k, "uses": uses.get(k, [])} for k in cats], "tags": {"env": comp.env, "desc": comp.descr} if comp is not None else None,
            "security": sec, "secRead": bool(pols), "protection": prot, "last": {"at": last["at"], "kind": last.get("kind", ""), "n": last.get("n", 1)} if last else None,
@@ -1137,7 +1138,7 @@ def vm_details(w: World, e: Element, v: dict) -> dict:
 # ---------- Go to
 
 def find(c: Ctx, q: str) -> dict:
-    """Go to: places, components, VMs by name or address, VMs on a VLAN, and groups by AppType, owner or project."""
+    """Go to: places, components, VMs by name or address, VMs on a VLAN, and groups by AppType, owner, project or system (2.5d)."""
     w = World(c)
     q = q.strip().lower()[:80]
     if not q:
@@ -1164,7 +1165,7 @@ def find(c: Ctx, q: str) -> dict:
             key, _, val = cat.partition(": ")
             if key == "AppType" and q in val.lower():
                 groups[("AppType", val)] = groups.get(("AppType", val), 0) + 1
-        for key, val in (("Owner", v.get("o", "")), ("Project", v.get("pj", ""))):
+        for key, val in (("Owner", v.get("o", "")), ("Project", v.get("pj", "")), *(("System", t) for t in v.get("ost") or [])):  # 2.5d: "windows 2012"
             if val and q in val.lower():
                 groups[(key, val)] = groups.get((key, val), 0) + 1
     for (key, val), n in sorted(groups.items()):
@@ -1179,13 +1180,14 @@ def find(c: Ctx, q: str) -> dict:
 
 
 def group(c: Ctx, key: str, value: str) -> dict:
-    """The VMs of one AppType, owner or project (from Go to), 200 at a time."""
+    """The VMs of one AppType, owner, project or system (from Go to), 200 at a time."""
     w = World(c)
     out = []
     for e, v in w.vms.values():
         if not w.vm_mine(v):
             continue
-        if key == "AppType" and f"AppType: {value}" in (v.get("cats") or []) or key == "Owner" and v.get("o") == value or key == "Project" and v.get("pj") == value:
+        if key == "AppType" and f"AppType: {value}" in (v.get("cats") or []) or key == "Owner" and v.get("o") == value or key == "Project" and v.get("pj") == value or \
+                key == "System" and value in (v.get("ost") or []):
             out.append(w.vm_box(e, v))
     out.sort(key=lambda x: x["name"].lower())
     return {"key": key, "value": value, "boxes": out[:SIDE], "more": max(0, len(out) - SIDE)}

@@ -48,7 +48,7 @@ def find(q: str = "", c: Ctx = Depends(signed_in)):
     q = q.strip().lower()[:80]
     if not q:
         return {"vms": []}
-    hits = [(e, v) for e, v in _vms(c, _clusters(c)) if q in v["n"].lower() or any(a.startswith(q) for a in v.get("ips") or [])]
+    hits = [(e, v) for e, v in _vms(c, _clusters(c)) if q in v["n"].lower() or any(a.startswith(q) for a in v.get("ips") or []) or any(q == t.lower() for t in v.get("ost") or [])]
     hits.sort(key=lambda x: (not x[1]["n"].lower().startswith(q), x[1]["n"].lower()))
     return {"vms": [{"cl": e.id, "clName": e.name, "id": v.get("id") or v["n"], "n": v["n"], "ips": (v.get("ips") or [])[:2], "p": v.get("p", "")} for e, v in hits[:FIND]],
             "more": max(0, len(hits) - FIND)}
@@ -273,7 +273,7 @@ def make_components(cluster_id: str, body: MakeIn, c: Ctx = Depends(admin)):
             skipped.append(v["n"])
             continue
         x = Element(name=v["n"][:80], kind="VM", descr=f"VM on {e.name}"[:300], env=e.env, fqdns=[], ips=(v.get("ips") or [])[:8],
-                    meta={"vm": {"cl": e.id, "id": i}})
+                    meta={"vm": {"cl": e.id, "id": i} | ({"os": v["ost"]} if v.get("ost") else {})})
         c.s.add(x)
         c.s.flush()
         c.s.add(Dependency(element_id=x.id, needs_id=e.id, kind="stop"))

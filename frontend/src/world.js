@@ -828,6 +828,7 @@ const GROUPS = [
   ['owner', 'Owner'],
   ['project', 'Project'],
   ['env', 'Environment'],
+  ['os', 'System'],
 ];
 const keyOf = (b, by) =>
   b.locked
@@ -846,7 +847,9 @@ const keyOf = (b, by) =>
               ? 'Owner: ' + (b.owner || 'none')
               : by === 'project'
                 ? 'Project: ' + (b.project || 'none')
-                : 'Environment: ' + (b.env || 'none');
+                : by === 'os'
+                  ? 'System: ' + ((b.os || []).slice(-1)[0] || 'not read')
+                  : 'Environment: ' + (b.env || 'none');
 function fold(boxes, by, open) {
   if (boxes.length <= 8) return boxes;
   const groups = new Map();
@@ -951,10 +954,11 @@ function FocusLevel({ d, go, by, onlyMe }) {
                     ),
                   ),
                 ),
-                (c.details.cats || []).length
+                (c.details.cats || []).length || (c.details.ost || []).length
                   ? h(
                       'div',
                       { className: 'wm-row', style: { gap: 5 } },
+                      (c.details.ost || []).map((k) => h('span', { key: 'os' + k, className: 'wm-chip', title: c.details.os + ' (' + c.details.osby + ')' }, k)),
                       c.details.cats.slice(0, 6).map((k) => h('span', { key: k.cat, className: 'wm-chip', style: { whiteSpace: 'normal' } }, k.cat)),
                       c.details.cats.length > 6 ? h('span', { className: 'wm-bs' }, '+' + (c.details.cats.length - 6)) : null,
                     )
@@ -1117,6 +1121,7 @@ function VmPanel({ c, openVm, go }) {
       { id: 'cpu', open, setOpen, title: 'CPU', tag: (x.cpu || '–') + ' vCPU' },
       row('vCPU', x.cpu || '–'),
       row('Power', x.power || '–'),
+      row('System', x.os ? x.os.replace(/^(windows|linux):\d*:/i, '') + (x.osby === 'declared' ? ' (declared)' : '') : 'not read'),
       row('Runs on', [x.cluster, x.host].filter(Boolean).join(', ')),
       h('p', { className: 'wm-muted', style: { margin: '6px 0 0' } }, 'Use and 7-day peak: not read from Prism yet.'),
     ),

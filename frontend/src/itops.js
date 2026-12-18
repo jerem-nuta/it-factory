@@ -52,7 +52,9 @@ function useLook(call, op, body) {
 }
 
 // The end of every form: the steps, what was checked, then the last button; or why, for another admin; or the name to type, for a delete.
-function Finish({ call, toast, done, op, body, look, word, missing, red, side, demand }) {
+function Finish({ call, toast, done, op, body, look, word, missing, red, side, demand, back }) {
+  const leave = back || (() => open('')),
+    them = look.p && look.p.info && look.p.info.many ? 'them' : 'it';
   const [why, setWhy] = useState(''),
     [typed, setTyped] = useState(''),
     [busy, setBusy] = useState(false),
@@ -108,14 +110,14 @@ function Finish({ call, toast, done, op, body, look, word, missing, red, side, d
             ? h(
                 'div',
                 { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 } },
-                h('div', { style: { flex: '0 1 280px' } }, label('Type ' + p.typed + ' to delete it', text(typed, setTyped))),
-                btn('Delete it now', send, { look: 'stop', off }),
-                btn('Cancel', () => open('')),
+                h('div', { style: { flex: '0 1 280px' } }, label('Type ' + p.typed + ' to delete ' + them, text(typed, setTyped))),
+                btn('Delete ' + them + ' now', send, { look: 'stop', off }),
+                btn('Cancel', leave),
               )
             : row(
                 12,
                 btn(p.gate ? 'Ask another admin' : word, send, { look: 'primary', off, ic: p.gate ? 'two' : undefined }),
-                btn('Cancel', () => open('')),
+                btn('Cancel', leave),
                 p.gate
                   ? h(
                       'span',
@@ -124,7 +126,7 @@ function Finish({ call, toast, done, op, body, look, word, missing, red, side, d
                     )
                   : chip('Runs at once'),
               ),
-          p.typed ? muted('IT Factory looks once more just before: if something uses it meanwhile, nothing is deleted.', 14) : null,
+          p.typed ? muted('IT Factory looks once more just before: what something uses meanwhile is not deleted.', 14) : null,
         )
       : null,
   );
@@ -140,6 +142,7 @@ const FLOWS = [
   ['enforce', 'enforce', 'Monitor to Enforce', 'What a security policy would cut, before it does.', 'gate'],
   ['out', 'out', 'Take VMs out', 'They leave a security policy, a protection policy or a recovery plan.', 'gate'],
   ['delete', 'bin', 'Delete', 'A subnet, a container, a policy, a plan or a category.', 'gate'],
+  ['clean', 'broom', 'Clean up', 'What nothing uses any more, on every Prism Central: tick it, and delete it.', 'gate'],
 ];
 const stateChip = (x) =>
   x.st === 'done'
@@ -156,7 +159,7 @@ const stateChip = (x) =>
               ? chip('Waiting for you', 'warn')
               : chip('Waiting' + (x.step > 1 ? ' at step ' + x.step : ''), 'warn');
 
-function Home({ d, names }) {
+function Home({ d, names, idle }) {
   const [f, setF] = useState('all');
   const on = d.envs.filter((e) => d.approve[e]),
     off = d.envs.filter((e) => !d.approve[e]),
@@ -211,7 +214,11 @@ function Home({ d, names }) {
             h('b', { style: { fontSize: 18, fontWeight: 650, lineHeight: 1.25, flex: '1 1 120px' } }, t),
           ),
           h('span', { style: { fontSize: 15, color: C.muted } }, txt),
-          h('span', { style: { marginTop: 'auto', paddingTop: 4 } }, k === 'names' && names ? chip(names === 1 ? '1 name differs' : names + ' names differ', 'warn') : tag(g)),
+          h(
+            'span',
+            { style: { marginTop: 'auto', paddingTop: 4 } },
+            k === 'names' && names ? chip(names === 1 ? '1 name differs' : names + ' names differ', 'warn') : k === 'clean' && idle ? chip(idle + ' not used', 'warn') : tag(g),
+          ),
           h(
             'span',
             { style: { display: 'flex', paddingTop: 6 } },
@@ -376,6 +383,8 @@ function Names({ call, toast, done, boxes }) {
       muted(
         'A recovery plan finds a network by its name, and the copy of a disk goes to the container of the same name. With another name there, a VM can start without its network. Only the name changes: the VMs keep running.',
       ),
+      // 2.5d (Jerem, 18 December 19:51): "for some environments, renaming is not possible or possible but not supported (example nkp use subnet names and not UUID)"
+      muted('NKP and NDB find a network by its name too: where they use one, its name stays, and the other clusters can take it. A line can also be left as it is.'),
     ),
     tabs(
       'What to name',
@@ -387,22 +396,37 @@ function Names({ call, toast, done, boxes }) {
     ),
   );
   if (!d.clusters.length) return h(React.Fragment, null, top, muted('No AHV cluster was read from a Prism Central yet: Administration, Components, Versions from Prism.'));
-  if (boxes) return h(React.Fragment, null, top, h(Boxes, { call, toast, done, d }));
+  const setLock = async (key, why, yes) => {
+    try {
+      const x = await call('PUT', '/api/itops/names/lock', { key, why, on: yes });
+      setD((o) => ({ ...x, reading: o.reading }));
+      setOn((o) => ({ ...o, [key]: false }));
+      toast(yes ? 'Left as it is: it is not in the list any more' : 'Its rename is allowed again');
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+  if (boxes) return h(React.Fragment, null, top, h(Boxes, { call, toast, done, d, setLock }));
   const w = q.trim().toLowerCase();
+  const kept = d.subnets.filter((r) => r.many && !r.differs);
   const rows = d.subnets.filter(
-    (r) => (all === 'all' || r.differs) && (!w || [r.vlan, r.cidr, ...r.names, ...d.clusters.filter((c) => r.cells[c.id]).map((c) => c.name)].join(' ').toLowerCase().includes(w)),
+    (r) =>
+      (all === 'all' || (all === 'kept' ? r.many && !r.differs : r.differs)) &&
+      (!w || [r.vlan, r.cidr, ...r.names, ...d.clusters.filter((c) => r.cells[c.id]).map((c) => c.name)].join(' ').toLowerCase().includes(w)),
   );
   const cell = (r, c) => {
     const xs = r.cells[c.id];
     if (!xs) return h('span', { style: { color: C.muted }, 'aria-label': 'not there' }, '–');
+    const by = (x) => (x.by.length ? sub(words(x.by) + ': its name stays') : null); // 2.5d: NKP finds it by its name
     return xs.map((x) =>
-      x.name === nameOf(r)
-        ? h('span', { key: x.id, style: { display: 'flex', alignItems: 'center', gap: 6 } }, icon('check', 17, '#0b7a4b', 2.4), x.name)
+      x.name === nameOf(r) || r.lock || r.stuck
+        ? h('span', { key: x.id }, h('span', { style: { display: 'flex', alignItems: 'center', gap: 6 } }, r.lock || r.stuck ? null : icon('check', 17, '#0b7a4b', 2.4), x.name), by(x))
         : h(
             'span',
             { key: x.id },
             h('span', { style: { display: 'inline-block', padding: '1px 9px', borderRadius: 8, background: C.amberBg, color: C.amber, fontWeight: 600 } }, x.name),
             on[r.key] && nameOf(r) ? sub('becomes ' + nameOf(r)) : null,
+            by(x),
           ),
     );
   };
@@ -428,6 +452,7 @@ function Names({ call, toast, done, boxes }) {
         'What to show',
         [
           ['diff', 'Only what differs (' + d.nSubnets + ')'],
+          ['kept', 'Left as they are (' + kept.length + ')'],
           ['all', 'Every VLAN (' + d.subnets.length + ')'],
         ],
         all,
@@ -442,35 +467,85 @@ function Names({ call, toast, done, boxes }) {
             key: r.key,
             name: 1,
             cells: [
-              box(on[r.key], (v) => setOn({ ...on, [r.key]: v }), 'Rename VLAN ' + r.vlan),
+              box(on[r.key] && !r.lock && !r.stuck, (v) => setOn({ ...on, [r.key]: v }), 'Rename VLAN ' + r.vlan, !!r.lock || !!r.stuck || !r.many),
               h(React.Fragment, null, mono(r.vlan), sub(r.cidr || 'no range')),
               h(
                 'div',
-                { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-                pick(
-                  keep[r.key],
-                  (v) => {
-                    setKeep({ ...keep, [r.key]: v });
-                    setOn({ ...on, [r.key]: true });
-                  },
-                  [...r.names.map((n) => [n, n + (n === r.inNetwork ? ' (in Network)' : '')]), ['\u0000', 'Another name…']],
-                  { aria: 'Name to keep for VLAN ' + r.vlan, small: true, bold: true },
-                ),
-                keep[r.key] === '\u0000' ? text(other[r.key] || '', (v) => setOther({ ...other, [r.key]: v }), { aria: 'Another name for VLAN ' + r.vlan, small: true }) : null,
+                { style: { display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' } },
+                r.lock
+                  ? h(Left, { lock: r.lock, allow: () => setLock(r.key, '', false) })
+                  : r.stuck
+                    ? muted(r.stuck, 14)
+                    : r.only
+                      ? h('span', null, h('b', null, r.only), sub('the only name possible: a tool finds it by this name'))
+                      : r.many
+                        ? pick(
+                            keep[r.key],
+                            (v) => {
+                              setKeep({ ...keep, [r.key]: v });
+                              setOn({ ...on, [r.key]: true });
+                            },
+                            [...r.names.map((n) => [n, n + (n === r.inNetwork ? ' (in Network)' : '')]), ['\u0000', 'Another name…']],
+                            { aria: 'Name to keep for VLAN ' + r.vlan, small: true, bold: true },
+                          )
+                        : h('b', null, r.names[0]),
+                keep[r.key] === '\u0000' && !r.lock && !r.stuck && !r.only
+                  ? text(other[r.key] || '', (v) => setOther({ ...other, [r.key]: v }), { aria: 'Another name for VLAN ' + r.vlan, small: true })
+                  : null,
+                r.many && !r.lock && !r.stuck ? h(Leave, { what: 'VLAN ' + r.vlan, save: (why) => setLock(r.key, why, true) }) : null,
               ),
               ...d.clusters.map((c) => cell(r, c)),
             ],
           })),
           420 + 150 * d.clusters.length,
         )
-      : muted(all === 'diff' && !w ? 'Every VLAN has one name on all its clusters.' : 'Nothing found.'),
+      : muted(
+          all === 'diff' && !w
+            ? kept.length
+              ? 'No other VLAN has several names.'
+              : 'Every VLAN has one name on all its clusters.'
+            : all === 'kept' && !w
+              ? 'No line is left as it is.'
+              : 'Nothing found.',
+        ),
     muted('A port group of an ESXi cluster lives in vCenter, which IT Factory only reads: rename it there.'),
     h(Finish, { call, toast, done, op: 'names', body, look, word: 'Rename ' + n_of(picks.length, 'subnet'), missing: d.nSubnets ? 'Tick the VLANs to rename.' : '' }),
     body ? muted('The old names are kept for 30 days: one click puts them back.') : null,
   );
 }
 
-function Boxes({ call, toast, done, d }) {
+// 2.5d (Jerem, 18 December 19:51: "for some environments, renaming is not possible or possible but not supported (example nkp use subnet names
+// and not UUID)"): a line whose names stay as they are, with the reason
+function Left({ lock, allow }) {
+  return h(React.Fragment, null, h('span', null, h('b', null, 'Do not rename'), lock.why ? sub(lock.why) : null, sub(lock.by + ', ' + when(lock.at))), btn('Allow it again', allow, { small: true }));
+}
+function Leave({ what, save }) {
+  const [open_, setOpen] = useState(false),
+    [why, setWhy] = useState('');
+  if (!open_)
+    return h(
+      'button',
+      {
+        type: 'button',
+        onClick: () => setOpen(true),
+        'aria-label': 'Leave the names of ' + what + ' as they are',
+        style: { border: 0, background: 'transparent', padding: 0, font: 'inherit', fontSize: 14, color: C.link, textDecoration: 'underline', cursor: 'pointer' },
+      },
+      'Leave as they are',
+    );
+  return h(
+    'div',
+    { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+    text(why, setWhy, { aria: 'Why the names of ' + what + ' stay', small: true, ph: 'Why: Terraform, a script…' }),
+    row(
+      8,
+      btn('Do not rename', () => save(why), { small: true }),
+      btn('Cancel', () => setOpen(false), { small: true }),
+    ),
+  );
+}
+
+function Boxes({ call, toast, done, d, setLock }) {
   const guess = () => {
     const miss = d.containers.flatMap((b) => b.missing.map((m) => [m.cl, b.name]))[0];
     if (!miss) return ['', ''];
@@ -512,11 +587,16 @@ function Boxes({ call, toast, done, d }) {
       d.containers.map((b) => ({
         key: b.name,
         cells: [
-          b.name,
+          h(
+            'div',
+            { style: { display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start', fontWeight: 400 } },
+            h('b', null, b.name),
+            b.lock ? h(Left, { lock: b.lock, allow: () => setLock('ctr|' + b.name, '', false) }) : h(Leave, { what: 'the container ' + b.name, save: (why) => setLock('ctr|' + b.name, why, true) }),
+          ),
           ...d.clusters.map((c) => {
             const x = b.cells[c.id],
               m = b.missing.find((y) => y.cl === c.id);
-            if (x) return h(React.Fragment, null, n_of(x.vms, 'VM'), sub(x.bytes ? size(x.bytes) : 'empty of VM disks'));
+            if (x) return h(React.Fragment, null, n_of(x.vms, 'VM'), sub(x.bytes ? size(x.bytes) : 'empty of VM disks'), x.by.length ? sub(words(x.by) + ': it stays') : null);
             return m
               ? h(React.Fragment, null, chip('Missing', 'warn'), sub(m.policy + ' copies ' + n_of(m.vms, 'VM') + ' there'))
               : h('span', { style: { color: C.muted }, 'aria-label': 'not there' }, '–');
@@ -1744,6 +1824,242 @@ function Delete({ call, toast, done }) {
   );
 }
 
+// ---------- 10. Clean up (2.5d, Jerem, 18 December 19:43: "if it is inactive propose to delete things (globaly) and depending the approval
+// global policy"). #Operations/clean/<what>:<id> comes from the mark Not used of the other pages, with that one ticked.
+const UNUSED = [
+  ['subnet', 'Subnets', 'Subnet'],
+  ['container', 'Storage containers', 'Storage container'],
+  ['policy', 'Security policies', 'Security policy'],
+  ['protect', 'Protection policies', 'Protection policy'],
+  ['plan', 'Recovery plans', 'Recovery plan'],
+  ['category', 'Categories', 'Category'],
+];
+function Clean({ call, toast, done, first, reads }) {
+  const [d, setD] = useState(null),
+    [err, setErr] = useState(''),
+    [what, setWhat] = useState(first ? first.split(':')[0] : 'all'),
+    [q, setQ] = useState(''),
+    [on, setOn] = useState(Object.fromEntries(first ? first.split(',').map((k) => [k, true]) : []));
+  useEffect(() => {
+    call('GET', '/api/itops/unused')
+      .then(setD)
+      .catch((e) => setErr(e.message));
+  }, [call]);
+  const key = (r) => r.what + ':' + r.pc + ':' + r.id,
+    rows = d ? d.rows : [],
+    w = q.trim().toLowerCase();
+  const shown = rows.filter((r) => (what === 'all' || r.what === what) && (!w || [r.name, r.on, r.pcName, r.more, r.why].join(' ').toLowerCase().includes(w)));
+  const picks = rows.filter((r) => on[key(r)]);
+  const body = picks.length && picks.length <= (d ? d.most : 60) ? { items: picks.map((r) => ({ what: r.what, pc: r.pc, id: r.id })) } : null;
+  const look = useLook(call, 'clean', body);
+  const first60 = shown.slice(0, d ? d.most : 0),
+    every = first60.length > 0 && first60.every((r) => on[key(r)]);
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  if (!d) return h(React.Fragment, null, crumbs('Clean up'), err ? bad(err) : wait('Looking for what nothing uses…'));
+  return h(
+    React.Fragment,
+    null,
+    crumbs('Clean up'),
+    head(
+      'Clean up',
+      'What nothing uses any more, on every Prism Central. Tick what can go: each one is looked at again just before its delete.',
+      muted(d.read.map((r) => r.pc + (r.at ? ' read ' + when(r.at) : ' never read')).join(', '), 14),
+    ),
+    rows.length
+      ? h(
+          React.Fragment,
+          null,
+          row(
+            12,
+            h(
+              'div',
+              { style: { flex: '1 1 260px' } },
+              h('input', {
+                type: 'search',
+                value: q,
+                onChange: (e) => setQ(e.target.value),
+                'aria-label': 'Find it',
+                placeholder: 'Name, VLAN or cluster',
+                style: { ...BOX, background: C.soft, borderColor: 'transparent' },
+              }),
+            ),
+            twoWay('What to show', [['all', 'All (' + rows.length + ')'], ...UNUSED.filter(([k]) => d.n[k]).map(([k, t]) => [k, t + ' (' + d.n[k] + ')'])], what, setWhat),
+            picks.length > 0 && shown.length > 8 ? btn(picks.length + ' ticked: go on', () => document.getElementById('clean-end').scrollIntoView({ behavior: 'smooth' }), { small: true }) : null,
+          ),
+          shown.length
+            ? table(
+                'What nothing uses',
+                [
+                  [
+                    box(
+                      every,
+                      (v) => setOn({ ...on, ...Object.fromEntries((v ? first60 : shown).map((r) => [key(r), v])) }),
+                      'Tick ' + (shown.length > first60.length ? 'the first ' + first60.length : 'all those shown'),
+                    ),
+                    4,
+                  ],
+                  ['Name', 25],
+                  ['What', 14],
+                  ['Where', 17],
+                  ['Why', 27],
+                  ['Its delete', 13],
+                ],
+                shown.slice(0, 500).map((r) => ({
+                  key: key(r),
+                  name: 1,
+                  cells: [
+                    box(on[key(r)], (v) => setOn({ ...on, [key(r)]: v }), 'Delete ' + r.name + ' on ' + r.on),
+                    h(React.Fragment, null, h('span', { style: { overflowWrap: 'anywhere' } }, r.name), r.more ? sub(r.more) : null),
+                    UNUSED.find(([k]) => k === r.what)[2],
+                    h(React.Fragment, null, r.on, r.on !== r.pcName ? sub(r.pcName) : null),
+                    cap(r.why),
+                    r.gate ? two('Needs an approval') : chip('Runs at once'),
+                  ],
+                })),
+                860,
+              )
+            : muted('Nothing found.'),
+          h('span', { id: 'clean-end', 'aria-hidden': true }),
+          picks.length > d.most ? bad(n_of(picks.length, 'line') + ' ticked: ' + d.most + ' at a time.') : null,
+          h(Finish, {
+            call,
+            toast,
+            done,
+            op: 'clean',
+            body,
+            look,
+            word: 'Delete ' + n_of(picks.length, 'thing'),
+            red: true,
+            missing: 'Tick what to delete.',
+            side: look.p && look.p.info.kept ? card('Kept', 'soft', muted(look.p.info.kept)) : null,
+          }),
+        )
+      : card('Nothing', 'soft', muted('Nothing to clean up: something uses each subnet, container, policy, plan and category that was read.')),
+    card(
+      'What is not listed',
+      'soft',
+      h('b', null, 'What is not listed'),
+      muted(
+        'Protection domains: an inactive one is normal on the cluster that receives the copies, and its delete would delete them. Also what the other site of a recovery needs, what Kubernetes or NDB finds by its name, the management network of the clusters, and the containers Prism keeps for itself.',
+      ),
+      reads ? null : muted('A cluster whose VMs were never read is not looked at.'),
+    ),
+  );
+}
+
+// The Delete of Subnets and VLANs (19:32: "it asks where you want to remove it (from which prism central or prism element)")
+function GoneNets({ call, toast, done, ids }) {
+  const [d, setD] = useState(null),
+    [err, setErr] = useState(''),
+    [on, setOn] = useState({}),
+    [any, setAny] = useState(false);
+  useEffect(() => {
+    call('GET', '/api/itops/places?ids=' + encodeURIComponent(ids))
+      .then((x) => {
+        setD(x);
+        setOn(Object.fromEntries(x.rows.filter((r) => !r.nVms).map((r) => ['own|' + r.id, true])));
+      })
+      .catch((e) => setErr(e.message));
+  }, [call, ids]);
+  const rows = d ? d.rows : [];
+  const net = rows.filter((r) => on['own|' + r.id] && (!r.nVms || any)).map((r) => r.id),
+    items = rows.flatMap((r) => r.places.filter((p) => !p.why && on[p.pc + '|' + p.id]).map((p) => ({ what: 'subnet', pc: p.pc, id: p.id })));
+  const body = net.length || items.length ? { items, net, anyway: any } : null;
+  const look = useLook(call, 'clean', body);
+  const title = rows.length === 1 ? 'Delete ' + rows[0].name : 'Delete ' + n_of(rows.length, 'subnet');
+  const back = h(
+    'nav',
+    { 'aria-label': 'Where you are', style: { display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 15 } },
+    h('a', { href: '#NetAdmin', style: { color: C.link, fontWeight: 500 } }, 'Subnets and VLANs'),
+    h('span', { 'aria-hidden': true, style: { color: C.muted } }, '›'),
+    h('b', { 'aria-current': 'page', style: { fontWeight: 600 } }, d ? title : 'Delete'),
+  );
+  if (!d) return h(React.Fragment, null, back, err ? bad(err) : wait('Looking where they are…'));
+  const line = (key, t, hint, why, ok) =>
+    h(
+      'label',
+      {
+        key,
+        style: {
+          display: 'flex',
+          gap: 12,
+          alignItems: 'flex-start',
+          padding: '12px 14px',
+          border: '1px solid ' + (on[key] && ok ? C.blueLine : C.line),
+          borderRadius: 12,
+          background: ok ? '#fff' : C.tint,
+        },
+      },
+      box(on[key] && ok, (v) => setOn({ ...on, [key]: v }), t, !ok),
+      h('span', { style: { flex: 1, minWidth: 0 } }, h('b', null, t), sub(hint)),
+      why ? chip(why, 'bad') : chip('Nothing uses it', 'ok'),
+    );
+  return h(
+    React.Fragment,
+    null,
+    back,
+    head(title, 'Choose where. Nothing is deleted where a VM still uses it.'),
+    d.acc
+      ? null
+      : card(
+          'The account that writes',
+          'amber',
+          row(
+            16,
+            h('p', { style: { margin: 0, flex: '1 1 420px' } }, 'To delete in Prism Central too, choose the account that writes first. In IT Factory it works without it.'),
+            btn('Open Settings', () => open('settings')),
+          ),
+        ),
+    rows.map((r) =>
+      card(
+        r.name,
+        '',
+        row(12, h2(r.name), mono(r.cidr), r.vlan ? chip('VLAN ' + r.vlan) : null),
+        r.nVms
+          ? h(
+              'p',
+              { style: { margin: 0 } },
+              h('b', null, n_of(r.nVms, 'VM') + (r.nVms === 1 ? ' uses it: ' : ' use it: ')),
+              r.vms.slice(0, 12).join(', ') + (r.nVms > 12 ? ' and ' + (r.nVms - 12) + ' others' : '') + '.',
+            )
+          : muted('No VM uses it.'),
+        h(
+          'div',
+          { role: 'group', 'aria-label': 'Where to delete ' + r.name, style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+          line(
+            'own|' + r.id,
+            'IT Factory',
+            'The list of Subnets and VLANs' + (r.ips ? ', with ' + n_of(r.ips, 'address', 'addresses') + ' taken in it' : ''),
+            r.nVms && !any ? n_of(r.nVms, 'VM') + (r.nVms === 1 ? ' uses it' : ' use it') : r.nVms ? 'Its VMs stay' : '',
+            !r.nVms || any,
+          ),
+          r.places.map((p) =>
+            line(p.pc + '|' + p.id, p.clName || 'A cluster not in Components', 'Prism Central ' + p.pcName + (p.name === r.name ? '' : ', under the name ' + p.name), p.why, !p.why && d.acc),
+          ),
+        ),
+        r.places.length ? null : muted('No Prism Central has it.', 14),
+        r.groups.length ? muted('In vCenter too: ' + words(r.groups.map((g) => g.name + ' on ' + g.vc)) + '. IT Factory only reads vCenter: delete it there.', 14) : null,
+      ),
+    ),
+    rows.some((r) => r.nVms) ? tick('Take it off the list anyway', any, setAny, 'In IT Factory only: its VMs keep running, and IT Factory does not follow their addresses there any more.') : null,
+    h(Finish, {
+      call,
+      toast,
+      done,
+      op: 'clean',
+      body,
+      look,
+      word: 'Delete',
+      red: true,
+      missing: 'Choose where to delete ' + (rows.length === 1 ? 'it.' : 'them.'),
+      back: () => {
+        location.hash = 'NetAdmin';
+      },
+      side: look.p && look.p.info.kept ? card('Kept', 'soft', muted(look.p.info.kept)) : null,
+    }),
+  );
+}
+
 // ---------- 11. To approve
 function Answer({ call, toast, done, x }) {
   const [d, setD] = useState(null),
@@ -2238,6 +2554,7 @@ export function ItopsView({ call, toast, set, accounts }) {
   const view = p === 'Operations' ? a || '' : '';
   const [d, setD] = useState(null),
     [names, setNames] = useState(0),
+    [idle, setIdle] = useState(0),
     [ask, setAsk] = useState(undefined),
     [err, setErr] = useState('');
   const demand = ['policy', 'container', 'protect'].includes(view) ? b || '' : '';
@@ -2252,10 +2569,14 @@ export function ItopsView({ call, toast, set, accounts }) {
     call('GET', '/api/itops')
       .then(setD)
       .catch((e) => setErr(e.message));
-    if (!view)
+    if (!view) {
       call('GET', '/api/itops/names')
         .then((x) => setNames(x.nSubnets + x.nContainers))
         .catch(() => {});
+      call('GET', '/api/itops/unused')
+        .then((x) => setIdle(x.rows.length))
+        .catch(() => {});
+    }
   }, [call, view]);
   const busy = !!d && d.changes.some((x) => x.st === 'running');
   useEffect(() => {
@@ -2277,11 +2598,34 @@ export function ItopsView({ call, toast, set, accounts }) {
   if (err) return wrap(bad(err));
   if (!d || (demand && ask === undefined)) return wrap(wait());
   const o = { call, toast, done };
-  const VIEWS = { names: Names, boxes: Names, subnet: NewSubnet, container: NewContainer, policy: NewPolicy, protect: NewProtection, enforce: Enforce, out: TakeOut, delete: Delete };
+  const VIEWS = {
+    names: Names,
+    boxes: Names,
+    subnet: NewSubnet,
+    container: NewContainer,
+    policy: NewPolicy,
+    protect: NewProtection,
+    enforce: Enforce,
+    out: TakeOut,
+    delete: Delete,
+    clean: Clean,
+    nets: GoneNets,
+  };
   if (view === 'change' && b) return wrap(h(Change, { key: b, ...o, id: b }));
   if (view === 'settings') return wrap(h(Settings, { ...o, d, accounts }));
-  if (VIEWS[view] && d.accUsed)
-    return wrap(ask && ask.num ? h(Asked, { ask }) : null, h(VIEWS[view], { key: view + demand, ...o, boxes: view === 'boxes', demand: ask ? demand : '', ask: (ask && ask.ask) || null }));
+  if (view === 'nets' && b) return wrap(h(GoneNets, { key: b, ...o, ids: b })); // 2.5d: in IT Factory, it works without the account that writes
+  if (VIEWS[view] && view !== 'nets' && d.accUsed)
+    return wrap(
+      ask && ask.num ? h(Asked, { ask }) : null,
+      h(VIEWS[view], {
+        key: view + demand + (view === 'clean' ? b || '' : ''),
+        ...o,
+        boxes: view === 'boxes',
+        first: view === 'clean' ? b || '' : '',
+        demand: ask ? demand : '',
+        ask: (ask && ask.ask) || null,
+      }),
+    );
   const n = d.toApprove;
   return wrap(
     head(
@@ -2302,6 +2646,6 @@ export function ItopsView({ call, toast, set, accounts }) {
       ],
       view === 'approve' ? 'approve' : 'ops',
     ),
-    view === 'approve' ? h(ToApprove, { ...o, d }) : h(Home, { d, names }),
+    view === 'approve' ? h(ToApprove, { ...o, d }) : h(Home, { d, names, idle }),
   );
 }

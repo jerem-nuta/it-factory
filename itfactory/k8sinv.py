@@ -176,7 +176,7 @@ def inventory(raw: dict) -> dict:
         name = m.get("name", "")
         classes.append({"name": name, "driver": sc.get("provisioner", ""), "default": ann.get("storageclass.kubernetes.io/is-default-class") == "true",
                         "reclaim": sc.get("reclaimPolicy") or "Delete", "binding": sc.get("volumeBindingMode") or "Immediate", "volumes": by_class.get(name, 0),
-                        "bytes": cap_class.get(name, 0),
+                        "bytes": cap_class.get(name, 0), "ctr": str((sc.get("parameters") or {}).get("storageContainer") or "")[:80],  # 2.5d: the Nutanix container it names
                         "pending": sum(1 for c in pvcs if (c.get("spec") or {}).get("storageClassName") == name and (c.get("status") or {}).get("phase") == "Pending")})
     pending = [{"ns": _meta(c).get("namespace", ""), "name": _meta(c).get("name", ""), "class": (c.get("spec") or {}).get("storageClassName") or ""}
                for c in pvcs if (c.get("status") or {}).get("phase") == "Pending"][:50]

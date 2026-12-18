@@ -12,7 +12,7 @@ import httpx
 from sqlalchemy import select
 
 from . import approval, dr, itops, prism, prismdr, prismwrite, security, web
-from .core import Ctx, Stop, get_setting
+from .core import Ctx, Stop, get_setting, put_setting
 from .dr import n_of
 from .net import Refused
 from .tables import DemandForm, Element, PrismChange, SecSource
@@ -25,8 +25,22 @@ RPO = (0, 60, 120, 180, 240, 300, 360, 600, 720, 900, 3600, 7200, 10800, 14400, 
 UNCLASSIFIED = "AppType: Unclassified"
 GIB, TIB = 1 << 30, 1 << 40
 DAYS = 14  # of Flow logs
+# 2.5d, Jerem, 18 December 19:51: "for some environments, renaming is not possible or possible but not supported (example nkp use subnet names and
+# not UUID)". The Nutanix provider of Cluster API finds a subnet by name or by UUID (https://opendocs.nutanix.com/capx/latest/types/nutanix_machine_template/)
+# and gives the VMs it makes the category KubernetesClusterName (DefaultCAPICategoryKeyForName; before it, kubernetes-io-cluster-<name>: owned).
+K8S_KEY, K8S_OLD = "KubernetesClusterName", "kubernetes-io-cluster-"
+LOCKS = "itops.names"  # {"locks": {"<VLAN>|<range>" or "ctr|<name>": {"why", "by", "at"}}}: the names an admin leaves as they are
 MANY = 4  # addresses of one range that do the same: one rule for the range
 WHAT = {"subnet": "subnet", "container": "storage container", "policy": "security policy", "protect": "protection policy", "plan": "recovery plan", "category": "category"}
+
+
+def k8s_of(v: dict) -> str:
+    """2.5d: the Kubernetes cluster that made a VM, from the category it gave it."""
+    for t in v.get("cats") or []:
+        k, _, val = t.partition(": ")
+        if k == K8S_KEY or k.startswith(K8S_OLD):
+            return val if k == K8S_KEY else k[len(K8S_OLD):]
+    return ""
 
 
 def words(xs) -> str:
@@ -35,9 +49,21 @@ def words(xs) -> str:
     return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1] if xs else ""
 
 
+def some(xs, most: int = 6) -> str:
+    """a, b and c; or the first ones, then how many more: a, b and 12 others."""
+    xs = [str(x) for x in xs]
+    return words(xs) if len(xs) <= most else f"{', '.join(xs[:most])} and {n_of(len(xs) - most, 'other')}"
+
+
 def size(b: float) -> str:
     """Bytes as people read them."""
     return f"{b / TIB:.1f} TiB" if b >= TIB else f"{b / GIB:,.0f} GiB"
+
+
+def finds(by: list[str]) -> str:
+    """What by_name() gives, in a sentence: Kubernetes finds it by its name (3 nodes of the Kubernetes cluster nkp-prod)."""
+    who = [w for w, is_ in (("Kubernetes", False), ("NDB", True)) if any(("NDB " in x) == is_ for x in by)]
+    return f"{words(who)} find{'s' if len(who) == 1 else ''} it by its name ({words(by)})"
 
 
 class Lab(dr.Lab):
@@ -98,6 +124,42 @@ class Lab(dr.Lab):
         sec = self.sec
         w = self.wl_of.get(str(v.get("id")))
         return sec.covering(w) if w is not None else []
+
+    def by_name(self, e: Element, what: str, name: str) -> list[str]:
+        """2.5d: what finds a subnet ("net") or a container ("box") of a cluster by its name, in words: its name must stay.
+
+        Kubernetes clusters, by the nodes they made there, and the StorageClasses of those IT Factory reads. NDB, by the networks it was given
+        (a VLAN is added to NDB by its name) and by the containers where its DB servers have their disks.
+        """
+        if not hasattr(self, "_named"):
+            found, self._named, classes = {}, {}, {}
+            from . import k8sinv, ndb
+
+            dbs = []  # (NDB, the names and the addresses of its DB servers)
+            for x, kept in ndb.everything(self.s):
+                rows = kept.get("dbservers") or []
+                dbs.append((x.name, {n for r in rows for n in (r.get("vm"), r.get("name")) if n}, {a for r in rows for a in r.get("ips") or []}))
+                for net in kept.get("networks") or []:
+                    for e_ in self.cls:
+                        if (net.get("cluster") or e_.name).lower() == e_.name.lower():
+                            found.setdefault((e_.id, "net", net["name"]), {})[f"NDB {x.name}, in its networks"] = 0
+            for _k, x, v in self.vms_of():
+                k, boxes = k8s_of(v), {d[2] for d in v.get("d") or [] if d[2]}
+                keys = [(f"the Kubernetes cluster {k}", {("net", n.get("name")) for n in self.vm_nics(v)} | {("box", b) for b in boxes})] if k else []
+                keys += [(f"NDB {name}", {("box", b) for b in boxes}) for name, names, ips in dbs if v["n"] in names or ips & set(v.get("ips") or [])]
+                for who, at_ in keys:
+                    for key in at_:
+                        at = found.setdefault((x.id, *key), {})
+                        at[who] = at.get(who, 0) + 1
+            for src in self.s.scalars(select(SecSource).where(SecSource.kind == "k8s")):
+                for sc in get_setting(self.s, k8sinv.key(src.id), {}).get("classes") or []:
+                    if sc.get("ctr"):
+                        classes.setdefault(sc["ctr"], []).append(f"the StorageClass {sc['name']} of {src.name}")
+            for (cid, *key), at in found.items():
+                order = sorted(at.items(), key=lambda x: (x[0].startswith("NDB"), x[0]))
+                self._named[(cid, *key)] = [k if not n else f"{n_of(n, 'DB server' if k.startswith('NDB') else 'node')} of {k}" for k, n in order]
+            self._classes = classes
+        return self._named.get((e.id, what, name), []) + (self._classes.get(name, []) if what == "box" else [])
 
     def guarded(self, p) -> list[tuple[str, Element, dict]]:
         """The VMs a Flow policy secures."""
@@ -223,13 +285,41 @@ def names_view(c: Ctx) -> dict:
         e = by_ext[n["cluster"]]
         r["cells"].setdefault(e.id, []).append({"pc": pid, "id": n["id"], "name": n["name"]})
         r["count"][n["name"]] = r["count"].get(n["name"], 0) + 1
-    out = []
+    out, locks = [], get_setting(c.s, LOCKS, {}).get("locks") or {}
+    els = {e.id: e for e in cls}
     for r in rows.values():
         net = next((x for x in lab.subnets if r["cidr"] and x.cidr == r["cidr"]), None)
-        names = sorted(r["count"], key=lambda n: (-(net is not None and net.name == n), -r["count"][n], n.lower()))
-        out.append({"key": r["key"], "vlan": r["vlan"], "cidr": r["cidr"], "cells": r["cells"], "names": names, "keep": names[0], "differs": len(names) > 1, "inNetwork": net.name if net else ""})
-    out.sort(key=lambda r: (not r["differs"], int(r["vlan"]), r["cidr"]))
+        fixed: dict[str, list] = {}  # 2.5d: the names that something finds, and what
+        for cid, xs in r["cells"].items():
+            for x in xs:
+                x["by"] = lab.by_name(els[cid], "net", x["name"])
+                if x["by"]:
+                    fixed.setdefault(x["name"], []).extend(f"{b} on {els[cid].name}" for b in x["by"])
+        names = sorted(r["count"], key=lambda n: (n not in fixed, -(net is not None and net.name == n), -r["count"][n], n.lower()))
+        stuck = f"{' and '.join(f'{n} is found by its name by {words(b)}' for n, b in sorted(fixed.items()))}: they cannot have one name." if len(fixed) > 1 else ""
+        lock = locks.get(r["key"])
+        out.append(
+            {
+                "key": r["key"],
+                "vlan": r["vlan"],
+                "cidr": r["cidr"],
+                "cells": r["cells"],
+                "names": names,
+                "keep": names[0],
+                "only": list(fixed)[0] if len(fixed) == 1 else "",
+                "stuck": stuck,
+                "lock": lock,
+                "many": len(names) > 1,
+                "differs": len(names) > 1 and not stuck and not lock,
+                "inNetwork": net.name if net else "",
+            }
+        )
+    out.sort(key=lambda r: (not r["differs"], not r["many"], int(r["vlan"]), r["cidr"]))
     boxes = _boxes_view(lab, cls)
+    for b in boxes:
+        b["lock"] = locks.get(f"ctr|{b['name']}")
+        for cid, x in b["cells"].items():
+            x["by"] = lab.by_name(els[cid], "box", b["name"])
     return {
         "clusters": cols,
         "subnets": out,
@@ -238,6 +328,21 @@ def names_view(c: Ctx) -> dict:
         "nContainers": sum(1 for b in boxes for x in b["missing"]),
         "read": [{"pc": pc.name, "at": ((pc.meta or {}).get("prism") or {}).get("at", "")} for pc in sorted(lab.pcs.values(), key=lambda x: x.name)],
     }
+
+
+def lock(c: Ctx, key: str, why: str, on: bool) -> None:
+    """2.5d: a VLAN or a container whose names stay as they are, with the reason; or allowed again."""
+    cfg = get_setting(c.s, LOCKS, {})
+    locks, why = dict(cfg.get("locks") or {}), " ".join(why.split())[:300]
+    what = f"container {key[4:]}" if key.startswith("ctr|") else f"VLAN {key.partition('|')[0]} {key.partition('|')[2]}".strip()
+    if on:
+        if not re.fullmatch(r"ctr\|.{1,80}|\d{1,4}\|[0-9./]{0,18}", key):
+            raise Stop(400, "Choose a VLAN or a container of the list.")
+        locks[key] = {"why": why, "by": c.name, "at": itops.now().isoformat(timespec="minutes")}
+    elif locks.pop(key, None) is None:
+        raise Stop(409, "Its rename is allowed already.")
+    put_setting(c.s, LOCKS, {**cfg, "locks": locks})
+    c.audit("Names left as they are" if on else "Names may change again", what, why)
 
 
 def _boxes_view(lab: Lab, cls: list[Element]) -> list[dict]:
@@ -306,6 +411,7 @@ def names(c: Ctx, body: dict) -> Plan:
     if not picks:
         raise Stop(400, "Tick at least one VLAN.")
     live: dict[str, list] = {}
+    locks = get_setting(c.s, LOCKS, {}).get("locks") or {}
     for x in picks[:300]:
         net = next((n for n in lab.nets.get(str(x.get("pc")), []) if n["id"] == x.get("id")), None)
         pc = lab.pcs.get(str(x.get("pc")))
@@ -319,6 +425,12 @@ def names(c: Ctx, body: dict) -> Plan:
         cl = lab.by_ext.get(net.get("cluster"))
         if cl is None:
             raise Stop(409, f"The cluster of {net['name']} is not in Components.")
+        by = lab.by_name(cl, "net", net["name"])
+        if by:
+            p.bad(f"{net['name']} stays on {cl.name}: {finds(by)}. Keep {net['name']} for this VLAN.")
+        kept = next((v for k, v in locks.items() if k.partition("|")[0] == net.get("vlan") and k.partition("|")[2] in ("", net.get("cidr") or "")), None)
+        if kept:
+            p.bad(f"VLAN {net['vlan']} is left as it is" + (f": {kept['why']}" if kept.get("why") else "") + f" ({kept.get('by', '')}). Allow its rename again first.")
         twin = next((n for n in lab.nets[pc.id] if n["id"] != net["id"] and n.get("cluster") == net.get("cluster") and n["name"] == new), None)
         if twin:
             p.bad(f"{cl.name} has another subnet named {new} already (VLAN {twin.get('vlan') or 'none'}).")
@@ -371,7 +483,7 @@ def names(c: Ctx, body: dict) -> Plan:
         hit = [o for o in old_names if re.search(rf"(?<![\w-]){re.escape(o)}(?![\w-])", f"{f.fields} {f.live} {f.auto}")]
         if hit:
             p.warn(f"The IT demand form {f.name} has {words(hit)} typed in it: change it in Administration, IT demand forms.")
-    p.note("Scripts outside IT Factory that use an old name are not known here.")
+    p.note("Terraform, scripts and Kubernetes templates with no node on it yet can use an old name too: IT Factory cannot see them.")
     p.undo = {"names": True}
     return p.end()
 
@@ -393,6 +505,11 @@ def ctrmove(c: Ctx, body: dict) -> Plan:
         raise Stop(400, "The new name: 1 to 75 letters, digits, dots, dashes or underscores, not the name it has.")
     there = any(x["name"] == new for x in lab.boxes(e))
     p.title, p.place, p.pcs, p.envs = f"Replace {old['name']} by {new}", e.name, [pc.id], {lab.env(e)}
+    by, lock = lab.by_name(e, "box", old["name"]), (get_setting(c.s, LOCKS, {}).get("locks") or {}).get(f"ctr|{old['name']}")
+    if by and not body.get("only"):
+        p.bad(f"{old['name']} stays on {e.name}: {finds(by)}. Only create {new} instead.")
+    if lock and not body.get("only"):
+        p.bad(f"{old['name']} is left as it is" + (f": {lock['why']}" if lock.get("why") else "") + f" ({lock.get('by', '')}). Allow its change again first.")
     plain, kept, left, mixed = [], [], [], []
     for _k, _e, v in lab.vms_of(cl=e):
         mine = [d for d in v.get("d") or [] if d[2] == old["name"] and not d[3]]
@@ -1361,6 +1478,8 @@ def _del_subnet(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
     e = lab.by_ext.get(net.get("cluster"))
     on = e.name if e is not None else pc.name
     p.envs |= lab.net_envs(net)
+    if e is not None and lab.by_name(e, "net", net["name"]):
+        p.bad(f"On {on}, {finds(lab.by_name(e, 'net', net['name']))}.")
     for _at, q, _az in _plan_uses(lab, pc, net):
         p.bad(f"The recovery plan {q['name']} maps {net['name']} on {on}: change the plan first.")
 
@@ -1391,6 +1510,8 @@ def _del_subnet(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
         id=i,
         name=net["name"],
         where=on,
+        cidr=net.get("cidr") or "",
+        vlan=net.get("vlan") or "",
     )
     return net["name"], on
 
@@ -1400,6 +1521,8 @@ def _del_box(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
     if e is None:
         raise Stop(409, "This container is not in the last reading any more.")
     p.envs.add(lab.env(e))
+    if lab.by_name(e, "box", x["name"]):
+        p.bad(f"On {e.name}, {finds(lab.by_name(e, 'box', x['name']))}.")
     here = [v["n"] for _k, _e, v in lab.vms_of(cl=e) if any(d[2] == x["name"] and not d[3] for d in v.get("d") or [])]
     if here:
         p.bad(f"On {e.name}, {n_of(len(here), 'VM')} {'has' if len(here) == 1 else 'have'} disks in {x['name']}: {words(here[:5])}{' and others' if len(here) > 5 else ''}.")
@@ -1551,6 +1674,9 @@ def again(c: Ctx, body: dict) -> Plan:
     if x is None or not x.kept:
         raise Stop(409, "Nothing to create again.")
     for k in x.kept:
+        if k["what"] == "net":  # 2.5d: a subnet of IT Factory's own Network, with its addresses
+            p.step(f"Put {k['name']} back in IT Factory", "With its settings and the addresses taken in it.", "again", pc="", what="net", doc=k["doc"], name=k["name"])
+            continue
         pc = lab.pcs.get(k["pc"])
         if pc is None:
             raise Stop(409, "Its Prism Central is not in Components any more.")
@@ -1598,6 +1724,10 @@ OPS = {
 
 def plan(c: Ctx, op: str, body: dict) -> Plan:
     """The plan of an operation."""
+    from . import itopsclean
+
+    if op == "clean":
+        OPS["clean"] = itopsclean.clean
     if op not in OPS:
         raise Stop(404, "This operation does not exist.")
     try:

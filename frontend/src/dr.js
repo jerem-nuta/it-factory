@@ -4,7 +4,7 @@
 // owner of a VM, with a reason). Everything comes from /api/dr. Who approves (2.5c): an admin, what a user asks; another admin, what an
 // admin asks in an environment where IT operations says so (Settings), and nobody elsewhere.
 import React from 'react';
-import { words } from './kit.js';
+import { NotUsed, useUnused, words } from './kit.js';
 
 const h = React.createElement;
 const C = {
@@ -214,6 +214,7 @@ const nOf = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
 function Plans({ d, sel, open, call, reload, toast }) {
   const [look, setLook] = React.useState(null);
+  const idle = useUnused(call, d.admin);
   const plans = d.overview.plans;
   const p = plans.find((x) => x.id === sel);
   if (!p)
@@ -224,7 +225,7 @@ function Plans({ d, sel, open, call, reload, toast }) {
             h(
               'tr',
               { key: x.id },
-              td(h('strong', null, x.name)),
+              td([h('strong', { key: 'n' }, x.name), h(NotUsed, { key: 'u', rows: idle, what: 'plan', is: (r) => r.id === x.id })]),
               td(x.from + ' → ' + x.to, { fontSize: 14 }),
               td(x.cats.join(', ') || 'by name', { fontSize: 14 }),
               td(String(x.vms)),

@@ -51,7 +51,7 @@ import time
 import httpx
 from sqlalchemy import select, update
 
-from . import crypto, db, tasks, web
+from . import crypto, db, osname, tags, tasks, web
 from .core import get_setting, put_setting, record
 from .tables import Account, AccountPassword, Element, IpAddress, Subnet, Task, now
 
@@ -315,6 +315,14 @@ def _disks(x: dict) -> list[list]:
     return out[:16]
 
 
+def _system(x: dict) -> list[str]:
+    """2.5d: the system of a VM and who says it: its guest tools, else, on ESXi, its vCenter."""
+    tools = x.get("guestTools") or x.get("nutanixGuestTools") or {}
+    if isinstance(tools, dict) and tools.get("guestOsVersion"):
+        return [str(tools["guestOsVersion"])[:120], "Nutanix Guest Tools"]
+    return [str(x["guestOsName"])[:120], "vCenter"] if x.get("guestOsName") else ["", ""]
+
+
 def _vms(get, path: str, hyp: str) -> list[dict]:
     out = []
     for x in _pages(get, path, VM_PAGES):
@@ -322,7 +330,7 @@ def _vms(get, path: str, hyp: str) -> list[dict]:
         nics = [n for n in x.get("nics") or [] if isinstance(n, dict)]
         subs = [str((((n.get("networkInfo") or {}).get("subnet") or {}).get("extId")) or "") for n in nics]
         out.append({"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:80], "hyp": hyp, "cluster": str((x.get("cluster") or {}).get("extId") or ""),
-                    "power": str(x.get("powerState") or ""), "cpu": int(cpu), "mem": _num(x.get("memorySizeBytes")) or 0,
+                    "power": str(x.get("powerState") or ""), "cpu": int(cpu), "mem": _num(x.get("memorySizeBytes")) or 0, "os": _system(x),
                     "subs": [s for s in subs if s], "ips": [a for n in nics for a in _vm_ips(n)][:8],
                     "owner": str((((x.get("ownershipInfo") or {}).get("owner")) or {}).get("extId") or ""), "project": "",
                     # 2.2: for the page of the VM
@@ -365,9 +373,10 @@ def _fips_of(vpc: str, fips: list[dict], vms: list[dict], subs: set[str]) -> lis
     return sorted(out, key=lambda f: [int(n) if n.isdigit() else 0 for n in f["ext"].split(".")])[:200]
 
 
-def _categories(get) -> dict[str, str]:
-    """2.2: category extId -> "Key: Value", such as AppType: Web."""
-    return {str(x.get("extId")): f"{x.get('key', '')}: {x.get('value', '')}"[:120] for x in _pages(get, "/api/prism/v4.0/config/categories", VM_PAGES) if x.get("extId")}
+def _categories(get) -> tuple[dict[str, str], list[str]]:
+    """2.2: category extId -> "Key: Value", such as AppType: Web. 2.5d: and the ids of those someone made (USER), not those Prism comes with."""
+    rows = [x for x in _pages(get, "/api/prism/v4.0/config/categories", VM_PAGES) if x.get("extId")]
+    return {str(x["extId"]): f"{x.get('key', '')}: {x.get('value', '')}"[:120] for x in rows}, [str(x["extId"]) for x in rows if str(x.get("type") or "").upper() == "USER"]
 
 
 def _policies(get) -> list[dict]:
@@ -658,9 +667,9 @@ def inventory(get, cluster_ids: list[str]) -> dict:
             if st is None:
                 break
             x["used"] = st.get("storageUsageBytes", st.get("controllerUserBytes"))
-    cats = _try(_categories, get)
+    cats, own = _try(_categories, get) or (None, [])
     return {"subnets": _try(_subnets, get), "vms": vms, "containers": containers, "vgs": _try(_vgs, get), "stats": _try(_stats, get, cluster_ids),
-            "cats": cats, "pps": _try(_policies, get), "pds": _all_pds(get, cluster_ids), "vpcs": _try(_vpcs, get), "fips": _try(_fips, get),
+            "cats": cats, "catown": own, "pps": _try(_policies, get), "pds": _all_pds(get, cluster_ids), "vpcs": _try(_vpcs, get), "fips": _try(_fips, get),
             # 2.3c: for the map of the whole company, Backup and replication, and Disaster recovery
             "secpols": _try(_secpols, get), "rps": _try(_rps, get), "plans": _try(_plans, get),
             # 2.4a: for Security
@@ -948,9 +957,11 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
                      # 2.2: the VM's own page
                      "id": v["id"], "cats": [cats[c] for c in v.get("cats", []) if c in cats], "host": host_names.get(v.get("host", ""), ""),
                      "nics": [nic(sub, ips, pg, groups) for (sub, ips), pg in zip(v.get("nics", []), [*v.get("pgs", []), *[""] * 8], strict=False)],
-                     "d": [[w, b, ctr_names.get(c, ""), vg_names.get(g, "")] for w, b, c, g in v.get("disks", [])]}
+                     "d": [[w, b, ctr_names.get(c, ""), vg_names.get(g, "")] for w, b, c, g in v.get("disks", [])],
+                     **osname.kept(*(v.get("os") or ("", "")))}
                     for v in sorted(mine, key=lambda v: v["name"].lower())]
             put_setting(s, vms_key(e), {"at": when, "pc": pc.name, "cluster": names.get(cid, ""), "vms": rows})
+            tags.systems(s, rows)
             cap |= {"vms": len(mine), "vmsOn": len([v for v in mine if v["power"] == "ON"]), "vcpu": sum(v["cpu"] for v in mine), "vmem": sum(v["mem"] for v in mine),
                     "vmsAt": when}
         if conts is not None:
@@ -990,7 +1001,7 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
                 kept = [x | {"secured": nm(x["secured"]), "rules": [r | {"src": nm(r.get("src") or []), "dst": nm(r.get("dst") or [])} for r in x["rules"]]} for x in kept]
             if k == "pps":
                 kept = [x | {"cats": [cats.get(i, i) for i in x["cats"]]} for x in kept][:500]
-            put_setting(s, pc_key(part, pc), {"at": when, "pc": pc.name, k: kept})
+            put_setting(s, pc_key(part, pc), {"at": when, "pc": pc.name, k: kept} | ({"own": got.get("catown") or []} if k == "cats" else {}))
     if got.get("secpols") is not None:
         words.append(f"{len(got['secpols'])} security polic{'y' if len(got['secpols']) == 1 else 'ies'}")
         from . import security  # 2.4a: every rule in full, in the security model, and what changed since the last reading

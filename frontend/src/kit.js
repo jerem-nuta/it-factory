@@ -50,6 +50,7 @@ const ICON = {
   enforce: 'M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6zM8.8 12.2l2.3 2.3 4.2-4.6',
   out: 'M13 5H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h7M10 12h10.5M17 8.5l3.5 3.5-3.5 3.5',
   bin: 'M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5',
+  broom: 'M14.5 3l-3 8M7.5 10.5l8.5 3-2 7.5H4.5c1.6-2.6 2.4-6 3-10.5zM9.5 21l1-4M6.2 16.5h.01',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   warn: 'M12 4l9 16H3zM12 10v4M12 17h.01',
   x: 'M6 6l12 12M18 6L6 18',
@@ -64,6 +65,46 @@ export const icon = (n, size = 20, color = 'currentColor', sw = 1.8) =>
     { 'aria-hidden': true, width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: color, strokeWidth: sw, strokeLinecap: 'round', strokeLinejoin: 'round', style: { flex: 'none' } },
     h('path', { d: ICON[n] }),
   );
+// 2.5d (Jerem, 18 December 19:43: "if it is inactive propose to delete things (globaly)"): what nothing uses, for admins. The page that shows
+// it marks it Not used, and its Delete opens Clean up in IT operations with it ticked. The server decides again there.
+export function useUnused(call, admin) {
+  const [rows, set] = React.useState([]);
+  React.useEffect(() => {
+    if (admin)
+      call('GET', '/api/itops/unused').then(
+        (d) => set(d.rows),
+        () => null,
+      );
+  }, [call, admin]);
+  return rows;
+}
+export const NotUsed = ({ rows, what, is }) => {
+  const mine = rows.filter((r) => r.what === what && is(r));
+  return mine.length
+    ? h(
+        'span',
+        { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 4, fontSize: 14, fontWeight: 400 } },
+        h(
+          'span',
+          {
+            title: mine[0].why,
+            style: { display: 'inline-flex', alignItems: 'center', minHeight: 24, padding: '0 9px', borderRadius: 999, background: '#fff4d6', color: '#7a4d00', fontSize: 13, fontWeight: 650 },
+          },
+          'Not used',
+        ),
+        h(
+          'a',
+          {
+            href: '#Operations/clean/' + mine.map((r) => r.what + ':' + r.pc + ':' + r.id).join(','),
+            'aria-label': 'Delete ' + mine[0].name,
+            title: mine[0].why,
+            style: { color: '#9b1219', fontWeight: 600 },
+          },
+          'Delete',
+        ),
+      )
+    : null;
+};
 export const n_of = (n, one, many) => Number(n).toLocaleString('en') + ' ' + (n === 1 ? one : many || one + 's');
 export const words = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
 export const size = (b) => (b == null ? '' : b >= TIB ? (b / TIB).toFixed(1) + ' TiB' : Math.round(b / GIB).toLocaleString('en') + ' GiB');

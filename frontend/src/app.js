@@ -4564,7 +4564,9 @@ class Network extends Base {
   vmView() {
     const st = this.state.vm || { by: 'subnet', q: '', n: 200 },
       up = (o) => this.setState({ vm: { ...st, ...o } });
-    const cls = S.elements.filter((e) => NX_KINDS.includes(e.kind)).sort((a, b) => ((b.meta.cap || {}).vms != null) - ((a.meta.cap || {}).vms != null) || a.name.localeCompare(b.name));
+    const cls = S.elements
+      .filter((e) => NX_KINDS.includes(e.kind) || (e.kind === 'VMware cluster' && (e.meta.cap || {}).vms != null)) // 2.5d: those of a vCenter too
+      .sort((a, b) => ((b.meta.cap || {}).vms != null) - ((a.meta.cap || {}).vms != null) || a.name.localeCompare(b.name));
     if (!cls.length) return { cls: [], none: 'No Nutanix cluster in Components yet.', sections: [], status: '' };
     const cl = cls.find((e) => e.id === (st.cl || S.vmCl)) || cls[0],
       cache = (S.vmCache || {})[cl.id];
@@ -4575,8 +4577,13 @@ class Network extends Base {
     const q = (st.q || '').trim().toLowerCase(),
       all = (cache && cache.vms) || [],
       subOf = (x) => x.name + (x.vlan ? ' (VLAN ' + x.vlan + ')' : ''),
-      vms = all.filter((v) => !q || [v.n, ...v.ips, v.o, v.pj, ...v.subs.map((x) => x.name + ' ' + x.cidr)].join(' ').toLowerCase().includes(q));
-    const key = { subnet: (v) => (v.subs.length ? v.subs.map((x) => subOf(x)) : ['No subnet']), project: (v) => [v.pj || 'No project'], owner: (v) => [v.o || 'No owner'] }[st.by];
+      vms = all.filter((v) => !q || [v.n, ...v.ips, v.o, v.pj, ...(v.ost || []), ...v.subs.map((x) => x.name + ' ' + x.cidr)].join(' ').toLowerCase().includes(q));
+    const key = {
+      subnet: (v) => (v.subs.length ? v.subs.map((x) => subOf(x)) : ['No subnet']),
+      project: (v) => [v.pj || 'No project'],
+      owner: (v) => [v.o || 'No owner'],
+      system: (v) => [(v.ost || []).slice(-1)[0] || 'No system read'],
+    }[st.by];
     const groups = new Map();
     vms.forEach((v) => [...new Set(key(v))].forEach((k) => (groups.has(k) ? groups.get(k).push(v) : groups.set(k, [v]))));
     const order = [...groups.keys()].sort((a, b) => /^No /.test(a) - /^No /.test(b) || a.localeCompare(b));
@@ -4597,6 +4604,8 @@ class Network extends Base {
         col: st.by === 'subnet' ? 'Other subnets' : 'Subnets',
         rows: take.map((v) => ({
           name: v.n,
+          sys: (v.ost || []).slice(-1)[0] || '',
+          open: () => set({ over: { k: 'vm', cl: cl.id, id: v.id || v.n } }),
           power: v.p === 'ON' ? 'On' : v.p === 'OFF' ? 'Off' : v.p ? v.p.charAt(0) + v.p.slice(1).toLowerCase() : 'Unknown',
           dot: v.p === 'ON' ? '#2f9e5b' : '#9aa3b8',
           where: (st.by === 'subnet' ? v.subs.filter((x) => subOf(x) !== k) : v.subs).map(subOf).join(', ') || '—',
@@ -4616,6 +4625,7 @@ class Network extends Base {
       },
       groups: [
         ['subnet', 'Subnet'],
+        ['system', 'System'],
         ['project', 'Project'],
         ['owner', 'Owner'],
       ].map(([id, name]) => ({ name, on: st.by === id, bg: st.by === id ? '#ffffff' : 'transparent', fw: st.by === id ? 650 : 500, pick: () => up({ by: id, n: 200 }) })),
@@ -5105,7 +5115,14 @@ async function scanAll() {
   }, 1000);
 }
 class NetAdmin extends Base {
-  state = { a: null };
+  state = { a: null, q: '', on: {}, idle: [], onlyIdle: false };
+  componentDidMount() {
+    super.componentDidMount && super.componentDidMount();
+    // 2.5d: what nothing uses is marked, from the last readings
+    call('GET', '/api/itops/unused')
+      .then((d) => this.setState({ idle: d.nets }))
+      .catch(() => null);
+  }
   renderVals() {
     const s = this.state,
       a = s.a || AUTO(),
@@ -5133,17 +5150,40 @@ class NetAdmin extends Base {
       pick = (o) => JSON.stringify(keys.map((k) => (k === 'every' ? String(o[k]) : o[k]))),
       changed = pick(a) !== pick(AUTO());
     const nFree = S.subnets.filter((x) => x.free).length;
+    const w = s.q.trim().toLowerCase(),
+      shown = S.subnets.filter((x) => (!s.onlyIdle || s.idle.includes(x.id)) && (!w || [x.name, x.cidr, 'vlan ' + x.vlan, x.gw].join(' ').toLowerCase().includes(w))),
+      ticked = S.subnets.filter((x) => s.on[x.id]);
     return {
+      // 2.5d (Jerem, 18 December 19:32): tick one or more, Delete, and choose where: IT Factory, and each cluster of each Prism Central
+      any: S.subnets.length > 0,
+      q: s.q,
+      onQ: (e) => this.setState({ q: e.target.value }),
+      idleN: S.subnets.filter((x) => s.idle.includes(x.id)).length,
+      onlyIdle: s.onlyIdle,
+      onIdle: () => this.setState({ onlyIdle: !s.onlyIdle }),
+      nothing: S.subnets.length > 0 && !shown.length,
+      every_: shown.length > 0 && shown.every((x) => s.on[x.id]),
+      tickAll: (e) => this.setState({ on: { ...s.on, ...Object.fromEntries(shown.map((x) => [x.id, e.target.checked])) } }),
+      noTick: !ticked.length,
+      delWord: ticked.length > 1 ? 'Delete ' + ticked.length + ' subnets' : 'Delete',
+      remove: () => {
+        location.hash = 'Operations/nets/' + ticked.map((x) => x.id).join(',');
+      },
       freeCount: nFree ? ' (' + nFree + ')' : '',
       add: () => {
         S.netEdit = null;
       },
       none: S.subnets.length === 0,
-      rows: S.subnets.map((x) => {
+      rows: shown.map((x) => {
         const j = busy && ALL.jobs[x.id];
         return {
           ...x,
           ...freeInfo(x),
+          on: !!s.on[x.id],
+          tick: () => this.setState({ on: { ...s.on, [x.id]: !s.on[x.id] } }),
+          tl: 'Tick ' + x.name,
+          vl: x.vlan ? 'VLAN ' + x.vlan : '',
+          idle: s.idle.includes(x.id),
           used: usedText(x),
           who: whoText(x) + (x.who !== 'all' && x.right === 'manage' ? ', full control' : ''),
           el: 'Edit ' + x.name,
@@ -5234,7 +5274,6 @@ class SubnetEdit extends Base {
       add: null,
       aq: '',
       ekind: 'VMware cluster',
-      del: false,
       busy: false,
       d: this.old
         ? { ...x, ranges: x.ranges.map((r) => ({ ...r })) }
@@ -5245,7 +5284,7 @@ class SubnetEdit extends Base {
     const s = this.state,
       d = s.d,
       c = cidrOf(d.cidr),
-      up = (o) => this.setState((z) => ({ d: { ...z.d, ...o }, del: false })),
+      up = (o) => this.setState((z) => ({ d: { ...z.d, ...o } })),
       num = (e) => e.target.value.replace(/\D/g, '').slice(0, 4);
     const inside = (n) => c && n >= c.lo && n <= c.hi,
       outIps = c ? d.ips.filter((i) => !inside(ip2n(i.ip))).length : 0,
@@ -5427,12 +5466,9 @@ class SubnetEdit extends Base {
       scanNow: s.scanNow,
       onScanNow: () => this.setState({ scanNow: !s.scanNow }),
       canDel: this.adm && !!this.old,
-      delLabel: s.del ? (d.ips.length ? 'Click again to delete ' + d.ips.length + (d.ips.length === 1 ? ' address too' : ' addresses too') : 'Click again to delete') : 'Delete subnet',
+      delLabel: 'Delete subnet',
       del: () => {
-        if (!s.del) return this.setState({ del: true });
-        act('DELETE', '/api/subnets/' + this.old.id, undefined, 'Subnet deleted').then((r) => {
-          if (r) go('NetAdmin');
-        });
+        location.hash = 'Operations/nets/' + this.old.id; // 2.5d: what uses it, and where to delete it
       },
     };
   }
@@ -13890,7 +13926,7 @@ class Business extends Base {
 // 2.4a: Security, for everyone (cut for each person by the server: itfactory/security.py)
 class Security extends Base {
   renderVals() {
-    return { securityView: h(SecurityView, { key: 'security', call, toast }) };
+    return { securityView: h(SecurityView, { key: 'security', call, toast, admin: S.role === 'Admin' }) };
   }
 }
 // 2.3c: Storage, and Backup and replication, for everyone (cut for each person by the server)

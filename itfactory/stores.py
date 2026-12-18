@@ -42,7 +42,7 @@ def _on(vms: list[dict]) -> dict[str, list[dict]]:
     for v in vms:
         for d in v.get("d") or []:
             if len(d) > 2 and d[2]:
-                on.setdefault(d[2], []).append({"vm": v["n"], "disk": d[0], "size": d[1], "id": v.get("id") or v["n"], "p": v.get("p", "")})
+                on.setdefault(d[2], []).append({"vm": v["n"], "disk": d[0], "size": d[1], "id": v.get("id") or v["n"], "p": v.get("p", ""), "os": (v.get("ost") or [""])[-1]})
     return on
 
 
@@ -102,7 +102,7 @@ def stored(c: Ctx, cluster: str, name: str) -> dict:
         raise Stop(404, "This container is not in the last reading.")
     rows: dict[str, dict] = {}
     for d in disks:
-        r = rows.setdefault(d["id"], {"ref": f"v:{e.id}:{d['id']}", "n": d["vm"], "p": d["p"], "disks": [], "size": 0})
+        r = rows.setdefault(d["id"], {"ref": f"v:{e.id}:{d['id']}", "n": d["vm"], "p": d["p"], "os": d["os"], "disks": [], "size": 0})
         r["disks"].append({"disk": d["disk"], "size": d["size"]})
         r["size"] += d["size"] or 0
     return {"cluster": e.name, "name": name, "vms": sorted(rows.values(), key=lambda r: r["n"].lower()), "at": (get_setting(c.s, f"vms:{e.id}", {}) or {}).get("at", "")}

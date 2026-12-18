@@ -10,6 +10,7 @@ automaticaly as nutanix, ahv cluster tag as ahv and vmware on nutanix as nutanix
     VMware cluster, ESXi host                         ESXi
     vCenter                                           VMware
     DNS service; Directory                            DNS; Directory (and what envlines.py puts in Environments)
+    VM (2.5d)                                         its system, as its guest tools say it: Microsoft, Windows 2022 (osname.py)
 
 A component keeps its categories in meta "tags", and those given here once in meta "tagged": one that an admin takes off does not come
 back. When its type changes (an ESXi cluster once read as AHV), what the old type gave goes. Its line in Environments follows: it gets
@@ -25,6 +26,7 @@ import logging
 from sqlalchemy import event, func, inspect, or_, select
 from sqlalchemy.orm import Session as DbSession
 
+from . import osname
 from .core import get_setting, put_setting, record
 from .tables import Element, Server
 
@@ -45,12 +47,34 @@ def wanted(e: Element, cluster: Element | None) -> list[str]:
         if x is not None and x.kind in KIND and "cluster" in x.kind:
             aos = str(((x.meta or {}).get("vcsrc") or {}).get("storage") or "").startswith("Nutanix")  # a VMware cluster whose storage is AOS
             out += [*KIND[x.kind], *([NUTANIX] if aos else [])]
-    return [k for k in GIVEN if k in out]
+    return [k for k in GIVEN if k in out] + system(e)
+
+
+def system(e: Element) -> list[str]:
+    """2.5d: the system of a VM that is a component, as the last reading said it."""
+    return [str(t) for t in ((e.meta or {}).get("vm") or {}).get("os") or []] if e.kind == "VM" else []
+
+
+def systems(s, rows: list[dict]) -> None:
+    """2.5d: the VMs of a reading that are components get the system it said; the tags follow when they are saved."""
+    by = {v.get("id"): v for v in rows if v.get("id")}
+    for e in s.scalars(select(Element).where(Element.kind == "VM")):
+        vm = (e.meta or {}).get("vm") or {}
+        v = by.get(vm.get("id"))
+        if v is not None and (v.get("ost") or []) != (vm.get("os") or []):
+            e.meta = {**e.meta, "vm": {k: x for k, x in vm.items() if k != "os"} | ({"os": v["ost"]} if v.get("ost") else {})}
+
+
+class Names(dict):
+    """The name of each category given here; a system keeps its own name until an admin gives it another."""
+
+    def __missing__(self, k: str) -> str:
+        return k
 
 
 def called(s) -> dict[str, str]:
     """The name each category given here has now: the one Administration, Categories renamed it to, "" when it was deleted there."""
-    return {k: k for k in GIVEN} | (get_setting(s, "tags", {}).get("as") or {})
+    return Names({k: k for k in GIVEN} | (get_setting(s, "tags", {}).get("as") or {}))
 
 
 def of(e: Element) -> list[str]:
@@ -79,6 +103,11 @@ def _same(x: Server, e: Element) -> bool:
     return f.partition(".")[0] == e.name.lower() and any(a.strip() in (e.ips or []) for a in (x.ip or "").split(",") if a.strip())
 
 
+def main_of(name: str) -> str:
+    """The main name a category given here is sorted under."""
+    return MAIN.get(name) or (osname.MAIN if osname.known(name) else "")
+
+
 def listed(s, names: list[str]) -> None:
     """The names given here are in the list of Administration, Categories, under their main name, unless an admin sorted them already."""
     from .routes.names import lists
@@ -86,7 +115,7 @@ def listed(s, names: list[str]) -> None:
     now = lists(s, "cat")
     new = [n for n in names if n not in now["items"]]
     if new:
-        add = {n: MAIN[n] for n in new if n not in now["map"] and n in MAIN}
+        add = {n: main_of(n) for n in new if n not in now["map"] and main_of(n)}
         put_setting(s, "names.cat", {**now, "items": [*now["items"], *new], "map": {**now["map"], **add},
                                      "mains": [*now["mains"], *(m for m in dict.fromkeys(add.values()) if m not in now["mains"])]})
 
@@ -99,7 +128,7 @@ def give(s, els: list[Element], rows: list[Server] = ()) -> dict[str, int]:
     by, names, n = {e.id: e for e in els}, None, {}
     for e in els:
         tagged = list((e.meta or {}).get("tagged") or [])
-        if e.kind not in KIND and e.kind not in PARTS and not tagged:
+        if e.kind not in KIND and e.kind not in PARTS and not tagged and not system(e):
             continue
         up = (by.get(e.part) or s.get(Element, e.part)) if e.part else None
         want = wanted(e, up)
@@ -107,7 +136,7 @@ def give(s, els: list[Element], rows: list[Server] = ()) -> dict[str, int]:
         if not fresh and not gone:
             continue
         names = names or called(s)
-        add, off = [names[k] for k in fresh if names[k]], {names[k] for k in gone if k in names}
+        add, off = [names[k] for k in fresh if names[k]], {names[k] for k in gone}
         before = of(e)
         put(e, [*(t for t in before if t not in off), *add], [k for k in tagged if k in want] + fresh)
         for x in lines_of(s, e):
@@ -115,7 +144,7 @@ def give(s, els: list[Element], rows: list[Server] = ()) -> dict[str, int]:
         for k in add:
             n[k] = n.get(k, 0) + 1
     if n:
-        listed(s, [k for k in called(s).values() if k in n])
+        listed(s, list(n))
     if rows:
         every = [e for e in s.scalars(select(Element)) if of(e)]
         for x in rows:
@@ -157,6 +186,8 @@ def renamed(s, old: str, new: str) -> int:
     names = called(s)
     if old in names.values():
         put_setting(s, "tags", {"as": {k: new if v == old else v for k, v in names.items()}})
+    elif osname.known(old) and old not in names:  # 2.5d: the systems are not in the fixed list
+        put_setting(s, "tags", {"as": dict(names) | {old: new}})
     return n
 
 

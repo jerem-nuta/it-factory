@@ -1245,6 +1245,7 @@ export function VmPage({ cl, id, close, back, backLabel, load, go }) {
   const details = card(
     h('b', { style: { fontSize: 16 } }, v.n),
     hint([v.cpu ? v.cpu + ' vCPU' : '', v.mem ? size(v.mem) + ' memory' : '', v.p === 'ON' ? 'On' : v.p === 'OFF' ? 'Off' : v.p, v.host ? 'on ' + v.host : ''].filter(Boolean).join(' · ')),
+    v.os ? hint('System: ' + v.os.replace(/^(windows|linux):\d*:/i, '') + ' (' + (v.osby === 'declared' ? 'declared in vCenter, VMware Tools do not say' : v.osby) + ')') : null,
     h(
       'div',
       { style: { display: 'flex', flexWrap: 'wrap', gap: '10px 24px', alignItems: 'flex-start' } },
@@ -1283,11 +1284,12 @@ export function VmPage({ cl, id, close, back, backLabel, load, go }) {
       onClose: close,
       label: 'VM ' + v.n,
     },
-    (v.cats || []).length
+    (v.cats || []).length || (v.ost || []).length
       ? h(
           'div',
           { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
-          v.cats.map((x) => chip(x, false, x)),
+          (v.ost || []).map((x) => chip(x, false, 'System, as ' + (v.osby === 'declared' ? 'declared in vCenter' : v.osby + ' says') + ': ' + v.os)), // 2.5d: given by the reading
+          (v.cats || []).map((x) => chip(x, false, x)),
         )
       : hint('No category.'),
     h(

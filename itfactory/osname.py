@@ -75,6 +75,11 @@ def tags(text: str, family: str = "") -> list[str]:
     return [x for x in of(text, family) if x]
 
 
+def kept(text: str, by: str, family: str = "") -> dict:
+    """What a reading keeps of it on the line of the VM: the words of the source, who said it, and the tags. Nothing when nothing was said."""
+    return {"os": text, "osby": by, "ost": tags(text, family)} if text or family else {}
+
+
 def known(tag: str) -> bool:
     """One of the tags given here."""
     return tag in (MICROSOFT, LINUX) or bool(re.fullmatch(r"Windows (?:XP|Vista|[\d.]+)(?: R2)?", tag)) or any(re.fullmatch(re.escape(n) + r"(?: [\d.]+)?", tag) for n in NAMES)
