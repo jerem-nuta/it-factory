@@ -5,8 +5,10 @@ ARG BASE_IMAGE=python:3.13-slim
 FROM ${BASE_IMAGE} AS build
 ARG PIP_INDEX_URL=https://pypi.org/simple
 COPY requirements.txt /tmp/requirements.txt
+# Ready-made wheels only, except pyVmomi: 8.0.3.0.1 is published as a source package alone, built here from it with setuptools and
+# wheel taken from the same index (2.4e; until 2.4d the build stopped on it). tests/test_2_4e_image.py keeps this list in step.
 RUN python -m venv /opt/venv \
- && /opt/venv/bin/pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: --index-url "${PIP_INDEX_URL}" -r /tmp/requirements.txt
+ && /opt/venv/bin/pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: --no-binary=pyvmomi --index-url "${PIP_INDEX_URL}" -r /tmp/requirements.txt
 
 FROM ${BASE_IMAGE}
 LABEL org.opencontainers.image.title="IT Factory"

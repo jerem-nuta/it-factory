@@ -1,6 +1,6 @@
 # IT Factory architecture, in TOGAF views
 
-Version 2.4d, 17 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.4e, 18 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "IT Factory design register" in Claude, kept up to date with each version.
 
@@ -450,3 +450,13 @@ Kubernetes inside the Dependency map (Jerem, 17 December 19:05 and 19:25: "As an
 - **No seen traffic between pods yet:** Kubernetes does not give it; it comes with Hubble (Cilium), when Jerem says it is on. The map says what is allowed, not what flows.
 - **Never more than reading:** no exec, no logs, no Secrets; a pod's image and requests are shown, its environment never.
 - **The subnet of an address is the narrowest** that holds it (`companymap.subnet_of`): a /26 of LoadBalancers inside a /24 names the /26.
+
+
+## 21. Decisions of 2.4e
+
+Found on 18 December, before Jerem's first install of 2.4 on an empty server (he had installed none of 2.4a to 2.4d).
+
+- **Ready-made wheels only in the image, with one exception:** the Dockerfile installs `requirements.txt` with `--only-binary=:all:`, so nothing is compiled on the server and every install gets the same files. pyVmomi 8.0.3.0.1 (2.4a) is published as a source package alone, so that install found no version of it and the build stopped: 2.4a to 2.4d could not be built. It is now built from its source (`--no-binary=pyvmomi`), pure Python, with `setuptools` and `wheel` taken from the same index. The tests and CI install without that rule, which is why they did not see it.
+- **Kept in step by a test** (`tests/test_2_4e_image.py`): a package marked "a source package" in `requirements.txt` is the only kind allowed after `--no-binary` in the Dockerfile, and the guide names what its build needs. Checked in the workspace: the Dockerfile's exact `pip install` on Python 3.13 installs every package, and every module of `itfactory` imports with those packages alone.
+- **Two files per version** (Jerem, 18 December 10:19: "each time a new build or version, you give a .update file and full package (for a new install)"). `it-factory-X.update` is the Git bundle of the version's commits since the version before (`main vX ^vPREVIOUS`); it is still signed on Jerem's PC by `sign-update.sh` before the browser takes it, since the signing key never leaves his PC. `it-factory-X-full.bundle` holds `main` and every tag, so a new install, or a repository several versions behind, needs nothing else. Signing a `.update` file in one command is proposed for 2.5 (`todo/2.5.md`, section 8).
+- **pyVmomi stays at 8.0.3.0.1** (it matches vSphere 8.0 U3, decision of 2.4a). The 9.x versions have wheels, but they come with VCF 9; moving to them is a choice for later, with a real vCenter to read.
