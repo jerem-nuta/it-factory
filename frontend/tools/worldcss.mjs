@@ -41,6 +41,11 @@ const CSS =
   '.wm-card{border:1px solid var(--m-line);background:var(--m-card);border-radius:14px;padding:12px 14px}' +
   '.wm-band{border:1px dashed var(--m-band-line);background:var(--m-band);border-radius:16px;padding:12px}' +
   '.wm-alien{border:1.5px dashed var(--m-sel);background-image:radial-gradient(circle at 23px 31px,var(--m-line) 1.2px,transparent 1.7px),radial-gradient(circle at 97px 148px,var(--m-line) 1px,transparent 1.5px),radial-gradient(circle at 171px 12px,var(--m-line) 0.9px,transparent 1.4px),radial-gradient(circle at 214px 203px,var(--m-line) 1.4px,transparent 1.9px),radial-gradient(circle at 289px 87px,var(--m-line) 1.1px,transparent 1.6px),radial-gradient(circle at 331px 241px,var(--m-line) 0.9px,transparent 1.4px),radial-gradient(circle at 58px 262px,var(--m-line) 1.3px,transparent 1.8px),radial-gradient(circle at 262px 166px,var(--m-line) 0.8px,transparent 1.3px),radial-gradient(circle at 141px 226px,var(--m-line) 1px,transparent 1.5px);background-size:347px 283px}' +
+  // 2.5d: Prism Central, then vCenter, then the clusters they manage: each level one step to the right, with a line down from its manager
+  '.wm-tree{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}' +
+  '.wm-tree .wm-tree{margin:8px 0 0 20px;padding-left:16px;border-left:2px solid var(--m-line)}' +
+  '.wm-tree .wm-tree>li{position:relative}.wm-tree .wm-tree>li:before{content:"";position:absolute;left:-16px;top:29px;width:16px;border-top:2px solid var(--m-line)}' +
+  '.wm-tree.wide{gap:18px}.wm-tree.wide>li>.wm-tree{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px 16px;align-items:start}' +
   '.wm-h{margin:0;font-size:13px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--m-muted)}' +
   '.wm-muted{color:var(--m-muted);font-size:14px}' +
   '.wm-chip{display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:0 9px;border-radius:999px;font-size:12.5px;font-weight:600;background:var(--m-group);white-space:nowrap}' +

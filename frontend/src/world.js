@@ -101,6 +101,8 @@ function sub(b) {
   if (b.kind === 'VM') return ['VM', b.app && 'AppType ' + b.app, b.on && 'on ' + b.on, (b.ports || []).join(', ')].filter(Boolean).join(' · ');
   if (b.kind === 'Address') return ['Not known to IT Factory', (b.ports || []).join(', ')].filter(Boolean).join(' · ');
   const bits = [b.kind];
+  if (b.clusters !== undefined && b.kind !== 'site') bits.push(b.clusters ? nOf(b.clusters, 'cluster', 'clusters') : 'no cluster here'); // 2.5d: what it manages
+  if (b.at) bits.push('in ' + b.at);
   if (b.vms !== undefined) bits.push(nOf(b.vms, 'VM', 'VMs'));
   if (b.parts) bits.push(nOf(b.parts, 'part', 'parts'));
   if (b.ports && b.ports.length) bits.push(b.ports.join(', '));
@@ -128,6 +130,8 @@ function Box({ b, open, sel, dim, wire, wireColor, wireDash }) {
       { style: { minWidth: 0, flex: 1 } },
       h('span', { className: 'wm-bn' }, b.locked ? b.kind + (b.count > 1 ? ' × ' + b.count : '') : b.group ? b.name : b.name),
       h('span', { className: 'wm-bs' }, sub(b)),
+      // 2.5d: a dot always says why (for a VM, the page of the VM says it)
+      b.kind !== 'VM' && b.health && b.health !== 'ok' && (b.notes || []).length ? h('span', { className: 'wm-bs', style: { color: HEALTH[b.health] } }, b.notes.join(', ')) : null,
       b.blocked ? h('span', { className: 'wm-bs', style: { color: HEALTH.bad } }, b.blocked.toLocaleString('en-US') + ' blocked') : null,
     ),
     dot(b.group ? b.worst : b.health),
@@ -458,9 +462,27 @@ function WorldLevel({ d, go, onlyMe }) {
       : null,
   );
 }
+const few = (xs) => xs.slice(0, 3).join(', ') + (xs.length > 3 ? ' and ' + (xs.length - 3) + ' more' : '');
 const nameOf = (d, id) => ((d.regions || []).find((r) => r.id === id) || (d.sites || []).find((s) => s.id === id) || { name: id }).name;
 
-function SiteCard({ s, go, onlyMe, admin }) {
+// 2.5d (Jerem, 18 December 19:26): Prism Central, then vCenter, then the clusters they manage. The page of one opens on a press.
+function Managed({ rows, go, onlyMe, wide }) {
+  return h(
+    'ul',
+    { className: 'wm-tree' + (wide ? ' wide' : '') },
+    rows.map(({ box: b, kids }) =>
+      h(
+        'li',
+        { key: b.ref || b.name },
+        h(Box, { b, dim: onlyMe && (b.health || 'ok') === 'ok' && !kids.some(needs), open: () => go({ lv: 'focus', ref: b.ref }) }),
+        kids.length ? h(Managed, { rows: kids, go, onlyMe }) : null,
+      ),
+    ),
+  );
+}
+const needs = (x) => (x.box.health || 'ok') !== 'ok' || x.kids.some(needs);
+
+function SiteCard({ s, go, onlyMe, admin, wide }) {
   return h(
     'div',
     { 'data-wire': 'p:' + s.id, className: 'wm-card', style: { display: 'flex', flexDirection: 'column', gap: 8, opacity: onlyMe && s.health === 'ok' ? 0.4 : 1 } },
@@ -476,17 +498,11 @@ function SiteCard({ s, go, onlyMe, admin }) {
       { className: 'wm-row', style: { gap: 6 } },
       h('span', { className: 'wm-chip' }, nOf(s.clusters.length !== undefined ? s.clusters.length : s.clusters, 'cluster', 'clusters')),
       h('span', { className: 'wm-chip' }, nOf(s.vms, 'VM', 'VMs')),
-      admin && s.racks !== undefined ? h('span', { className: 'wm-chip' }, nOf(s.racks, 'rack', 'racks')) : null,
+      admin && s.racks !== undefined && !s.alien ? h('span', { className: 'wm-chip' }, nOf(s.racks, 'rack', 'racks')) : null,
       s.notProtected ? h('span', { className: 'wm-chip wm-warn' }, s.notProtected + ' not protected') : null,
     ),
     admin && s.sto ? h('div', { className: 'wm-bs' }, 'Storage ' + size(s.stoUsed) + ' of ' + size(s.sto), bar(Math.round((100 * (s.stoUsed || 0)) / s.sto))) : null,
-    Array.isArray(s.clusters) && s.clusters.length
-      ? h(
-          'div',
-          { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-          s.clusters.map((c) => h(Box, { key: c.ref || c.name, b: c, dim: onlyMe && c.health === 'ok', open: () => go({ lv: 'focus', ref: c.ref }) })),
-        )
-      : null,
+    (s.tree || []).length ? h(Managed, { rows: s.tree, go, onlyMe, wide }) : null,
   );
 }
 
@@ -498,7 +514,7 @@ function RegionLevel({ d, go, onlyMe }) {
     .map((x) => lineEdge(x, 'p:' + x.a, 'p:' + x.b))
     .concat(
       d.copies
-        .filter((c) => c.b)
+        .filter((c) => c.b && c.b !== c.a && byId.has(c.b)) // 2.5d: no line from a site to itself
         .map((c) => ({
           a: 'p:' + c.a,
           b: 'p:' + c.b,
@@ -506,10 +522,11 @@ function RegionLevel({ d, go, onlyMe }) {
           dash: '4 4',
           width: 2,
           arc: 46,
-          label: 'Copies: ' + c.policies.map((p) => p.name).join(', '),
+          label: 'Copies: ' + few(c.policies.map((p) => p.name)),
         })),
     );
-  const card = (s) => h(SiteCard, { key: s.id, s, go, onlyMe, admin: d.admin });
+  const alone = d.sites.length === 1 && !d.metros.length; // one site: its Prism Centrals side by side, over the whole width
+  const card = (s) => h(SiteCard, { key: s.id, s, go, onlyMe, admin: d.admin, wide: alone });
   return h(
     'div',
     { ref: root, style: { position: 'relative' } },
@@ -532,9 +549,9 @@ function RegionLevel({ d, go, onlyMe }) {
           ),
         ),
       ),
-      d.sites.filter((s) => !inMetro.has(s.id)).map((s) => h('div', { key: s.id, style: { minWidth: 280, maxWidth: 360 } }, card(s))),
+      d.sites.filter((s) => !inMetro.has(s.id)).map((s) => h('div', { key: s.id, style: alone ? { flex: 1, minWidth: 0 } : { minWidth: 280, maxWidth: 360 } }, card(s))),
     ),
-    d.lines.length || d.out.length || d.copies.length
+    d.lines.length || d.out.length || d.copies.length || d.idle
       ? h(
           'section',
           { className: 'wm-layer', style: { marginTop: 22, display: 'flex', flexDirection: 'column', gap: 6 } },
@@ -554,13 +571,22 @@ function RegionLevel({ d, go, onlyMe }) {
             h(
               'div',
               { key: 'c' + i },
-              h('strong', null, nameOf(d, c.a) + ' ⇢ ' + (c.b ? nameOf(d, c.b) : c.toName)),
+              h('strong', null, (c.from || nameOf(d, c.a)) + ' ⇢ ' + (c.into || c.toName || c.bName)),
               ': ',
               c.policies.map((p) => p.name + (p.rpo ? ' (' + p.rpo + ')' : '') + ', ' + nOf(p.vms, 'VM', 'VMs')).join('; '),
               ' ',
               h('span', { className: 'wm-chip' + (c.state === 'missed' ? ' wm-warn' : '') }, c.state === 'met' ? 'RPO met' : c.state === 'missed' ? c.missed + ' RPO missed' : 'last copy not read'),
             ),
           ),
+          d.idle
+            ? h(
+                'div',
+                { className: 'wm-muted' },
+                nOf(d.idle, 'policy or domain covers', 'policies or domains cover') + ' no VM here: ',
+                h('a', { href: '#Backups', style: { color: 'var(--m-sel)', fontWeight: 600 } }, 'Backup and replication'),
+                '.',
+              )
+            : null,
         )
       : null,
   );
@@ -677,7 +703,7 @@ function SiteLevel({ d, go, onlyMe }) {
     .map((l) => ({
       a: l.a,
       b: l.b,
-      color: l.k === 'net' ? 'var(--m-wire)' : l.k === 'stop' ? 'var(--m-wire)' : 'var(--m-line)',
+      color: l.k === 'net' || l.k === 'stop' ? 'var(--m-wire)' : l.k === 'mgmt' ? 'var(--m-sel)' : 'var(--m-line)', // 2.5d, mgmt: what manages it
       dash: l.k === 'limit' ? '5 4' : undefined,
       faint: l.k === 'net',
     }))
@@ -962,7 +988,7 @@ function FocusLevel({ d, go, by, onlyMe }) {
     h(
       'p',
       { className: 'wm-muted', style: { margin: 0 } },
-      'Solid lines: traffic of the last ' + (d.hours || 24) + ' hours (Flow logs). Dashed: dependencies declared in IT Factory. Locked boxes belong to other teams.',
+      'Solid lines: traffic of the last ' + (d.hours || 24) + ' hours (Flow logs). Dashed: dependencies, and what manages a cluster. Locked boxes belong to other teams.',
     ),
   );
 }

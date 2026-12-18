@@ -22,8 +22,8 @@ def test_everything_with_no_place_is_there(admin):
     assert list(w) == ["Paris", "Alien world"]  # the last region
     a = w["Alien world"]
     assert (a["alien"], a["clusters"], a["others"], a["id"]) == (True, 1, 6, "alien")
-    # the cluster first, then the others by name; a node is in its cluster, whatever place that one has
-    assert [x["name"] for x in a["some"]] == ["vort", "core-1", "dns-1", "fw-edge", "secret-db", "shop"]
+    # the cluster first, then the others by name (2.5d: what manages the clusters before them); a node is in its cluster, whatever place that one has
+    assert [x["name"] for x in a["some"]] == ["vort", "core-1", "dns-1", "fw-edge", "secret-db", "shop", "tor-a"]
     s = site(admin)
     assert s["site"]["name"] == "Alien world" and s["site"]["type"] == "No place yet" and [p["name"] for p in s["site"]["path"]] == ["Alien world"]
     assert {b["name"] for t in s["tiers"] for b in t["boxes"]} == {"vort", "core-1", "dns-1", "fw-edge", "secret-db", "shop", "tor-a"}

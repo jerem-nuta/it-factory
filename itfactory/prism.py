@@ -1012,7 +1012,7 @@ def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[s
     change at the automatic scan. A Prism set to "Add what the readings find" adds it, only what is new (adds.py, 2.5a: at each reading,
     and its subnets and VPCs too; the clusters first, so that this same reading keeps their versions and their VMs).
     """
-    from . import adds, prism_import
+    from . import adds, prism_import, vcenter
 
     cfg = (e.meta or {}).get("prism") or {}
     deep = bool(cfg.get("add"))
@@ -1027,6 +1027,7 @@ def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[s
     if new:
         new.part("its clusters", new.prism_clusters, got)
     lines = apply(s, e, got)
+    vcenter.tie(s)  # 2.5d: a new cluster on ESXi, under the vCenter that has its hosts
     record(s, who, ip, "Versions read from Prism", e.name, "; ".join(lines) or "no change")
     for name, detail in s.info.pop("security", []):  # 2.4a: what the Flow rules changed since the last reading
         record(s, who, ip, "Security rules changed", name, detail)

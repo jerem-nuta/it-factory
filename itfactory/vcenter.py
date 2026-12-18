@@ -477,6 +477,32 @@ def keep(s, vc: Element, got: dict, when: str) -> list[str]:
     return words
 
 
+def tie(s) -> None:
+    """2.5d: a Nutanix cluster on ESXi stands under its vCenter by itself, from the last reading of each vCenter.
+
+    Its nodes are the hosts of a cluster of the vCenter: by management address or by name. Else a cluster on AOS there has its name.
+    A vCenter chosen by hand stays, while it is in Components.
+    """
+    vcs = {e.id: e for e in s.scalars(select(Element).where(Element.kind == "vCenter"))}
+    todo = [e for e in s.scalars(select(Element).where(Element.kind == "Nutanix ESXi cluster")) if (e.meta or {}).get("vc") not in vcs]
+    if not todo or not vcs:
+        return
+    nodes = {e.id: [] for e in todo}
+    for x in s.scalars(select(Element).where(Element.part.in_(nodes))):
+        nodes[x.part].append(x)
+    for vc in vcs.values():
+        inv = get_setting(s, inv_key(vc), {}) or {}
+        for cl in inv.get("clusters") or []:
+            hosts = [h for h in inv.get("hosts") or [] if h["cluster"] == cl["id"]]
+            at = {h["mgmt"] for h in hosts if h.get("mgmt")} | {h["name"] for h in hosts if _ipish(h["name"])}
+            called = {n for h in hosts if not _ipish(h["name"]) for n in (h["name"].lower(), short(h["name"].split(".")[0]))}
+            e = (next((e for e in todo if any(set(x.ips or []) & at or {x.name.lower(), *(f.lower() for f in x.fqdns or [])} & called for x in nodes[e.id])), None)
+                 or next((e for e in todo if cl["storage"] == "Nutanix (AOS)" and e.name.lower() in (cl["name"].lower(), short(cl["name"]))), None))
+            if e is not None:
+                e.meta = {**(e.meta or {}), "vc": vc.id}
+                todo.remove(e)
+
+
 def run_one(s, vc: Element, who: str, ip: str = "", auto: bool = False) -> list[str]:
     """Read one vCenter now and keep what it says. Errors are kept on the component, to be shown on its page."""
     cfg = (vc.meta or {}).get("vc") or {}
@@ -500,6 +526,7 @@ def run_one(s, vc: Element, who: str, ip: str = "", auto: bool = False) -> list[
         moved = keep_vm_addresses(s, vc, [{"id": v["id"], "name": v["name"], "ips": [a for n in v["nics"] for a in n["ips"]]} for v in got["vms"]])
         words += [moved] if moved else []
         said = new.end()
+    tie(s)
     vers = versions(s, vc, when)
     vc.meta = {**(vc.meta or {}), "vc": {**cfg, "err": "", "at": when, "seen": ", ".join(words), "took": got["took"], "calls": got["calls"], "version": got.get("version", "")}}
     record(s, who, ip, "vCenter read", vc.name, "; ".join(words + vers)[:3000])

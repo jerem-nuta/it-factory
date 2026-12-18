@@ -35,6 +35,8 @@ ALIEN, ALIEN_SITE, ALIEN_NAME = "alien", "alien-site", "Alien world"
 LINE_KINDS = {"dedicated": "Dedicated line", "vpn": "Internet VPN", "satellite": "Satellite", "mpls": "MPLS", "sdwan": "SD-WAN", "fiber": "Fiber"}
 BLOCKED = {"DROP", "DROPPED", "DENY", "DENIED", "BLOCK", "BLOCKED", "REJECT", "REJECTED"}
 CLUSTERS = (*prism.NX_KINDS, "VMware cluster", "Proxmox cluster", "Kubernetes")
+# 2.5d: what manages clusters, from the top. Jerem, 18 December 19:26, about a region: "I don't see prism central or vcenter before the nodes"
+MANAGERS = ("Nutanix Central", "Prism Central", "vCenter")
 HOSTS = ("Node", *prism.HOST_ROLES, "CVM")
 # 2.5a, what goes in a rack. Jerem, 18 December 14:50: "only components physical can placed on a rack. CVM is virtual machine so in this case it
 # stick to a specific node, others vms are mainly on a specific cluster (vmware, proxmox or something else ..)"
@@ -43,11 +45,11 @@ ALWAYS_VM = ("Prism Central", "Nutanix Central", "vCenter", "Database service")
 NO_DEVICE = ("Application", "Switch fabric")  # like a cluster: made of other components
 SIDE = 200  # boxes sent on each side of Focus
 FIND = 30
-SOME = 6  # names on the card of Alien world
+SOME = 10  # names on the card of Alien world
 HOURS = 24
 MAX_FLOWS = 20000
-TIERS = [("edge", "Edge: firewalls and load balancers"), ("core", "Core"), ("leaf", "Leaf"), ("compute", "Servers and clusters"),
-         ("storage", "Storage"), ("mgmt", "Management"), ("services", "Services")]
+TIERS = [("edge", "Edge: firewalls and load balancers"), ("core", "Core"), ("leaf", "Leaf"), ("mgmt", "Management"), ("compute", "Servers and clusters"),
+         ("storage", "Storage"), ("services", "Services")]  # 2.5d: the management just above the clusters it manages
 
 
 def login_of(x: str) -> str:
@@ -66,7 +68,7 @@ def tier(e: Element) -> str:
         return "compute"
     if any(w in k for w in ("storage", "backup", "array", "nas", "object")):
         return "storage"
-    if e.kind in ("Prism Central", "Nutanix Central", "vCenter"):
+    if e.kind in MANAGERS:
         return "mgmt"
     return "services"
 
@@ -343,8 +345,10 @@ class World:
     # ---------- boxes
 
     def health_cl(self, e: Element) -> tuple[str, list[str]]:
-        """ok, warn or bad, with why: Prism not read, storage nearly full, VMs not protected."""
+        """ok, warn or bad, with why: Prism or vCenter not read, storage nearly full, VMs not protected."""
         m = e.meta or {}
+        if e.kind == "vCenter":  # its meta "vc" is how it is read; the one of a cluster names its vCenter
+            return ("bad", ["vCenter was not read"]) if (m.get("vc") or {}).get("err") else ("ok", [])
         notes, worst = [], "ok"
 
         def mark(level, why):
@@ -368,7 +372,7 @@ class World:
         """A component as a box: in full if this person may see it, else locked."""
         if not self.el_mine(e):
             return self.locked(e.kind or "Component", "shared service" if e.everything else self.el_team(e), port)
-        h, notes = self.health_cl(e) if e.kind in CLUSTERS else ("ok", [])
+        h, notes = self.health_cl(e) if e.kind in CLUSTERS or e.kind in MANAGERS else ("ok", [])
         x = {"ref": f"c:{e.id}", "name": e.name, "kind": e.kind or "Component", "env": e.env or "", "health": h, "notes": notes,
              "app": e.name if e.kind == "Application" else "", "team": self.el_team(e), "tier": tier(e)}
         if port:
@@ -429,6 +433,25 @@ class World:
     def pc_of(self, e: Element) -> Element | None:
         """The Prism Central of a cluster."""
         return self.els.get((e.meta or {}).get("pc") or "")
+
+    def managers(self, e: Element) -> list[Element]:
+        """2.5d: what manages a cluster, from the top: its Prism Central, then its vCenter (a Nutanix cluster on ESXi has both).
+
+        As its readings or its form say, else the one it depends on. Above its Prism Central, the Nutanix Central that one depends on.
+        """
+        if e.kind not in CLUSTERS:
+            return []
+        if not hasattr(self, "_mgr"):
+            self._mgr = {(a, self.els[b].kind): self.els[b] for a, b, _k in self.deps if b in self.els and self.els[b].kind in MANAGERS}
+        out = []
+        for key, kind in (("pc", "Prism Central"), ("vc", "vCenter")):
+            i = (e.meta or {}).get(key)
+            x = self.els.get(i) if isinstance(i, str) else None
+            x = x if x is not None and x.kind == kind else self._mgr.get((e.id, kind))
+            if x is not None:
+                out.append(x)
+        top = self._mgr.get((out[0].id, "Nutanix Central")) if out else None
+        return [top, *out] if top is not None else out
 
     def pc_part(self, pc: Element | None, part: str) -> dict:
         """A part of the last reading of a Prism Central (prism.PC_PARTS), read once per request."""
@@ -523,10 +546,51 @@ def world(c: Ctx) -> dict:
 def aliens(w: World) -> dict:
     """What lives in Alien world, as its card says it: the clusters first, then the rest; the parts of a cluster are in it."""
     here = [e for e in w.els.values() if not w.site_of(e) and not (e.part and e.part in w.els) and (w.admin or w.el_mine(e) or (e.kind in CLUSTERS and w.has_vms(e)))]
-    here.sort(key=lambda e: (e.kind not in CLUSTERS, e.name.lower()))
+    here.sort(key=lambda e: (rank(e), e.name.lower()))
     n = sum(1 for e in here if e.kind in CLUSTERS)
-    return {"clusters": n, "others": len(here) - n, "some": [{"ref": f"c:{e.id}", "name": e.name, "kind": e.kind, "health": w.health_cl(e)[0] if w.admin and e.kind in CLUSTERS else "ok"}
-                                                             for e in here[:SOME]]}
+
+    def box(e: Element) -> dict:
+        h, notes = w.health_cl(e) if w.admin and (e.kind in CLUSTERS or e.kind in MANAGERS) else ("ok", [])
+        return {"ref": f"c:{e.id}", "name": e.name, "kind": e.kind, "health": h, "notes": notes}
+    return {"clusters": n, "others": len(here) - n, "some": [box(e) for e in here[:SOME]]}
+
+
+def rank(e: Element) -> int:
+    """The order of a list: Nutanix Central, Prism Central, vCenter, then the clusters, then the rest."""
+    return MANAGERS.index(e.kind) if e.kind in MANAGERS else len(MANAGERS) + (e.kind not in CLUSTERS)
+
+
+def managed(w: World, sid: str, clusters: list[tuple[Element, dict]]) -> list[dict]:
+    """2.5d: the clusters of a site under what manages them: [{"box", "kids"}], Prism Central, then vCenter, then the clusters.
+
+    A manager that stands on another site is there too, with the name of that site: the clusters are never without it. One that stands here
+    and manages nothing here comes with no kid. A person sees only the managers they may see; the clusters of the others come alone.
+    """
+    root: dict = {}
+    seen: set[str] = set()
+
+    def node(level: dict, e: Element) -> dict:
+        seen.add(e.id)
+        if e.id not in level:
+            at = w.on_map(e)
+            box = w.el_box(e) | {"clusters": 0} | ({"at": (w.place(at) or {}).get("name", "")} if at != sid else {})
+            level[e.id] = {"e": e, "box": box, "kids": {}}
+        return level[e.id]
+    for e, box in clusters:
+        level = root
+        for m in w.managers(e):
+            if w.admin or w.el_mine(m):
+                x = node(level, m)
+                x["box"]["clusters"] += 1
+                level = x["kids"]
+        level[e.id] = {"e": e, "box": box, "kids": {}}
+    for e in w.els.values():
+        if e.kind in MANAGERS and w.on_map(e) == sid and e.id not in seen and (w.admin or w.el_mine(e)):
+            node(root, e)
+
+    def out(level: dict) -> list[dict]:
+        return [{"box": x["box"], "kids": out(x["kids"])} for x in sorted(level.values(), key=lambda x: (rank(x["e"]), x["e"].name.lower()))]
+    return out(root)
 
 
 def region(c: Ctx, rid: str) -> dict:
@@ -542,11 +606,11 @@ def region(c: Ctx, rid: str) -> dict:
     boxes = []
     for s in sites:
         b = w.place_box(s) | w.site_counts(s)
-        b["clusters"] = [w.el_box(e) for e in sorted(w.els.values(), key=lambda e: e.name.lower())
-                         if e.kind in CLUSTERS and w.on_map(e) == s and (w.admin or w.el_mine(e) or w.has_vms(e))]
-        if not w.admin:  # the clusters a user has VMs on: their name and their VMs, nothing of the cluster itself
-            b["clusters"] = [{"ref": x.get("ref", ""), "name": x.get("name", ""), "kind": x["kind"], "vms": x.get("vms", 0), "health": "ok"}
-                             if not x.get("locked") else x for x in b["clusters"]]
+        here = [e for e in sorted(w.els.values(), key=lambda e: e.name.lower()) if e.kind in CLUSTERS and w.on_map(e) == s and (w.admin or w.el_mine(e) or w.has_vms(e))]
+        # the clusters a user has VMs on: their name and their VMs, nothing of the cluster itself (2.5d: as in a site; they were locked boxes here)
+        b["clusters"] = [w.el_box(e) if w.admin else {"ref": f"c:{e.id}", "name": e.name, "kind": e.kind, "vms": sum(1 for cl, v in w.vms.values() if cl.id == e.id and w.vm_mine(v)),
+                                                      "health": "ok"} for e in here]
+        b["tree"] = managed(w, s, list(zip(here, b["clusters"], strict=True)))
         boxes.append(b)
     metros: dict[str, list] = {}
     for b in boxes:
@@ -563,72 +627,92 @@ def region(c: Ctx, rid: str) -> dict:
             reg = w.up(other, "region")
             if reg and reg != rid:
                 outside.append(x | {"site": x["a"] if a_in else x["b"], "to": w.place(reg)["name"], "toId": reg})
+    cps, idle = copies(w, ids)
     return {"region": w.place_box(rid) | {"path": w.path(rid)}, "sites": boxes, "metros": [{"name": k, "sites": v} for k, v in sorted(metros.items())],
-            "lines": inside, "out": outside, "copies": copies(w, ids), "admin": w.admin, "virtual": w.virtual}
+            "lines": inside, "out": outside, "copies": cps, "idle": idle, "admin": w.admin, "virtual": w.virtual}
 
 
-def copies(w: World, sites: set[str]) -> list[dict]:
+def copies(w: World, sites: set[str]) -> tuple[list[dict], int]:
     """2.3c, replication on the map: the copies from the clusters of these sites to other clusters, by protection policy and domain.
 
     For each pair of sites: the policies, their RPO, and whether the newest recovery point of each VM covered is younger than
-    the RPO (met), older (missed), or not read. A user sees only the copies of their VMs.
+    the RPO (met), older (missed), or not read. 2.5d: inside one site, and in Alien world, the pair is the one of the clusters (from,
+    into): "Alien world to Alien world" said nothing. A remote site of Prism Element that has the name of a cluster is that cluster. A
+    policy that covers no VM here copies nothing: it is counted only. A user sees only the copies of their VMs.
     """
-    names = {e.name: e for e in w.els.values() if e.kind in CLUSTERS}
+    named = {}
+    for e in w.els.values():
+        if e.kind in CLUSTERS:
+            for n in (e.name, *(str(f).partition(".")[0] for f in e.fqdns or [])):
+                named.setdefault(n.strip().lower(), e)
     pairs: dict[tuple, dict] = {}
+    idle: set[str] = set()
+
+    def add(e: Element, to: str, key: tuple, policy: dict, met: int, missed: int, unknown: int) -> None:
+        t = named.get(to.strip().lower())
+        if t is not None and t.id == e.id:  # its own recovery points, not a copy
+            return
+        a, b = w.on_map(e), w.on_map(t) if t is not None else ""
+        theirs = not w.admin and b and b not in w.mine_sites()
+        if a in (b, ALIEN_SITE) or b == ALIEN_SITE:
+            into = to if t is None else t.name if w.admin or w.el_mine(t) or w.has_vms(t) else "another cluster"
+            k, row, b = (a, e.id, into), {"from": e.name, "into": into}, "" if theirs else b
+        elif theirs:
+            k, row, b = (a, "other"), {"toName": "another site"}, ""
+        else:
+            k, row = (a, b or "?" + to), {} if b else {"toName": to}
+        r = pairs.setdefault(k, {"a": a, "b": b, "bName": w.place(b)["name"] if b else "", "toName": "", "policies": {}, "seen": set(),
+                                 "met": 0, "missed": 0, "unknown": 0, "vms": 0} | row)
+        if (key, e.id) in r["seen"]:  # a policy with two targets on the same site: its VMs are counted once
+            return
+        r["seen"].add((key, e.id))
+        x = r["policies"].setdefault(key, policy | {"vms": 0, "met": 0, "missed": 0, "unknown": 0})
+        for d in (x, r):
+            d["met"] += met
+            d["missed"] += missed
+            d["unknown"] += unknown
+            d["vms"] += met + missed + unknown
     for e in w.els.values():
         if e.kind not in CLUSTERS or w.on_map(e) not in sites:
             continue
-        a = w.on_map(e)
         pr = (e.meta or {}).get("prot") or {}
         mine = [v for cl, v in w.vms.values() if cl.id == e.id and w.vm_mine(v)]
         part = w.pc_part(w.pc_of(e), "rp")
         rps = part.get("rps") or {}
         for p in pr.get("pps") or []:
             vms = [v for v in mine if set(p.get("cats") or []) & set(v.get("cats") or [])]
-            if not vms and not w.admin:
+            if not vms:
+                idle.add(p["name"])
                 continue
+            met = missed = unknown = 0
+            for v in vms:
+                last = rps.get(v.get("id") or "")
+                age = _ago(last["at"], part.get("at")) if last else None
+                if age is None or not p.get("rpo"):
+                    unknown += 1
+                elif age <= p["rpo"] * 1.5:  # a copy may come a little after the RPO: half of it again is still met
+                    met += 1
+                else:
+                    missed += 1
+            kind = "sync" if p.get("rpo") == 0 else "near" if (p.get("rpo") or 3600) < 900 else "async"
             for to in w.goes_to(p):
-                t = names.get(to)
-                b = w.on_map(t) if t is not None else ""
-                k = (a, b or "?")
-                row = pairs.setdefault(k, {"a": a, "b": b, "toName": "" if b else to, "policies": {}, "met": 0, "missed": 0, "unknown": 0, "vms": 0})
-                if p["name"] in row["policies"]:
-                    continue
-                met = missed = unknown = 0
-                for v in vms:
-                    last = rps.get(v.get("id") or "")
-                    age = _ago(last["at"], part.get("at")) if last else None
-                    if age is None or not p.get("rpo"):
-                        unknown += 1
-                    elif age <= p["rpo"] * 1.5:  # a copy may come a little after the RPO: half of it again is still met
-                        met += 1
-                    else:
-                        missed += 1
-                row["policies"][p["name"]] = {"name": p["name"], "rpo": dur(p.get("rpo")), "kind": "sync" if p.get("rpo") == 0 else "near" if (p.get("rpo") or 3600) < 900 else "async",
-                                              "vms": len(vms), "met": met, "missed": missed, "unknown": unknown, "from": e.name if w.admin or mine else "", "to": to if w.admin else ""}
-                row["met"] += met
-                row["missed"] += missed
-                row["unknown"] += unknown
-                row["vms"] += len(vms)
+                add(e, to, ("pp", p["name"]), {"name": p["name"], "rpo": dur(p.get("rpo")), "kind": kind}, met, missed, unknown)
         for d in pr.get("pds") or []:
-            vms = [v for v in mine if v["n"] in d.get("vms", [])]
-            if not vms and not w.admin:
+            n = sum(1 for v in mine if v["n"] in d.get("vms", []))
+            if not n:
+                idle.add(d["name"])
                 continue
             for to in d.get("to") or []:
-                k = (a, "pd:" + to)
-                row = pairs.setdefault(k, {"a": a, "b": "", "toName": to, "policies": {}, "met": 0, "missed": 0, "unknown": 0, "vms": 0})
-                row["policies"]["pd:" + d["name"]] = {"name": d["name"], "rpo": d.get("every", ""), "kind": "pd", "vms": len(vms), "met": 0, "missed": 0, "unknown": len(vms),
-                                                      "from": e.name if w.admin or mine else "", "to": to if w.admin else ""}
-                row["unknown"] += len(vms)
-                row["vms"] += len(vms)
+                add(e, to, ("pd", d["name"]), {"name": d["name"], "rpo": d.get("every", ""), "kind": "pd"}, 0, 0, n)
+    used = {p["name"] for r in pairs.values() for p in r["policies"].values()}
     out = []
-    for row in pairs.values():
-        row["policies"] = list(row["policies"].values())
-        row["state"] = "missed" if row["missed"] else "met" if row["met"] else "unknown"
-        if not w.admin and row["b"] and row["b"] not in w.mine_sites():
-            row["toName"], row["b"] = "another site", ""
-        out.append(row)
-    return out
+    for r in pairs.values():
+        r["policies"] = list(r["policies"].values())
+        r["state"] = "missed" if r["missed"] else "met" if r["met"] else "unknown"
+        del r["seen"]
+        out.append(r)
+    out.sort(key=lambda r: (r.get("from", "").lower(), (r.get("into") or r["bName"] or r["toName"]).lower()))
+    return out, len(idle - used) if w.admin else 0
 
 
 def site(c: Ctx, sid: str, view: str = "logical") -> dict:
@@ -658,6 +742,8 @@ def site(c: Ctx, sid: str, view: str = "logical") -> dict:
                 b["parts"] = len(parts)
             if k == "storage" or e.kind in CLUSTERS:
                 b |= storage_of(w, e)
+            if e.kind in MANAGERS and w.admin:
+                b["clusters"] = sum(1 for x in w.els.values() if e in w.managers(x))
             boxes.append(b)
         if boxes:
             tiers.append({"id": k, "name": label, "boxes": boxes})
@@ -674,6 +760,10 @@ def site(c: Ctx, sid: str, view: str = "logical") -> dict:
                     da, db = disp.get(e.id), disp.get(n.get("sw"))
                     if da in ids and db in ids and da != db:
                         links.add((da, db, "net"))
+    tied = {(a, b) for a, b, _k in links}
+    for e in shown:  # 2.5d: from what manages a cluster to it, through its vCenter when it has both
+        chain = [x.id for x in w.managers(e) if x.id in ids] + [e.id]
+        links |= {(a, b, "mgmt") for a, b in zip(chain, chain[1:], strict=False) if (a, b) not in tied and (b, a) not in tied}
     return {"site": head, "view": "logical", "tiers": tiers, "links": [{"a": f"c:{a}", "b": f"c:{b}", "k": k} for a, b, k in sorted(links)], "admin": w.admin,
             "clouds": clouds_at(c, sid), "k8s": k8s_at(c, sid)}
 
@@ -840,6 +930,13 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
         ins = [w.el_box(w.els[a], "needs it" if k == "stop" else "needs it, works with limits without") for a, b, k in w.deps if b == e.id]
         outs = [w.el_box(w.els[b], "stops without it" if k == "stop" else "works with limits without it") for a, b, k in w.deps if a == e.id]
         below = ports_of(w, e) if w.admin else []
+        # 2.5d: what manages a cluster is before it, and the clusters of a manager after it, when no dependency says it already
+        said = {a for a, b, _k in w.deps if b == e.id} | {b for a, b, _k in w.deps if a == e.id}
+        over = [x for x in w.managers(e) if w.admin or w.el_mine(x)]
+        above += [{"ref": f"c:{x.id}", "kind": x.kind, "name": x.name} for x in over]
+        ins += [w.el_box(x, "manages it") for x in over if x.id not in said]
+        if e.kind in MANAGERS:
+            outs += [w.el_box(x, "managed by it") for x in sorted(w.els.values(), key=lambda x: x.name.lower()) if x.id not in said and e in w.managers(x)]
         if (e.meta or {}).get("ndb"):  # 2.3c: an NDB server runs its databases on these VMs
             from . import ndb
             kept = get_setting(c.s, ndb.key(e), {})
