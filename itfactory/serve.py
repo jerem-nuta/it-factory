@@ -10,7 +10,7 @@ import tempfile
 import uvicorn
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import __version__, app as web_app, config, crypto, db, pki
+from . import __version__, app as web_app, config, crypto, db, pki, tags
 from .core import general, get_setting, secret_setting
 from .routes import look
 from .routes.settings import put_tls
@@ -43,6 +43,8 @@ def prepare() -> None:
     db.check_key(engine)
     with db.session() as s:
         if look.first_texts(s):  # 2.5c: a new IT Factory: its sign-in page says it is a beta, and who may use it
+            s.commit()
+        if tags.at_start(s):  # 2.5c: the components there before: Nutanix, AHV, ESXi, VMware
             s.commit()
         host = get_setting(s, "host", {}).get("name")
         if host:  # The name changed in General settings wins over ITFACTORY_HOST

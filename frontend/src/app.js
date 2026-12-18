@@ -764,7 +764,7 @@ const linkName = (k) => {
   return kind === 'a' ? (S.accounts.find((a) => a.id === id) || { name: 'A hidden account' }).name : (S.servers.find((v) => v.id === id) || { f: id }).f;
 };
 
-// ---------- names sorted under main names: categories of servers and accounts, types of components (Administration, Categories and Component types)
+// ---------- names sorted under main names: categories of servers, accounts and components, types of components (Administration, Categories and Component types)
 const OTHER = 'Other';
 const NAMES0 = { items: [], map: {}, mains: [], icons: {} };
 const CFG = {
@@ -781,11 +781,13 @@ const CFG = {
         (CFG.cat.L().items || []).concat(
           S.servers.flatMap((x) => x.cats),
           S.accounts.flatMap((a) => a.cats),
+          S.elements.flatMap((c) => tagsOf(c)),
         ),
       ).sort((a, b) => a.localeCompare(b)),
     usedBy: (n) => [
       ['server', 'servers', S.servers.filter((x) => x.cats.includes(n)).map((x) => x.f)],
       ['account', 'accounts', S.accounts.filter((a) => a.cats.includes(n)).map((a) => a.name)],
+      ['component', 'components', S.elements.filter((c) => tagsOf(c).includes(n)).map((c) => c.name)],
     ],
   },
   type: {
@@ -1054,6 +1056,94 @@ class CatMenu extends React.Component {
                 ),
               ),
             ),
+    );
+  }
+}
+// 2.5c: the categories of a component (Jerem, 18 December 17:22: "tag automaticaly as nutanix"). IT Factory gives Nutanix, AHV, ESXi, Hyper-V and
+// VMware by itself, from the type and the cluster (itfactory/tags.py); an admin adds others, and one taken off does not come back.
+const tagsOf = (c) => (c && c.meta && c.meta.tags) || [];
+const tagStyle = (t, o) => ({ display: 'inline-flex', alignItems: 'center', gap: 8, borderRadius: 10, background: t.pick, color: t.ink, boxSizing: 'border-box', overflowWrap: 'anywhere', ...o });
+const tagChips = (c, t = BLUE) =>
+  tagsOf(c).length
+    ? h(
+        'span',
+        { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 } },
+        tagsOf(c).map((x) => h('span', { key: x, style: tagStyle(t, { minHeight: 22, padding: '0 8px', borderRadius: 7, fontSize: 13, fontWeight: 600 }) }, x)),
+      )
+    : null;
+class CompTags extends React.Component {
+  state = { open: false };
+  put(tags, said) {
+    return act('PUT', '/api/components/' + this.props.c.id + '/tags', { tags }, said);
+  }
+  render() {
+    const c = this.props.c,
+      mine = tagsOf(c),
+      can = S.role === 'Admin',
+      t = BLUE,
+      open = this.state.open,
+      path = (d) =>
+        h(
+          'svg',
+          { 'aria-hidden': true, width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', style: { flex: 'none' } },
+          h('path', { d }),
+        );
+    if (!mine.length && !can) return null;
+    const add = (x) => {
+      this.setState({ open: false });
+      this.put(uniq(mine.concat(x)), x + ' added to ' + c.name);
+    };
+    return h(
+      'div',
+      { role: 'group', 'aria-label': 'Categories', style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' } },
+      h(
+        'div',
+        { style: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' } },
+        mine.map((x) =>
+          can
+            ? h(
+                'button',
+                {
+                  key: x,
+                  type: 'button',
+                  'aria-label': 'Remove the category ' + x,
+                  onClick: () =>
+                    this.put(
+                      mine.filter((y) => y !== x),
+                      x + ' removed from ' + c.name,
+                    ),
+                  style: tagStyle(t, { minHeight: 36, padding: '0 10px 0 12px', border: 0, font: 'inherit', fontSize: 15, fontWeight: 600, cursor: 'pointer' }),
+                },
+                x,
+                path('M7 7l10 10M17 7L7 17'),
+              )
+            : h('span', { key: x, style: tagStyle(t, { minHeight: 32, padding: '0 12px', fontSize: 15, fontWeight: 600 }) }, x),
+        ),
+        can
+          ? h(
+              'button',
+              {
+                type: 'button',
+                'aria-expanded': open,
+                onClick: () => this.setState({ open: !open }),
+                style: tagStyle(t, {
+                  minHeight: 36,
+                  padding: '0 12px',
+                  border: '1px dashed ' + t.accent,
+                  background: '#ffffff',
+                  color: t.accent,
+                  font: 'inherit',
+                  fontSize: 15,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }),
+              },
+              path(open ? 'M7 7l10 10M17 7L7 17' : 'M12 5v14M5 12h14'),
+              open ? 'Close' : 'Add a category',
+            )
+          : null,
+      ),
+      open ? h('div', { style: { width: 'min(640px, 100%)' } }, h(CatMenu, { id: 'ct', taken: mine, pick: add, create: add })) : null,
     );
   }
 }
@@ -2859,7 +2949,18 @@ function exportSheets(inc, groups, people = []) {
       id: 'app',
       name: 'Applications',
       table: 'Applications',
-      cols: [col('Name', 22), col('Type', 18), col('Subnets', 30), col('VLANs', 16), col('Environments', 24), col('FQDN', 34), col('IP addresses', 18), col('Depends on', 30), col('Used by', 30)],
+      cols: [
+        col('Name', 22),
+        col('Type', 18),
+        col('Categories', 18),
+        col('Subnets', 30),
+        col('VLANs', 16),
+        col('Environments', 24),
+        col('FQDN', 34),
+        col('IP addresses', 18),
+        col('Depends on', 30),
+        col('Used by', 30),
+      ],
       rows: S.elements
         .slice()
         .sort((p, q) => p.name.localeCompare(q.name))
@@ -2868,6 +2969,7 @@ function exportSheets(inc, groups, people = []) {
           return [
             e.name,
             e.kind,
+            tagsOf(e).join(', '),
             x.map((k) => k.name + ', ' + k.cidr).join('\n'),
             uniq(x.map((k) => k.vlan).filter(Boolean))
               .sort((p, q) => p - q)
@@ -5538,7 +5640,7 @@ class SubnetImport extends Base {
   }
 }
 // ---------- dependency map
-const compText = (c) => [c.name, c.kind, c.env, c.desc, ...c.fqdns, ...c.ips].join(' ').toLowerCase();
+const compText = (c) => [c.name, c.kind, c.env, c.desc, ...c.fqdns, ...c.ips, ...tagsOf(c)].join(' ').toLowerCase();
 const nameOf = (id) => (S.elements.find((e) => e.id === id) || {}).name;
 const needText = (c) =>
   c.deps
@@ -6494,6 +6596,7 @@ class CompPage extends Base {
       },
       ...wayVals,
       has: true,
+      tagsView: h(CompTags, { key: c.id, c }), // 2.5c
       backHref: '#' + (kept('comp.from', '') || 'DepMap'),
       backText: kept('comp.from', '') ? 'Back to Components' : 'Dependency map',
       name: c.name,
@@ -6683,6 +6786,7 @@ class CompAdmin extends Base {
             pageAria: 'Open the page of ' + c.name,
             name: c.name,
             kind: c.kind,
+            tags: tagChips(c, RED_T),
             icon: icon(c.kind),
             fq: c.fqdns.join('\n'),
             ip: c.ips.join('\n'),
@@ -7128,6 +7232,7 @@ class CompTree extends React.Component {
             { style: { minWidth: 0 } },
             h('span', { style: { display: 'block', fontWeight: 600, color: t.accent, overflowWrap: 'anywhere', lineHeight: 1.3 } }, c.name),
             h('span', { style: { display: 'block', fontSize: 15, color: t.muted } }, c.kind + (r.sum ? ' · ' + r.sum : '') + (c.restricted && edit ? ' · Admins only' : '')),
+            tagChips(c, t),
           ),
         ),
         h('span', { style: { flex: '1 1 260px', minWidth: 0, fontFamily: "'JetBrains Mono', Consolas, monospace", fontSize: 13, color: t.ink, overflowWrap: 'anywhere' } }, addr),
@@ -12010,7 +12115,7 @@ function popRows(kind, n, cfg) {
           .join(', '),
         cats: a.cats.join(', '),
       }));
-  return S.elements.filter((c) => c.kind === n).map((c) => ({ name: c.name, ips: c.ips.concat(c.fqdns).join(', '), env: c.env || '', part: elName(c.part) }));
+  return S.elements.filter((c) => (cfg.icons ? c.kind === n : tagsOf(c).includes(n))).map((c) => ({ name: c.name, ips: c.ips.concat(c.fqdns).join(', '), env: c.env || '', part: elName(c.part) }));
 }
 const few = (names) => (!names.length ? 'None' : names.length <= 4 ? names.join(', ') : names.slice(0, 4).join(', ') + ' and ' + (names.length - 4) + ' more');
 const nOf = (n, one, many) => n + ' ' + (n === 1 ? one : many);
@@ -12039,7 +12144,8 @@ class NameList extends Base {
       useText = (n) =>
         useOf(n)
           .map((u) => nOf(u[2].length, u[0], u[1]))
-          .join(' and ');
+          .join(', ')
+          .replace(/, ([^,]*)$/, ' and $1');
     const nm = d ? d.name.trim() : '',
       isNew = !!d && !d.orig,
       pool = isCat ? names : mainsAll.concat(OTHER),
@@ -12126,7 +12232,8 @@ class NameList extends Base {
       isCat,
       icons: !!cfg.icons,
       isIcon: isCat && !!cfg.icons,
-      heads: cfg.icons ? ['Used by'] : ['Servers', 'Accounts'],
+      heads: cfg.icons ? ['Used by'] : ['Servers', 'Accounts', 'Components'],
+      span: cfg.icons ? 3 : 5,
       firstHead: cfg.Noun,
       addLabel: 'Add a ' + N,
       addMainLabel: 'Add a ' + mainWord,
@@ -12135,7 +12242,7 @@ class NameList extends Base {
         ? ''
         : cfg.icons
           ? 'Types describe the components of the dependency map and choose their icon. Each one sits under a main type, so the menus stay short. Rename one here, and every component that has it follows.'
-          : 'Categories sort the servers in Environments and the accounts in the Vault. Each one sits under a main category, so the menus stay short. Rename one here, and everything that has it follows.',
+          : 'Categories sort the servers in Environments, the accounts in the Vault and the components. IT Factory gives Nutanix, AHV, ESXi, Hyper-V and VMware by itself. Each one sits under a main category, so the menus stay short. Rename one here, and everything that has it follows.',
       has: names.length + mainsAll.length > 0,
       none: !names.length && !mainsAll.length,
       usual: USUAL_CATS.join(', '),
@@ -12196,7 +12303,7 @@ class NameList extends Base {
       cantSave: !nm || !!taken || (newMain && !mn) || s.busy,
       save,
       cancel: () => this.setState({ d: null }),
-      // 2.0d: a category in use can be deleted too: it is taken off its servers and accounts, which stay. A type in use cannot.
+      // 2.0d: a category in use can be deleted too: it is taken off its servers, accounts and components, which stay. A type in use cannot.
       canDel: !!d && !isNew && (!used || (isCat && !cfg.icons)),
       delLabel: s.del ? (used ? 'Click again: take it off its ' + uses + ' and delete it' : 'Click again to delete') : 'Delete ' + (isCat ? N : mainWord),
       del: async () => {

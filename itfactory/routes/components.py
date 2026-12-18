@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, or_, select
 
-from .. import config, net, prism, tasks, web
+from .. import config, net, prism, tags, tasks, web
 from ..core import Ctx, Stop, admin, client_ip
 from ..tables import Dependency, Element, Server, Setting, Subnet, new_id
 
@@ -426,6 +426,30 @@ def change_component(component_id: str, body: ComponentIn, c: Ctx = Depends(admi
 class AccessIn(BaseModel):
     """What the browser sends to PUT /api/components/{component_id}/access."""
     access: list[WayIn] = Field(default_factory=list, max_length=12)
+
+
+class TagsIn(BaseModel):
+    """What the browser sends to PUT /api/components/{component_id}/tags: every category of the component."""
+    tags: list[str] = Field(default_factory=list, max_length=20)
+
+
+@router.put("/components/{component_id}/tags")
+def set_tags(component_id: str, body: TagsIn, c: Ctx = Depends(admin)):
+    """2.5c, the categories of a component, its line in Environments with them. Admins only.
+
+    Activity: "Categories changed".
+    """
+    from .vault import clean
+
+    x = _component(c, component_id)
+    new, old = clean(body.tags), tags.of(x)
+    add, off = [t for t in new if t not in old], [t for t in old if t not in new]
+    if add or off:
+        tags.put(x, new)
+        for row in tags.lines_of(c.s, x):
+            row.cats = list(dict.fromkeys([*(t for t in row.cats or [] if t not in off), *add]))
+        c.audit("Categories changed", x.name, "; ".join([f"added: {', '.join(add)}"] * bool(add) + [f"removed: {', '.join(off)}"] * bool(off)))
+    return c.done()
 
 
 @router.put("/components/{component_id}/access")

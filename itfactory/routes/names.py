@@ -1,4 +1,4 @@
-"""Categories of servers and accounts, and types of components, each sorted under main names so that menus stay short.
+"""Categories of servers, accounts and components, and types of components, each sorted under main names so that menus stay short.
 
 Servers, accounts and components keep only the name itself. The lists here add the main names and the icons, and keep
 names that nothing uses yet. Renaming a name here renames it everywhere it is used; renaming into an existing one joins them.
@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from .. import tags
 from ..core import Ctx, Stop, admin, get_setting, put_setting
 from ..tables import Account, Element, Server
 
@@ -102,7 +103,7 @@ def used(s, which: str) -> dict[str, int]:
         for kind in s.scalars(select(Element.kind)):
             n[kind] = n.get(kind, 0) + 1
     else:
-        for cats in [*s.scalars(select(Server.cats)), *s.scalars(select(Account.cats))]:
+        for cats in [*s.scalars(select(Server.cats)), *s.scalars(select(Account.cats)), *s.scalars(select(Element.meta["tags"]))]:
             for c in cats or []:
                 n[c] = n.get(c, 0) + 1
     return n
@@ -151,6 +152,7 @@ def _swap(c: Ctx, which: str, old: str, new: str) -> int:
         for x in [*c.s.scalars(select(Server)), *c.s.scalars(select(Account))]:
             if old in (x.cats or []):
                 x.cats, n = list(dict.fromkeys(new if v == old else v for v in x.cats)), n + 1
+        n += tags.renamed(c.s, old, new)  # 2.5c: the components too, and what IT Factory gives by itself
     return n
 
 
@@ -181,6 +183,8 @@ def save_item(which: str, body: ItemIn, c: Ctx = Depends(admin)):
         if other:
             raise Stop(409, f"{other} already exists.")
         items.append(name)
+        if which == "cat":
+            tags.back(c.s, name)
         c.audit(f"{What} added", name, main)
     else:
         if body.orig not in names:
@@ -219,7 +223,7 @@ def save_item(which: str, body: ItemIn, c: Ctx = Depends(admin)):
 def delete_item(which: str, name: str, everywhere: bool = False, c: Ctx = Depends(admin)):
     """Delete item: DELETE /api/names/{which}/items/{name}. Admins only.
 
-    A category in use is deleted only with ?everywhere=true (2.0d): it is taken off its servers and accounts first, which stay.
+    A category in use is deleted only with ?everywhere=true (2.0d): it is taken off its servers, accounts and components first, which stay.
     A component type in use is never deleted: each component needs one.
     """
     which = _which(which)
@@ -230,19 +234,21 @@ def delete_item(which: str, name: str, everywhere: bool = False, c: Ctx = Depend
     L = lists(c.s, which)
     if name not in L["items"] and not n_used:
         raise Stop(404, f"This {what} does not exist.")
-    off = {"servers": 0, "accounts": 0}
+    off = {"servers": 0, "accounts": 0, "components": 0}
     if n_used:
         for key, table in (("servers", Server), ("accounts", Account)):
             for x in c.s.scalars(select(table)):
                 if name in (x.cats or []):
                     x.cats, off[key] = [v for v in x.cats if v != name], off[key] + 1
+    if which == "cat":
+        off["components"] = tags.renamed(c.s, name, "")
     mp, icons = dict(L["map"]), dict(L["icons"])
     mp.pop(name, None)
     icons.pop(name, None)
     put_setting(c.s, "names." + which, {**L, "items": [i for i in L["items"] if i != name], "map": mp, "icons": icons})
     if which == "type":
         _tree_type(c.s, name, None)
-    taken = " and ".join(f"{n} {k[:-1] if n == 1 else k}" for k, n in off.items() if n)
+    taken = ", ".join(f"{n} {k[:-1] if n == 1 else k}" for k, n in off.items() if n)
     c.audit(f"{What} deleted", name, f"taken off {taken}" if taken else "")
     return c.done()
 
