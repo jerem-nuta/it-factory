@@ -5,6 +5,7 @@ import React from 'react';
 import { model } from './levels.js';
 import { linksOf, impact } from './map.js';
 import { dbFacts, dbNames } from './ndb.js';
+import { VolumeGroups } from './volumes.js';
 
 const h = React.createElement;
 const C = {
@@ -803,7 +804,7 @@ function Dialog({ title, sub, onClose, children, label }) {
   );
 }
 
-export function ClusterPage({ c, list, subnets, tab: asked, setTab, close, openVm, loadVms, go, admin, makeComps }) {
+export function ClusterPage({ c, list, subnets, tab: asked, setTab, close, openVm, loadVms, go, admin, makeComps, call }) {
   const tab = TABS.some(([k]) => k === asked) ? asked : 'ov'; // 2.5d: Overview, unless a tab was asked; never an empty page
   const [vms, setVms] = React.useState(null);
   const [tick, setTick] = React.useState([]);
@@ -899,21 +900,8 @@ export function ClusterPage({ c, list, subnets, tab: asked, setTab, close, openV
         )
       : hint(sto.at ? 'No storage container besides its internal ones.' : 'Not read yet: read its Prism Central (Components, its page).');
   }
-  if (tab === 'vg') {
-    const gs = sto.vgs || [];
-    body = gs.length
-      ? h(
-          React.Fragment,
-          null,
-          table(
-            'Volume groups of ' + c.name,
-            ['Volume group', 'Size', 'Disks', 'Shared'],
-            gs.map((x) => [x.name, size(x.size), x.disks === null || x.disks === undefined ? '–' : x.disks, x.share === 'SHARED' ? 'Yes' : 'No']),
-          ),
-          sto.vgn > gs.length ? hint(gs.length + ' of ' + sto.vgn + ' volume groups listed.') : null,
-        )
-      : hint(sto.at ? 'No volume group on this cluster.' : 'Not read yet: read its Prism Central (Components, its page).');
-  }
+  if (tab === 'vg')
+    body = sto.vgn ? h(VolumeGroups, { key: 'vg' + c.id, call, cl: c.id, openVm }) : hint(sto.at ? 'No volume group on this cluster.' : 'Not read yet: read its Prism Central (Components, its page).');
   if (tab === 'net') {
     const ns = subnetsOn(subnets, c.id);
     body = ns.length

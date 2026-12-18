@@ -30,13 +30,12 @@ import httpx
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from . import crypto, osname, tags, tasks, web
+from . import crypto, osname, pace, tags, tasks, web
 from .core import Stop, get_setting, put_setting, record
 from .net import Refused
 from .tables import Account, AccountPassword, Element, Subnet, now
 
 SYSTEM = "vCenter reading"
-VM_DETAIL = 400  # VMs whose cards, disks and guest addresses are read one by one; the others keep their list row
 CVM_NET = ("192.168.5.2", "192.168.5.254")  # the NFS server of a Nutanix cluster on ESXi: its CVM, on the internal network
 SVC = {"management": "Management", "vmotion": "vMotion", "vsan": "vSAN", "faultToleranceLogging": "Fault tolerance", "vSphereReplication": "Replication",
        "vSphereProvisioning": "Provisioning", "vsanWitness": "vSAN witness"}
@@ -86,6 +85,16 @@ def _try(f, default=None):
         return default
 
 
+def _by(get, what: str, dcs: list[dict]) -> list[dict]:
+    """A whole list, of hosts or of networks. 2.5d: a vCenter refuses one that is too long (2,500 hosts, 1,000 networks): then each datacenter is asked."""
+    try:
+        return _list(get, f"/api/vcenter/{what}")
+    except Refused:
+        if not dcs:
+            raise
+        return [x for dc in dcs for x in _list(get, f"/api/vcenter/{what}?datacenters={dc.get('datacenter', '')}")]
+
+
 def _rest(get) -> dict:
     """The inventory from the REST API: clusters with their hosts, standalone hosts, networks, VMs with where they run."""
     st, ver = get("/api/appliance/system/version")
@@ -100,52 +109,65 @@ def _rest(get) -> dict:
                              "drs": bool(cl.get("drs_enabled")), "hosts": [str(h.get("host", "")) for h in members]})
             for h in members:
                 in_cluster[str(h.get("host", ""))] = cid
-    for h in _list(get, "/api/vcenter/host"):
+    for h in _by(get, "host", dcs):
         hid = str(h.get("host", ""))
         hosts[hid] = {"id": hid, "name": str(h.get("name", ""))[:120], "cluster": in_cluster.get(hid, ""), "state": str(h.get("connection_state", "")),
                       "power": str(h.get("power_state", ""))}
-    nets = {str(n.get("network", "")): {"name": str(n.get("name", ""))[:120], "type": str(n.get("type", ""))} for n in _list(get, "/api/vcenter/network")}
-    vms, host_of, gws = {}, {}, {}
-    for hid in hosts:
-        for v in _try(lambda hid=hid: _list(get, f"/api/vcenter/vm?hosts={hid}"), []) or []:
+    nets = {str(n.get("network", "")): {"name": str(n.get("name", ""))[:120], "type": str(n.get("type", ""))} for n in _by(get, "network", dcs)}
+    # 2.5d: the VMs of each host, then the whole list: a vCenter gives 4,000 VMs at most in one answer, and refuses the list beyond
+    rows, host_of = {}, {}
+    for hid, mine in zip(hosts, get.many(lambda i: _try(lambda: _list(get, f"/api/vcenter/vm?hosts={i}")), hosts), strict=True):
+        for v in mine or []:
             host_of[str(v.get("vm", ""))] = hid
-    for v in _list(get, "/api/vcenter/vm"):
-        vid = str(v.get("vm", ""))
+            rows[str(v.get("vm", ""))] = v
+    try:
+        rows |= {str(v.get("vm", "")): v for v in _list(get, "/api/vcenter/vm")}
+    except Refused:
+        if not rows:
+            raise
+    vms = {}
+    for vid, v in rows.items():
         hid = host_of.get(vid, "")
         vms[vid] = {"id": vid, "name": str(v.get("name", ""))[:80], "power": "ON" if v.get("power_state") == "POWERED_ON" else "OFF", "cpu": int(v.get("cpu_count") or 0),
                     "mem": int(v.get("memory_size_MiB") or 0) << 20, "host": hid, "cluster": hosts.get(hid, {}).get("cluster", ""), "nics": [], "disks": [], "os": ""}
-    for vid in sorted(vms, key=lambda i: vms[i]["name"].lower())[:VM_DETAIL]:
-        st, d = get(f"/api/vcenter/vm/{vid}")
-        if st != 200 or not isinstance(d, dict):
-            continue
-        v = vms[vid]
-        v["os"] = str(d.get("guest_OS", ""))[:60]
-        macs = {}
-        for n in (d.get("nics") or {}).values():
-            b = n.get("backing") or {}
-            row = {"net": nets.get(str(b.get("network", "")), {}).get("name", ""), "mac": str(n.get("mac_address", "")).lower(), "ips": []}
-            v["nics"].append(row)
-            macs[row["mac"]] = row
-        for k in (d.get("disks") or {}).values():
-            f = str((k.get("backing") or {}).get("vmdk_file", ""))
-            v["disks"].append([str(k.get("label", ""))[:30], int(k.get("capacity") or 0), f[1:f.find("]")] if f.startswith("[") and "]" in f else "", ""])
-        if v["power"] == "ON":
-            st, ifs = get(f"/api/vcenter/vm/{vid}/guest/networking/interfaces")
-            for i in ifs if st == 200 and isinstance(ifs, list) else []:
-                row = macs.get(str(i.get("mac_address", "")).lower())
-                had = [a for a in ((i.get("ip") or {}).get("ip_addresses") or []) if isinstance(a, dict) and _v4(str(a.get("ip_address", "")))]
-                if row is not None:
-                    row["ips"] = [str(a["ip_address"]) for a in had][:4]
-                    row["nets"] = [n for n in dict.fromkeys(span(str(a["ip_address"]), a.get("prefix_length")) for a in had) if n][:4]  # 2.5a
-            st, who = get(f"/api/vcenter/vm/{vid}/guest/identity")  # 2.5d: VMware Tools say the system that runs, not the one chosen for the VM
-            if st == 200 and isinstance(who, dict):
-                said = str((who.get("full_name") or {}).get("default_message") or who.get("name") or "")[:120]
-                v |= {"os": said or v["os"], "osby": "VMware Tools", "osfam": str(who.get("family") or "")}
-            for name in {r["net"] for r in v["nics"] if r.get("nets") and r["net"] not in gws}:  # 2.5a: one VM of each network says its gateway
-                st, routes = get(f"/api/vcenter/vm/{vid}/guest/networking/routes")
-                default = [x for x in routes if isinstance(x, dict) and not x.get("prefix_length") and _v4(str(x.get("gateway_address")))] if st == 200 and isinstance(routes, list) else []
-                gws[name] = str(default[0]["gateway_address"]) if default else ""
+    get.many(lambda v: _detail(get, v, nets), sorted(vms.values(), key=lambda v: v["name"].lower()))
+    gws: dict[str, str] = {}
+    for v in sorted(vms.values(), key=lambda v: v["name"].lower()):
+        for name in {r["net"] for r in v["nics"] if r.get("nets") and r["net"] not in gws}:  # 2.5a: one VM of each network says its gateway
+            st, routes = get(f"/api/vcenter/vm/{v['id']}/guest/networking/routes")
+            default = [x for x in routes if isinstance(x, dict) and not x.get("prefix_length") and _v4(str(x.get("gateway_address")))] if st == 200 and isinstance(routes, list) else []
+            gws[name] = str(default[0]["gateway_address"]) if default else ""
     return {"version": version, "clusters": clusters, "hosts": list(hosts.values()), "nets": nets, "vms": list(vms.values()), "gws": gws}
+
+
+def _detail(get, v: dict, nets: dict) -> None:
+    """The cards, the disks, the system and the guest addresses of one VM, put in its row. 2.5d: of every VM (the first 400 before), a few at a time."""
+    st, d = get(f"/api/vcenter/vm/{v['id']}")
+    if st != 200 or not isinstance(d, dict):
+        return
+    v["os"] = str(d.get("guest_OS", ""))[:60]
+    macs = {}
+    for n in (d.get("nics") or {}).values():
+        b = n.get("backing") or {}
+        row = {"net": nets.get(str(b.get("network", "")), {}).get("name", ""), "mac": str(n.get("mac_address", "")).lower(), "ips": []}
+        v["nics"].append(row)
+        macs[row["mac"]] = row
+    for k in (d.get("disks") or {}).values():
+        f = str((k.get("backing") or {}).get("vmdk_file", ""))
+        v["disks"].append([str(k.get("label", ""))[:30], int(k.get("capacity") or 0), f[1:f.find("]")] if f.startswith("[") and "]" in f else "", ""])
+    if v["power"] != "ON":
+        return
+    st, ifs = get(f"/api/vcenter/vm/{v['id']}/guest/networking/interfaces")
+    for i in ifs if st == 200 and isinstance(ifs, list) else []:
+        row = macs.get(str(i.get("mac_address", "")).lower())
+        had = [a for a in ((i.get("ip") or {}).get("ip_addresses") or []) if isinstance(a, dict) and _v4(str(a.get("ip_address", "")))]
+        if row is not None:
+            row["ips"] = [str(a["ip_address"]) for a in had][:32]
+            row["nets"] = [n for n in dict.fromkeys(span(str(a["ip_address"]), a.get("prefix_length")) for a in had) if n][:8]  # 2.5a
+    st, who = get(f"/api/vcenter/vm/{v['id']}/guest/identity")  # 2.5d: VMware Tools say the system that runs, not the one chosen for the VM
+    if st == 200 and isinstance(who, dict):
+        said = str((who.get("full_name") or {}).get("default_message") or who.get("name") or "")[:120]
+        v |= {"os": said or v["os"], "osby": "VMware Tools", "osfam": str(who.get("family") or "")}
 
 
 def _v4(a: str) -> bool:
@@ -292,19 +314,16 @@ def read(url: str, login: str, password: str, cas: str) -> dict:
     """Read one vCenter. Gives the inventory in a shape that does not depend on the API, with how long it took and how many calls."""
     web.check_target(url)
     base = url.rstrip("/")
-    t0, calls = time.monotonic(), [0]
+    t0 = time.monotonic()
     try:
         with web.client(cas, timeout=30) as c:
             st, tok = fetch(c, base, "/api/session", method="POST", auth=httpx.BasicAuth(login, password))
-            calls[0] += 1
             if st == 401:
                 raise Refused("vCenter refused the user name or the password.")
             if st not in (200, 201) or not isinstance(tok, str):
                 raise Refused(f"This does not answer like vCenter 7 or 8 (/api/session): {st}.")
 
-            def get(path: str):
-                calls[0] += 1
-                return fetch(c, base, path, tok)
+            get = pace.Calls(lambda path, _body: fetch(c, base, path, tok))
             try:
                 got = _rest(get)
             finally:
@@ -316,7 +335,7 @@ def read(url: str, login: str, password: str, cas: str) -> dict:
     except Refused as e:
         got["ws"], got["wsErr"] = {"hosts": {}, "dvs": [], "clusters": {}}, str(e)
     got["version"] = built(got["ws"].get("about") or {}) or got.get("version", "")  # the appliance API wants more rights than Read-only
-    return got | {"took": round(time.monotonic() - t0, 1), "calls": calls[0]}
+    return got | {"took": round(time.monotonic() - t0, 1), "calls": get.n + 1}
 
 
 def built(x: dict) -> str:
@@ -403,7 +422,7 @@ def inventory(got: dict) -> dict:
         x = ws.get("clusters", {}).get(cl["id"], {})
         mine = [h for h in hosts if h["cluster"] == cl["id"]]
         kind = storage_kind(x.get("ds", [])) or ("Nutanix (AOS)" if mine and all(h["cvm"] for h in mine) else "")
-        clusters.append(cl | {"storage": kind, "ds": x.get("ds", [])[:40], "vms": sum(1 for v in got["vms"] if v["cluster"] == cl["id"]), "hosts": [h["id"] for h in mine]})
+        clusters.append(cl | {"storage": kind, "ds": x.get("ds", []), "vms": sum(1 for v in got["vms"] if v["cluster"] == cl["id"]), "hosts": [h["id"] for h in mine]})
     dvs = [{k: d[k] for k in ("name", "mtu", "version", "uplinks")} | {"hosts": len(d["hosts"])} for d in ws.get("dvs", [])]
     return {"version": got.get("version", ""), "clusters": clusters, "hosts": hosts, "dvs": dvs, "pgs": portgroups(got), "wsErr": got.get("wsErr", "")}
 
@@ -470,7 +489,7 @@ def keep(s, vc: Element, got: dict, when: str) -> list[str]:
                 sub = by_vlan.get(str(g.get("vlan"))) if g.get("vlan") not in (None, 0) else None
                 nics.append({"name": n["net"], "vlan": str(g.get("vlan") or ""), "cidr": sub.cidr if sub else "", "type": "Port group", "ips": n["ips"], "sw": g.get("sw", "")})
             host = next((h["name"] for h in inv["hosts"] if h["id"] == v["host"]), "")
-            rows.append({"n": v["name"], "p": v["power"], "h": "ESXi", "cpu": v["cpu"], "mem": v["mem"], "ips": [a for n in v["nics"] for a in n["ips"]][:8], "o": "", "pj": "",
+            rows.append({"n": v["name"], "p": v["power"], "h": "ESXi", "cpu": v["cpu"], "mem": v["mem"], "ips": [a for n in v["nics"] for a in n["ips"]][:64], "o": "", "pj": "",
                          "subs": [{k: n[k] for k in ("name", "vlan", "cidr", "type")} for n in nics], "id": v["id"], "cats": [], "host": host, "nics": nics,
                          "d": v["disks"], **osname.kept(v["os"], v.get("osby") or "declared", v.get("osfam", ""))})
         put_setting(s, f"vms:{e.id}", {"at": when, "pc": vc.name, "cluster": cl["name"], "vms": rows, "from": "vCenter"})

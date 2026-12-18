@@ -27,6 +27,11 @@
    "headers": [],
    "query": []
   },
+  "DELETE volumes config/volume-groups/{extId}": {
+   "body": "",
+   "headers": [],
+   "query": []
+  },
   "GET clustermgmt config/clusters": {
    "body": "",
    "headers": [],
@@ -163,6 +168,53 @@
    "body": "",
    "headers": [],
    "query": []
+  },
+  "GET volumes config/volume-groups": {
+   "body": "",
+   "headers": [],
+   "query": [
+    "$expand",
+    "$filter",
+    "$limit",
+    "$orderby",
+    "$page",
+    "$select"
+   ]
+  },
+  "GET volumes config/volume-groups/{extId}": {
+   "body": "",
+   "headers": [],
+   "query": []
+  },
+  "GET volumes config/volume-groups/{volumeGroupExtId}/category-associations": {
+   "body": "",
+   "headers": [],
+   "query": [
+    "$limit",
+    "$page"
+   ]
+  },
+  "GET volumes config/volume-groups/{volumeGroupExtId}/external-iscsi-attachments": {
+   "body": "",
+   "headers": [],
+   "query": [
+    "$expand",
+    "$filter",
+    "$limit",
+    "$orderby",
+    "$page",
+    "$select"
+   ]
+  },
+  "GET volumes config/volume-groups/{volumeGroupExtId}/vm-attachments": {
+   "body": "",
+   "headers": [],
+   "query": [
+    "$filter",
+    "$limit",
+    "$orderby",
+    "$page"
+   ]
   },
   "POST clustermgmt config/storage-containers": {
    "body": "clustermgmt.v4.config.StorageContainer",
@@ -1524,6 +1576,7 @@
   "microseg": "v4.0",
   "networking": "v4.0",
   "prism": "v4.0",
-  "vmm": "v4.0"
+  "vmm": "v4.0",
+  "volumes": "v4.0"
  }
 }

@@ -101,7 +101,8 @@ def test_each_cluster_keeps_its_capacity_storage_and_vms(admin, user, inv):
     sto = anna["meta"]["sto"]
     assert [(x["name"], x["max"], x["used"], x["internal"]) for x in sto["containers"]] == [("default-container", 20000 * GB, 1200 * GB, False),
                                                                                          ("NutanixManagementShare", None, None, True)]
-    assert sto["vgs"] == [{"name": "pvc-1234", "size": 60 * GB, "disks": 2, "share": "SHARED"}] and sto["vgn"] == 1
+    assert sto["vgn"] == 1 and "vgs" not in sto  # 2.5d: the volume groups have an address of their own
+    assert [(x["name"], x["size"], x["disks"], x["share"]) for x in admin.get(f"/api/clusters/{anna['id']}/vgs").json()["rows"]] == [("pvc-1234", 60 * GB, 2, "SHARED")]
     got = user.get(f"/api/clusters/{anna['id']}/vms").json()
     assert got["pc"] == "pc01" and [v["n"] for v in got["vms"]] == ["db-01", "web-01"]
     web01 = got["vms"][1]

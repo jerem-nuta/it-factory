@@ -46,9 +46,15 @@ function read(rec, path, query) {
       words = (p.get('q') || '').trim().toLowerCase().split(/\s+/).filter(Boolean),
       rows = vms.body.rows.filter((v) => {
         const text = [v.n, v.ip, v.cl, v.app, v.tier, ...[...v.sec, ...v.pp, ...v.plan].map((x) => x.name)].join(' ').toLowerCase();
-        return (!p.get('pc') || v.pc === p.get('pc')) && (!p.get('cl') || v.clId === p.get('cl')) && (p.get('none') !== 'true' || !v.sec.length) && words.every((w) => text.includes(w));
+        return (
+          (!p.get('pc') || v.pc === p.get('pc')) &&
+          (!p.get('cl') || v.clId === p.get('cl')) &&
+          (p.get('none') !== 'true' || !v.sec.length) &&
+          (p.get('some') !== 'true' || v.sec.length + v.pp.length + v.plan.length > 0) &&
+          words.every((w) => text.includes(w))
+        );
       });
-    return answer(200, { rows, n: rows.length });
+    return answer(200, { rows: rows.slice(0, +p.get('limit') || 100), n: rows.length });
   }
   const dir = rec[Object.keys(rec).find((k) => /^GET \/api\/dirs\/[^/]+\/groups\?q=$/.test(k))];
   if (path === '/api/maint-admins/groups' && dir) {
@@ -105,9 +111,34 @@ function cleaned(rec, b) {
   if (!parts.length || parts.some((x) => !x)) return answer(409, { error: 'Not in the demo: choose another one.' });
   const one = parts[0],
     n = parts.length,
-    all = (k) => parts.flatMap((x) => x[k] || []);
-  const many = n > 1 ? { title: 'Delete ' + n + ' things', typed: 'delete ' + n, steps: all('steps'), checks: all('checks'), errors: all('errors'), info: { ...one.info, many: true } } : {};
-  return answer(200, { ...one, ...many, at: new Date().toISOString() });
+    all = (k) => [...new Set(parts.flatMap((x) => x[k] || []))];
+  if (n === 1) return answer(200, { ...one, at: new Date().toISOString() });
+  // several, as itopsclean.clean says them: one line for all that is fine, and each warning with the name of what it is about
+  const said = parts.flatMap((x) => (x.checks || []).filter((c) => c[0] !== 'ok').map((c) => [c[0], x.info.typed + ' on ' + x.place + ': ' + c[1]])),
+    data = parts.filter((x) => x.info.kept.startsWith('Its data')).length,
+    again = 'heir settings stay in the change: Create it again makes them again.';
+  return answer(200, {
+    ...one,
+    title: 'Delete ' + n + ' things',
+    typed: 'delete ' + n,
+    steps: parts.flatMap((x) => x.steps || []),
+    checks: [['ok', 'All of them are still there, and nothing uses them'], ...said],
+    errors: all('errors'),
+    envs: all('envs'),
+    gateIn: all('gateIn'),
+    gate: parts.some((x) => x.gate),
+    info: {
+      typed: 'delete ' + n,
+      many: true,
+      kept:
+        data === n
+          ? 'Their data goes with them, and nothing can create them again.'
+          : data
+            ? 'The data of a volume group goes with it, and nothing can create it again. For the others, t' + again
+            : 'T' + again,
+    },
+    at: new Date().toISOString(),
+  });
 }
 function look(rec, b) {
   if (b.op === 'clean') return cleaned(rec, b);

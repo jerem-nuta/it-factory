@@ -22,6 +22,7 @@ from collections import Counter
 from sqlalchemy import select
 
 from .core import Ctx, Stop, get_setting, put_setting
+from .prism import UUID
 from .tables import SecSource, Team, now
 
 SYSTEM = {"kube-system", "kube-public", "kube-node-lease"}
@@ -180,6 +181,13 @@ def inventory(raw: dict) -> dict:
                         "pending": sum(1 for c in pvcs if (c.get("spec") or {}).get("storageClassName") == name and (c.get("status") or {}).get("phase") == "Pending")})
     pending = [{"ns": _meta(c).get("namespace", ""), "name": _meta(c).get("name", ""), "class": (c.get("spec") or {}).get("storageClassName") or ""}
                for c in pvcs if (c.get("status") or {}).get("phase") == "Pending"][:50]
+    vols = None if raw.get("pvs") is None else []  # 2.5d: the volumes on Nutanix, with their claim: who uses which volume group (volumes.py)
+    for pv in pvs:
+        sp = pv.get("spec") or {}
+        csi, claim = sp.get("csi") or {}, sp.get("claimRef") or {}
+        if "nutanix" in str(csi.get("driver") or "").lower():
+            at = UUID.findall(str(csi.get("volumeHandle") or "").lower())  # NutanixVolumes-<the uuid of the volume group>
+            vols.append({"n": _meta(pv).get("name", ""), "vg": at[-1] if at else "", "ns": claim.get("namespace", ""), "c": claim.get("name", ""), "st": (pv.get("status") or {}).get("phase") or ""})
     services = []
     for sv in raw.get("services") or []:
         m, spec = _meta(sv), sv.get("spec") or {}
@@ -196,7 +204,7 @@ def inventory(raw: dict) -> dict:
         p.pop("labels", None)
     return {"at": now().isoformat(timespec="minutes"), "version": versions.most_common(1)[0][0] if versions else "",
             "nodes": nodes, "pods": pods, "services": services, "namespaces": namespaces,
-            "classes": classes, "pending": pending, "drivers": sorted(_meta(d).get("name", "") for d in raw.get("csidrivers") or []),
+            "classes": classes, "pending": pending, "vols": vols, "drivers": sorted(_meta(d).get("name", "") for d in raw.get("csidrivers") or []),
             "cni": _cni(raw), "kube": kube["ip"] if kube else "",
             "read": {k: raw.get(k) is not None for k in ("nodes", "node_metrics", "pvs", "pvcs", "classes", "csidrivers")}}
 

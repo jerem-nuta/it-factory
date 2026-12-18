@@ -129,6 +129,25 @@ const hms = (iso) => {
   return isNaN(t) ? '' : hm(t) + ':' + String(t.getSeconds()).padStart(2, '0');
 };
 
+const LONG = 200;
+// the first lines of a long list, then the others by 200 or all at once. draw(lines) gives the table
+export function Long({ rows, draw, btn, row, muted }) {
+  const [n, setN] = React.useState(LONG);
+  return h(
+    'div',
+    { style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 } },
+    draw(rows.slice(0, n)),
+    rows.length > n
+      ? row(
+          10,
+          h('div', { role: 'status' }, muted(n.toLocaleString('en') + ' of ' + rows.length.toLocaleString('en') + ' shown.')),
+          btn('Show 200 more', () => setN(n + LONG), { small: true }),
+          btn('Show all', () => setN(rows.length), { small: true }),
+        )
+      : null,
+  );
+}
+
 export function kit(C) {
   const row = (gap, ...kids) => h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap } }, ...kids);
   const TONE = { plain: [C.line, '#fff'], soft: [C.line, C.tint], blue: [C.blueLine, '#f3f6ff'], amber: [C.amberLine, '#fffaf0'], red: ['#e7a9a4', '#fff7f6'] };
@@ -318,7 +337,10 @@ export function kit(C) {
         ),
       ),
     );
-  const table = (aria, cols, rows, min) =>
+  // 2.5d: a long table shows its first lines, how many there are, and the others when asked: nothing is left out without saying it
+  // most: the lines shown at once, for a list that says itself how many are left
+  const table = (aria, cols, rows, min, most = LONG) => (rows.length > most ? h(Long, { rows, draw: (some) => lines(aria, cols, some, min), btn, row, muted }) : lines(aria, cols, rows, min));
+  const lines = (aria, cols, rows, min) =>
     h(
       'div',
       { style: { overflowX: 'auto', border: '1px solid ' + C.line, borderRadius: 14 } },

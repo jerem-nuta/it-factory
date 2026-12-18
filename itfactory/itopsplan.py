@@ -60,6 +60,14 @@ def size(b: float) -> str:
     return f"{b / TIB:.1f} TiB" if b >= TIB else f"{b / GIB:,.0f} GiB"
 
 
+def most(xs, n: int, what: str) -> list:
+    """The things chosen, refused when there are too many for one change. 2.5d: a change never leaves some of them out without saying it."""
+    xs = list(xs or [])
+    if len(xs) > n:
+        raise Stop(400, f"{len(xs):,} {what} chosen: {n} at most in one change. Do it in several.")
+    return xs
+
+
 def finds(by: list[str]) -> str:
     """What by_name() gives, in a sentence: Kubernetes finds it by its name (3 nodes of the Kubernetes cluster nkp-prod)."""
     who = [w for w, is_ in (("Kubernetes", False), ("NDB", True)) if any(("NDB " in x) == is_ for x in by)]
@@ -172,13 +180,27 @@ class Lab(dr.Lab):
         return [(pc, p) for p in self.pps(pc) if set(p.get("cats") or []) & set(v.get("cats") or [])] if pc is not None else []
 
     def planned_by(self, e: Element, v: dict) -> list[tuple[Element, dict]]:
-        """The recovery plans that start a VM."""
-        return [(pc, p) for pc, p in self.plans() if any(y is v for _x, y, _i in dr.members(self, p, [e]))]
+        """The recovery plans that start a VM. 2.5d: the VMs of each plan are found once, for a list of thousands of VMs."""
+        if not hasattr(self, "_planned"):
+            self._planned = {}
+            for pc, p in self.plans():
+                for x, y, _i in dr.members(self, p, []):
+                    self._planned.setdefault((x.id, y.get("id") or y["n"]), []).append((pc, p))
+        return self._planned.get((e.id, v.get("id") or v["n"]), [])
 
     def source_pc(self, p) -> Element | None:
         """The Prism Central of a Flow policy."""
         src = self.sec.sources.get(p.source)
         return self.pcs.get(src.ref) if src is not None else None
+
+    @property
+    def volumes(self):
+        """2.5d: the volume groups, and who uses each one (volumes.Volumes)."""
+        if not hasattr(self, "_volumes"):
+            from . import volumes
+
+            self._volumes = volumes.of(self.w)
+        return self._volumes
 
     def boxes(self, e: Element) -> list[dict]:
         """The storage containers of a cluster, without those Prism keeps for itself."""
@@ -423,7 +445,7 @@ def names(c: Ctx, body: dict) -> Plan:
         raise Stop(400, "Tick at least one VLAN.")
     live: dict[str, list] = {}
     locks = get_setting(c.s, LOCKS, {}).get("locks") or {}
-    for x in picks[:300]:
+    for x in most(picks, 300, "names"):
         net = next((n for n in lab.nets.get(str(x.get("pc")), []) if n["id"] == x.get("id")), None)
         pc = lab.pcs.get(str(x.get("pc")))
         if net is None or pc is None:
@@ -655,7 +677,7 @@ def container(c: Ctx, body: dict) -> Plan:
         *([f"{size(res)} kept for it"] if res else []),
     ]
     where = []
-    for cid in list(dict.fromkeys(body["clusters"]))[:20]:
+    for cid in most(dict.fromkeys(body["clusters"]), 20, "clusters"):
         e = lab.cluster(str(cid))
         pc = lab.pc_of(e)
         cap = (e.meta or {}).get("cap") or {}
@@ -761,7 +783,7 @@ def _by_range(lab: Lab, rows: list[dict]) -> list[dict]:
 def _rules(p: Plan, body: dict, cat: str, tiers: set[str]) -> list[dict]:
     """The rules ticked or typed, checked: {"dir", "tier", "cats" | "net" | any, "ports"}."""
     out = []
-    for r in (body.get("rules") or [])[:200]:
+    for r in most(body.get("rules"), 200, "rules"):
         tier = str(r.get("tier") or "")
         if tier and tier not in tiers:
             raise Stop(400, f"No VM ticked has {tier}.")
@@ -808,7 +830,7 @@ def policy(c: Ctx, body: dict) -> Plan:
     if pc is None:
         raise Stop(400, "Choose the Prism Central where the VMs run.")
     vms = []
-    for x in (body.get("vms") or [])[:500]:
+    for x in most(body.get("vms"), 500, "VMs"):
         e, v = lab.vm(str(x.get("ref")))
         if lab.pc_of(e) is not pc:
             raise Stop(400, f"{v['n']} does not run on {pc.name}.")
@@ -907,7 +929,7 @@ def protect(c: Ctx, body: dict) -> Plan:
     name = str(body.get("name") or "").strip()
     if not dr.NAME.match(name):
         raise Stop(400, "A name of 3 to 63 small letters, digits or dashes, such as pp-payroll.")
-    vms = [lab.vm(str(r)) for r in (body.get("vms") or [])[:500]]
+    vms = [lab.vm(str(r)) for r in most(body.get("vms"), 500, "VMs")]
     if not vms:
         raise Stop(400, "Pick at least one VM.")
     src = vms[0][0]
@@ -1209,7 +1231,7 @@ def out(c: Ctx, body: dict) -> Plan:
     lab = Lab(c)
     p = Plan(lab, "out")
     rows, lost, leave_pp, leave_plan = [], [], {}, {}
-    for x in (body.get("out") or [])[:300]:
+    for x in most(body.get("out"), 300, "VMs"):
         e, v = lab.vm(str(x.get("ref")))
         pc = lab.pc_of(e)
         mine = set(v.get("cats") or [])
@@ -1338,7 +1360,7 @@ def delete(c: Ctx, body: dict) -> Plan:
     if not items:
         raise Stop(400, "Choose which one.")
     names_, where, uses = [], [], p.info.setdefault("uses", [])
-    for it in items[:20]:
+    for it in most(items, 20, "places"):
         pc = lab.pcs.get(str(it.get("pc")))
         if pc is None:
             raise Stop(400, "This Prism Central is not in Components.")
@@ -1433,6 +1455,46 @@ def _del_box(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
         where=e.name,
     )
     return x["name"], e.name
+
+
+def _del_vg(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
+    """2.5d: a volume group that nothing uses, with its data. From Clean up only: one that is used, or that IT Factory cannot be sure of, stays."""
+    e, g = next(((e, g) for e in lab.clusters_of(pc) for g in lab.volumes.kept(e).get("rows") or [] if g["id"] == i), (None, None))
+    if e is None:
+        raise Stop(409, "This volume group is not in the last reading any more.")
+    p.envs.add(lab.env(e))
+    x = lab.volumes.look(e, g)
+    if x["state"] == "used":
+        p.bad(f"{words([b['n'] for b in x['by']][:5])}{' and others' if len(x['by']) > 5 else ''} {'uses' if len(x['by']) == 1 else 'use'} it.")
+    elif x["state"] != "free":
+        p.bad(x["why"] + ".")
+
+    def look(get):
+        doc, _ = prismwrite.read(get, "vg", i)
+        vms, clients = prismwrite.vg_users(get, i, doc)
+        if vms or clients:
+            p.bad(f"On {e.name}, {itops._linked(len(vms), clients)} connected to it now.")
+        had = prismwrite.vg_cats(get, i)
+        for q in lab.pps(pc):
+            if had & {c for c, name in lab.cats(pc).items() if name in (q.get("cats") or [])}:
+                p.bad(f"The protection policy {q['name']} copies it.")
+        return True
+
+    if not p.errors and p.ask(pc, look) and not p.errors:
+        p.ok("No VM and no iSCSI client is connected to it, and no protection policy copies it")
+    p.warn(f"Its data is deleted with it{f': {size(g["size"])}' if g.get('size') else ''}. Nothing can create it again.")
+    p.step(
+        f"Delete {g['name']} on {e.name}",
+        (f"{n_of(g['disks'], 'disk')}, {size(g['size'] or 0)}, with the data." if g.get("disks") else "With its data."),
+        "delete",
+        gate=True,
+        pc=pc.id,
+        what="vg",
+        id=i,
+        name=g["name"],
+        where=e.name,
+    )
+    return g["name"], e.name
 
 
 def _del_policy(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
@@ -1732,8 +1794,8 @@ def vm_row(lab: Lab, ref: str, e: Element, v: dict) -> dict:
     }
 
 
-def find_vms(c: Ctx, q: str = "", pc: str = "", cl: str = "", none: bool = False, limit: int = 100) -> dict:
-    """VMs for the forms, by name, address, category, policy or plan: the first 100, and how many there are."""
+def find_vms(c: Ctx, q: str = "", pc: str = "", cl: str = "", none: bool = False, some: bool = False, limit: int = 100) -> dict:
+    """VMs for the forms, by name, address, category, policy or plan: the first ones, and how many there are. none: in no security policy; some: in a policy or a plan (2.5d)."""
     lab = Lab(c)
     q, rows, n = q.strip().lower(), [], 0
     for k, e, v in sorted(lab.vms_of(), key=lambda x: x[2]["n"].lower()):
@@ -1741,7 +1803,7 @@ def find_vms(c: Ctx, q: str = "", pc: str = "", cl: str = "", none: bool = False
         if at is None or e.kind != prism.NX["AHV"][0] or (pc and at.id != pc) or (cl and e.id != cl):
             continue
         sec, pps, plans = lab.policies(v), lab.protected_by(e, v), lab.planned_by(e, v)
-        if none and sec:
+        if (none and sec) or (some and not (sec or pps or plans)):
             continue
         text = " ".join([v["n"], *(v.get("ips") or []), *(v.get("cats") or []), e.name, *[x.name for x in sec], *[x["name"] for _pc, x in pps], *[x["name"] for _at, x in plans]]).lower()
         if q and any(w not in text for w in q.split()):

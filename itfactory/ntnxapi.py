@@ -17,7 +17,7 @@ import re
 from .net import Refused
 
 TESTED, FAMILY = "v4.0", "v4"
-AREAS = ("networking", "clustermgmt", "vmm", "prism", "microseg", "datapolicies")
+AREAS = ("networking", "clustermgmt", "vmm", "prism", "microseg", "datapolicies", "volumes")
 CALLS = (  # method, area, the address after the version
     ("GET", "networking", "config/subnets"), ("GET", "networking", "config/subnets/{extId}"), ("GET", "networking", "config/subnets/{subnetExtId}/vnics"),
     ("POST", "networking", "config/subnets"), ("PUT", "networking", "config/subnets/{extId}"), ("DELETE", "networking", "config/subnets/{extId}"),
@@ -31,11 +31,15 @@ CALLS = (  # method, area, the address after the version
     ("GET", "microseg", "config/policies"), ("GET", "microseg", "config/policies/{extId}"), ("POST", "microseg", "config/policies"), ("PUT", "microseg", "config/policies/{extId}"),
     ("DELETE", "microseg", "config/policies/{extId}"),
     ("GET", "datapolicies", "config/protection-policies"), ("GET", "datapolicies", "config/protection-policies/{extId}"), ("POST", "datapolicies", "config/protection-policies"),
-    ("PUT", "datapolicies", "config/protection-policies/{extId}"), ("DELETE", "datapolicies", "config/protection-policies/{extId}"))
+    ("PUT", "datapolicies", "config/protection-policies/{extId}"), ("DELETE", "datapolicies", "config/protection-policies/{extId}"),
+    # 2.5d: the volume groups that nothing uses (Clean up)
+    ("GET", "volumes", "config/volume-groups"), ("GET", "volumes", "config/volume-groups/{extId}"), ("GET", "volumes", "config/volume-groups/{volumeGroupExtId}/vm-attachments"),
+    ("GET", "volumes", "config/volume-groups/{volumeGroupExtId}/external-iscsi-attachments"), ("GET", "volumes", "config/volume-groups/{volumeGroupExtId}/category-associations"),
+    ("DELETE", "volumes", "config/volume-groups/{extId}"))
 ADDRESS = re.compile(r"^/api/([a-z]+)/v4\.0/(.*)$", re.S)
 NUMBER = re.compile(r"^v(\d+)\.(\d+)(?:\.([ab]\d+))?$")
 PROBE = {"networking": "config/subnets", "clustermgmt": "config/clusters", "vmm": "ahv/config/vms", "prism": "config/categories", "microseg": "config/policies",
-         "datapolicies": "config/protection-policies"}
+         "datapolicies": "config/protection-policies", "volumes": "config/volume-groups"}
 
 
 def asked(get, area: str) -> str:

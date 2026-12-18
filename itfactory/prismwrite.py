@@ -65,8 +65,10 @@ LISTS = {
     "policy": "microseg/v4.0/config/policies",
     "protect": "datapolicies/v4.0/config/protection-policies",
     "category": "prism/v4.0/config/categories",
+    "vg": "volumes/v4.0/config/volume-groups",
 }
-WORD = {"subnet": "the subnet", "container": "the storage container", "policy": "the security policy", "protect": "the protection policy", "category": "the category", "plan": "the recovery plan"}
+WORD = {"subnet": "the subnet", "container": "the storage container", "policy": "the security policy", "protect": "the protection policy", "category": "the category", "plan": "the recovery plan",
+        "vg": "the volume group"}
 done = lambda detail="", **more: {"state": "done", "detail": detail, **more}  # noqa: E731
 exists = lambda detail="", **more: {"state": "exists", "detail": detail, **more}  # noqa: E731
 failed = lambda detail: {"state": "failed", "detail": detail}  # noqa: E731
@@ -184,6 +186,35 @@ def make(get, kind: str, doc: dict, headers: dict | None = None) -> dict:
     if kind == "category":
         return done(ext=str((ans.get("data") or {}).get("extId") or ""))
     return follow(get, ans)
+
+
+# ---------- volume groups (2.5d)
+
+def vg_users(get, ext: str, doc: dict) -> tuple[set[str], int]:
+    """What is connected to a volume group right now: the uuids of the VMs, and how many iSCSI clients.
+
+    A Prism Central says it in the volume group itself since v4.1, and in two lists. One that says it nowhere raises: not known is not "nothing".
+    """
+    vms, clients, said = set(), set(), "attachments" in doc
+    for x in doc.get("attachments") or []:
+        x = x.get("attachment") if isinstance(x, dict) and isinstance(x.get("attachment"), dict) else x
+        if isinstance(x, dict):
+            (clients if "iscsi" in str(x.get("$objectType") or "").lower() or x.get("clusterReference") else vms).add(str(x.get("extId") or "?"))
+    for part, found in (("vm-attachments", vms), ("external-iscsi-attachments", clients)):
+        st, ans, _ = get("GET", f"/api/{LISTS['vg']}/{ext}/{part}?$limit=100")
+        if st == 200:
+            found |= {str(x.get("extId") or "?") for x in ans.get("data") or [] if isinstance(x, dict)}
+        elif not said:
+            raise Refused(why(st, ans, "look for what is connected to the volume group"))
+    return vms, len(clients)
+
+
+def vg_cats(get, ext: str) -> set[str]:
+    """The categories of a volume group: a protection policy copies it by them."""
+    st, ans, _ = get("GET", f"/api/{LISTS['vg']}/{ext}/category-associations?$limit=100")
+    if st != 200:
+        raise Refused(why(st, ans, "read the categories of the volume group"))
+    return {str(x.get("extId") or "") for x in ans.get("data") or [] if isinstance(x, dict)}
 
 
 # ---------- subnets

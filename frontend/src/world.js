@@ -1583,6 +1583,7 @@ export function WorldMap({ call, admin, nav, setNav, openVm, openCl }) {
                   'div',
                   { role: 'list', 'aria-label': 'Databases', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
                   h('strong', null, nOf(c.details.ndb.length, 'database', 'databases')),
+                  c.details.ndb.length > 40 ? h('p', { className: 'wm-muted', style: { margin: 0 } }, 'The first 40 here. Its page lists them all.') : null,
                   c.details.ndb
                     .slice(0, 40)
                     .map((x) =>

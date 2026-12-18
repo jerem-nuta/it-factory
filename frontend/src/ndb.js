@@ -150,7 +150,7 @@ export function NdbServers({ comp, call, openVm }) {
             ['Databases', 36],
             ['State', 12],
           ],
-          rows.slice(0, 300).map((r) => ({
+          rows.map((r) => ({
             key: r.id,
             cells: [
               h(React.Fragment, null, r.name, U.sub([r.engine, r.ips.join(', ')].filter(Boolean).join(' · '))),
@@ -188,7 +188,6 @@ export function NdbServers({ comp, call, openVm }) {
           760,
         )
       : U.muted('NDB gave no DB server.'),
-    rows.length > 300 ? U.muted('The first 300 of ' + rows.length + ': type a name.', 14) : null,
     d.loose.length ? U.muted('On no DB server: ' + d.loose.map((x) => x.name + ' (' + x.engine + ')').join(', ') + '.', 14) : null,
   );
 }

@@ -936,9 +936,7 @@ function SourcesTab({ call, toast, rev, bump }) {
           ],
         ],
       }),
-      muted(
-        "At each automatic scan (Network, Scans) or with Read now. GET only, over HTTPS checked with the published CAs or the cluster's own CA. A source that fails never stops the others.",
-      ),
+      muted("At each automatic scan (Network, Scans) or with Read now. GET only, over HTTPS checked with the published CAs or the cluster's own CA. A source that fails never stops the others."),
     ),
     h(K8sAdd, { call, toast, d, bump }),
     card(

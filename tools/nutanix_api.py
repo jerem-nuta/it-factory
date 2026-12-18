@@ -3,7 +3,7 @@ r"""Read Nutanix's own Python packages and say what the calls of IT Factory look
 On a PC with the internet (the packages are read as text, nothing of them is run or installed):
 
     mkdir -p /tmp/nutanix && pip download --no-deps -d /tmp/nutanix ntnx-networking-py-client ntnx-clustermgmt-py-client ntnx-vmm-py-client \
-        ntnx-prism-py-client ntnx-microseg-py-client ntnx-datapolicies-py-client
+        ntnx-prism-py-client ntnx-microseg-py-client ntnx-datapolicies-py-client ntnx-volumes-py-client
     python3 tools/nutanix_api.py /tmp/nutanix             what these packages change for IT Factory, or "nothing changed"
     python3 tools/nutanix_api.py /tmp/nutanix --write     keep them as the reference of the tests: tests/nutanix-v4.json
 

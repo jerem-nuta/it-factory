@@ -77,7 +77,7 @@ def test_vms_keep_their_categories_disks_host_and_cards(admin, lab):
     anna = base.el(admin, "anna")
     web01 = next(v for v in admin.get(f"/api/clusters/{anna['id']}/vms").json()["vms"] if v["n"] == "web-01")
     assert web01["id"] == "v1" and web01["cats"] == ["AppType: Web", "Environment: Production"]
-    assert web01["d"] == [["scsi.0", 40 * GB, "default-container", ""], ["scsi.1", 100 * GB, "default-container", ""], ["scsi.9", 0, "", "pvc-1234"]]
+    assert web01["d"] == [["scsi.0", 40 * GB, "default-container", ""], ["scsi.1", 100 * GB, "default-container", ""], ["scsi.9", 0, "", "pvc-1234", "g1"]]
     assert web01["nics"] == [{"name": "vm-120", "vlan": "120", "cidr": "10.120.0.0/24", "type": "VLAN", "ips": ["10.120.0.11"]}]
     prot = anna["meta"]["prot"]
     assert prot["pds"] == [{"name": "pd-db", "on": True, "vms": ["db-01"], "every": "every 4 hours", "to": ["dr-site"]}]  # metro: not a protection domain to list

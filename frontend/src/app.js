@@ -17,6 +17,7 @@ import { StorageView, BackupsView } from './stores.js';
 import { SecurityView } from './security.js';
 import { VcenterSetup, PortGroupsView } from './vcenter.js';
 import { NdbServers, NdbSetup } from './ndb.js';
+import { ReadLists, VolumeGroups } from './volumes.js';
 import { BusinessView } from './business.js';
 import { BreakGlassView } from './breakglass.js';
 import { KeysView, ReadonlyAsks, ReadonlyServers, LockedPage, roBanner } from './keys.js';
@@ -2852,6 +2853,7 @@ class Groups extends Base {
         };
       }),
       noGroups: !s.loading && !s.gErr && shown.length === 0,
+      moreGroups: shown.length > 200 ? 'The first 200 of ' + shown.length.toLocaleString('en') + ' groups. Type a part of the name, or choose a folder, to see the others.' : '',
       noText: !S.dirs.length ? 'Add a directory first.' : s.sso ? 'Type the name of a group above.' : 'No group matches. Try another folder or directory.',
       hasSel: !!sel,
       selName: sel ? sel.n : '',
@@ -4686,13 +4688,11 @@ class Network extends Base {
           (isV4(q) && ip2n(q) >= cidrOf(k.cidr).lo && ip2n(q) <= cidrOf(k.cidr).hi),
       );
       const hits = q
-        ? all
-            .flatMap((k) =>
-              k.ips
-                .filter((i) => [i.ip, i.fqdn, i.host, i.fn, i.owner].join(' ').toLowerCase().includes(q))
-                .map((i) => ({ ip: i.ip, name: recName(i), fn: i.fn, owner: i.owner === me() ? 'You' : short(i.owner), open: () => this.open(k, i.ip) })),
-            )
-            .slice(0, 20)
+        ? all.flatMap((k) =>
+            k.ips
+              .filter((i) => [i.ip, i.fqdn, i.host, i.fn, i.owner].join(' ').toLowerCase().includes(q))
+              .map((i) => ({ ip: i.ip, name: recName(i), fn: i.fn, owner: i.owner === me() ? 'You' : short(i.owner), open: () => this.open(k, i.ip) })),
+          )
         : [];
       const nview = S.netView || 'vlan',
         only = (S.vlans || []).filter((v) => !q || ('vlan ' + v.vlan + ' ' + v.names.map((a) => a.name + ' ' + a.clname).join(' ')).toLowerCase().includes(q)),
@@ -4751,7 +4751,8 @@ class Network extends Base {
         vm: nview === 'vms' ? this.vmView() : {},
         flows: nview === 'flows' && vpcFlowsShown() ? this.flowView() : {},
         hasHits: hits.length > 0,
-        hits,
+        hits: hits.slice(0, 100),
+        moreHits: hits.length > 100 ? 'The first 100 of ' + hits.length.toLocaleString('en') + ' addresses. Type more of the name to see the others.' : '',
         nothing: !subs.length && !hits.length && !only.length,
       };
     }
@@ -6455,15 +6456,7 @@ function capacityOf(c) {
       rf: x.rf ? 'RF' + x.rf : '—',
       save: [x.comp ? 'compression' : '', x.dedup && x.dedup !== 'NONE' ? 'deduplication' : '', x.ec && x.ec !== 'OFF' ? 'erasure coding' : ''].filter(Boolean).join(', ') || 'none',
     }));
-  const vgAll = (sto.vgs || []).slice().sort((a, b) => (b.size || 0) - (a.size || 0)),
-    vgs = vgAll.slice(0, 20).map((x) => ({
-      name: x.name,
-      size: x.size != null ? gib(x.size) : '—',
-      disks: x.disks != null ? String(x.disks) : '—',
-      share: x.share === 'SHARED' ? 'Shared' : x.share === 'NOT_SHARED' ? 'Not shared' : x.share || '—',
-    }));
-  const n = sto.vgn != null ? sto.vgn : vgAll.length,
-    when = [cap.at, sto.at].filter(Boolean).sort().pop();
+  const when = [cap.at, sto.at].filter(Boolean).sort().pop();
   return {
     hasCap: true,
     capNote:
@@ -6471,9 +6464,8 @@ function capacityOf(c) {
     capTiles: tiles,
     hasConts: conts.length > 0,
     conts,
-    hasVgs: vgs.length > 0,
-    vgs,
-    vgNote: nOf(n, 'volume group', 'volume groups') + (n > vgs.length ? ', the ' + vgs.length + ' largest shown' : '') + '.',
+    hasVgs: sto.vgn > 0, // 2.5d: with who uses each one
+    vgBox: sto.vgn > 0 ? h(VolumeGroups, { key: 'vg' + c.id, call, cl: c.id, title: 'Volume groups', openVm: (cl, id) => set({ over: { k: 'vm', cl, id } }) }) : null,
     hasVmLink: cap.vms != null,
     vmLink: 'See its ' + nOf(cap.vms || 0, 'VM', 'VMs') + ' in Network',
     openVms: () => {
@@ -6652,6 +6644,7 @@ class CompPage extends Base {
       ...wayVals,
       has: true,
       tagsView: h(CompTags, { key: c.id, c }), // 2.5c
+      ...((l) => ({ hasRead: S.role === 'Admin' && !!(l.lists || []).length, readBox: h(ReadLists, { lists: l.lists, at: l.at }) }))((c.meta || {}).prism || {}), // 2.5d: what each list of its last reading gave
       ndbOn: S.role === 'Admin' && !!(c.meta || {}).ndb, // 2.5d: its DB servers, the VM of each, its databases with every name
       ndbView: S.role === 'Admin' && (c.meta || {}).ndb ? h(NdbServers, { key: 'ndb' + c.id, comp: c, call, openVm: (cl, id) => set({ over: { k: 'vm', cl, id } }) }) : null,
       backHref: '#' + (kept('comp.from', '') || 'DepMap'),
@@ -7888,6 +7881,7 @@ class CompEdit extends Base {
           ? 'Not read yet.'
           : '',
       err: res && !res.ok ? res.error : cfg.err ? 'Last try ' + when(cfg.tried) + ': ' + cfg.err : '',
+      lists: cfg.at && cfg.lists ? h(ReadLists, { lists: cfg.lists, admin: true }) : null,
       certErr: /certificate|trusted CA/i.test((res && !res.ok ? res.error : cfg.err) || ''),
       lookCerts: () => {
         S.trustAddr = p.url.trim();
@@ -19899,6 +19893,7 @@ function overlay() {
       close,
       openVm: (cl, id) => set({ over: { k: 'vm', cl, id, from: o } }),
       loadVms: (id) => call('GET', '/api/clusters/' + id + '/vms'),
+      call,
       go: to,
       admin: S.role === 'Admin',
       makeComps: async (id, ids) => {

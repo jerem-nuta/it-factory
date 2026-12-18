@@ -101,7 +101,7 @@ function Mine({ d, on, set, tiers, seen }) {
     table(
       'Your VMs',
       [['', 7], ['VM', 35], ...(tiers ? [['What it does', 28]] : [['Runs on', 28]]), [tiers ? 'Today' : 'Copies today', 30]],
-      rows.slice(0, 200).map((v) => ({
+      rows.map((v) => ({
         key: v.ref,
         name: 1,
         cells: [
@@ -115,7 +115,6 @@ function Mine({ d, on, set, tiers, seen }) {
       })),
       560,
     ),
-    rows.length > 200 ? muted('The first 200 of ' + rows.length + '. Type a part of the name.') : null,
   );
 }
 

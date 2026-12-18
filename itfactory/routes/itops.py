@@ -108,9 +108,10 @@ def lists(c: Ctx = Depends(admin)):
 
 
 @router.get("/vms")
-def vms(q: str = Query("", max_length=200), pc: str = Query("", max_length=32), cl: str = Query("", max_length=32), none: bool = False, c: Ctx = Depends(admin)):
-    """VMs for the forms, with their policies and plans: GET /api/itops/vms?q=...&pc=...&cl=...&none=true. Admins only."""
-    return itopsplan.find_vms(c, q, pc, cl, none)
+def vms(q: str = Query("", max_length=200), pc: str = Query("", max_length=32), cl: str = Query("", max_length=32), none: bool = False, some: bool = False,
+        limit: int = Query(100, ge=1, le=20000), c: Ctx = Depends(admin)):
+    """VMs for the forms, with their policies and plans: GET /api/itops/vms?q=...&pc=...&cl=...&none=true (in no security policy) or &some=true (in a policy or a plan). Admins only."""
+    return itopsplan.find_vms(c, q, pc, cl, none, some, limit)
 
 
 @router.get("/asked/{demand_id}")

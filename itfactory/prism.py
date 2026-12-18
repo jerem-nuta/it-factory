@@ -24,6 +24,7 @@ the Prism Central, its AHV clusters, their nodes and CVMs. Each version keeps wh
     POST /api/nutanix/v3/vms/list                            the project of each VM (a list: v3 asks for it by POST; nothing changes)
     GET /api/clustermgmt/v4.0/config/storage-containers      the containers: size, replication factor, compression, deduplication
     GET /api/volumes/v4.0/config/volume-groups (and disks)   the volume groups and their size
+    GET /api/volumes/v4.0/config/iscsi-clients               who is connected to each of them, over iSCSI (2.5d)
     GET /api/clustermgmt/v4.0/stats/clusters/{cluster}       CPU, memory and storage: capacity and usage, the last hour
 2.2, for the pages of a cluster and of a VM on the Dependency map:
     GET /api/prism/v4.0/config/categories                    the name of each category (AppType: Web), on the VMs and the policies
@@ -39,6 +40,8 @@ the Prism Central, its AHV clusters, their nodes and CVMs. Each version keeps wh
     GET /api/microseg/v4.0/config/address-groups             the address groups rules point at: their subnets and ranges
     GET /api/microseg/v4.0/config/service-groups             the service groups rules point at: their ports
 Each part is tolerant: a Prism that refuses one keeps the others. A part not answered leaves what was kept before as it is.
+2.5d: every list is read to its end, to the number Prism Central gives (metadata.totalAvailableResults); a call refused because Prism is
+busy is made again (pace.py); a list that stops before its end is said on the page of the Prism, and what was read before stays.
 """
 
 import contextvars
@@ -51,7 +54,7 @@ import time
 import httpx
 from sqlalchemy import select, update
 
-from . import crypto, db, osname, tags, tasks, web
+from . import crypto, db, osname, pace, tags, tasks, web
 from .core import get_setting, put_setting, record
 from .tables import Account, AccountPassword, Element, IpAddress, Subnet, Task, now
 
@@ -62,12 +65,11 @@ NX = {"AHV": ("AHV cluster", "AHV host", "nutanix"), "ESXi": ("Nutanix ESXi clus
 NX_KINDS = tuple(v[0] for v in NX.values())
 HOST_ROLES = tuple(v[1] for v in NX.values())
 KINDS = ("Prism Central", *NX_KINDS)
-PAGES, LIMIT = 10, 100  # at most 1,000 LCM entities: a large lab has a few hundred
-VM_PAGES = 50  # at most 5,000 VMs for each hypervisor, and as many owners
-VG_SIZES = 100  # the size of at most 100 volume groups is asked (one request each): Kubernetes makes one for each volume
-KEEP_VGS = 300  # volume groups kept on each cluster
-RP_PAGES = 10  # 2.3c: the newest 1,000 recovery points, for the last copy of each VM
-PLAN_PAGES = 4  # 2.3c: at most 1,000 recovery plans
+LIMIT, V3_LIMIT = 100, 500  # the most one answer of v4, and of v3, gives
+MOST = 20000  # 2.5d: objects read of one list. Beyond it the list is said to be cut, never shown as the whole one
+RP_LEAST, RP_MOST = 1000, 10000  # 2.3c: the newest recovery points, for the last copy of each VM; 2.5d: until each protected VM has one
+CARDS = 32  # network cards kept of a VM
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 VERSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,39}$")  # as typed versions (routes/components.py)
 SYSTEM = "Prism versions"
 # LCM names of what IT Factory lists as a product of the Versions column; anything else is kept as firmware or "other software"
@@ -113,23 +115,77 @@ def fetch(c: httpx.Client, base: str, path: str, auth, body: dict | None = None)
     else:
         r = c.post(base + path, auth=auth, json=body, headers={"Accept": "application/json"})
     try:
-        return r.status_code, r.json() if r.content else {}
+        ans = r.json() if r.content else {}
     except ValueError:
-        return r.status_code, {}
+        ans = {}
+    return r.status_code, {**(ans if isinstance(ans, dict) else {}), "_after": pace.after(r.headers)} if r.status_code in pace.BUSY else ans
 
 
-def _pages(get, path: str, pages: int = PAGES) -> list[dict]:
-    out = []
-    for page in range(pages):
-        st, body = get(f"{path}{'&' if '?' in path else '?'}$page={page}&$limit={LIMIT}")
-        if st != 200:
-            if page == 0:
-                raise Refused(f"Prism answered {st} to {path.split('?')[0]}.")
+def _answered(st: int) -> str:
+    return f"Prism Central answered {st}" if st else "Prism Central did not answer"
+
+
+def _pages(get, path: str, enough=None) -> list[dict]:
+    """A whole list of the v4 API, 100 objects at a time, to the number Prism Central gives.
+
+    2.5d: what the list gave is kept in get.lists. Prism gives no order by itself, so an object can move from a page to another while
+    the list is read: when some are missing, the pages are read again, and only the missing ones are added.
+    enough(the objects of a page): true to stop there, for a list of which the newest are asked.
+    """
+    key, sep = path.split("?")[0], "&" if "?" in path else "?"
+    out, seen, total, cut = [], set(), None, ""
+    for turn in range(3):
+        had, page, done = len(out), 0, False
+        while True:
+            st, body = get(f"{path}{sep}$page={page}&$limit={LIMIT}")
+            if st != 200:
+                if not out and not page:
+                    get.lists[key] = {"n": 0, "of": None, "cut": "", "no": _answered(st)}
+                    raise Refused(f"Prism answered {st} to {key}." if st else f"Prism did not answer to {key}.")
+                cut = _answered(st)
+                break
+            rows = [x for x in body.get("data") or [] if isinstance(x, dict)]
+            n = (body.get("metadata") or {}).get("totalAvailableResults")
+            total = n if isinstance(n, int) and not isinstance(n, bool) else total
+            for x in rows:
+                i = x.get("extId") or x.get("containerExtId")
+                if not i or i not in seen:
+                    out.append(x)
+                    seen |= {i} if i else set()
+            page += 1
+            done = bool(enough and enough(rows))
+            if not done and page * LIMIT >= MOST and (total is None or total > page * LIMIT):
+                cut = f"IT Factory reads {MOST:,} at most"
+                break
+            if done or not rows or (len(rows) < LIMIT and (total is None or page * LIMIT >= total)) or (turn and len(out) >= (total or 0)):
+                break
+        if cut or done or total is None or len(out) >= total or len(seen) < len(out) or (turn and len(out) == had):
             break
-        data = body.get("data") or []
-        out += data
-        if len(data) < LIMIT:
+    get.lists[key] = {"n": len(out), "of": len(out) if done or total is None else max(total, len(out)), "cut": cut} | ({"newest": True} if done and (total or 0) > len(out) else {})
+    return out
+
+
+def _v3(get, path: str, kind: str, length: int = V3_LIMIT) -> list[dict]:
+    """A whole list of the v3 API, which asks for it by POST: nothing changes."""
+    out, total, cut = [], None, ""
+    while True:
+        st, body = get(path, {"kind": kind, "length": length, "offset": len(out)})
+        if st != 200 or not isinstance(body, dict):
+            if not out:
+                get.lists[path] = {"n": 0, "of": None, "cut": "", "no": _answered(st)}
+                raise Refused(f"Prism answered {st} to the v3 list {path}.")
+            cut = _answered(st)
             break
+        rows = [x for x in body.get("entities") or [] if isinstance(x, dict)]
+        n = (body.get("metadata") or {}).get("total_matches")
+        total = n if isinstance(n, int) and not isinstance(n, bool) else total
+        out += rows
+        if not rows or (len(rows) < length if total is None else len(out) >= total):
+            break
+        if len(out) >= MOST:
+            cut = f"IT Factory reads {MOST:,} at most"
+            break
+    get.lists[path] = {"n": len(out), "of": len(out) if total is None else max(total, len(out)), "cut": cut}
     return out
 
 
@@ -146,21 +202,15 @@ def read(url: str, login: str, password: str, cas: str, deep: bool = False) -> d
     web.check_target(url)
     base = url.rstrip("/")
     auth = httpx.BasicAuth(login, password)
-    t0, calls = time.monotonic(), [0]  # 2.4a: how long a reading took and how many calls it made, for Security, Sources
+    t0 = time.monotonic()  # 2.4a: how long a reading took and how many calls it made, for Security, Sources
     try:
         with web.client(cas, timeout=30) as c:
-            hook = _ON_CALL.get()
-
-            def get(path, body=None):
-                calls[0] += 1
-                if hook:
-                    hook(path)
-                return fetch(c, base, path, auth, body) if body is not None else fetch(c, base, path, auth)
+            get = pace.Calls(lambda path, body: fetch(c, base, path, auth, body) if body is not None else fetch(c, base, path, auth), _ON_CALL.get())
             st, body = get("/api/clustermgmt/v4.0/config/clusters?$limit=1")
             if st == 401:
                 raise Refused("Prism refused the user name or the password.")
             if st == 200:
-                return _v4(get, deep) | {"took": round(time.monotonic() - t0, 1), "calls": calls[0]}
+                return _v4(get, deep) | {"took": round(time.monotonic() - t0, 1), "calls": get.n, "again": get.again, "lists": _lists(get)}
             st, body = get("/PrismGateway/services/rest/v2.0/cluster")
             if st == 401:
                 raise Refused("Prism refused the user name or the password.")
@@ -170,6 +220,23 @@ def read(url: str, login: str, password: str, cas: str, deep: bool = False) -> d
             return _v2(body, hosts.get("entities", []) if st2 == 200 else [])
     except httpx.HTTPError as e:
         raise Refused(f"Prism cannot be reached. {web.why(e)}") from None
+
+
+# 2.5d: the lists a reading says to its page: the part of the reading, its name there, its address
+LISTS = (("clusters", "Clusters", "/api/clustermgmt/v4.0/config/clusters"), ("hosts", "Nodes", "/api/clustermgmt/v4.0/config/hosts"),
+         ("vms", "VMs on AHV", "/api/vmm/v4.0/ahv/config/vms"), ("vmsx", "VMs on ESXi", "/api/vmm/v4.0/esxi/config/vms"),
+         ("subnets", "Subnets", "/api/networking/v4.0/config/subnets"), ("vpcs", "VPCs", "/api/networking/v4.0/config/vpcs"),
+         ("fips", "Floating IPs", "/api/networking/v4.0/config/floating-ips"), ("containers", "Storage containers", "/api/clustermgmt/v4.0/config/storage-containers"),
+         ("vgs", "Volume groups", "/api/volumes/v4.0/config/volume-groups"), ("iscsi", "iSCSI clients", "/api/volumes/v4.0/config/iscsi-clients"),
+         ("cats", "Categories", "/api/prism/v4.0/config/categories"), ("secpols", "Security policies", "/api/microseg/v4.0/config/policies"),
+         ("agroups", "Address groups", "/api/microseg/v4.0/config/address-groups"), ("sgroups", "Service groups", "/api/microseg/v4.0/config/service-groups"),
+         ("pps", "Protection policies", "/api/datapolicies/v4.0/config/protection-policies"), ("plans", "Recovery plans", "/api/nutanix/v3/recovery_plans/list"),
+         ("rps", "Recovery points", "/api/dataprotection/v4.0/config/recovery-points"), ("entities", "Versions (LCM)", "/api/lifecycle/v4.0/resources/entities"))
+
+
+def _lists(get) -> dict[str, dict]:
+    """What each list of the reading gave: {"n": read, "of": how many Prism Central has, "cut": why it stopped, "no": the refusal}."""
+    return {part: get.lists[path] for part, _word, path in LISTS if path in get.lists}
 
 
 def _itself(get, clusters: list[dict]) -> dict:
@@ -289,7 +356,7 @@ def _subnets(get) -> list[dict]:
         out.append({"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:80], "type": str(x.get("subnetType") or "VLAN").upper(),
                     "vlan": str(vlan) if isinstance(vlan, int) and not isinstance(vlan, bool) and 0 <= vlan <= 4094 else "",
                     "cluster": str(x.get("clusterReference") or ""), "cidr": _cidr(ip, sn.get("prefixLength", (sn.get("ip") or {}).get("prefixLength"))),
-                    "gw": str((v4.get("defaultGatewayIp") or {}).get("value") or ""), "pool": [p for p in pool if p[0] and p[1]][:8],
+                    "gw": str((v4.get("defaultGatewayIp") or {}).get("value") or ""), "pool": [p for p in pool if p[0] and p[1]][:64],
                     "vpc": str(x.get("vpcReference") or ""), "ext": bool(x.get("isExternal")), "nat": x.get("isNatEnabled"), "vs": str(x.get("virtualSwitchReference") or "")})
     return out
 
@@ -312,7 +379,7 @@ def _disks(x: dict) -> list[list]:
         a, b = d.get("diskAddress") or {}, d.get("backingInfo") or {}
         out.append([f"{str(a.get('busType') or 'disk').lower()}.{a.get('index', len(out))}", _num(b.get("diskSizeBytes")) or 0,
                     str((b.get("storageContainer") or {}).get("extId") or ""), str(b.get("volumeGroupExtId") or "")])
-    return out[:16]
+    return out[:256]
 
 
 def _system(x: dict) -> list[str]:
@@ -325,19 +392,19 @@ def _system(x: dict) -> list[str]:
 
 def _vms(get, path: str, hyp: str) -> list[dict]:
     out = []
-    for x in _pages(get, path, VM_PAGES):
+    for x in _pages(get, path):
         cpu = _num(x.get("numCpus")) or (_num(x.get("numSockets")) or 1) * (_num(x.get("numCoresPerSocket")) or 1) * (_num(x.get("numThreadsPerCore")) or 1)
         nics = [n for n in x.get("nics") or [] if isinstance(n, dict)]
         subs = [str((((n.get("networkInfo") or {}).get("subnet") or {}).get("extId")) or "") for n in nics]
         out.append({"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:80], "hyp": hyp, "cluster": str((x.get("cluster") or {}).get("extId") or ""),
                     "power": str(x.get("powerState") or ""), "cpu": int(cpu), "mem": _num(x.get("memorySizeBytes")) or 0, "os": _system(x),
-                    "subs": [s for s in subs if s], "ips": [a for n in nics for a in _vm_ips(n)][:8],
+                    "subs": [s for s in subs if s], "ips": [a for n in nics for a in _vm_ips(n)][:64],
                     "owner": str((((x.get("ownershipInfo") or {}).get("owner")) or {}).get("extId") or ""), "project": "",
                     # 2.2: for the page of the VM
-                    "nids": [str(n.get("extId") or "") for n in nics][:8],  # 2.5a: the card a floating IP names; not kept
-                    "pgs": [str(((n.get("networkInfo") or {}).get("portGroupInfo") or {}).get("name") or "")[:80] for n in nics][:8],  # 2.5d: on ESXi, a port group in place of a subnet
-                    "nics": [[s, _vm_ips(n)[:4]] for s, n in zip(subs, nics, strict=True)][:8], "host": str((x.get("host") or {}).get("extId") or ""),
-                    "cats": [str(c.get("extId")) for c in x.get("categories") or [] if isinstance(c, dict) and c.get("extId")][:20], "disks": _disks(x)})
+                    "nids": [str(n.get("extId") or "") for n in nics][:CARDS],  # 2.5a: the card a floating IP names; not kept
+                    "pgs": [str(((n.get("networkInfo") or {}).get("portGroupInfo") or {}).get("name") or "")[:80] for n in nics][:CARDS],  # 2.5d: on ESXi, a port group in place of a subnet
+                    "nics": [[s, _vm_ips(n)[:32]] for s, n in zip(subs, nics, strict=True)][:CARDS], "host": str((x.get("host") or {}).get("extId") or ""),
+                    "cats": [str(c.get("extId")) for c in x.get("categories") or [] if isinstance(c, dict) and c.get("extId")][:200], "disks": _disks(x)})
     return out
 
 
@@ -370,12 +437,12 @@ def _fips_of(vpc: str, fips: list[dict], vms: list[dict], subs: set[str]) -> lis
         if f["vpc"] == vpc and ip:
             name = name or next((v["name"] for v in vms for sub, a in v["nics"] if sub in subs and ip in a), "")
             out.append({"ext": f["ext"], "int": ip, "vm": name[:60]})
-    return sorted(out, key=lambda f: [int(n) if n.isdigit() else 0 for n in f["ext"].split(".")])[:200]
+    return sorted(out, key=lambda f: [int(n) if n.isdigit() else 0 for n in f["ext"].split(".")])[:2000]
 
 
 def _categories(get) -> tuple[dict[str, str], list[str]]:
     """2.2: category extId -> "Key: Value", such as AppType: Web. 2.5d: and the ids of those someone made (USER), not those Prism comes with."""
-    rows = [x for x in _pages(get, "/api/prism/v4.0/config/categories", VM_PAGES) if x.get("extId")]
+    rows = [x for x in _pages(get, "/api/prism/v4.0/config/categories") if x.get("extId")]
     return {str(x["extId"]): f"{x.get('key', '')}: {x.get('value', '')}"[:120] for x in rows}, [str(x["extId"]) for x in rows if str(x.get("type") or "").upper() == "USER"]
 
 
@@ -398,8 +465,8 @@ def _policies(get) -> list[dict]:
             frm += where.get(str(r.get("sourceLocationLabel") or ""), [])
             if r.get("remoteLocationLabel"):
                 to += where.get(str(r["remoteLocationLabel"]), []) or [str(r["remoteLocationLabel"])]
-        out.append({"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:80], "cats": [str(c) for c in x.get("categoryIds") or []][:20], "rpo": rpo,
-                    "from": sorted(set(frm))[:10], "to": sorted(set(to))[:10]})
+        out.append({"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:80], "cats": [str(c) for c in x.get("categoryIds") or []][:200], "rpo": rpo,
+                    "from": sorted(set(frm))[:64], "to": sorted(set(to))[:64]})
     return out
 
 
@@ -420,43 +487,43 @@ def _pds(get, cluster: str) -> list[dict]:
             if isinstance(c, dict) and EVERY.get(str(c.get("type"))):
                 n = int(_num(c.get("every_nth")) or 1)
                 sch.append(f"every {n} {EVERY[str(c['type'])]}{'s' if n > 1 else ''}")
-        out.append({"name": str(x.get("name") or "")[:80], "on": bool(x.get("active")), "vms": [str(v.get("vm_name") or "")[:80] for v in x.get("vms") or [] if isinstance(v, dict)][:1000],
-                    "every": ", ".join(sch[:3]), "to": [str(r)[:80] for r in x.get("remote_site_names") or []][:6]})
+        vgs = [str(g.get("uuid") or g.get("name") or "")[:80] for g in x.get("volume_groups") or [] if isinstance(g, dict)]  # 2.5d: a volume group it protects is not deleted here
+        out.append({"name": str(x.get("name") or "")[:80], "on": bool(x.get("active")), "vms": [str(v.get("vm_name") or "")[:80] for v in x.get("vms") or [] if isinstance(v, dict)][:5000],
+                    "every": ", ".join(sch[:3]), "to": [str(r)[:80] for r in x.get("remote_site_names") or []][:6]} | ({"vgs": vgs} if vgs else {}))
     return out
+
+
+def _each(get, f, ids: list) -> dict:
+    """f(get, id) for each id, a few at a time: {id: what it gave}. One that is refused is left out.
+
+    The first ones are asked alone: when three are refused, the account may not read them, and the others are not asked.
+    """
+    out, n = {}, 0
+    while n < len(ids) and not out and n < 3:
+        x = _try(f, get, ids[n])
+        out |= {ids[n]: x} if x is not None else {}
+        n += 1
+    if not out:
+        return {}
+    more = ids[n:]
+    return out | {i: x for i, x in zip(more, get.many(lambda i: _try(f, get, i), more), strict=True) if x is not None}
 
 
 def _all_pds(get, ids: list[str]) -> dict[str, list[dict]] | None:
-    out = {}
-    for i in ids:
-        x = _try(_pds, get, i)
-        if x is None:
-            if not out:
-                return None  # the first cluster refused: the others will too
-            continue
-        out[i] = x
-    return out
+    return _each(get, _pds, ids) or (None if ids else {})
 
 
 def _users(get) -> dict[str, str]:
-    return {str(u.get("extId")): str(u.get("username") or u.get("displayName") or "")[:80] for u in _pages(get, "/api/iam/v4.0/authn/users", VM_PAGES) if u.get("extId")}
+    return {str(u.get("extId")): str(u.get("username") or u.get("displayName") or "")[:80] for u in _pages(get, "/api/iam/v4.0/authn/users") if u.get("extId")}
 
 
 def _v3_owners(get) -> dict[str, tuple[str, str]]:
     """VM uuid -> (project, owner), from the v3 list: the v4 API of most Prism Centrals does not give the project of a VM."""
     out: dict[str, tuple[str, str]] = {}
-    for k in range(VM_PAGES // 5):
-        st, body = get("/api/nutanix/v3/vms/list", {"kind": "vm", "length": 500, "offset": k * 500})
-        if st != 200:
-            if k == 0:
-                raise Refused(f"Prism answered {st} to the v3 list of VMs.")
-            break
-        rows = body.get("entities") or []
-        for e in rows:
-            m = e.get("metadata") or {}
-            if m.get("uuid"):
-                out[m["uuid"]] = (str((m.get("project_reference") or {}).get("name") or "")[:80], str((m.get("owner_reference") or {}).get("name") or "")[:80])
-        if len(rows) < 500:
-            break
+    for e in _v3(get, "/api/nutanix/v3/vms/list", "vm"):
+        m = e.get("metadata") or {}
+        if m.get("uuid"):
+            out[m["uuid"]] = (str((m.get("project_reference") or {}).get("name") or "")[:80], str((m.get("owner_reference") or {}).get("name") or "")[:80])
     return out
 
 
@@ -489,28 +556,58 @@ def _stat(get, path: str) -> dict:
 
 def _stats(get, ids: list[str]) -> dict[str, dict]:
     out = {}
-    for i in ids:
-        x = _try(_stat, get, f"/api/clustermgmt/v4.0/stats/clusters/{i}")
-        if x is None:
-            if not out:
-                raise Refused("no statistics")  # the first cluster refused: the others will too
-            continue
+    for i, x in _each(get, lambda g, i: _stat(g, f"/api/clustermgmt/v4.0/stats/clusters/{i}"), ids).items():
         out[i] = {"hz": x.get("cpuCapacityHz"), "hzUsed": x.get("cpuUsageHz"), "cpuPpm": x.get("hypervisorCpuUsagePpm"),
                   "mem": x.get("memoryCapacityBytes"), "memUsed": x.get("overallMemoryUsageBytes"), "memPpm": x.get("aggregateHypervisorMemoryUsagePpm"),
                   "sto": x.get("storageCapacityBytes"), "stoUsed": x.get("storageUsageBytes"), "stoFree": x.get("freePhysicalStorageBytes"),
                   "logical": x.get("logicalStorageUsageBytes")}
+    if ids and not out:
+        raise Refused("no statistics")
     return out
 
 
 def _vgs(get) -> list[dict]:
+    """The volume groups, with their disks and their size. 2.5d: each one's (Kubernetes makes one for each volume), and the iSCSI clients connected to it."""
     out = [{"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:80], "cluster": str(x.get("clusterReference") or ""),
-            "share": str(x.get("sharingStatus") or ""), "size": None, "disks": None} for x in _pages(get, "/api/volumes/v4.0/config/volume-groups")]
-    for v in out[:VG_SIZES]:
-        disks = _try(_pages, get, f"/api/volumes/v4.0/config/volume-groups/{v['id']}/disks") if v["id"] else None
-        if disks is not None:
-            v["disks"] = len(disks)
-            v["size"] = sum(_num(d.get("diskSizeBytes")) or 0 for d in disks)
+            "share": str(x.get("sharingStatus") or ""), "size": None, "disks": None, "tn": str(x.get("targetName") or "").lower(),
+            "descr": " ".join(str(x.get("description") or "").split())[:200], "use": str(x.get("usageType") or ""), "hid": bool(x.get("isHidden")), "cl": None,
+            "at": "" if str(x.get("attachmentType") or "NONE").upper() in ("NONE", "$UNKNOWN", "$REDACTED") else str(x["attachmentType"])}
+           for x in _pages(get, "/api/volumes/v4.0/config/volume-groups")]
+    had = _each(get, lambda g, i: _pages(g, f"/api/volumes/v4.0/config/volume-groups/{i}/disks"), [v["id"] for v in out if v["id"]])
+    for v in out:
+        if v["id"] in had:
+            v["disks"] = len(had[v["id"]])
+            v["size"] = sum(_num(d.get("diskSizeBytes")) or 0 for d in had[v["id"]])
+    clients = _try(_iscsi, get)
+    if clients is not None and not get.lists["/api/volumes/v4.0/config/iscsi-clients"]["cut"]:  # half of them would make a volume group look not used
+        _connect(out, clients)
     return out
+
+
+def _iscsi(get) -> list[dict]:
+    """2.5d: the iSCSI clients of a Prism Central: their name (IQN), their address when it has one, the targets they are connected to."""
+    out = []
+    for x in _pages(get, "/api/volumes/v4.0/config/iscsi-clients"):
+        at = x["iscsiInitiatorNetworkId"] if isinstance(x.get("iscsiInitiatorNetworkId"), dict) else {}
+        to = [str(t.get("iscsiTargetName") or "").lower() for k in ("attachedTargets", "targetParams") for t in x.get(k) or [] if isinstance(t, dict)]
+        out.append({"n": str(x.get("iscsiInitiatorName") or "")[:200], "ip": _ip(at) or str((at.get("fqdn") or {}).get("value") or "")[:120], "to": [t for t in dict.fromkeys(to) if t]})
+    return out
+
+
+def _connect(vgs: list[dict], clients: list[dict]) -> None:
+    """Put each client on its volume groups: the target of one holds its uuid, else it ends with its target name or its name ("iqn...:vg1-tgt0")."""
+    by_id, by_name = {v["id"].lower(): v for v in vgs if v["id"]}, {}
+    for v in vgs:
+        v["cl"] = []
+        for n in (v["tn"], v["name"].lower()):
+            if n:
+                by_name.setdefault(n, v)
+    for c in clients:
+        for t in c["to"]:
+            last = re.sub(r"-tgt\d+$", "", t.rsplit(":", 1)[-1])
+            v = next((by_id[u] for u in UUID.findall(t) if u in by_id), None) or by_name.get(t) or by_name.get(last)
+            if v is not None and not any((x["n"], x["ip"]) == (c["n"], c["ip"]) for x in v["cl"]):
+                v["cl"].append({"n": c["n"], "ip": c["ip"]})
 
 
 def _ports(sp: dict) -> list[str]:
@@ -525,7 +622,7 @@ def _ports(sp: dict) -> list[str]:
                 out.append(f"{proto} {a}" if a == b or b is None else f"{proto} {a}-{b}")
     if sp.get("icmpServices"):
         out.append("ICMP")
-    return out[:12]
+    return out[:128]
 
 
 def _subnet(x) -> str:
@@ -561,7 +658,7 @@ def _secpols(get) -> list[dict]:
                           "sag": [str(g) for g in sp.get("srcAddressGroupReferences") or [] if g], "dag": [str(g) for g in sp.get("destAddressGroupReferences") or [] if g],
                           "svc": [str(g) for g in sp.get("serviceGroupReferences") or [] if g]})
         out.append({"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:80], "type": str(x.get("type") or ""), "state": str(x.get("state") or ""),
-                    "secured": sorted(secured)[:20], "rules": rules[:60], "hits": bool(x.get("isHitlogEnabled"))})
+                    "secured": sorted(secured)[:200], "rules": rules[:1000], "hits": bool(x.get("isHitlogEnabled"))})
     return out
 
 
@@ -577,7 +674,7 @@ def _nets(x: dict) -> list[str]:
         a, b = (_ip(r.get("startIp")), _ip(r.get("endIp"))) if isinstance(r, dict) else ("", "")
         if a and b:
             out.append(f"{a}-{b}")
-    return out[:64]
+    return out[:2000]
 
 
 def _addrgroups(get) -> list[dict]:
@@ -590,10 +687,21 @@ def _svcgroups(get) -> list[dict]:
     return [{"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:120], "ports": _ports(x)} for x in _pages(get, "/api/microseg/v4.0/config/service-groups")]
 
 
-def _rps(get) -> dict[str, dict]:
-    """2.3c: the newest recovery point of each VM (dataprotection v4): when it was taken, its kind, and the clusters that keep it."""
+def _rps(get, want: set[str] | None = None) -> dict[str, dict]:
+    """2.3c: the newest recovery point of each VM (dataprotection v4): when it was taken, its kind, and the clusters that keep it.
+
+    2.5d: the newest 1,000, then more of them until each VM of want (those a policy protects) has its last copy, 10,000 at most: where a
+    VM is copied every hour, the last copy of one copied once a day is far in the list.
+    """
     out: dict[str, dict] = {}
-    for x in _pages(get, "/api/dataprotection/v4.0/config/recovery-points?$orderby=creationTime desc", RP_PAGES):
+    n, left = [0], set(want or ())
+
+    def enough(rows: list[dict]) -> bool:
+        n[0] += len(rows)
+        for x in rows:
+            left.difference_update(str(v.get("vmExtId") or "") for v in x.get("vmRecoveryPoints") or [] if isinstance(v, dict))
+        return n[0] >= RP_MOST or (n[0] >= RP_LEAST and not left)
+    for x in _pages(get, "/api/dataprotection/v4.0/config/recovery-points?$orderby=creationTime desc", enough):
         at = str(x.get("creationTime") or "")
         where = [str(r.get("locationExtId") or "") for r in x.get("locationReferences") or [] if isinstance(r, dict) and r.get("locationExtId")]
         for v in x.get("vmRecoveryPoints") or []:
@@ -612,47 +720,40 @@ def _plans(get) -> list[dict]:
     zones with their clusters, and its network mappings (for each zone, the recovery and the test network).
     """
     out = []
-    for k in range(PLAN_PAGES):
-        st, body = get("/api/nutanix/v3/recovery_plans/list", {"kind": "recovery_plan", "length": 250, "offset": k * 250})
-        if st != 200 or not isinstance(body, dict):
-            if k == 0:
-                raise Refused(f"Prism answered {st} to the v3 list of recovery plans.")
-            break
-        rows = body.get("entities") or []
-        for e in rows:
-            if not isinstance(e, dict):
-                continue
-            spec = e.get("spec") or {}
-            res = spec.get("resources") or {}
-            par = res.get("parameters") or {}
-            stages = []
-            for s in res.get("stage_list") or []:
-                ents = (((s or {}).get("stage_work") or {}).get("recover_entities") or {}).get("entity_info_list") or []
-                cats = [f"{ck}: {v}" for x in ents if isinstance(x, dict) for ck, vs in (x.get("categories") or {}).items() for v in ([vs] if isinstance(vs, str) else vs or [])]
-                both = [[f"{ck}: {v}" for ck, v in x["categories"].items()] for x in ents
-                        if isinstance(x, dict) and len(x.get("categories") or {}) > 1 and all(isinstance(v, str) for v in x["categories"].values())]
-                vms = [str(r.get("name") or r.get("uuid") or "") for x in ents if isinstance(x, dict) and isinstance(r := x.get("any_entity_reference"), dict)]
-                stages.append({"cats": cats[:20], "vms": vms[:200], "delay": int(_num((s or {}).get("delay_time_secs")) or 0)} | ({"all": both[:20]} if both else {}))
-            zones = [{"az": str(z.get("availability_zone_url") or ""), "cls": [str(c.get("uuid") or "") for c in z.get("cluster_reference_list") or [] if isinstance(c, dict)]}
-                     for z in par.get("availability_zone_list") or [] if isinstance(z, dict)]
-            maps = []
-            for m in par.get("network_mapping_list") or []:
-                maps.append([{"az": str(z.get("availability_zone_url") or ""), "net": str((z.get("recovery_network") or {}).get("name") or ""),
-                              "test": str((z.get("test_network") or {}).get("name") or ""),
-                              "cls": [str(c.get("uuid") or "") for c in z.get("cluster_reference_list") or [] if isinstance(c, dict)]}
-                             for z in (m or {}).get("availability_zone_network_mapping_list") or [] if isinstance(z, dict)])
-            out.append({"id": str((e.get("metadata") or {}).get("uuid") or ""), "name": str(spec.get("name") or "")[:80], "state": str((e.get("status") or {}).get("state") or ""),
-                        "stages": stages[:20], "zones": zones[:4], "maps": maps[:200], "primary": int(_num(par.get("primary_location_index")) or 0),
-                        "ver": int(_num((e.get("metadata") or {}).get("spec_version")) or 0)})
-        if len(rows) < 250:
-            break
+    for e in _v3(get, "/api/nutanix/v3/recovery_plans/list", "recovery_plan", 250):
+        spec = e.get("spec") or {}
+        res = spec.get("resources") or {}
+        par = res.get("parameters") or {}
+        stages = []
+        for s in res.get("stage_list") or []:
+            ents = (((s or {}).get("stage_work") or {}).get("recover_entities") or {}).get("entity_info_list") or []
+            cats = [f"{ck}: {v}" for x in ents if isinstance(x, dict) for ck, vs in (x.get("categories") or {}).items() for v in ([vs] if isinstance(vs, str) else vs or [])]
+            both = [[f"{ck}: {v}" for ck, v in x["categories"].items()] for x in ents
+                    if isinstance(x, dict) and len(x.get("categories") or {}) > 1 and all(isinstance(v, str) for v in x["categories"].values())]
+            vms = [str(r.get("name") or r.get("uuid") or "") for x in ents if isinstance(x, dict) and isinstance(r := x.get("any_entity_reference"), dict)]
+            stages.append({"cats": cats[:200], "vms": vms[:2000], "delay": int(_num((s or {}).get("delay_time_secs")) or 0)} | ({"all": both[:200]} if both else {}))
+        zones = [{"az": str(z.get("availability_zone_url") or ""), "cls": [str(c.get("uuid") or "") for c in z.get("cluster_reference_list") or [] if isinstance(c, dict)]}
+                 for z in par.get("availability_zone_list") or [] if isinstance(z, dict)]
+        maps = []
+        for m in par.get("network_mapping_list") or []:
+            maps.append([{"az": str(z.get("availability_zone_url") or ""), "net": str((z.get("recovery_network") or {}).get("name") or ""),
+                          "test": str((z.get("test_network") or {}).get("name") or ""),
+                          "cls": [str(c.get("uuid") or "") for c in z.get("cluster_reference_list") or [] if isinstance(c, dict)]}
+                         for z in (m or {}).get("availability_zone_network_mapping_list") or [] if isinstance(z, dict)])
+        out.append({"id": str((e.get("metadata") or {}).get("uuid") or ""), "name": str(spec.get("name") or "")[:80], "state": str((e.get("status") or {}).get("state") or ""),
+                    "stages": stages[:100], "zones": zones[:8], "maps": maps[:1000], "primary": int(_num(par.get("primary_location_index")) or 0),
+                    "ver": int(_num((e.get("metadata") or {}).get("spec_version")) or 0)})
     return out
 
 
 def inventory(get, cluster_ids: list[str]) -> dict:
-    """2.1: subnets, VMs, containers, volume groups and statistics of a Prism Central. A part it does not give is None."""
+    """2.1: subnets, VMs, containers, volume groups and statistics of a Prism Central. A part it does not give is None.
+
+    2.5d: novms: the hypervisors whose VMs it did not give. Their clusters keep the VMs of the reading before.
+    """
     vms = None
     ahv, esx = _try(_vms, get, "/api/vmm/v4.0/ahv/config/vms", "AHV"), _try(_vms, get, "/api/vmm/v4.0/esxi/config/vms", "ESXi")
+    novms = [h for h, x in (("AHV", ahv), ("ESXi", esx)) if x is None]
     if ahv is not None or esx is not None:
         vms = (ahv or []) + (esx or [])
         users = (_try(_users, get) or {}) if any(v["owner"] for v in vms) else {}
@@ -662,16 +763,17 @@ def inventory(get, cluster_ids: list[str]) -> dict:
             v["owner"], v["project"] = users.get(v["owner"]) or owner, project
     containers = _try(_containers, get)
     if containers is not None:
-        for x in [x for x in containers if not x["internal"] and x["id"]][:40]:  # the size used of each container: one request each
-            st = _try(_stat, get, f"/api/clustermgmt/v4.0/stats/storage-containers/{x['id']}")
-            if st is None:
-                break
-            x["used"] = st.get("storageUsageBytes", st.get("controllerUserBytes"))
+        sizes = _each(get, lambda g, i: _stat(g, f"/api/clustermgmt/v4.0/stats/storage-containers/{i}"), [x["id"] for x in containers if not x["internal"] and x["id"]])
+        for x in containers:  # the size used of each container: one request each
+            if x["id"] in sizes:
+                x["used"] = sizes[x["id"]].get("storageUsageBytes", sizes[x["id"]].get("controllerUserBytes"))
     cats, own = _try(_categories, get) or (None, [])
-    return {"subnets": _try(_subnets, get), "vms": vms, "containers": containers, "vgs": _try(_vgs, get), "stats": _try(_stats, get, cluster_ids),
-            "cats": cats, "catown": own, "pps": _try(_policies, get), "pds": _all_pds(get, cluster_ids), "vpcs": _try(_vpcs, get), "fips": _try(_fips, get),
+    pps = _try(_policies, get)
+    kept = {c for p in pps or [] for c in p["cats"]}
+    return {"subnets": _try(_subnets, get), "vms": vms, "novms": novms, "containers": containers, "vgs": _try(_vgs, get), "stats": _try(_stats, get, cluster_ids),
+            "cats": cats, "catown": own, "pps": pps, "pds": _all_pds(get, cluster_ids), "vpcs": _try(_vpcs, get), "fips": _try(_fips, get),
             # 2.3c: for the map of the whole company, Backup and replication, and Disaster recovery
-            "secpols": _try(_secpols, get), "rps": _try(_rps, get), "plans": _try(_plans, get),
+            "secpols": _try(_secpols, get), "rps": _try(_rps, get, {v["id"] for v in vms or [] if kept & set(v["cats"])}), "plans": _try(_plans, get),
             # 2.4a: for Security
             "agroups": _try(_addrgroups, get), "sgroups": _try(_svcgroups, get)}
 
@@ -695,7 +797,10 @@ def _newest(values: list[str]) -> str:
 
 
 def _set(e: Element, found: dict[str, tuple[str, str]], when: str, by: str = "") -> list[str]:
-    """Put the versions found in a component. found: product -> (version, newest available). by: who said it, when not Prism. Gives the changes, in words."""
+    """Put the versions found in a component. found: product -> (version, newest available, None when LCM was not read). by: who said it, when not Prism.
+
+    Gives the changes, in words.
+    """
     meta = dict(e.meta or {})
     vers = [dict(x) for x in meta.get("vers") or []]
     src, upd, who = dict(meta.get("vsrc") or {}), dict(meta.get("upd") or {}), dict(meta.get("vby") or {})
@@ -705,10 +810,11 @@ def _set(e: Element, found: dict[str, tuple[str, str]], when: str, by: str = "")
         if not v:
             continue
         old = next((x for x in vers if x["product"] == product), None)
+        moved = old is not None and old["version"] != v
         if old is None:
             vers.append({"product": product, "version": v})
             words.append(f"{product} {v}")
-        elif old["version"] != v:
+        elif moved:
             words.append(f"{product} {old['version']} → {v}")
             old["version"] = v
         src[product] = when
@@ -719,11 +825,37 @@ def _set(e: Element, found: dict[str, tuple[str, str]], when: str, by: str = "")
         a = clean(avail)
         if a and a != v:
             upd[product] = a
-        else:
+        elif avail is not None or moved:  # None: LCM was not read, what it had found stays
             upd.pop(product, None)
     meta |= {"vers": vers, "vsrc": src, "upd": upd, "vby": who}
     e.meta = {k: v for k, v in meta.items() if k != "vby" or v}
     return words
+
+
+def _tell(pc: Element, got: dict, when: str) -> list[dict]:
+    """2.5d: what each list of this reading gave, for the page of the Prism: {"k", "w": its name, "n", "of", "at": when it was read to its end}.
+
+    A list cut before its end does not take the place of the whole one read before: it is put aside (None), and said. The first time,
+    what was read is kept and said to be a part of it.
+    """
+    before = {x["k"]: x for x in ((pc.meta or {}).get("prism") or {}).get("lists") or []}
+    out = []
+    for part, word, _paths in LISTS:
+        x = (got.get("lists") or {}).get(part)
+        if x is None:
+            continue
+        whole = (before.get(part) or {}).get("at", "")
+        row = {"k": part, "w": word, "n": x["n"], "of": x["of"], "at": when if not x["cut"] and not x.get("no") else whole}
+        row |= {k: x[k] for k in ("cut", "no", "newest") if x.get(k)}
+        if x["cut"] and whole and part != "clusters":  # a cluster that is not in the list is not touched
+            row["old"] = True
+            hyp = {"vms": "AHV", "vmsx": "ESXi"}.get(part)
+            if hyp:
+                got["novms"], got["vms"] = [*got.get("novms", []), hyp], [v for v in got.get("vms") or [] if v["hyp"] != hyp]
+            elif part in got:
+                got[part] = [] if part in ("hosts", "entities") else None
+        out.append(row)
+    return out
 
 
 def apply(s, pc: Element, got: dict) -> list[str]:
@@ -731,6 +863,7 @@ def apply(s, pc: Element, got: dict) -> list[str]:
     from .prism_import import _match
 
     when = now().isoformat(timespec="minutes")
+    told = got["told"] = _tell(pc, got, when)
     every = list(s.scalars(select(Element)))
     low = lambda v: (v or "").strip().lower()  # noqa: E731
     by_name = {low(e.name): e for e in every}
@@ -744,12 +877,13 @@ def apply(s, pc: Element, got: dict) -> list[str]:
     lines = []
     targets: dict[str, Element] = {}  # 2.1: the cluster of Prism -> its component, for the inventory
     avail = {(x["cluster"], product_of(x["model"])): _newest(x["avail"]) for x in got["entities"] if x["type"] == "SOFTWARE" and product_of(x["model"])}
+    lcm = None if any(x["k"] == "entities" and (x.get("no") or x.get("old")) for x in told) else ""  # 2.5d: LCM not read: the newer versions it had found stay
     stale = any(x["stale"] for x in got["entities"])
     for cl in got["clusters"]:
         if cl["pc"]:
             target = pc if pc.kind == "Prism Central" else match(cl["name"], cl["ip"], ("Prism Central",))
             if target is not None:
-                w = _set(target, {"Prism Central": (cl["pcv"] or cl["aos"], avail.get((cl["id"], "Prism Central"), "")), "NCC": (cl["ncc"], avail.get((cl["id"], "NCC"), ""))}, when)
+                w = _set(target, {"Prism Central": (cl["pcv"] or cl["aos"], avail.get((cl["id"], "Prism Central"), lcm)), "NCC": (cl["ncc"], avail.get((cl["id"], "NCC"), lcm))}, when)
                 lines += [f"{target.name}: " + ", ".join(w)] if w else []
             continue
         target = pc if got["kind"] == "pe" else _match(every, cl["name"], cl["ip"], cl["id"])  # 2.5c: as the clusters are added
@@ -757,10 +891,10 @@ def apply(s, pc: Element, got: dict) -> list[str]:
             continue
         targets[cl["id"]] = target
         hyps = [(hypervisor(h["hyp"]), clean(h["hyp"])) for h in got["hosts"] if h["cluster"] == cl["id"] and clean(h["hyp"])]
-        found = {"AOS": (cl["aos"], avail.get((cl["id"], "AOS"), "")), "NCC": (cl["ncc"], avail.get((cl["id"], "NCC"), ""))}
+        found = {"AOS": (cl["aos"], avail.get((cl["id"], "AOS"), lcm)), "NCC": (cl["ncc"], avail.get((cl["id"], "NCC"), lcm))}
         if hyps:  # the hypervisor most nodes run: during an upgrade, nodes differ for a while
             product, version = max(set(hyps), key=hyps.count)
-            found[product] = (version, avail.get((cl["id"], product), ""))
+            found[product] = (version, avail.get((cl["id"], product), lcm))
         for x in got["entities"]:  # Foundation, Files, Objects, NKP... on this cluster
             p = product_of(x["model"])
             if x["type"] == "SOFTWARE" and x["cluster"] == cl["id"] and p and p not in found and p != "Prism Central":
@@ -791,7 +925,7 @@ def apply(s, pc: Element, got: dict) -> list[str]:
         lines += [f"{pc.name}: " + ", ".join(w)] if w else []
     more = keep_inventory(s, pc, got, targets, when) if got["kind"] == "pc" else []
     meta = dict(pc.meta or {})
-    meta["prism"] = {**meta.get("prism", {}), "at": when, "err": "", "stale": stale, "host": own.get("on") or meta.get("prism", {}).get("host", ""),
+    meta["prism"] = {**meta.get("prism", {}), "at": when, "err": "", "stale": stale, "lists": told, "host": own.get("on") or meta.get("prism", {}).get("host", ""),
                      "seen": ", ".join([f"{len([c for c in got['clusters'] if not c['pc']])} cluster(s)", f"{len(got['hosts'])} node(s)",
                                         f"{len(got['entities'])} LCM item(s)", *more])}
     pc.meta = meta
@@ -801,6 +935,11 @@ def apply(s, pc: Element, got: dict) -> list[str]:
 def vms_key(e: Element | str) -> str:
     """Where the VMs of a cluster are kept: a setting, so that the page of every component does not carry them."""
     return f"vms:{e if isinstance(e, str) else e.id}"
+
+
+def vgs_key(e: Element | str) -> str:
+    """2.5d: where the volume groups of a cluster are kept, with the iSCSI clients connected to each."""
+    return f"vgs:{e if isinstance(e, str) else e.id}"
 
 
 def nets_key(pc: Element | str) -> str:
@@ -826,11 +965,11 @@ def vm_mark(pc: Element) -> str:
     return f"VM, from {pc.name}"[:60]
 
 
-def keep_vm_addresses(s, pc: Element, vms: list[dict]) -> str:
+def keep_vm_addresses(s, pc: Element, vms: list[dict], whole: bool = True) -> str:
     """2.2: each VM's address goes in its subnet of Network under the VM's name, marked from this Prism Central.
 
     An address someone took by hand stays theirs; a marked one whose VM is gone or moved is released. The components made
-    from VMs follow their VM's addresses.
+    from VMs follow their VM's addresses. whole: every VM of this source is there (2.5d); else nothing is released.
     """
     nets = []
     for x in s.scalars(select(Subnet)):
@@ -859,7 +998,7 @@ def keep_vm_addresses(s, pc: Element, vms: list[dict]) -> str:
         elif r.fn == mark and r.host != host:
             r.host = host
             changed += 1
-    for k, r in rows.items():
+    for k, r in rows.items() if whole else ():
         if r.fn == mark and k not in want:
             s.delete(r)
             gone += 1
@@ -875,6 +1014,19 @@ def _sum(rows: list[dict], k: str):
     return sum(r.get(k) or 0 for r in rows) or None
 
 
+def _kept_vgs(mine: list[dict], was: dict) -> dict:
+    """2.5d: the volume groups of a cluster as they are kept. "iscsi": their iSCSI clients are known, from this reading or, when it did not give them, from the one before."""
+    known = all(x["cl"] is not None for x in mine)
+    had = {} if known else {r["id"]: r.get("cl") for r in was.get("rows") or []}
+    rows = []
+    for x in mine:
+        r = {k: x[k] for k in ("id", "name", "size", "disks", "share")}
+        r |= {k: x[k] for k in ("descr", "hid", "at") if x[k]} | ({"use": x["use"]} if x["use"] not in ("", "USER") else {})
+        cl = x["cl"] if known else had.get(x["id"])
+        rows.append(r | ({"cl": cl} if cl else {}))
+    return {"rows": rows, "iscsi": known or bool(was.get("iscsi"))}
+
+
 def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when: str) -> list[str]:
     """2.1: keep what a Prism Central said runs on its clusters. A part Prism did not give keeps what was kept before.
 
@@ -887,13 +1039,14 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
     words = []
     names = {c["id"]: c["name"] for c in got["clusters"]}
     subs = got.get("subnets")
-    by_sub = {x["id"]: x for x in subs or []}
+    kept_nets = get_setting(s, nets_key(pc), {}) or {}
+    by_sub = {x["id"]: x for x in (subs if subs is not None else kept_nets.get("nets") or [])}  # 2.5d: not given this time: the names of the reading before
     # 2.5d: the names of the virtual switches, to say by which one a VM goes out; a reading that does not ask for them keeps those of the last one
-    vss = get_setting(s, nets_key(pc), {}).get("vss") or {}
+    vss = kept_nets.get("vss") or {}
     if got.get("vswitches") is not None:
         vss = {v["id"]: v["name"] for v in got["vswitches"] if v["id"]}
     if subs is not None:
-        put_setting(s, nets_key(pc), {"at": when, "pc": pc.name, "vss": vss, "nets": [x | {"clname": names.get(x["cluster"], "")} for x in subs][:3000]})
+        put_setting(s, nets_key(pc), {"at": when, "pc": pc.name, "vss": vss, "nets": [x | {"clname": names.get(x["cluster"], "")} for x in subs]})
         words.append(f"{len(subs)} subnet(s)")
     if subs is not None and got.get("vpcs") is not None:  # 2.2: each VPC with its overlay subnets, routed (No-NAT) or behind NAT
         rows = []
@@ -902,23 +1055,33 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
             ext = next((by_sub[e] for e in v["exts"] if e in by_sub), None)
             nat = not v["routed"] and (ext is None or ext.get("nat") is not False)
             rows.append({"name": v["name"], "mode": "nat" if nat else "nonat", "ext": ext["name"] if ext else "",
-                         "subnets": [{"name": x["name"], "cidr": x["cidr"], "gw": x["gw"]} for x in subs if x["type"] == "OVERLAY" and x["vpc"] == v["id"] and x["cidr"]][:64],
+                         "subnets": [{"name": x["name"], "cidr": x["cidr"], "gw": x["gw"]} for x in subs if x["type"] == "OVERLAY" and x["vpc"] == v["id"] and x["cidr"]],
                          "fips": before.get(v["name"], []) if got.get("fips") is None else
                          _fips_of(v["id"], got["fips"], got.get("vms") or [], {x["id"] for x in subs if x["vpc"] == v["id"]})})
-        put_setting(s, vpcs_key(pc), {"at": when, "pc": pc.name, "vpcs": rows[:500]})
+        put_setting(s, vpcs_key(pc), {"at": when, "pc": pc.name, "vpcs": rows})
         words.append(f"{len(rows)} VPC(s)")
     for v in got.get("vms") or []:
         v.pop("nids", None)
     vms, conts, vgs, stats = got.get("vms"), got.get("containers"), got.get("vgs"), got.get("stats") or {}
+    # 2.5d: the clusters whose VMs were read: a Prism Central may give those on AHV and refuse those on ESXi. A list that is only a part of what it has is marked
+    novms, half = set(got.get("novms") or []), {x["k"] for x in got.get("told") or [] if x.get("cut") and not x.get("old")}
+    of_hyp = {kind: hyp for hyp, (kind, *_more) in NX.items()}
+    missed = {cid for cid, e in targets.items() if of_hyp.get(e.kind) in novms}
+    for x in got.get("told") or []:  # VMs read, and shown nowhere: their cluster is not in Components
+        away = [v["cluster"] for v in vms or [] if v["hyp"] == {"vms": "AHV", "vmsx": "ESXi"}.get(x["k"]) and v["cluster"] not in targets]
+        if away:
+            x |= {"away": len(away), "awayOn": sorted({names.get(i) or "a cluster with no name" for i in away})[:10]}
     if vms is not None:
         words.append(f"{len(vms)} VM(s)")
-        moved = keep_vm_addresses(s, pc, vms)
+        moved = keep_vm_addresses(s, pc, vms, whole=not missed)
         words += [moved] if moved else []
-    # 2.2: names for the pages of a cluster and a VM
-    cats, pps, pds = got.get("cats") or {}, got.get("pps"), got.get("pds")
+    # 2.2: names for the pages of a cluster and a VM. 2.5d: a list not given this time leaves the names of the reading before
+    cats, pps, pds = got.get("cats"), got.get("pps"), got.get("pds")
+    if cats is None:
+        cats = (get_setting(s, pc_key("cats", pc), {}) or {}).get("cats") or {}
     host_names = {h["id"]: h["name"] for h in got["hosts"] if h.get("id")}
-    ctr_names = {x["id"]: x["name"] for x in conts or []}
-    vg_names = {x["id"]: x["name"] for x in vgs or []}
+    ctr_names = {x["id"]: x["name"] for x in (conts if conts is not None else [x for e in targets.values() for x in ((e.meta or {}).get("sto") or {}).get("containers") or []]) if x.get("id")}
+    vg_names = {x["id"]: x["name"] for x in (vgs if vgs is not None else [x for e in targets.values() for x in (get_setting(s, vgs_key(e), {}) or {}).get("rows") or []])}
 
     by_vlan = {x.vlan: x.cidr for x in s.scalars(select(Subnet)) if x.vlan}
 
@@ -949,27 +1112,28 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
         cap |= {k: v for k, v in found.items() if v is not None}
         if st:
             cap["statsAt"] = when
-        if vms is not None:
+        if vms is not None and cid not in missed:
             mine, groups = [v for v in vms if v["cluster"] == cid], vcenter.groups_of(s, e)
             rows = [{"n": v["name"], "p": v["power"], "h": v["hyp"], "cpu": v["cpu"], "mem": v["mem"], "ips": v["ips"], "o": v["owner"], "pj": v["project"],
                      "subs": [{"name": x["name"], "vlan": x["vlan"], "cidr": x["cidr"], "type": x["type"]} if (x := by_sub.get(i)) else {"name": i[:8], "vlan": "", "cidr": "", "type": ""}
                               for i in v["subs"]] or [{k: n[k] for k in ("name", "vlan", "cidr", "type")} for n in (nic("", [], pg, groups) for pg in v.get("pgs", []) if pg)],
                      # 2.2: the VM's own page
                      "id": v["id"], "cats": [cats[c] for c in v.get("cats", []) if c in cats], "host": host_names.get(v.get("host", ""), ""),
-                     "nics": [nic(sub, ips, pg, groups) for (sub, ips), pg in zip(v.get("nics", []), [*v.get("pgs", []), *[""] * 8], strict=False)],
-                     "d": [[w, b, ctr_names.get(c, ""), vg_names.get(g, "")] for w, b, c, g in v.get("disks", [])],
+                     "nics": [nic(sub, ips, pg, groups) for (sub, ips), pg in zip(v.get("nics", []), [*v.get("pgs", []), *[""] * CARDS], strict=False)],
+                     "d": [[w, b, ctr_names.get(c, ""), vg_names.get(g, "") or (f"volume group {g[:8]}" if g else ""), *([g] if g else [])] for w, b, c, g in v.get("disks", [])],
                      **osname.kept(*(v.get("os") or ("", "")))}
                     for v in sorted(mine, key=lambda v: v["name"].lower())]
-            put_setting(s, vms_key(e), {"at": when, "pc": pc.name, "cluster": names.get(cid, ""), "vms": rows})
+            put_setting(s, vms_key(e), {"at": when, "pc": pc.name, "cluster": names.get(cid, ""), "vms": rows} | ({"part": True} if half & {"vms", "vmsx"} else {}))
             tags.systems(s, rows)
             cap |= {"vms": len(mine), "vmsOn": len([v for v in mine if v["power"] == "ON"]), "vcpu": sum(v["cpu"] for v in mine), "vmem": sum(v["mem"] for v in mine),
                     "vmsAt": when}
         if conts is not None:
-            sto["containers"] = [{k: x.get(k) for k in ("id", "name", "max", "used", "rf", "comp", "dedup", "ec", "internal", "adv", "res", "delay")} for x in conts if x["cluster"] == cid][:60]
+            sto["containers"] = [{k: x.get(k) for k in ("id", "name", "max", "used", "rf", "comp", "dedup", "ec", "internal", "adv", "res", "delay")} for x in conts if x["cluster"] == cid]
             sto["at"] = when
-        if vgs is not None:
+        if vgs is not None:  # 2.5d: in a setting of their own, as the VMs: Kubernetes and NDB make hundreds of them
             mine = sorted((x for x in vgs if x["cluster"] == cid), key=lambda x: x["name"].lower())
-            sto["vgs"] = [{k: x[k] for k in ("name", "size", "disks", "share")} for x in mine[:KEEP_VGS]]
+            put_setting(s, vgs_key(e), _kept_vgs(mine, get_setting(s, vgs_key(e), {}) or {}) | {"at": when, "pc": pc.name} | ({"part": True} if "vgs" in half else {}))
+            sto.pop("vgs", None)
             sto["vgn"] = len(mine)
             sto["at"] = when
         # 2.2: what protects it: the protection domains of its Prism Element, the protection policies of its Prism Central
@@ -980,7 +1144,7 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
             vm_cats = [set(v.get("cats", [])) for v in (vms or []) if v["cluster"] == cid]
             prot["pps"] = [{"name": x["name"], "cats": [cats.get(c, c) for c in x["cats"]], "rpo": x["rpo"], "vms": sum(1 for vc in vm_cats if vc & set(x["cats"])),
                             "to": [targets[c].name if c in targets else names.get(c, "another cluster") for c in x["to"]], "ids": x["to"]}
-                           for x in pps if cid in x["from"] or cid in x["to"] or any(vc & set(x["cats"]) for vc in vm_cats)][:40]
+                           for x in pps if cid in x["from"] or cid in x["to"] or any(vc & set(x["cats"]) for vc in vm_cats)]
             prot["ppsAt"] = when
         if prot:
             meta["prot"] = prot
@@ -1000,7 +1164,7 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
                 nm = lambda ids: [cats.get(i, i) for i in ids]  # noqa: E731
                 kept = [x | {"secured": nm(x["secured"]), "rules": [r | {"src": nm(r.get("src") or []), "dst": nm(r.get("dst") or [])} for r in x["rules"]]} for x in kept]
             if k == "pps":
-                kept = [x | {"cats": [cats.get(i, i) for i in x["cats"]]} for x in kept][:500]
+                kept = [x | {"cats": [cats.get(i, i) for i in x["cats"]]} for x in kept]
             put_setting(s, pc_key(part, pc), {"at": when, "pc": pc.name, k: kept} | ({"own": got.get("catown") or []} if k == "cats" else {}))
     if got.get("secpols") is not None:
         words.append(f"{len(got['secpols'])} security polic{'y' if len(got['secpols']) == 1 else 'ies'}")
@@ -1084,7 +1248,7 @@ def wanted(s) -> list[str]:
 
 PARTS = [("/config/clusters", "the clusters"), ("/config/hosts", "the nodes"), ("host-nics", "the cards of the nodes"), ("virtual-switches", "the virtual switches"),
          ("/lifecycle/", "the versions (LCM)"), ("/vmm/", "the VMs"), ("/iam/", "the owners"), ("/nutanix/v3/vms", "the projects"),
-         ("storage-containers", "the storage containers"), ("volume-groups", "the volume groups"), ("/stats/clusters", "the usage of the clusters"),
+         ("storage-containers", "the storage containers"), ("volume-groups", "the volume groups"), ("iscsi-clients", "the iSCSI clients"), ("/stats/clusters", "the usage of the clusters"),
          ("/categories", "the categories"), ("protection-policies", "the protection policies"), ("protection_domains", "the protection domains"),
          ("/subnets", "the subnets"), ("/vpcs", "the VPCs"), ("floating-ips", "the floating IPs"), ("PrismGateway", "the cluster (Prism Element)"),
          ("/microseg/", "the security policies"), ("recovery-points", "the recovery points"), ("recovery_plans", "the recovery plans")]

@@ -12,6 +12,7 @@ import datetime as dt
 import json
 import pathlib
 import urllib.parse
+import uuid
 
 from conftest import DIR, Browser, sql
 import test_2_2_cluster_deploy as cd
@@ -86,7 +87,8 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
                             ("pc-workload1", [["Prism Central", "pc.7.6.0.10"], ["NCC", "5.2.0"]], {})]:
         meta = {"vers": [{"product": p, "version": v} for p, v in vers], "vsrc": {p: now for p, _ in vers}, "upd": upd}
         if name == "pc-workload1":
-            meta["prism"] = {"url": "https://pc-workload1.emeagso2026.local:9440", "acc": prism_ro, "env": "", "on": True, "at": now, "seen": "2 clusters, 6 nodes, 14 LCM items"}
+            meta["prism"] = {"url": "https://pc-workload1.emeagso2026.local:9440", "acc": prism_ro, "env": "", "on": True, "at": now, "seen": "2 clusters, 6 nodes, 14 LCM items",
+                             "lists": [{"k": k, "w": w, "n": n, "of": n, "at": now} for k, w, n in READ_LISTS]}  # 2.5d
         sql("UPDATE element SET meta = coalesce(meta, '{}'::jsonb) || CAST(:m AS jsonb) WHERE name = :n", m=json.dumps(meta), n=name)
     # 2.2: each Prism Central in its region, each cluster under its Prism Central: Ask for a subnet picks a region, then its clusters
     pcs = {e["name"]: e["id"] for e in admin.state()["elements"] if e["kind"] == "Prism Central"}
@@ -176,6 +178,24 @@ GETS_MAINT = ["/api/updates", "/api/replication", "/api/db/job", "/api/addons", 
 
 
 TiB, GiB = 1024 ** 4, 1024 ** 3
+# 2.5d: the volume groups of the sample lab, as a reading keeps them (prism._vgs): those NDB and Kubernetes made, one over iSCSI, and some that nothing uses
+PVC = "pvc-6f0b1c52-93de-4a0e-8c1d-2b7e5a90d314"
+
+
+def _vg(name: str, gib: int, disks: int = 1, **more) -> dict:
+    return {"id": str(uuid.uuid5(uuid.NAMESPACE_DNS, name)), "name": name, "size": gib * GiB, "disks": disks, "share": "NOT_SHARED", "descr": "", "hid": False, "at": False, "use": "", "cl": [], **more}
+
+
+VGS = {"anna": [_vg("ERA_orders-db-01_7969a10f", 300, 3), _vg("ERA_orders-db-02_81c40b2e", 300, 3), _vg("orders-db-logs", 200, 2), _vg(PVC, 20),
+                _vg("backup-repository", 4096, 4, share="SHARED", at=True, cl=[{"n": "iqn.1991-05.com.microsoft:web-04.emeagso2026.local", "ip": ""}, {"n": "iqn.1994-05.com.redhat:5d1c77a2e9f", "ip": "10.68.40.77"}]),
+                _vg("old-iscsi-data", 256, descr="Test of the old backup server"), _vg("migration-tmp", 1024, 2)],
+       "vortigern": [_vg("kafka-archive", 2048, 2)]}
+VGS_OF = {n: [[x["name"], x["id"]] for x in VGS["anna"] if x["name"] in names] for n, names in
+          (("orders-db-01", ("ERA_orders-db-01_7969a10f", "orders-db-logs")), ("orders-db-02", ("ERA_orders-db-02_81c40b2e",)), ("worker-2", (PVC,)))}
+# and what each list of that reading gave: the group on the page of the Prism Central
+READ_LISTS = (("clusters", "Clusters", 2), ("hosts", "Nodes", 6), ("vms", "VMs on AHV", 10), ("vmsx", "VMs on ESXi", 0), ("subnets", "Subnets", 9), ("vpcs", "VPCs", 3), ("fips", "Floating IPs", 1),
+              ("containers", "Storage containers", 2), ("vgs", "Volume groups", 7), ("iscsi", "iSCSI clients", 2), ("cats", "Categories", 31), ("secpols", "Security policies", 4),
+              ("agroups", "Address groups", 3), ("sgroups", "Service groups", 0), ("pps", "Protection policies", 1), ("plans", "Recovery plans", 1), ("rps", "Recovery points", 188), ("entities", "Versions (LCM)", 14))
 
 
 def inventory(admin) -> list[str]:
@@ -189,7 +209,7 @@ def inventory(admin) -> list[str]:
         "host": "", "nics": [{"name": "lab-vms", "vlan": "50", "cidr": "10.68.50.0/24", "type": "VLAN", "ips": [ip]}],
         **osname.kept({"Web": "linux:64:Rocky Linux-9.4", "Database": "linux:64:Red Hat Enterprise Linux-8.10", "Kafka": "linux:64:Ubuntu-24.04"}.get(app, "windows:64:Windows Server 2022 Datacenter"),
                       "Nutanix Guest Tools", ""),  # 2.5d
-        "d": [[f"scsi.{i}", d * GiB, "default-container", ""] for i, d in enumerate(disks)] + ([["scsi.9", 0, "", "orders-db-logs"]] if n == "orders-db-01" else [])}
+        "d": [[f"scsi.{i}", d * GiB, "default-container", ""] for i, d in enumerate(disks)] + [[f"scsi.{9 + i}", 0, "", *x] for i, x in enumerate(VGS_OF.get(n, []))]}
     vms = {"anna": [vm(f"web-0{i}", f"10.68.50.{10 + i}", "Web", owner="claire.martin@emeagso2026.local") for i in range(1, 5)]
            + [vm("orders-db-01", "10.68.50.21", "Database", 8, 64, (80, 500)), vm("orders-db-02", "10.68.50.22", "Database", 8, 64, (80, 500))],
            "vortigern": [vm(f"kafka-0{i}", f"10.68.50.{30 + i}", "Kafka", 8, 32, (80, 1000)) for i in range(1, 4)] + [vm("reports-01", "10.68.50.41", "Reports", on=False)]}
@@ -201,13 +221,15 @@ def inventory(admin) -> list[str]:
                         "stoUsed": [18.2, 9.6][i] * TiB, "vms": len(mine), "vmsOn": len([v for v in mine if v["p"] == "ON"]), "at": now, "statsAt": now, "vmsAt": now},
                 "sto": {"containers": [{"name": "default-container", "max": 30 * TiB, "used": [11.4, 6.1][i] * TiB, "rf": 2, "comp": True, "dedup": "NONE", "ec": "OFF", "internal": False},
                                        {"name": "NutanixManagementShare", "max": None, "used": None, "rf": 2, "comp": False, "dedup": "NONE", "ec": "OFF", "internal": True}],
-                        "vgs": [{"name": "orders-db-logs", "size": 200 * GiB, "disks": 2, "share": "NOT_SHARED"}] if not i else [], "vgn": 0 if i else 1, "at": now},
+                        "vgn": len(VGS[name]), "at": now},
                 "prot": ({"pds": [{"name": "pd-orders-db", "on": True, "vms": ["orders-db-01", "orders-db-02"], "every": "every 1 hour", "to": ["vortigern"]}],
                           "pps": [{"name": "pp-web", "cats": ["AppType: Web"], "rpo": 3600, "vms": 4, "to": ["vortigern"]}], "pdsAt": now, "ppsAt": now} if not i
                          else {"pds": [], "pps": [{"name": "pp-web", "cats": ["AppType: Web"], "rpo": 3600, "vms": 0, "to": ["vortigern"]}], "pdsAt": now, "ppsAt": now})}
         sql("UPDATE element SET meta = coalesce(meta, '{}'::jsonb) || CAST(:m AS jsonb) WHERE id = :i", m=json.dumps(meta), i=e["id"])
         sql("INSERT INTO setting (key, value) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             k=f"vms:{e['id']}", v=json.dumps({"at": now, "pc": "pc-workload1" if not i else "pc-workload2", "cluster": name, "vms": mine}))
+        sql("INSERT INTO setting (key, value) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            k=f"vgs:{e['id']}", v=json.dumps({"at": now, "pc": "pc-workload1" if not i else "pc-workload2", "iscsi": True, "rows": VGS[name]}))  # 2.5d
     # 2.5a: the newest copy of each VM, with one that is late, for the details of Backup and replication
     ago = lambda m: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=m)).isoformat(timespec="seconds")  # noqa: E731
     points = {f"vm-{n}": {"at": ago(m), "kind": "CRASH_CONSISTENT", "where": [], "n": k} for n, m, k in
@@ -599,13 +621,17 @@ def two_four_d(admin, monkeypatch) -> dict:
     data["/api/v1/pods"] += [{"metadata": {"namespace": "kube-system", "name": f"cilium-{n[:2]}{i}q8", "ownerReferences": [{"kind": "DaemonSet", "name": "cilium"}]},
                               "spec": {"nodeName": n, "containers": [{"name": "agent", "image": "quay.io/cilium/cilium:v1.16.3"}]},
                               "status": {"phase": "Running", "podIP": lab(ip)}} for i, (n, ip, *_r) in enumerate(NODES) if n != "worker-2"]
+    vg = next(x for x in VGS["anna"] if x["name"] == PVC)  # 2.5d: a volume of shop, on a volume group of anna
+    data["/api/v1/persistentvolumes"].append({"metadata": {"name": PVC}, "spec": {"storageClassName": "nutanix-volume", "capacity": {"storage": "20Gi"}, "claimRef": {"namespace": "shop", "name": "data-postgres-0"},
+                                                                                  "csi": {"driver": "csi.nutanix.com", "volumeHandle": f"NutanixVolumes-{vg['id']}"}}, "status": {"phase": "Bound"}})
+    data["/api/v1/persistentvolumeclaims"].append({"metadata": {"namespace": "shop", "name": "data-postgres-0"}, "spec": {"storageClassName": "nutanix-volume", "volumeName": PVC}, "status": {"phase": "Bound"}})
     monkeypatch.setattr(k8s, "http", Stand(data=data))
     els = {e["name"]: e for e in admin.state()["elements"]}
     hosts = {"anna-1": "anna-n1", "anna-2": "anna-n2", "anna-3": "anna-n3"}
     row = sql("SELECT value FROM setting WHERE key = :k", k=f"vms:{els['anna']['id']}")[0]
     vms = json.loads(row[0]) if isinstance(row[0], str) else row[0]
     vms["vms"] += [{"id": f"vm-nkp-prod-{n}", "n": f"nkp-prod-{n}", "p": "ON", "h": "AHV", "cpu": 8, "mem": 32 * GiB, "ips": [lab(ip)], "o": "", "pj": "Default",
-                    "subs": [], "cats": ["AppType: Kubernetes", "Environment: Production"], "host": hosts[host], "nics": [], "d": [["scsi.0", 120 * GiB, "default-container", ""]]}
+                    "subs": [], "cats": ["AppType: Kubernetes", "Environment: Production"], "host": hosts[host], "nics": [], "d": [["scsi.0", 120 * GiB, "default-container", ""], *[["scsi.1", 0, "", *x] for x in VGS_OF.get(n, [])]]}
                    for n, ip, _r, _c, host in NODES]
     sql("UPDATE setting SET value = CAST(:v AS jsonb) WHERE key = :k", k=f"vms:{els['anna']['id']}", v=json.dumps(vms))
     for name, cidr in (("nkp-prod-nodes", "10.68.44.0/26"), ("nkp-prod-lb", "10.68.44.192/26")):
@@ -653,7 +679,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     ids = seed(admin, user, carol)
     addons(maint, tmp_path, monkeypatch)  # 2.3: Add-ons is a page of the Maintenance view
     vm_pages = inventory(admin) + ["/api/traffic", "/api/vms/find?q=web", "/api/vms/find?q=10.68"]  # 10.68: every VM, filtered in the browser
-    more = [f"/api/clusters/{c}/vms" for c in ids["clusters"]] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]] + [f"/api/bookings/{ids['booked']}/run"] + vm_pages
+    more = [f"/api/clusters/{c}/{w}" for c in ids["clusters"] for w in ("vms", "vgs")] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]] + [f"/api/bookings/{ids['booked']}/run"] + vm_pages
     two_three(admin, maint)
     c23 = two_three_c(admin, maint)
     c24 = two_four_a(admin)
@@ -750,13 +776,14 @@ def two_five_d(w, u) -> None:
     """2.5d: vs1 on every AHV cluster, and what nothing uses any more (Clean up), as checks/2.5d/serve_25d.py."""
     import copy
 
-    from fakepc import P1, P2
+    from fakepc import P1, P2, volume_groups
     a, b = w.pcs[P1], w.pcs[P2]
     for cl in ("vortirgen", "blanchefleur"):
         b.put("vss", {"extId": u(f"vs1 {cl}"), "name": "vs1", "isDefault": False, "bondMode": "BALANCE_TCP", "mtu": 9000, "clusters": [{"extId": u(cl), "hosts": []}]})
     old = a.cat("AppType: Old")
     a.put("pols", copy.deepcopy(a.named("pols", "app-crm")) | {"extId": u("app-saved"), "name": "app-saved", "state": "SAVE"})
     a.put("pps", copy.deepcopy(a.named("pps", "pp-web")) | {"extId": u("pp-old"), "name": "pp-old", "categoryIds": [old]})
+    volume_groups(w)  # some that nothing uses: Clean up offers their delete, and says why the others are left
 
 
 def test_make_demo_operations(admin, monkeypatch):
@@ -777,6 +804,11 @@ def test_make_demo_operations(admin, monkeypatch):
     two_five_d(w, u)
     fakevc.lab_vcenter().install(monkeypatch)  # 2.5d: a vCenter with its standard vSwitches and its dvSwitch
     ids = fakepc.lab(admin)
+    with db.session() as s:  # 2.5d: the address of each cluster: Clean up never offers the network they have it in
+        from itfactory.tables import Element
+        for k, n in enumerate(("anna", "angharad", "vortirgen", "blanchefleur")):
+            s.get(Element, ids[n]).ips = [f"10.68.40.{40 + k}"]
+        s.commit()
     ids |= fakevc.components(admin, ids["read"])
     vcw = ok(admin.post("/api/accounts", json={"name": "svc-itf-vcenter", "desc": "Writes the port groups in vCenter", "passwords": {"": "Demo-Vcenter-Passw0rd"}}))["id"]
     ok(admin.put("/api/rights", json={"map": RIGHTS}))

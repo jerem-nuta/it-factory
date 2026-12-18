@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends
 
-from .. import stores
+from .. import stores, volumes
 from ..core import Ctx, signed_in
 
 router = APIRouter(prefix="/api")
@@ -18,6 +18,12 @@ def storage(c: Ctx = Depends(signed_in)):
 def storage_vms(cl: str = "", name: str = "", c: Ctx = Depends(signed_in)):
     """2.5d, the VMs with a disk in a container or a datastore: GET /api/storage/vms?cl=<cluster>&name=<container>. Anyone, for their own VMs."""
     return stores.stored(c, cl, name)
+
+
+@router.get("/clusters/{cluster_id}/vgs")
+def cluster_vgs(cluster_id: str, c: Ctx = Depends(signed_in)):
+    """2.5d, the volume groups of a cluster and who uses each one: GET /api/clusters/{cluster_id}/vgs. Anyone, for those of their own VMs."""
+    return volumes.table(c, cluster_id)
 
 
 @router.get("/backups")

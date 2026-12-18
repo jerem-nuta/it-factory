@@ -11,15 +11,15 @@ from sqlalchemy import select
 from itfactory import db, prism, prismnet, web
 from itfactory.tables import Element
 
-AREAS = ("networking", "clustermgmt", "vmm", "prism", "microseg", "datapolicies", "dataprotection")
+AREAS = ("networking", "clustermgmt", "vmm", "prism", "microseg", "datapolicies", "dataprotection", "volumes")
 READS = (("Subnets", "networking", "config/subnets"), ("Virtual switches", "networking", "config/virtual-switches"),
          ("VPCs", "networking", "config/vpcs"), ("Floating IPs", "networking", "config/floating-ips"),
          ("Storage containers", "clustermgmt", "config/storage-containers"), ("VMs", "vmm", "ahv/config/vms"), ("Categories", "prism", "config/categories"),
          ("Security policies", "microseg", "config/policies"), ("Address groups", "microseg", "config/address-groups"),
          ("Service groups", "microseg", "config/service-groups"), ("Protection policies", "datapolicies", "config/protection-policies"),
-         ("Prism Centrals", "prism", "config/domain-managers"))
+         ("Prism Centrals", "prism", "config/domain-managers"), ("Volume groups", "volumes", "config/volume-groups"), ("iSCSI clients", "volumes", "config/iscsi-clients"))
 WORDS = {"subnetType", "state", "type", "scope", "erasureCode", "onDiskDedup", "replicationFactor", "secureGroupAction", "recoveryPointType", "isPrimary", "$objectType",
-         "recoveryPointObjectiveTimeSeconds", "status", "bondMode"}
+         "recoveryPointObjectiveTimeSeconds", "status", "bondMode", "usageType", "sharingStatus", "attachmentType"}
 
 
 def fields(x, at="", depth=0) -> list[str]:

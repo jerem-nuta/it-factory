@@ -31,13 +31,13 @@ AHV = prism.NX["AHV"][0]
 OWN_BOXES = ("selfservicecontainer", "nutanixmanagementshare")  # Prism's own containers, whatever they hold
 MOST = 60  # deletes in one change
 ANYWAY = "Take it off the list anyway"
-KIND = WHAT | {"group": "port group"}  # in vCenter: never listed by unused(), offered by the Delete of a subnet
+KIND = WHAT | {"vg": "volume group", "group": "port group"}  # group, in vCenter: never listed by unused(), offered by the Delete of a subnet
 NET_COLS = ("name", "cidr", "lo", "hi", "gw", "vlan", "who", "cloud", "groups", "person", "right", "envs", "els", "ranges", "aliases", "free", "stretch", "given", "recovers")
 
 
 def _read(lab: Lab) -> set[str]:
-    """The clusters whose VMs were read: only there does "no VM" mean something."""
-    return {k[4:] for k in lab.s.scalars(select(Setting.key).where(Setting.key.like("vms:%")))}
+    """The clusters whose VMs were all read: only there does "no VM" mean something."""
+    return {k[4:] for k, part in lab.s.execute(select(Setting.key, Setting.value["part"].as_string()).where(Setting.key.like("vms:%"))) if not part}
 
 
 def _cards(lab: Lab) -> dict[tuple, list[str]]:
@@ -108,6 +108,16 @@ def unused(c: Ctx) -> dict:
                 continue
             add("container", pc, x["id"], x["name"], e.name, "No VM has a disk in it, and no copy arrives in it", "empty" if x.get("used") is not None else "its size is not read",
                 [lab.env(e)], e.id)
+    # volume groups (2.5d): their data goes with them. Those IT Factory cannot be sure of are counted, and not offered
+    unsure = []
+    for e in lab.cls:
+        pc = lab.pc_of(e)
+        for g in lab.volumes.kept(e).get("rows") or [] if pc is not None and e.kind in prism.NX_KINDS else []:
+            x = lab.volumes.look(e, g)
+            if x["state"] == "free":
+                add("vg", pc, g["id"], g["name"], e.name, "No VM and no iSCSI client is connected to it", itopsplan.size(g["size"]) if g.get("size") else "its size is not read", [lab.env(e)], e.id)
+            elif x["state"] in ("k8s", "ask", "ndb"):
+                unsure.append({"name": g["name"], "on": e.name, "why": x["why"], "state": x["state"]})
     # security policies
     busy = {x.name for x in lab.sec.pols.values() if x.mode in ("enforced", "monitor") and lab.guarded(x)}
     for x in lab.sec.pols.values():
@@ -141,9 +151,9 @@ def unused(c: Ctx) -> dict:
     taken = set(c.s.scalars(select(IpAddress.subnet_id).where(IpAddress.owner != "")))
     busy_vlans = {n.get("vlan") for _k, _e, v in vms for n in lab.vm_nics(v)} - {"", None}
     idle = [x.id for x in lab.subnets if read and not x.free and x.id not in taken and x.vlan not in busy_vlans and bisect.bisect_left(ips, x.lo) == bisect.bisect_right(ips, x.hi)]
-    order = list(WHAT)
+    order = ["subnet", "container", "vg", *[k for k in WHAT if k not in ("subnet", "container")]]
     rows.sort(key=lambda r: (order.index(r["what"]), r["name"].lower(), r["on"].lower()))
-    return {"rows": rows, "n": {k: sum(1 for r in rows if r["what"] == k) for k in WHAT}, "most": MOST, "nets": idle,
+    return {"rows": rows, "n": {k: sum(1 for r in rows if r["what"] == k) for k in order}, "most": MOST, "nets": idle, "unsure": unsure,
             "read": [{"pc": pc.name, "at": ((pc.meta or {}).get("prism") or {}).get("at", "")} for pc in sorted(lab.pcs.values(), key=lambda x: x.name)]}
 
 
@@ -250,7 +260,7 @@ def clean(c: Ctx, body: dict) -> Plan:
         raise Stop(400, f"{MOST} at a time: untick some, and delete them after.")
     one, names, where, fine, out = len(items) + len(nets) == 1, [], [], 0, 0
     fns = {"subnet": itopsplan._del_subnet, "container": itopsplan._del_box, "policy": itopsplan._del_policy, "protect": itopsplan._del_protect, "plan": itopsplan._del_plan,
-           "category": itopsplan._del_category, "group": _del_group}
+           "category": itopsplan._del_category, "vg": itopsplan._del_vg, "group": _del_group}
     for it in items:
         pc, fn = lab.pcs.get(str(it.get("pc"))), fns.get(str(it.get("what")))
         if it.get("what") == "group":
@@ -301,8 +311,11 @@ def clean(c: Ctx, body: dict) -> Plan:
     p.typed = names[0] if many == 1 else f"delete {many}"
     p.title = f"Delete the {kinds} {names[0]}" if many == 1 else f"Delete {n_of(many, kinds, kinds[:-1] + 'ies' if kinds.endswith('y') else '')}"
     p.place = words(dict.fromkeys(where))
-    p.info = {"typed": p.typed, "many": many > 1,
-              "kept": "Their settings stay in the change: Create it again makes them again." if many > 1 else "Its settings stay in the change: Create it again makes the same one."}
+    kept = "Their settings stay in the change: Create it again makes them again" if many > 1 else "Its settings stay in the change: Create it again makes the same one"
+    if "vg" in what:  # their data is gone: an empty one of the same name would only mislead
+        kept = f"The data of a volume group goes with it, and nothing can create it again. {kept.replace('Their', 'For the others, their')}" if what != {"vg"} else (
+            "Their data goes with them, and nothing can create them again" if many > 1 else "Its data goes with it, and nothing can create it again")
+    p.info = {"typed": p.typed, "many": many > 1, "kept": kept + "."}
     return p.end()
 
 

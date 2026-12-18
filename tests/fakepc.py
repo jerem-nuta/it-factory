@@ -94,7 +94,7 @@ class PC:
              "clustermgmt/config/clusters": "clusters", "clustermgmt/config/hosts": "hosts", "clustermgmt/config/storage-containers": "ctrs",
              "vmm/ahv/config/vms": "vms", "vmm/esxi/config/vms": "esx", "prism/config/categories": "cats", "prism/config/domain-managers": "dms",
              "microseg/config/policies": "pols", "microseg/config/address-groups": "ags", "microseg/config/service-groups": "sgs",
-             "datapolicies/config/protection-policies": "pps", "volumes/config/volume-groups": "vgs", "iam/authn/users": "users",
+             "datapolicies/config/protection-policies": "pps", "volumes/config/volume-groups": "vgs", "volumes/config/iscsi-clients": "iscsi", "iam/authn/users": "users",
              "dataprotection/config/recovery-points": "rps", "lifecycle/resources/entities": "lcm"}
 
     def __init__(self, url: str, name: str, has: str = "v4.2"):
@@ -133,6 +133,7 @@ class Prisms:
         self.pcs = {P1: PC(P1, "pc-anna"), P2: PC(P2, "pc-vortirgen")}
         self.calls: list[tuple[str, str, str, dict | None]] = []  # every write: (Prism Central, method, address, body)
         self.reads: list[str] = []
+        self.pauses: list[float] = []  # the seconds a reading waited (pace.sleep)
         self.down: set[str] = set()  # these addresses do not answer
         self.refuse: list[str] = []  # 403 for these parts of an address
         self.fail: dict[str, str] = {}  # part of "METHOD address": the message of the task that fails
@@ -147,7 +148,8 @@ class Prisms:
 
     def install(self, monkeypatch) -> "Prisms":
         """Take the place of the network."""
-        from itfactory import prism, prismnet, web
+        from itfactory import pace, prism, prismnet, web
+        monkeypatch.setattr(pace, "sleep", self.pauses.append)
         monkeypatch.setattr(prismnet, "_http", self)
         monkeypatch.setattr(prismnet, "sleep", lambda s: None)
         monkeypatch.setattr(prism, "fetch", self.fetch)
@@ -156,8 +158,8 @@ class Prisms:
 
     def fetch(self, c, base, path, auth, body=None):
         """prism.fetch: a reading."""
-        st, ans, _ = self(c, "GET" if body is None else "POST", base + path, auth, body, {"NTNX-Request-Id": "read"})
-        return st, ans
+        st, ans, heads = self(c, "GET" if body is None else "POST", base + path, auth, body, {"NTNX-Request-Id": "read"})
+        return st, ans | ({"_after": int(heads["Retry-After"])} if "Retry-After" in heads else {})  # as prism.fetch does
 
     def __call__(self, c, method, url, auth, body=None, headers=None):
         """prismnet._http: one call."""
@@ -248,13 +250,28 @@ class Prisms:
         if bits[-1] == "vnics":
             return self.listed([{"extId": u(f"{v['name']} nic"), "vmReference": v["extId"]} for v in pc.db["vms"].values() for n in v["nics"]
                                 if n["networkInfo"]["subnet"]["extId"] == bits[-2]], "", key)
+        if bits[-2] in pc.db["vgs"]:
+            return self.group(pc, pc.db["vgs"][bits[-2]], bits[-1], key)
         if bits[-1] in ("disks", "host-nics"):
             return 200, {"data": []}, {}
         x = pc.db[owner].get(bits[-1])
         if x is None:
             return 404, {}, {}
         self.reads.append(f"{pc.name} {key}")
-        return 200, {"data": copy.deepcopy(x)}, {"ETag": f"etag-{pc.etags.get(bits[-1], 1)}"}
+        return 200, {"data": {k: v for k, v in copy.deepcopy(x).items() if not k.startswith("_")}}, {"ETag": f"etag-{pc.etags.get(bits[-1], 1)}"}
+
+    def group(self, pc: PC, x: dict, part: str, key: str):
+        """2.5d: what is under a volume group: its disks, what is connected to it, its categories."""
+        rows = {"disks": [{"extId": u(f"{x['name']} {i}"), "index": i, "diskSizeBytes": n * GIB} for i, n in enumerate(x.get("_disks") or [])],
+                "vm-attachments": [{"extId": v} for v in self.linked(pc, x)[0]], "external-iscsi-attachments": [{"extId": c, "clusterReference": x["clusterReference"]} for c in self.linked(pc, x)[1]],
+                "category-associations": [{"extId": c, "entityType": "CATEGORY"} for c in x.get("_cats") or []]}
+        return self.listed(rows[part], "", key)
+
+    @staticmethod
+    def linked(pc: PC, x: dict) -> tuple[list[str], list[str]]:
+        """The VMs and the iSCSI clients connected to a volume group."""
+        return ([v["extId"] for v in pc.db["vms"].values() if any(d["backingInfo"].get("volumeGroupExtId") == x["extId"] for d in v["disks"])],
+                [c["extId"] for c in pc.db["iscsi"].values() if any(x["extId"] in t["iscsiTargetName"] or t["iscsiTargetName"].endswith(":" + x["targetName"]) for t in c["attachedTargets"])])
 
     def written(self, pc: PC, method: str, area: str, rest: str, body, headers) -> None:
         """The rules every write obeys, and its body against Nutanix's description."""
@@ -299,7 +316,9 @@ class Prisms:
         why = ""
         if part == "subnets" and any(n["networkInfo"]["subnet"]["extId"] == ext for v in pc.db["vms"].values() for n in v["nics"]):
             why = "The subnet has virtual NICs"
-        if part == "ctrs" and any(d["backingInfo"]["storageContainer"]["extId"] == ext for v in pc.db["vms"].values() for d in v["disks"]):
+        if part == "vgs" and any(self.linked(pc, x)):
+            why = "The volume group is attached"
+        if part == "ctrs" and any((d["backingInfo"].get("storageContainer") or {}).get("extId") == ext for v in pc.db["vms"].values() for d in v["disks"]):
             why = "The storage container is not empty"
         if part == "cats":
             uses = [p for p in pc.db["pps"].values() if ext in (p.get("categoryIds") or [])] + [p for p in pc.db["pols"].values() if ext in json.dumps(p)]
@@ -327,7 +346,8 @@ class Prisms:
         if any(mine & set(p.get("categoryIds") or []) for p in pc.db["pps"].values()):
             return "The VM is protected"
         for d in vm["disks"]:
-            d["backingInfo"]["storageContainer"]["extId"] = to
+            if "storageContainer" in d["backingInfo"]:
+                d["backingInfo"]["storageContainer"]["extId"] = to
         pc.put("vms", vm)
         return ""
 
@@ -353,7 +373,7 @@ class Prisms:
         """A few numbers of a cluster or a container."""
         ext = rest.rsplit("/", 1)[1]
         if "storage-containers" in rest:
-            return {"storageUsageBytes": sum(d["backingInfo"]["diskSizeBytes"] for v in pc.db["vms"].values() for d in v["disks"] if d["backingInfo"]["storageContainer"]["extId"] == ext)}
+            return {"storageUsageBytes": sum(d["backingInfo"]["diskSizeBytes"] for v in pc.db["vms"].values() for d in v["disks"] if (d["backingInfo"].get("storageContainer") or {}).get("extId") == ext)}
         free = {"anna": 40, "vortirgen": 38, "blanchefleur": 71, "angharad": 22}[pc.db["clusters"][ext]["name"]]
         return {"storageCapacityBytes": (free + 30) * TIB, "storageUsageBytes": 30 * TIB, "freePhysicalStorageBytes": free * TIB, "cpuCapacityHz": 10 ** 12, "cpuUsageHz": 3 * 10 ** 11,
                 "memoryCapacityBytes": 4 * TIB, "overallMemoryUsageBytes": 2 * TIB}
@@ -494,6 +514,45 @@ def fill(w: Prisms) -> None:
     a.plans[u("rp-web")], b.plans[u("rp-web")] = copy.deepcopy(plan), copy.deepcopy(plan)
     a.put("rps", {"extId": u("recovery point"), "creationTime": "2026-12-18T09:00:00Z", "recoveryPointType": "CRASH_CONSISTENT", "locationReferences": [{"locationExtId": u("vortirgen")}],
                   "vmRecoveryPoints": [{"vmExtId": u(f"vm {n}")} for n in ("web-01", "web-02", "web-old-01", "web-old-02")]})
+
+
+PVCS = {n: f"{n}a7c1d2e-4b1f-4c55-9d0e-{n * 12}" for n in "123"}  # the claims of Kubernetes behind three volume groups
+
+
+def volume_groups(w: Prisms) -> dict[str, str]:
+    """2.5d: volume groups on pc-anna, as in the lab of Jerem (18 December 21:29): those of Kubernetes and of NDB, one over iSCSI, and some that nothing uses.
+
+    Gives their uuids by name. Every object is put as Prism Central gives it: a VM has the volume group as a disk, an iSCSI client has its target.
+    """
+    a = w.pcs[P1]
+
+    def vg(name, disks, cl="anna", cats=(), **more):
+        ext = u(f"vg {name}")
+        a.put("vgs", {"extId": ext, "name": name, "description": "", "clusterReference": u(cl), "sharingStatus": "NOT_SHARED", "targetName": f"{name.lower()}-{ext}", "usageType": "USER", "isHidden": False,
+                      "shouldLoadBalanceVmAttachments": False, "storageFeatures": {}, "_disks": disks, "_cats": [a.cat(c) for c in cats], **more})
+        return ext
+
+    def give(vm, ext):
+        v = a.named("vms", vm)
+        v["disks"].append({"diskAddress": {"busType": "SCSI", "index": len(v["disks"])}, "backingInfo": {"$objectType": "vmm.v4.ahv.config.ADSFVolumeGroupReference", "volumeGroupExtId": ext}})
+        a.put("vms", v)
+
+    def client(iqn, targets, ip=""):
+        a.put("iscsi", {"extId": u(iqn), "iscsiInitiatorName": iqn, "clusterReference": u("anna"), "targetParams": [], "attachedTargets": [{"iscsiTargetName": t, "numVirtualTargets": 32} for t in targets],
+                        **({"iscsiInitiatorNetworkId": {"ipv4": {"value": ip, "prefixLength": 32}}} if ip else {})})
+    out = {}
+    for name, disks, more in ((f"pvc-{PVCS['1']}", [20], {}), (f"pvc-{PVCS['2']}", [8], {}), (f"pvc-{PVCS['3']}", [50], {}), ("ERA_pay-db-01_7969a10f", [100, 200], {}), ("ERA_gone_b750d547", [60], {}),
+                              ("shared-data", [500, 500], {"sharingStatus": "SHARED"}), ("old-iscsi-data", [256], {"description": "Test of the old backup server"}), ("copied-data", [10], {"cats": ["ProtectionPolicy: pp-web"]}),
+                              ("hidden-one", [5], {"isHidden": True}), ("lab-data", [1024], {"cl": "angharad"})):
+        out[name] = vg(name, disks, **more)
+    iqn = "iqn.2010-06.com.nutanix:"
+    give("crm-app-01", out[f"pvc-{PVCS['1']}"])
+    give("pay-db-01", out["ERA_pay-db-01_7969a10f"])
+    client("iqn.1991-05.com.microsoft:crm-db-01.lab.test", [f"{iqn}shared-data-{out['shared-data']}-tgt0"])
+    client("iqn.1994-05.com.redhat:3f2a9c11b7", [f"{iqn}shared-data-{out['shared-data']}"], "10.68.41.63")  # gitlab-01, on the other Prism Central
+    client("iqn.1994-05.com.redhat:77aa00bb11", [f"{iqn}shared-data-{out['shared-data']}"])  # nobody knows it
+    client("iqn.1994-05.com.redhat:idle", [])
+    return out
 
 
 def lab(admin) -> dict:

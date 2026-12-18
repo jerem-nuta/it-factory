@@ -154,6 +154,12 @@ def _category(s, st: dict) -> dict:
     return {"state": "done", "detail": f"Created on {' and '.join(new)}."} if new else {"state": "exists", "detail": "It exists already."}
 
 
+def _linked(vms: int, clients: int) -> str:
+    """What is connected to a volume group, in words: "1 VM is", "1 VM and 2 iSCSI clients are"."""
+    some = [f"{n} {w}{'s' if n > 1 else ''}" for n, w in ((vms, "VM"), (clients, "iSCSI client")) if n]
+    return f"{' and '.join(some)} {'is' if vms + clients == 1 else 'are'}"
+
+
 def _delete(s, x: PrismChange, st: dict) -> dict:
     """One delete, looked at once more just before: nothing is deleted while something uses it."""
     with writer(s, st["pc"]) as get:
@@ -163,6 +169,15 @@ def _delete(s, x: PrismChange, st: dict) -> dict:
             n = prismwrite.subnet_cards(get, st["id"])
             if n:
                 return {"state": "failed", "detail": f"Nothing was deleted: {n} VM card{'s are' if n > 1 else ' is'} on it now."}
+        if st["what"] == "vg":  # 2.5d: its data goes with it, so it is looked at once more, and nothing can be created again from it
+            try:
+                vms, clients = prismwrite.vg_users(get, st["id"], prismwrite.read(get, "vg", st["id"])[0])
+            except prismwrite.Refused as e:
+                gone = "does not have it any more" in str(e)
+                return {"state": "exists", "detail": "It was deleted already in Prism Central."} if gone else {"state": "failed", "detail": f"Nothing was deleted. {e}"}
+            if vms or clients:
+                return {"state": "failed", "detail": f"Nothing was deleted: {_linked(len(vms), clients)} connected to it now."}
+            return {k: v for k, v in prismwrite.remove(get, "vg", st["id"], st["name"], f"delete {st['name']}").items() if k != "kept"}
         r = prismwrite.remove(get, st["what"], st["id"], st["name"], f"delete {st['name']}")
     if st["what"] == "subnet" and r["state"] in ("done", "exists"):
         _follow(s, x, st, st.get("where") or "", st["name"])

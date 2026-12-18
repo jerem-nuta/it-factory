@@ -139,8 +139,8 @@ def vm(cluster_id: str, vm_id: str, c: Ctx = Depends(signed_in)):
                           "vm": nm[3] if nm else "", "app": nm[4] if nm else "", "p": _port(r.proto, r.port), "act": r.action, "pol": r.policy,
                           "n": int(r.n)})
     # 2.3a: the volume groups its disks are in, with their size and disks from the last reading of the cluster
-    known = {g["name"]: g for g in ((e.meta or {}).get("sto") or {}).get("vgs") or []}
-    vgs = [{"name": n, "size": known.get(n, {}).get("size", 0), "disks": known.get(n, {}).get("disks", 0)}
+    known = {g["name"]: g for g in (get_setting(c.s, prism.vgs_key(e), {}) or {}).get("rows") or []}
+    vgs = [{"name": n, "size": known.get(n, {}).get("size") or 0, "disks": known.get(n, {}).get("disks") or 0}
            for n in dict.fromkeys(x[3] for x in v.get("d") or [] if len(x) > 3 and x[3])]
     # 2.5d: what NDB runs on it, with every name, for the admins and for those whose VM it is (as on the Dependency map)
     dbs: dict = {"databases": [], "dbservers": []}

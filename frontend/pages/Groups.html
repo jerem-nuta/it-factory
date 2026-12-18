@@ -66,6 +66,7 @@
 <sc-if value="{{ gErr }}"><p role="alert" style="margin: 0; color: #9b1219; overflow-wrap: anywhere">{{ gErr }}</p></sc-if>
 <sc-if value="{{ certErr }}"><div><button type="button" onClick="{{ lookCerts }}" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 20px; border-radius: 12px; font-weight: 600; text-decoration: none; box-sizing: border-box; border: 1px solid #ecd9d7; background: #ffffff; color: #2a1210">Look at its certificates</button></div></sc-if>
 <sc-if value="{{ noGroups }}"><p style="margin: 0; color: #6b5552">{{ noText }}</p></sc-if>
+<sc-if value="{{ moreGroups }}"><p role="status" style="margin: 0; color: #6b5552; font-size: 15px">{{ moreGroups }}</p></sc-if>
 </div>
 </div>
 <div style="flex: 2 1 290px; min-width: 0; box-sizing: border-box; padding: 20px; border-left: 1px solid #ecd9d7; display: flex; flex-direction: column; gap: 16px">

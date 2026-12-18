@@ -77,7 +77,7 @@ def storage(c: Ctx) -> dict:
                 total, used = sum(x.get("max") or 0 for x in boxes), sum(x.get("used") or 0 for x in boxes)
             p = pct(used, total)
             clusters.append({"id": e.id, "name": e.name, "kind": e.kind, "site": sname, "pc": pc, "over": [{"name": m.name, "kind": m.kind} for m in over], "sto": total, "used": used,
-                             "free": cap.get("stoFree"), "logical": cap.get("logical"), "pct": p, "level": _level(p), "vgs": sto.get("vgs") or [], "vgn": sto.get("vgn", len(sto.get("vgs") or [])),
+                             "free": cap.get("stoFree"), "logical": cap.get("logical"), "pct": p, "level": _level(p), "vgn": sto.get("vgn", 0),
                              "vms": int(cap.get("vms") or 0) or len(mine), "at": sto.get("at", "")})
     arrays = []
     if w.admin:

@@ -463,7 +463,7 @@ function Names({ call, toast, done, boxes }) {
       ? table(
           'VLANs and their name on each cluster',
           [['', 4], ['VLAN', 14], ['Name to keep', 20], ...d.clusters.map((c) => [h(React.Fragment, null, c.name, sub(c.env + (c.place ? ' · ' + c.place.split(' · ').pop() : ''))), 0])],
-          rows.slice(0, 200).map((r) => ({
+          rows.map((r) => ({
             key: r.key,
             name: 1,
             cells: [
@@ -1120,12 +1120,17 @@ function NewContainer({ call, toast, done, demand, ask }) {
 }
 
 // ---------- VMs to choose, found as you type
-function useVms(call, q, pc, cl, none) {
-  const [s, set] = useState({ rows: [], n: 0, busy: true });
+const VMS = 100, // the VMs of a list to choose from, and how many at most (itopsplan.find_vms)
+  MOST_VMS = 20000;
+// which: 'none' (in no security policy), 'some' (in a policy or a plan), or nothing
+function useVms(call, q, pc, cl, which) {
+  const [s, set] = useState({ rows: [], n: 0, busy: true }),
+    [limit, setLimit] = useState(VMS);
+  useEffect(() => setLimit(VMS), [q, pc, cl, which]);
   useEffect(() => {
     let on = true;
     const t = setTimeout(() => {
-      call('GET', '/api/itops/vms?' + new URLSearchParams({ q, pc: pc || '', cl: cl || '', none: none ? 'true' : 'false' }))
+      call('GET', '/api/itops/vms?' + new URLSearchParams({ q, pc: pc || '', cl: cl || '', none: which === 'none', some: which === 'some', limit }))
         .then((x) => on && set({ ...x, busy: false }))
         .catch(() => on && set({ rows: [], n: 0, busy: false }));
     }, 250);
@@ -1133,12 +1138,21 @@ function useVms(call, q, pc, cl, none) {
       on = false;
       clearTimeout(t);
     };
-  }, [call, q, pc, cl, none]);
-  return s;
+  }, [call, q, pc, cl, which, limit]);
+  return { ...s, next: () => setLimit(limit + 2 * VMS), all: () => setLimit(MOST_VMS) };
 }
 const find = (q, set, ph) =>
   h('input', { type: 'search', value: q, onChange: (e) => set(e.target.value), 'aria-label': ph, placeholder: ph, style: { ...BOX, background: C.soft, borderColor: 'transparent' } });
-const more = (s) => (s.n > s.rows.length ? muted('The first ' + s.rows.length + ' of ' + n_of(s.n, 'VM') + ': type a few letters to find the others.') : null);
+// 2.5d: the others are one click away, or found by a few letters
+const more = (s) =>
+  s.n > s.rows.length
+    ? row(
+        10,
+        h('div', { role: 'status' }, muted(s.rows.length.toLocaleString('en') + ' of ' + n_of(s.n, 'VM') + ' shown. Type a few letters to find one, or:')),
+        btn('Show ' + 2 * VMS + ' more', s.next, { small: true }),
+        btn('Show all', s.all, { small: true }),
+      )
+    : null;
 
 // ---------- 6. New security policy
 const PROTOS = [
@@ -1162,7 +1176,7 @@ function NewPolicy({ call, toast, done, demand, ask }) {
   const put = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const pcs = d ? d.pcs : [];
   const pc = f.pc || (pcs[0] && pcs[0].id) || '';
-  const list = useVms(call, q, pc, '', none);
+  const list = useVms(call, q, pc, '', none ? 'none' : '');
   const picked = Object.values(vms);
   const asked = useRef(new Set(((ask && ask.rules) || []).map(lineKey)));
   const vmBody = picked.map((v) => ({ ref: v.ref, tier: v.tier || '' }));
@@ -1334,6 +1348,8 @@ function NewPolicy({ call, toast, done, demand, ask }) {
             ],
           };
         }),
+        720,
+        2000,
       ),
       list.busy ? wait('Looking for VMs…') : list.rows.length ? more(list) : muted(none ? 'Every VM found is in a policy: choose All of them.' : 'No VM found.'),
       muted(n_of(picked.length, 'VM') + ' ticked.'),
@@ -1473,7 +1489,7 @@ function NewProtection({ call, toast, done, demand, ask }) {
   const put = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
   const picked = Object.values(vms),
     cl = picked[0] ? picked[0].clId : '';
-  const list = useVms(call, q, '', cl, false);
+  const list = useVms(call, q, '', cl, '');
   const src = d && d.clusters.find((c) => c.id === cl);
   const others = d ? d.clusters.filter((c) => c.ahv && c.id !== cl) : [];
   const to = f.to || (others.find((c) => src && c.pc !== src.pc) || others[0] || {}).id || '';
@@ -1545,7 +1561,7 @@ function NewProtection({ call, toast, done, demand, ask }) {
           ['Copied today by', 25],
           ['Environment', 20],
         ],
-        list.rows.slice(0, 30).map((v) => ({
+        list.rows.map((v) => ({
           key: v.ref,
           name: 1,
           cells: [
@@ -1556,14 +1572,10 @@ function NewProtection({ call, toast, done, demand, ask }) {
             v.env,
           ],
         })),
+        720,
+        2000,
       ),
-      list.busy
-        ? wait('Looking for VMs…')
-        : list.rows.length
-          ? list.n > 30
-            ? muted('The first 30 of ' + n_of(list.n, 'VM') + ': type a few letters to find the others.')
-            : null
-          : muted('No VM found.'),
+      list.busy ? wait('Looking for VMs…') : list.rows.length ? more(list) : muted('No VM found.'),
       h(
         'div',
         { style: { display: 'flex', flexWrap: 'wrap', gap: 12 } },
@@ -1805,8 +1817,8 @@ function Enforce({ call, toast, done }) {
 function TakeOut({ call, toast, done }) {
   const [q, setQ] = useState(''),
     [on, setOn] = useState({});
-  const list = useVms(call, q, '', '', false);
-  const rows = list.rows.filter((v) => v.sec.length || v.pp.length || v.plan.length || on[v.ref]);
+  const list = useVms(call, q, '', '', 'some');
+  const rows = list.rows;
   const flip = (v, k, id, t) =>
     setOn((o) => {
       const x = { sec: [], pp: [], plan: [], ...(o[v.ref] || {}) };
@@ -1845,10 +1857,12 @@ function TakeOut({ call, toast, done }) {
               ['Protection policy', 24],
               ['Recovery plan', 24],
             ],
-            rows.slice(0, 60).map((v) => ({
+            rows.map((v) => ({
               key: v.ref,
               cells: [h(React.Fragment, null, v.n, sub(v.cl + (v.ip ? ' · ' + v.ip : ''))), cell(v, 'sec', 'security policy'), cell(v, 'pp', 'protection policy'), cell(v, 'plan', 'recovery plan')],
             })),
+            720,
+            2000,
           )
         : null,
       list.busy ? wait('Looking for VMs…') : rows.length ? more(list) : muted('No VM found in a policy or a plan.'),
@@ -1937,7 +1951,13 @@ function Delete({ call, toast, done }) {
               setSel(v);
               setOff({});
             },
-            [['', d ? (names.length ? 'Choose one of ' + names.length : 'Nothing found') : 'Reading…'], ...names.slice(0, 500).map((n) => [n, n + (by[n][0].more ? ' · ' + by[n][0].more : '')])],
+            [
+              [
+                '',
+                d ? (names.length ? 'Choose one of ' + names.length + (names.length > 2000 ? ', the first 2,000 here: find the others by a part of their name' : '') : 'Nothing found') : 'Reading…',
+              ],
+              ...names.slice(0, 2000).map((n) => [n, n + (by[n][0].more ? ' · ' + by[n][0].more : '')]),
+            ],
           ),
           '',
           380,
@@ -1992,6 +2012,7 @@ function Delete({ call, toast, done }) {
 const UNUSED = [
   ['subnet', 'Subnets', 'Subnet'],
   ['container', 'Storage containers', 'Storage container'],
+  ['vg', 'Volume groups', 'Volume group'],
   ['policy', 'Security policies', 'Security policy'],
   ['protect', 'Protection policies', 'Protection policy'],
   ['plan', 'Recovery plans', 'Recovery plan'],
@@ -2067,7 +2088,7 @@ function Clean({ call, toast, done, first, reads }) {
                   ['Why', 27],
                   ['Its delete', 13],
                 ],
-                shown.slice(0, 500).map((r) => ({
+                shown.map((r) => ({
                   key: key(r),
                   name: 1,
                   cells: [
@@ -2097,7 +2118,29 @@ function Clean({ call, toast, done, first, reads }) {
             side: look.p && look.p.info.kept ? card('Kept', 'soft', muted(look.p.info.kept)) : null,
           }),
         )
-      : card('Nothing', 'soft', muted('Nothing to clean up: something uses each subnet, container, policy, plan and category that was read.')),
+      : card('Nothing', 'soft', muted('Nothing to clean up: something uses each subnet, container, volume group, policy, plan and category that was read.')),
+    (d.unsure || []).length
+      ? card(
+          'Volume groups left out',
+          'soft',
+          h('b', null, n_of(d.unsure.length, 'volume group') + (d.unsure.length === 1 ? ' has' : ' have') + ' nothing connected, and ' + (d.unsure.length === 1 ? 'is' : 'are') + ' not listed'),
+          h(
+            'ul',
+            { style: { margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 15 } },
+            [...new Set(d.unsure.map((x) => x.why))].map((why) => {
+              const mine = d.unsure.filter((x) => x.why === why),
+                names = mine.map((x) => x.name + ' on ' + x.on);
+              return h(
+                'li',
+                { key: why },
+                why + ': ' + mine.length + '. ',
+                h('span', { style: { color: C.muted, overflowWrap: 'anywhere' } }, names.slice(0, 4).join(', ') + (names.length > 4 ? ' and ' + (names.length - 4) + ' others' : '') + '.'),
+              );
+            }),
+          ),
+          muted('Each one is on the page of its cluster, Volume groups. To let IT Factory know a Kubernetes cluster, add it in Security, Sources.'),
+        )
+      : null,
     card(
       'What is not listed',
       'soft',
