@@ -2639,7 +2639,7 @@ class Connection extends Base {
       delete GROUPS[this.state.d.id];
       delete STATUS[this.state.d.id];
       set(r.state);
-      toast('Directory saved');
+      toast('Directory saved' + inEnvs(r.added));
       if (this.isNew) {
         S.curDir = r.id;
         go('Groups');
@@ -13931,6 +13931,8 @@ class Places extends Base {
     };
   }
 }
+// 2.5c: the DNS servers and the domain controllers that came in Environments with a Save (itfactory/envlines.py)
+const inEnvs = (added) => ((added || []).length ? '. In Environments: ' + added.join('; ') + '.' : '');
 class Dns extends Base {
   state = { d: null, list: [], note: '', busy: false, tests: {}, sure: '' };
   componentDidMount() {
@@ -13954,7 +13956,7 @@ class Dns extends Base {
       free = d.subnets.filter((x) => !used.has(x.id));
     return {
       title: 'DNS',
-      subtitle: 'Namespaces: the domain and DNS servers each subnet uses for its scans and for Create in Prism.',
+      subtitle: 'Namespaces: the domain and DNS servers each subnet uses for its scans and for Create in Prism. A new DNS server also comes in Environments.',
       none: !!st.d && !list.length,
       spaces: list.map((n) => {
         const tr = st.tests[n.key];
@@ -14020,6 +14022,10 @@ class Dns extends Base {
         this.setState({ busy: true });
         try {
           const d2 = await call('PUT', '/api/dns', { namespaces: list.map((n) => ({ id: n.id || '', name: n.name, domain: n.domain, servers: n.servers, subnets: n.subnets })) });
+          if ((d2.added || []).length) {
+            toast('DNS saved' + inEnvs(d2.added));
+            load();
+          }
           this.setState({
             d: d2,
             list: d2.namespaces.map((n, k) => ({ ...n, key: 'k' + k })),

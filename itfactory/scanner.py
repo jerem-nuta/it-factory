@@ -7,6 +7,7 @@ import asyncio
 import datetime as dt
 import contextvars
 import ipaddress
+import logging
 import socket
 import struct
 import threading
@@ -15,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import select, update
 
-from . import db, dnsq, tasks
+from . import db, dnsq, envlines, tasks
 from .core import get_setting, put_setting, record
 from .tables import Subnet, Task, now
 
@@ -33,6 +34,7 @@ FAMILIES = [
 MAX_ADDRESSES = 1024  # a /22 at most
 AT_ONCE = 200  # connection tries at the same time: gentle enough for firewalls and intrusion detection
 LOCK = threading.Lock()
+log = logging.getLogger("itfactory")
 
 
 class NoPing(Exception):
@@ -175,6 +177,12 @@ def _run(subnet_id: str, hosts: list[str], do_ping: bool, ports: list[int], work
                 for a in sorted(before - now_, key=ipaddress.ip_address):
                     record(s, who, ip, "Address silent", f"{a} in {x.name}", "it answered at the last scan")
             s.commit()
+            try:  # 2.5c: the DNS servers and the domain controllers it found come in Environments
+                envlines.from_scan(s, x, results, who, ip)
+                s.commit()
+            except Exception:  # noqa: BLE001  the scan itself is kept, whatever one answer does
+                log.exception("Scan of %s: what it found was not added in Environments", x.name)
+                s.rollback()
     return len(results)
 
 
@@ -345,6 +353,10 @@ def scheduler() -> None:
     from . import replication
 
     def loop() -> None:
+        try:  # 2.5c: the DNS servers and the directories saved before it, once
+            envlines.catch_up()
+        except Exception:  # noqa: BLE001  the next start tries again
+            log.exception("DNS servers and directories: not added in Environments")
         while True:
             # jobs left by a server that stopped; scans and Prism readings; this copy is alive, S3 export; requests for this server's updater
             from .routes.addons import sync_keep

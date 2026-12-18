@@ -13,8 +13,8 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import dnsq, net, tasks
-from ..core import Ctx, Stop, admin, get_setting, put_setting
+from .. import dnsq, envlines, net, tasks
+from ..core import Ctx, Stop, admin, client_ip, get_setting, put_setting
 from ..tables import Subnet, new_id
 
 router = APIRouter()
@@ -78,7 +78,10 @@ def show(c: Ctx = Depends(admin)):
 
 @router.put("/api/dns")
 def save(body: DnsIn, c: Ctx = Depends(admin)):
-    """Save every namespace: PUT /api/dns. Admins only. Activity: "DNS namespaces changed"."""
+    """Save every namespace: PUT /api/dns. Admins only. Activity: "DNS namespaces changed".
+
+    2.5c: a new DNS server comes in Environments too (envlines.py). Activity: "Server added".
+    """
     known = {x["id"]: x for x in _subnets(c.s)}
     out, names, taken = [], set(), {}
     for n in body.namespaces:
@@ -111,7 +114,9 @@ def save(body: DnsIn, c: Ctx = Depends(admin)):
     gone = [o["name"] for i, o in old.items() if i not in {n["id"] for n in out}]
     c.audit("DNS namespaces changed", "DNS", ("; ".join(said) + (f"; removed: {', '.join(gone)}" if gone else "")).strip("; ") or "none")
     c.s.commit()
-    return show(c)
+    added = envlines.from_dns(c.s, out, c.me, client_ip(c.request))
+    c.s.commit()
+    return show(c) | {"added": added}
 
 
 @router.post("/api/dns/test")

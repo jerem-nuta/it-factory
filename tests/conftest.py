@@ -18,7 +18,7 @@ import pytest  # noqa: E402
 from sqlalchemy import select, text  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
-from itfactory import app as web_app, crypto, db, directory  # noqa: E402
+from itfactory import app as web_app, crypto, db, directory, envlines  # noqa: E402
 from itfactory.routes.sign_in import set_emergency  # noqa: E402
 from itfactory.tables import Directory, GroupRight  # noqa: E402
 
@@ -66,6 +66,8 @@ def fresh(monkeypatch):
         set_emergency(s, EMERGENCY)
         s.commit()
     monkeypatch.setattr(directory, "sign_in", fake_sign_in)
+    monkeypatch.setattr(envlines, "addresses", lambda names: {})  # 2.5c: no test asks a resolver; test_2_5c_envlines.py gives its own answers
+    monkeypatch.setattr(envlines, "names", lambda ips, servers: {})
     web_app.redirect_to["https"] = None
     yield
 

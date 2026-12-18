@@ -9,6 +9,7 @@ automaticaly as nutanix, ahv cluster tag as ahv and vmware on nutanix as nutanix
     Hyper-V cluster on Nutanix, its nodes and CVMs    Nutanix, Hyper-V
     VMware cluster, ESXi host                         ESXi
     vCenter                                           VMware
+    DNS service; Directory                            DNS; Directory (and what envlines.py puts in Environments)
 
 A component keeps its categories in meta "tags", and those given here once in meta "tagged": one that an admin takes off does not come
 back. When its type changes (an ESXi cluster once read as AHV), what the old type gave goes. Its line in Environments follows: it gets
@@ -29,11 +30,11 @@ from .tables import Element, Server
 
 log = logging.getLogger("itfactory")
 NUTANIX, AHV, ESXI, HYPERV, VMWARE = "Nutanix", "AHV", "ESXi", "Hyper-V", "VMware"
-GIVEN = (NUTANIX, AHV, ESXI, HYPERV, VMWARE)
-MAIN = "Platforms"  # the main name they are sorted under
+MAIN = {NUTANIX: "Platforms", AHV: "Platforms", ESXI: "Platforms", HYPERV: "Platforms", VMWARE: "Platforms", "DNS": "Infrastructure", "Directory": "Infrastructure"}
+GIVEN = tuple(MAIN)  # each one with the main name it is sorted under
 KIND = {"Prism Central": (NUTANIX,), "Nutanix Central": (NUTANIX,), "AHV cluster": (NUTANIX, AHV), "Nutanix ESXi cluster": (NUTANIX, ESXI),
         "Nutanix Hyper-V cluster": (NUTANIX, HYPERV), "VMware cluster": (ESXI,), "ESXi host": (ESXI,), "Hyper-V host": (HYPERV,), "vCenter": (VMWARE,),
-        "CVM": (NUTANIX,)}
+        "CVM": (NUTANIX,), "DNS service": ("DNS",), "Directory": ("Directory",)}
 PARTS = ("Node", "Nodes", "CVM", "ESXi host", "Hyper-V host")  # what takes the categories of its cluster
 
 
@@ -78,16 +79,16 @@ def _same(x: Server, e: Element) -> bool:
     return f.partition(".")[0] == e.name.lower() and any(a.strip() in (e.ips or []) for a in (x.ip or "").split(",") if a.strip())
 
 
-def _listed(s, names: list[str]) -> None:
-    """The names given here are in the list of Administration, Categories, under Platforms, unless an admin sorted them already."""
+def listed(s, names: list[str]) -> None:
+    """The names given here are in the list of Administration, Categories, under their main name, unless an admin sorted them already."""
     from .routes.names import lists
 
     now = lists(s, "cat")
     new = [n for n in names if n not in now["items"]]
     if new:
-        add = [n for n in new if n not in now["map"]]
-        put_setting(s, "names.cat", {**now, "items": [*now["items"], *new], "map": {**now["map"], **{n: MAIN for n in add}},
-                                     "mains": [*now["mains"], *([MAIN] if add and MAIN not in now["mains"] else [])]})
+        add = {n: MAIN[n] for n in new if n not in now["map"] and n in MAIN}
+        put_setting(s, "names.cat", {**now, "items": [*now["items"], *new], "map": {**now["map"], **add},
+                                     "mains": [*now["mains"], *(m for m in dict.fromkeys(add.values()) if m not in now["mains"])]})
 
 
 def give(s, els: list[Element], rows: list[Server] = ()) -> dict[str, int]:
@@ -114,7 +115,7 @@ def give(s, els: list[Element], rows: list[Server] = ()) -> dict[str, int]:
         for k in add:
             n[k] = n.get(k, 0) + 1
     if n:
-        _listed(s, [k for k in called(s).values() if k in n])
+        listed(s, [k for k in called(s).values() if k in n])
     if rows:
         every = [e for e in s.scalars(select(Element)) if of(e)]
         for x in rows:

@@ -15,8 +15,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import config, crypto, db, dbmove, directory, net, pki, sso, state, web
-from ..core import Ctx, Stop, admin, general, get_setting, maint, moving, put_setting, record
+from .. import config, crypto, db, dbmove, directory, envlines, net, pki, sso, state, web
+from ..core import Ctx, Stop, admin, client_ip, general, get_setting, maint, moving, put_setting, record
 from ..net import Refused
 from ..tables import Audit, Directory, GroupRight, Session, new_id, now
 from .sign_in import open_directory
@@ -86,7 +86,7 @@ def test_directory(body: DirIn, c: Ctx = Depends(admin)):
 
 @router.post("/dirs")
 def save_directory(body: DirIn, c: Ctx = Depends(admin)):
-    """Save directory: POST /api/dirs. Admins only."""
+    """Save directory: POST /api/dirs. Admins only. Activity: "Directory added" or "Directory changed", and "Server added" for its servers (2.5c)."""
     d = c.s.get(Directory, body.id) if body.id else None
     if not body.is_new and (d is None or d.type != body.type) or body.is_new and d is not None:
         raise Stop(404, "This directory does not exist.")
@@ -112,7 +112,11 @@ def save_directory(body: DirIn, c: Ctx = Depends(admin)):
     except IntegrityError:
         raise Stop(409, "Another directory already has this name.") from None
     c.audit(word, d.name, d.type)
-    return c.done(id=d.id)
+    added = []
+    if d.type in LDAP_TYPES:  # 2.5c: its servers come in Environments too
+        c.s.commit()
+        added = envlines.from_directory(c.s, d, c.me, client_ip(c.request))
+    return c.done(id=d.id, added=added)
 
 
 def _dir(c: Ctx, dir_id: str) -> Directory:
