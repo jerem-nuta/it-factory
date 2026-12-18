@@ -2681,7 +2681,7 @@ echo 'POSTGRES_IMAGE=public.ecr.aws/docker/library/postgres:18' | sudo tee -a .e
 sudo docker compose up -d --build
 ```
 
-The next updates use them too. If your network does not let Amazon through, sign in to Docker Hub with a free account (200 downloads in 6 hours, for you alone): `sudo docker login`, then build again. Copies of the two images in your own registry need neither.
+The next updates use them too. If your network does not let Amazon through, sign in to Docker Hub with a free account (200 downloads in 6 hours, for you alone): run `sudo docker login` alone, open the link it shows on any computer (the server has no browser), confirm the code, then build again. Copies of the two images in your own registry need neither.
 
 ## Docker does not start
 
