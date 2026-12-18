@@ -1,6 +1,6 @@
 """2.5a, IT operations (Jerem, 17 December 20:50 to 18 December 11:00): the workflows that change Prism Central.
 
-Eight operations, started by an admin in Administration, IT operations: Reconcile names (subnets, storage containers), New subnet, New
+Eight operations, started by an admin in Administration, IT operations: Same name on every cluster (subnets, storage containers), New subnet, New
 storage container, New security policy, New protection policy with its recovery plan, Monitor to Enforce, Take VMs out, Delete. Each
 one is planned (itopsplan.py): what was read, what Prism Central says now, and each step to write. Nothing is written before the last
 button, which plans it again and keeps it as a change (CHG-0041, the table prism_change). This file runs the changes:
@@ -526,7 +526,7 @@ def back(c: Ctx, cid: str) -> PrismChange:
     if x.kind != "names" or not picks or x.undo.get("by"):
         raise Stop(409, "There are no old names to put back.")
     if now() > x.at + KEEP:
-        raise Stop(409, "The old names were kept 30 days: rename it as you want in Reconcile names.")
+        raise Stop(409, "The old names were kept 30 days: rename it as you want in Same name on every cluster.")
     y = submit(c, "names", {"pick": picks, "why": f"The old names of {label(x)}, back."})
     x = _get(c, cid)
     x.undo = {**x.undo, "by": label(y)}

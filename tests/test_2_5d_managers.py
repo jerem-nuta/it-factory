@@ -193,3 +193,104 @@ def test_by_its_name_only_on_aos_and_a_choice_by_hand_stays(admin, vc):
 def test_the_order_of_the_levels():
     assert companymap.MANAGERS == ("Nutanix Central", "Prism Central", "vCenter") and [t for t, _ in companymap.TIERS].index("mgmt") == 3
     assert set(prism.NX_KINDS) <= set(companymap.CLUSTERS) and place_ids and places_body
+
+
+# ---------- the network of a VM, without opening its page (19:41)
+
+def test_the_network_of_a_vm_on_the_map(placed, admin, carol):  # noqa: F811
+    """Jerem: "On the view I would like to see the network connectivity (ie mean detailes without the need to open the page"."""
+    ids, _ = placed
+    ref = {"ref": f"v:{ids['anna']}:v1"}
+    r = admin.post("/api/subnets", json={"name": "Web front", "cidr": "10.120.0.0/24", "gw": "10.120.0.1", "vlan": "120", "who": "all", "groups": [], "user": "", "right": "take", "envs": [], "els": [], "ranges": []})
+    assert r.status_code == 200, r.text
+    sql("update element set ips = '[\"10.120.0.1\"]' where name = 'fw-edge'")
+    (n,) = admin.get("/api/map/focus", params=ref).json()["center"]["details"]["net"]
+    assert (n["name"], n["vlan"], n["cidr"], n["ips"], n["gw"], n["net"], n["gwOn"]) == ("vm-120", "120", "10.120.0.0/24", ["10.120.0.11"], "10.120.0.1", "Web front", "fw-edge")
+    assert n["out"] == {"sw": "vs0", "mode": "active-backup", "node": "anna-1", "links": [{"nic": "eth0", "to": "tor-a", "ref": f"c:{ids['tor-a']}", "port": "Ethernet1/7"}]}
+    # a VM whose node is not read: its card, and no way out; its owner sees the network, never a host nor a switch
+    (n,) = admin.get("/api/map/focus", params={"ref": f"v:{ids['anna']}:v2"}).json()["center"]["details"]["net"]
+    assert n["out"] == {"sw": "", "mode": "", "node": "", "links": []}
+    (n,) = carol.get("/api/map/focus", params=ref).json()["center"]["details"]["net"]
+    assert n["ips"] == ["10.120.0.11"] and n["gw"] == "10.120.0.1" and "out" not in n and "gwOn" not in n
+
+
+def test_the_virtual_switch_of_a_card_decides_the_way_out(placed, admin):  # noqa: F811
+    """Two virtual switches on the node: the one of the subnet, not the first."""
+    ids, _ = placed
+    with db.session() as s:
+        node = s.get(Element, ids["anna-1"])
+        node.net = [{"name": "vs0", "mode": "active-backup", "nics": [{"nic": "eth0", "sw": ids["tor-a"], "port": "Ethernet1/7"}]},
+                    {"name": "vs1", "mode": "balance-tcp", "nics": [{"nic": "eth2", "sw": ids["core-1"], "port": "Ethernet1/9"}, {"nic": "eth3", "sw": "gone", "port": "x"}]}]
+        v = get_setting(s, prism.vms_key(ids["anna"]), {})
+        v["vms"][0]["nics"][0]["sw"] = "vs1"
+        put_setting(s, prism.vms_key(ids["anna"]), v)
+        s.commit()
+    (n,) = admin.get("/api/map/focus", params={"ref": f"v:{ids['anna']}:v1"}).json()["center"]["details"]["net"]
+    assert (n["out"]["sw"], n["out"]["mode"], [(x["nic"], x["to"], x["port"]) for x in n["out"]["links"]]) == ("vs1", "balance-tcp", [("eth2", "core-1", "Ethernet1/9")])
+
+
+def test_a_reading_keeps_the_virtual_switch_of_each_subnet(admin, monkeypatch):
+    """Prism Central names a virtual switch by its id in a subnet: the VM keeps its name, and a light reading keeps the names of the last full one."""
+    import fakepc
+    fakepc.Prisms().install(monkeypatch)
+    ids = fakepc.lab(admin)
+    with db.session() as s:
+        pc = s.get(Element, ids["pc-anna"])
+        pc.meta = {**pc.meta, "prism": {**pc.meta["prism"], "add": True}}
+        prism.run_one(s, pc, "test")
+        s.commit()
+        kept = get_setting(s, prism.nets_key(pc), {})
+        vm = next(v for v in get_setting(s, prism.vms_key(s.get(Element, ids["anna"])), {})["vms"] if v["n"] == "crm-db-01")
+        assert sorted(kept["vss"].values()) == ["vs0", "vs0", "vs1"] and vm["nics"][0]["sw"] == "vs0"
+        pc.meta = {**pc.meta, "prism": {**pc.meta["prism"], "add": False}}
+        prism.run_one(s, pc, "test")
+        s.commit()
+        vm = next(v for v in get_setting(s, prism.vms_key(s.get(Element, ids["anna"])), {})["vms"] if v["n"] == "crm-db-01")
+        assert vm["nics"][0]["sw"] == "vs0"
+
+
+def test_a_vm_of_a_vcenter_has_its_page(esxi, admin):
+    """Since 2.4a the map shows the VMs of a VMware cluster, and "Open the page of this VM" answered that it does not exist."""
+    with db.session() as s:
+        put_setting(s, prism.vms_key(esxi["vsan-1"]), {"at": "x", "pc": "vcenter01", "from": "vCenter", "cluster": "vsan-1", "vms": [
+            {"n": "web-vs-01", "id": "vm-1", "p": "ON", "h": "ESXi", "cpu": 2, "mem": 1 << 30, "ips": ["10.50.0.9"], "o": "", "pj": "", "subs": [], "cats": [], "host": "esx01.lab.test",
+             "nics": [{"name": "pg-50", "vlan": "50", "cidr": "", "type": "Port group", "ips": ["10.50.0.9"], "sw": "dvs-prod"}], "d": [["Hard disk 1", 40 << 30, "vsanDatastore", ""]]}]})
+        s.commit()
+    r = admin.get(f"/api/clusters/{esxi['vsan-1']}/vms/vm-1")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["vm"]["n"] == "web-vs-01" and d["cluster"]["kind"] == "VMware cluster" and d["pc"] is None and d["subnets"][0]["vlan"] == "50"
+    assert [x["n"] for x in admin.get("/api/vms/find?q=web-vs").json()["vms"]] == ["web-vs-01"]
+    gone = admin.get(f"/api/clusters/{esxi['vsan-1']}/vms/vm-9")
+    assert gone.status_code == 404 and "its vCenter" in gone.json()["error"]
+    (n,) = admin.get("/api/map/focus", params={"ref": f"v:{esxi['vsan-1']}:vm-1"}).json()["center"]["details"]["net"]
+    assert (n["name"], n["vlan"], n["out"]["sw"], n["out"]["node"]) == ("pg-50", "50", "dvs-prod", "esx01.lab.test")
+
+
+def test_a_vm_of_a_nutanix_cluster_on_esxi_has_its_port_group_and_its_addresses(admin, monkeypatch):
+    """Nutanix describes such a card in other words (vmm.v4.esxi.config.Nic): no subnet id, the name of a port group, and ipAddressInfo."""
+    import fakepc
+    w = fakepc.Prisms().install(monkeypatch)
+    u = fakepc.u
+    w.pcs[fakepc.P1].put("ctrs", {"extId": u("ctr ang"), "containerExtId": u("ctr ang"), "name": "ang-ctr", "clusterExtId": u("angharad"), "isInternal": False, "maxCapacityBytes": 9 << 40})
+    w.pcs[fakepc.P1].put("esx", {"extId": u("vm erp-01"), "name": "erp-01", "cluster": {"extId": u("angharad")}, "powerState": "ON", "numCpus": 4, "memorySizeBytes": 8 << 30, "categories": [],
+                                 "nics": [{"backingInfo": {"macAddress": "50:6b:8d:00:00:01"}, "networkInfo": {"portGroupInfo": {"name": "pg-erp"}, "ipAddressInfo": {"ipv4Addresses": [{"value": "10.66.0.21", "prefixLength": 24}]}}},
+                                          {"networkInfo": {"portGroupInfo": {"name": "pg-unknown"}}}],
+                                 "disks": [{"diskAddress": {"busType": "SCSI", "index": 0}, "backingInfo": {"diskSizeBytes": 50 << 30, "storageContainer": {"extId": u("ctr ang")}}}]})
+    r = admin.post("/api/subnets", json={"name": "ERP", "cidr": "10.66.0.0/24", "gw": "10.66.0.1", "vlan": "166", "who": "all", "groups": [], "user": "", "right": "take", "envs": [], "els": [], "ranges": []})
+    assert r.status_code == 200, r.text
+    with db.session() as s:
+        v = Element(name="vc-x", kind="vCenter", meta={})
+        s.add(v)
+        s.flush()
+        put_setting(s, vcenter.inv_key(v), {"hosts": [], "clusters": [{"id": "domain-c1", "name": "angharad", "storage": "Nutanix (AOS)"}], "pgs": [{"name": "pg-erp", "vlan": 166, "sw": "dvs-erp"}]})
+        s.commit()
+    ids = fakepc.lab(admin)
+    vm = next(x for x in admin.get(f"/api/clusters/{ids['angharad']}/vms").json()["vms"] if x["n"] == "erp-01")
+    assert vm["ips"] == ["10.66.0.21"] and vm["d"] == [["scsi.0", 50 << 30, "ang-ctr", ""]]
+    assert vm["nics"] == [{"name": "pg-erp", "vlan": "166", "cidr": "10.66.0.0/24", "type": "Port group", "ips": ["10.66.0.21"], "sw": "dvs-erp"},
+                          {"name": "pg-unknown", "vlan": "", "cidr": "", "type": "Port group", "ips": [], "sw": ""}]
+    assert [x["vlan"] for x in vm["subs"]] == ["166", ""]
+    page = admin.get(f"/api/clusters/{ids['angharad']}/vms/{vm['id']}").json()["subnets"]
+    assert (page[0]["as"], page[0]["vlan"], page[0]["subnet"]["name"], page[0]["ip"]) == ("pg-erp", "166", "ERP", "10.66.0.21")
+    assert sql("select host from ip_address where ip = '10.66.0.21'") == [("erp-01",)]  # in Network, under its name

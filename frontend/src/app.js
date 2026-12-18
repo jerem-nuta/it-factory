@@ -13896,7 +13896,16 @@ class Security extends Base {
 // 2.3c: Storage, and Backup and replication, for everyone (cut for each person by the server)
 class Storage extends Base {
   renderVals() {
-    return { storageView: h(StorageView, { key: 'storage', call }) };
+    return {
+      storageView: h(StorageView, {
+        key: 'storage',
+        call,
+        openVm: (ref) => {
+          const [, cl, ...id] = ref.split(':');
+          set({ over: { k: 'vm', cl, id: id.join(':') } });
+        },
+      }),
+    };
   }
 }
 class Backups extends Base {

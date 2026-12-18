@@ -201,7 +201,7 @@ def _reading(p: Plan, pcs: list[Element]) -> None:
             p.warn(f"{pc.name} was never read: read it first in Components.")
 
 
-# ---------- 1. Reconcile names: subnets
+# ---------- 1. Same name on every cluster: subnets
 
 
 def names_view(c: Ctx) -> dict:
@@ -376,7 +376,7 @@ def names(c: Ctx, body: dict) -> Plan:
     return p.end()
 
 
-# ---------- 2. Reconcile names: a container
+# ---------- 2. Same name on every cluster: a container
 
 
 def ctrmove(c: Ctx, body: dict) -> Plan:
@@ -582,7 +582,7 @@ def subnet(c: Ctx, body: dict) -> Plan:
         def look(get, e=e, vs=vs):
             hit = [h for h in prismwrite.find(get, "subnet", f"networkId eq {int(vlan)}", clusterReference=e.meta["ext"]) if str(h.get("subnetType") or "VLAN").upper() == "VLAN"]
             if hit:
-                p.bad(f"VLAN {vlan} is already on {e.name}, as {hit[0].get('name')}. Reconcile names can rename it.")
+                p.bad(f"VLAN {vlan} is already on {e.name}, as {hit[0].get('name')}. Same name on every cluster can rename it.")
             sw = [h for h in prismwrite.switches(get) if e.meta["ext"] in h["clusters"]]
             p.more.setdefault("switches", {})[e.id] = [{"id": h["id"], "name": h["name"], "default": h["default"]} for h in sw]
             if vs and vs not in {h["id"] for h in sw}:
@@ -971,7 +971,7 @@ def protect(c: Ctx, body: dict) -> Plan:
     p.pcs = [q.id for q in pcs]
     here, there = {d[2] for _e, v in vms for d in v.get("d") or [] if d[2] and not d[3]}, {x["name"] for x in lab.boxes(dst)}
     for b in sorted(here - there):
-        p.warn(f"{b} is missing on {dst.name}: the copies go to another container there. Reconcile names, Storage containers, creates it.")
+        p.warn(f"{b} is missing on {dst.name}: the copies go to another container there. Same name on every cluster, Storage containers, creates it.")
     if here and here <= there:
         p.ok(f"{words(sorted(here))} {'is' if len(here) == 1 else 'are'} on {dst.name} too: the copies find their container")
     secured = {x.name for _e, v in vms for x in lab.policies(v)}

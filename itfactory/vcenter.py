@@ -455,7 +455,7 @@ def keep(s, vc: Element, got: dict, when: str) -> list[str]:
             for n in v["nics"]:
                 g = pgv.get(n["net"], {})
                 sub = by_vlan.get(str(g.get("vlan"))) if g.get("vlan") not in (None, 0) else None
-                nics.append({"name": n["net"], "vlan": str(g.get("vlan") or ""), "cidr": sub.cidr if sub else "", "type": "Port group", "ips": n["ips"]})
+                nics.append({"name": n["net"], "vlan": str(g.get("vlan") or ""), "cidr": sub.cidr if sub else "", "type": "Port group", "ips": n["ips"], "sw": g.get("sw", "")})
             host = next((h["name"] for h in inv["hosts"] if h["id"] == v["host"]), "")
             rows.append({"n": v["name"], "p": v["power"], "h": "ESXi", "cpu": v["cpu"], "mem": v["mem"], "ips": [a for n in v["nics"] for a in n["ips"]][:8], "o": "", "pj": "",
                          "subs": [{k: n[k] for k in ("name", "vlan", "cidr", "type")} for n in nics], "id": v["id"], "cats": [], "host": host, "nics": nics,
@@ -475,6 +475,12 @@ def keep(s, vc: Element, got: dict, when: str) -> list[str]:
     if inv["wsErr"]:
         words.append(inv["wsErr"])
     return words
+
+
+def groups_of(s, e: Element) -> dict[str, dict]:
+    """2.5d: the port groups of the vCenter of a cluster, by name: their VLAN and their switch. Empty while it has no vCenter that was read."""
+    vc = (e.meta or {}).get("vc")
+    return {g["name"]: g for g in (get_setting(s, inv_key(vc), {}) or {}).get("pgs") or []} if isinstance(vc, str) else {}
 
 
 def tie(s) -> None:

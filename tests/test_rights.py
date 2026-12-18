@@ -42,7 +42,7 @@ USERS = {
     "GET /api/map/talk",
     # 2.3c, Disaster recovery: anyone asks for their own VMs, cancels their own request, takes out the VM they own (checked inside)
     "GET /api/dr", "POST /api/dr/requests", "POST /api/dr/requests/{request_id}/cancel", "POST /api/dr/out",
-    "GET /api/storage", "GET /api/backups",  # 2.3c: Storage, Backup and replication, cut for each person inside
+    "GET /api/storage", "GET /api/storage/vms", "GET /api/backups",  # 2.3c: Storage, Backup and replication, cut for each person inside
     "GET /api/business", "POST /api/business/requests",  # 2.3c: the Business view, for the members of the business group (checked inside)
     "POST /api/lint",  # 2.3c: Check what people paste, as they type
     # 2.4a, Security: the Map and Protections cut for each person inside; Sources and changes and Read now for admins and the Security right

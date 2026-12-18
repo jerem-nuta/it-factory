@@ -1037,8 +1037,39 @@ def el_details(w: World, e: Element) -> dict:
     return out
 
 
+def vm_net(w: World, e: Element, v: dict) -> list[dict]:
+    """2.5d, the network of a VM without opening its page (Jerem, 18 December 19:41): for each card its subnet, VLAN, range, gateway and addresses.
+
+    For an admin, the way out too, as far as it is read: the virtual switch of its node, the cards of that switch, the switch and the port of each.
+    """
+    pc = w.pc_of(e)
+    vpcs = get_setting(w.c.s, prism.vpcs_key(pc), {}).get("vpcs") or [] if pc is not None else []
+    read = get_setting(w.c.s, prism.nets_key(pc), {}).get("nets") or [] if pc is not None else []
+    at = (v.get("host") or "").lower()
+    node = next((x for x in w.els.values() if x.part == e.id and at and x.name.lower() in (at, at.partition(".")[0])), None) if w.admin else None
+    out = []
+    for n in v.get("nics") or [x | {"ips": []} for x in v.get("subs") or []]:
+        ips = [a for a in n.get("ips") or [] if a]
+        known = next(iter(w.c.s.scalars(select(Subnet).where(Subnet.cidr == n["cidr"]))), None) if n.get("cidr") else None
+        known = known or next((x for x in (subnet_of(w.c.s, a) for a in ips) if x is not None), None)
+        vpc = next(((q, x) for q in vpcs for x in q.get("subnets") or [] if x["name"] == n["name"]), None) if n.get("type") == "OVERLAY" else None
+        gw = (known.gw if known else "") or next((x["gw"] for x in read if x.get("gw") and (x["name"], x.get("cidr")) == (n["name"], n.get("cidr"))), "")
+        row = {"name": n["name"], "vlan": n.get("vlan") or (known.vlan if known else ""), "cidr": n.get("cidr") or (known.cidr if known else ""), "ips": ips, "gw": gw,
+               "net": known.name if known and known.name != n["name"] else "", "vpc": vpc[0]["name"] if vpc else "",
+               "fips": [f["ext"] for f in vpc[0].get("fips") or [] if f.get("int") in ips] if vpc else []}
+        if w.admin:
+            row["gwOn"] = next((x.name for x in w.els.values() if gw and gw in (x.ips or [])), "")
+            sws = (node.net or []) if node is not None else []
+            sw = next((x for x in sws if n.get("sw") and x.get("name") == n["sw"]), None) or (sws[0] if len(sws) == 1 and not n.get("sw") else None) or {}
+            cards = [k for k in sw.get("nics") or [] if k.get("sw") in w.els]
+            row["out"] = {"sw": sw.get("name") or n.get("sw", ""), "mode": sw.get("mode", ""), "node": node.name if node is not None else v.get("host", ""),
+                          "links": [{"nic": k.get("nic", ""), "to": w.els[k["sw"]].name, "ref": f"c:{k['sw']}", "port": k.get("port", "")} for k in cards]}
+        out.append(row)
+    return out[:8]
+
+
 def vm_details(w: World, e: Element, v: dict) -> dict:
-    """The rows of a VM's panel (19:35): CPU, memory, storage, categories, tags, security, protection, DR."""
+    """The rows of a VM's panel (19:35): CPU, memory, storage, network, categories, tags, security, protection, DR."""
     pc = w.pc_of(e)
     cats = v.get("cats") or []
     disks = [{"name": d[0], "size": d[1], "container": d[2] if len(d) > 2 else "", "vg": d[3] if len(d) > 3 else ""} for d in v.get("d") or []]
@@ -1097,7 +1128,7 @@ def vm_details(w: World, e: Element, v: dict) -> dict:
            "databases": ndb.on_vm(w.c.s, v["n"], v.get("ips") or []),  # 2.3c: what NDB runs on it
            "cats": [{"cat": k, "uses": uses.get(k, [])} for k in cats], "tags": {"env": comp.env, "desc": comp.descr} if comp is not None else None,
            "security": sec, "secRead": bool(pols), "protection": prot, "last": {"at": last["at"], "kind": last.get("kind", ""), "n": last.get("n", 1)} if last else None,
-           "rpoMet": met, "dr": dr, "drRead": bool(w.pc_part(pc, "plans")), "ips": v.get("ips") or [], "owner": v.get("o", ""), "project": v.get("pj", "")}
+           "rpoMet": met, "dr": dr, "drRead": bool(w.pc_part(pc, "plans")), "ips": v.get("ips") or [], "owner": v.get("o", ""), "project": v.get("pj", ""), "net": vm_net(w, e, v)}
     if w.admin:
         out["host"] = v.get("host", "")
     return out

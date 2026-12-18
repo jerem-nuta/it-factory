@@ -14,6 +14,12 @@ def storage(c: Ctx = Depends(signed_in)):
     return stores.storage(c)
 
 
+@router.get("/storage/vms")
+def storage_vms(cl: str = "", name: str = "", c: Ctx = Depends(signed_in)):
+    """2.5d, the VMs with a disk in a container or a datastore: GET /api/storage/vms?cl=<cluster>&name=<container>. Anyone, for their own VMs."""
+    return stores.stored(c, cl, name)
+
+
 @router.get("/backups")
 def backups(c: Ctx = Depends(signed_in)):
     """Protection policies and domains, copies and recovery points: GET /api/backups."""

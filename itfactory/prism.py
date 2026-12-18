@@ -290,7 +290,7 @@ def _subnets(get) -> list[dict]:
                     "vlan": str(vlan) if isinstance(vlan, int) and not isinstance(vlan, bool) and 0 <= vlan <= 4094 else "",
                     "cluster": str(x.get("clusterReference") or ""), "cidr": _cidr(ip, sn.get("prefixLength", (sn.get("ip") or {}).get("prefixLength"))),
                     "gw": str((v4.get("defaultGatewayIp") or {}).get("value") or ""), "pool": [p for p in pool if p[0] and p[1]][:8],
-                    "vpc": str(x.get("vpcReference") or ""), "ext": bool(x.get("isExternal")), "nat": x.get("isNatEnabled")})
+                    "vpc": str(x.get("vpcReference") or ""), "ext": bool(x.get("isExternal")), "nat": x.get("isNatEnabled"), "vs": str(x.get("virtualSwitchReference") or "")})
     return out
 
 
@@ -298,6 +298,7 @@ def _vm_ips(nic: dict) -> list[str]:
     ni = nic.get("networkInfo") or {}
     found = [((ni.get("ipv4Config") or {}).get("ipAddress") or {}).get("value")]
     found += [(a or {}).get("value") for a in (ni.get("ipv4Info") or {}).get("learnedIpAddresses") or []]
+    found += [(a or {}).get("value") for a in (ni.get("ipAddressInfo") or {}).get("ipv4Addresses") or []]  # 2.5d: a VM on ESXi (vmm.v4.esxi.config.Nic)
     found += [(a or {}).get("value") if isinstance(a, dict) else a for a in nic.get("ipAddresses") or []]
     return [str(a) for a in dict.fromkeys(found) if a]
 
@@ -326,6 +327,7 @@ def _vms(get, path: str, hyp: str) -> list[dict]:
                     "owner": str((((x.get("ownershipInfo") or {}).get("owner")) or {}).get("extId") or ""), "project": "",
                     # 2.2: for the page of the VM
                     "nids": [str(n.get("extId") or "") for n in nics][:8],  # 2.5a: the card a floating IP names; not kept
+                    "pgs": [str(((n.get("networkInfo") or {}).get("portGroupInfo") or {}).get("name") or "")[:80] for n in nics][:8],  # 2.5d: on ESXi, a port group in place of a subnet
                     "nics": [[s, _vm_ips(n)[:4]] for s, n in zip(subs, nics, strict=True)][:8], "host": str((x.get("host") or {}).get("extId") or ""),
                     "cats": [str(c.get("extId")) for c in x.get("categories") or [] if isinstance(c, dict) and c.get("extId")][:20], "disks": _disks(x)})
     return out
@@ -456,7 +458,7 @@ def _containers(get) -> list[dict]:
                     "pool": str(x.get("storagePoolExtId") or ""), "max": _num(x.get("maxCapacityBytes")), "rf": _num(x.get("replicationFactor")),
                     "comp": bool(x.get("isCompressionEnabled")), "dedup": str(x.get("onDiskDedup") or ""), "ec": str(x.get("erasureCode") or ""),
                     "internal": bool(x.get("isInternal")), "used": None,
-                    # 2.5a: to make the same container elsewhere (Reconcile names, New storage container)
+                    # 2.5a: to make the same container elsewhere (Same name on every cluster, New storage container)
                     "adv": _num(x.get("logicalAdvertisedCapacityBytes")), "res": _num(x.get("logicalExplicitReservedCapacityBytes")), "delay": _num(x.get("compressionDelaySecs"))})
     return out
 
@@ -871,12 +873,18 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
     (containers and volume groups). The VMs go to a setting of their own (vms_key), the subnets of the Prism Central to another (nets_key).
     Gives the words for the Prism component's last reading.
     """
+    from . import vcenter
+
     words = []
     names = {c["id"]: c["name"] for c in got["clusters"]}
     subs = got.get("subnets")
     by_sub = {x["id"]: x for x in subs or []}
+    # 2.5d: the names of the virtual switches, to say by which one a VM goes out; a reading that does not ask for them keeps those of the last one
+    vss = get_setting(s, nets_key(pc), {}).get("vss") or {}
+    if got.get("vswitches") is not None:
+        vss = {v["id"]: v["name"] for v in got["vswitches"] if v["id"]}
     if subs is not None:
-        put_setting(s, nets_key(pc), {"at": when, "pc": pc.name, "nets": [x | {"clname": names.get(x["cluster"], "")} for x in subs][:3000]})
+        put_setting(s, nets_key(pc), {"at": when, "pc": pc.name, "vss": vss, "nets": [x | {"clname": names.get(x["cluster"], "")} for x in subs][:3000]})
         words.append(f"{len(subs)} subnet(s)")
     if subs is not None and got.get("vpcs") is not None:  # 2.2: each VPC with its overlay subnets, routed (No-NAT) or behind NAT
         rows = []
@@ -903,9 +911,17 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
     ctr_names = {x["id"]: x["name"] for x in conts or []}
     vg_names = {x["id"]: x["name"] for x in vgs or []}
 
-    def nic(sub: str, ips: list[str]) -> dict:
+    by_vlan = {x.vlan: x.cidr for x in s.scalars(select(Subnet)) if x.vlan}
+
+    def nic(sub: str, ips: list[str], pg: str, groups: dict) -> dict:
         x = by_sub.get(sub)
-        return {"name": x["name"], "vlan": x["vlan"], "cidr": x["cidr"], "type": x["type"], "ips": ips} if x else {"name": sub[:8], "vlan": "", "cidr": "", "type": "", "ips": ips}
+        if x is None and pg:  # 2.5d: a VM on ESXi. Its vCenter knows the VLAN of the port group, and Network the range of the VLAN
+            g = groups.get(pg) or {}
+            vlan = str(g.get("vlan") or "")
+            return {"name": pg, "vlan": vlan, "cidr": by_vlan.get(vlan, ""), "type": "Port group", "ips": ips, "sw": g.get("sw", "")}
+        if x is None:
+            return {"name": sub[:8], "vlan": "", "cidr": "", "type": "", "ips": ips}
+        return {"name": x["name"], "vlan": x["vlan"], "cidr": x["cidr"], "type": x["type"], "ips": ips} | ({"sw": vss[x["vs"]]} if x.get("vs") in vss else {})
     for cid, e in targets.items():
         meta = dict(e.meta or {})
         meta["ext"] = cid  # 2.3c: its uuid in Prism, to find it in recovery plans and protection policies
@@ -925,13 +941,13 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
         if st:
             cap["statsAt"] = when
         if vms is not None:
-            mine = [v for v in vms if v["cluster"] == cid]
+            mine, groups = [v for v in vms if v["cluster"] == cid], vcenter.groups_of(s, e)
             rows = [{"n": v["name"], "p": v["power"], "h": v["hyp"], "cpu": v["cpu"], "mem": v["mem"], "ips": v["ips"], "o": v["owner"], "pj": v["project"],
                      "subs": [{"name": x["name"], "vlan": x["vlan"], "cidr": x["cidr"], "type": x["type"]} if (x := by_sub.get(i)) else {"name": i[:8], "vlan": "", "cidr": "", "type": ""}
-                              for i in v["subs"]],
+                              for i in v["subs"]] or [{k: n[k] for k in ("name", "vlan", "cidr", "type")} for n in (nic("", [], pg, groups) for pg in v.get("pgs", []) if pg)],
                      # 2.2: the VM's own page
                      "id": v["id"], "cats": [cats[c] for c in v.get("cats", []) if c in cats], "host": host_names.get(v.get("host", ""), ""),
-                     "nics": [nic(sub, ips) for sub, ips in v.get("nics", [])],
+                     "nics": [nic(sub, ips, pg, groups) for (sub, ips), pg in zip(v.get("nics", []), [*v.get("pgs", []), *[""] * 8], strict=False)],
                      "d": [[w, b, ctr_names.get(c, ""), vg_names.get(g, "")] for w, b, c, g in v.get("disks", [])]}
                     for v in sorted(mine, key=lambda v: v["name"].lower())]
             put_setting(s, vms_key(e), {"at": when, "pc": pc.name, "cluster": names.get(cid, ""), "vms": rows})
@@ -1026,8 +1042,8 @@ def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[s
     new = adds.Adding(s, e, who, ip) if deep else None
     if new:
         new.part("its clusters", new.prism_clusters, got)
+    vcenter.tie(s)  # 2.5d: a new cluster on ESXi, under the vCenter that has its hosts, which knows the VLANs of its port groups
     lines = apply(s, e, got)
-    vcenter.tie(s)  # 2.5d: a new cluster on ESXi, under the vCenter that has its hosts
     record(s, who, ip, "Versions read from Prism", e.name, "; ".join(lines) or "no change")
     for name, detail in s.info.pop("security", []):  # 2.4a: what the Flow rules changed since the last reading
         record(s, who, ip, "Security rules changed", name, detail)

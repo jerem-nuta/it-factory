@@ -25,7 +25,7 @@ FIND = 20
 
 def _clusters(c: Ctx) -> dict[str, Element]:
     unseen = hidden(c)
-    return {e.id: e for e in c.s.scalars(select(Element).where(Element.kind.in_(prism.NX_KINDS))) if e.id not in unseen}
+    return {e.id: e for e in c.s.scalars(select(Element).where(Element.kind.in_((*prism.NX_KINDS, "VMware cluster")))) if e.id not in unseen}  # 2.5d: those of a vCenter too
 
 
 def _vms(c: Ctx, cls: dict[str, Element]) -> list[tuple[Element, dict]]:
@@ -104,7 +104,7 @@ def vm(cluster_id: str, vm_id: str, c: Ctx = Depends(signed_in)):
     kept = get_setting(c.s, prism.vms_key(e), {"vms": []})
     v = next((x for x in kept.get("vms") or [] if (x.get("id") or x["n"]) == vm_id), None)
     if v is None:
-        raise Stop(404, "This VM is not in the last reading of its Prism Central.")
+        raise Stop(404, f"This VM is not in the last reading of its {'vCenter' if e.kind == 'VMware cluster' else 'Prism Central'}.")
     pc = c.s.get(Element, (e.meta or {}).get("pc") or "")
     # its subnets: each card, the subnet of Network that holds its address, given by the IPAM pool of the cluster or not
     subs = []
@@ -259,7 +259,7 @@ def make_components(cluster_id: str, body: MakeIn, c: Ctx = Depends(admin)):
     Activity: "VMs made components".
     """
     e = c.s.get(Element, cluster_id)
-    if e is None or e.kind not in prism.NX_KINDS:
+    if e is None or e.kind not in (*prism.NX_KINDS, "VMware cluster"):
         raise Stop(404, "This cluster does not exist.")
     kept = {(v.get("id") or v["n"]): v for v in get_setting(c.s, prism.vms_key(e), {"vms": []}).get("vms") or []}
     made = {((x.meta or {}).get("vm") or {}).get("id") for x in c.s.scalars(select(Element).where(Element.kind == "VM"))}

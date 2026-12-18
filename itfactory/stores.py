@@ -3,8 +3,8 @@
 Jerem, 17 December 08:12: "storage view, replication and so on"; his answers: "A storage page, Storage on the map"; "Copies
 between sites on the map, A replication page, backup and replication page".
 
-Storage: every cluster's containers and volume groups, how full, how many VMs on each, the storage components (arrays, object
-storage, backup), with a warning from 85 % and an alert from 95 %. Backup and replication: every protection policy and protection
+Storage: every cluster's containers and volume groups (2.5d: the datastores of a vCenter too), how full, which VMs are on each, the
+storage components (arrays, object storage, backup), with a warning from 85 % and an alert from 95 %. Backup and replication: every protection policy and protection
 domain, where its copies go (cluster and site), how often, the newest copy of each VM it covers and whether the RPO is met; the
 local recovery points (the backups) of each VM; the VMs nothing protects.
 
@@ -12,18 +12,42 @@ Both come from the readings of the Prism Centrals (2.1, 2.2, and the recovery po
 is (companymap.World): admins see everything; anyone else the containers, policies and copies of their own VMs, and no capacity.
 """
 
+from . import vcenter
 from .companymap import CLUSTERS, World, _ago, dur, pct, tier
-from .core import Ctx
+from .core import Ctx, Stop, get_setting
 
 WARN, ALERT = 85, 95
+TYPES = {"VSAN": "vSAN", "NFS": "NFS", "NFS41": "NFS 4.1", "VMFS": "VMFS", "VVOL": "vVols"}  # 2.5d: the datastores of a vCenter
 
 
 def _level(p) -> str:
     return "" if p is None else "bad" if p >= ALERT else "warn" if p >= WARN else "ok"
 
 
+def _boxes(w: World, e) -> list[dict]:
+    """What a cluster stores its VMs in: the containers Prism read, or (2.5d) the datastores its vCenter read."""
+    boxes = [x for x in ((e.meta or {}).get("sto") or {}).get("containers") or [] if not x.get("internal")]
+    src = (e.meta or {}).get("vcsrc") or {}
+    if not boxes and e.kind == "VMware cluster" and src.get("vc"):
+        inv = get_setting(w.c.s, vcenter.inv_key(src["vc"]), {}) or {}
+        for d in next((x.get("ds") or [] for x in inv.get("clusters") or [] if x["id"] == src.get("id")), []):
+            boxes.append({"name": d["name"], "max": d.get("cap"), "used": max(0, (d.get("cap") or 0) - (d.get("free") or 0)), "type": TYPES.get(str(d.get("type", "")).upper(), str(d.get("type", ""))),
+                          "shared": bool(d.get("shared")), "nas": d.get("nas", "")})
+    return boxes
+
+
+def _on(vms: list[dict]) -> dict[str, list[dict]]:
+    """Each container or datastore, with the disks these VMs have in it."""
+    on: dict[str, list] = {}
+    for v in vms:
+        for d in v.get("d") or []:
+            if len(d) > 2 and d[2]:
+                on.setdefault(d[2], []).append({"vm": v["n"], "disk": d[0], "size": d[1], "id": v.get("id") or v["n"], "p": v.get("p", "")})
+    return on
+
+
 def storage(c: Ctx) -> dict:
-    """GET /api/storage."""
+    """GET /api/storage. 2.5d (Jerem, 18 December 19:36): each cluster says what manages it, for the page to put it under its Prism Central."""
     w = World(c)
     clusters, rows = [], []
     for e in sorted((x for x in w.els.values() if x.kind in CLUSTERS), key=lambda x: x.name.lower()):
@@ -32,27 +56,29 @@ def storage(c: Ctx) -> dict:
             continue
         site = w.site_of(e)
         sname = (w.place(site) or {}).get("name", "") if site else ""
-        pc = w.pc_of(e)
+        over = [m for m in w.managers(e) if m.kind != "Nutanix Central" and (w.admin or w.el_mine(m))]
+        pc = over[0].name if over else ""
         sto, cap = (e.meta or {}).get("sto") or {}, (e.meta or {}).get("cap") or {}
-        on: dict[str, list] = {}
-        for v in mine:
-            for d in v.get("d") or []:
-                if len(d) > 2 and d[2]:
-                    on.setdefault(d[2], []).append({"vm": v["n"], "disk": d[0], "size": d[1]})
-        for x in sto.get("containers") or []:
-            if x.get("internal") or (not w.admin and x["name"] not in on):
+        on, boxes = _on(mine), _boxes(w, e)
+        for x in boxes:
+            if not w.admin and x["name"] not in on:
                 continue
             p = pct(x.get("used"), x.get("max"))
-            row = {"cluster": e.name, "site": sname, "pc": pc.name if pc else "", "name": x["name"], "vms": len({d["vm"] for d in on.get(x["name"], [])}),
-                   "disks": on.get(x["name"], [])[:200] if not w.admin else [], "mine": sum(d["size"] or 0 for d in on.get(x["name"], []))}
+            disks = on.get(x["name"], [])
+            row = {"cl": e.id, "cluster": e.name, "site": sname, "pc": pc, "name": x["name"], "vms": len({d["vm"] for d in disks}), "type": x.get("type", ""),
+                   "disks": disks[:200] if not w.admin else [], "mine": sum(d["size"] or 0 for d in disks)}
             if w.admin:
-                row |= {"max": x.get("max"), "used": x.get("used"), "pct": p, "level": _level(p), "rf": x.get("rf"), "comp": x.get("comp"), "dedup": x.get("dedup"), "ec": x.get("ec")}
+                row |= {"max": x.get("max"), "used": x.get("used"), "pct": p, "level": _level(p), "rf": x.get("rf"), "comp": x.get("comp"), "dedup": x.get("dedup"), "ec": x.get("ec"),
+                        "shared": x.get("shared"), "nas": x.get("nas", "")}
             rows.append(row)
-        if w.admin:
-            p = pct(cap.get("stoUsed"), cap.get("sto"))
-            clusters.append({"name": e.name, "kind": e.kind, "site": sname, "pc": pc.name if pc else "", "sto": cap.get("sto"), "used": cap.get("stoUsed"), "free": cap.get("stoFree"),
-                             "logical": cap.get("logical"), "pct": p, "level": _level(p), "vgs": sto.get("vgs") or [], "vgn": sto.get("vgn", len(sto.get("vgs") or [])),
-                             "at": sto.get("at", "")})
+        if w.admin and (boxes or cap.get("sto") or e.kind != "Kubernetes"):
+            total, used = cap.get("sto"), cap.get("stoUsed")
+            if total is None and e.kind == "VMware cluster" and boxes:  # 2.5d: what its datastores hold
+                total, used = sum(x.get("max") or 0 for x in boxes), sum(x.get("used") or 0 for x in boxes)
+            p = pct(used, total)
+            clusters.append({"id": e.id, "name": e.name, "kind": e.kind, "site": sname, "pc": pc, "over": [{"name": m.name, "kind": m.kind} for m in over], "sto": total, "used": used,
+                             "free": cap.get("stoFree"), "logical": cap.get("logical"), "pct": p, "level": _level(p), "vgs": sto.get("vgs") or [], "vgn": sto.get("vgn", len(sto.get("vgs") or [])),
+                             "vms": int(cap.get("vms") or 0) or len(mine), "at": sto.get("at", "")})
     arrays = []
     if w.admin:
         for e in sorted(w.els.values(), key=lambda x: x.name.lower()):
@@ -60,8 +86,26 @@ def storage(c: Ctx) -> dict:
                 site = w.site_of(e)
                 arrays.append({"ref": f"c:{e.id}", "name": e.name, "kind": e.kind, "site": (w.place(site) or {}).get("name", "") if site else "", "env": e.env or "",
                                "ips": e.ips or [], "team": w.el_team(e)})
-    rows.sort(key=lambda r: (-(r.get("pct") or 0), r["cluster"], r["name"]))
+    rows.sort(key=lambda r: (not r["pc"], r["pc"].lower(), r["cluster"].lower(), r["name"].lower()))
     return {"admin": w.admin, "containers": rows, "clusters": clusters, "arrays": arrays, "warn": WARN, "alert": ALERT}
+
+
+def stored(c: Ctx, cluster: str, name: str) -> dict:
+    """2.5d (Jerem, 18 December 19:37): the VMs that have a disk in one container or datastore: GET /api/storage/vms. Anyone, for their own VMs."""
+    w = World(c)
+    e = w.els.get(cluster)
+    mine = [v for cl, v in w.vms.values() if cl.id == cluster and w.vm_mine(v)]
+    if e is None or e.kind not in CLUSTERS or (not w.admin and not mine):
+        raise Stop(404, "This cluster does not exist.")
+    disks = _on(mine).get(name, [])
+    if not disks and not (w.admin and any(x["name"] == name for x in _boxes(w, e))):
+        raise Stop(404, "This container is not in the last reading.")
+    rows: dict[str, dict] = {}
+    for d in disks:
+        r = rows.setdefault(d["id"], {"ref": f"v:{e.id}:{d['id']}", "n": d["vm"], "p": d["p"], "disks": [], "size": 0})
+        r["disks"].append({"disk": d["disk"], "size": d["size"]})
+        r["size"] += d["size"] or 0
+    return {"cluster": e.name, "name": name, "vms": sorted(rows.values(), key=lambda r: r["n"].lower()), "at": (get_setting(c.s, f"vms:{e.id}", {}) or {}).get("at", "")}
 
 
 def backups(c: Ctx) -> dict:

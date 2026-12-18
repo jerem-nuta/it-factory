@@ -935,7 +935,30 @@ function FocusLevel({ d, go, by, onlyMe }) {
           c.details && c.kind === 'VM'
             ? h(
                 'div',
-                { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                // 2.5d (Jerem, 18 December 19:41): its network and its categories, without opening its page
+                (c.details.net || []).map((n, i) =>
+                  h(
+                    'div',
+                    { key: 'n' + i, className: 'wm-row', style: { gap: 8, flexWrap: 'nowrap', alignItems: 'flex-start' } },
+                    h('span', { style: { color: 'var(--m-sel)', display: 'flex', paddingTop: 2 } }, icon('net', 16)),
+                    h(
+                      'span',
+                      { style: { minWidth: 0, overflowWrap: 'anywhere', fontSize: 14, lineHeight: 1.35 } },
+                      h('b', { style: { fontWeight: 600 } }, n.name || 'No subnet read'),
+                      h('span', { className: 'wm-muted' }, [n.vlan && ' · VLAN ' + n.vlan, n.vpc && ' · VPC ' + n.vpc].filter(Boolean).join('')),
+                      h('span', { style: { display: 'block', fontFamily: MONO, fontSize: 13 } }, n.ips.join(', ') || 'no address read'),
+                    ),
+                  ),
+                ),
+                (c.details.cats || []).length
+                  ? h(
+                      'div',
+                      { className: 'wm-row', style: { gap: 5 } },
+                      c.details.cats.slice(0, 6).map((k) => h('span', { key: k.cat, className: 'wm-chip', style: { whiteSpace: 'normal' } }, k.cat)),
+                      c.details.cats.length > 6 ? h('span', { className: 'wm-bs' }, '+' + (c.details.cats.length - 6)) : null,
+                    )
+                  : h('span', { className: 'wm-bs' }, 'No category'),
                 h(
                   'span',
                   { className: 'wm-bs' },
@@ -964,7 +987,7 @@ function FocusLevel({ d, go, by, onlyMe }) {
                 ),
               )
             : null,
-          (c.notes || []).length ? h('span', { className: 'wm-bs', style: { color: 'var(--m-warn)' } }, c.notes.join(', ')) : null,
+          (c.notes || []).length && c.kind !== 'VM' ? h('span', { className: 'wm-bs', style: { color: HEALTH[c.health] } }, c.notes.join(', ')) : null,
         ),
         h(Side, { title: 'Goes out', boxes: outs, by, go, onlyMe, sel, setSel, prefix: 'out' }),
       ),
@@ -1042,9 +1065,10 @@ function Acc({ id, open, setOpen, title, tag, warn, children }) {
   );
 }
 
-function VmPanel({ c, openVm }) {
-  const [open, setOpen] = React.useState('sec');
+function VmPanel({ c, openVm, go }) {
+  const [open, setOpen] = React.useState('net');
   const x = c.details,
+    net = x.net || [],
     disks = x.disks || [],
     total = disks.reduce((a, d) => a + (d.size || 0), 0);
   const row = (k, v) => h('div', { style: { display: 'flex', gap: 8 } }, h('span', { className: 'wm-muted', style: { minWidth: 110 } }, k), h('span', { style: { overflowWrap: 'anywhere' } }, v));
@@ -1052,6 +1076,42 @@ function VmPanel({ c, openVm }) {
     'div',
     { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
     h('h3', { className: 'wm-h' }, c.name),
+    h(
+      Acc,
+      { id: 'net', open, setOpen, title: 'Network', tag: net.length === 1 ? net[0].name : nOf(net.length, 'card', 'cards') },
+      net.length
+        ? net.map((n, i) =>
+            h(
+              'div',
+              { key: i, style: { display: 'flex', flexDirection: 'column', gap: 3, marginBottom: i < net.length - 1 ? 14 : 0 } },
+              net.length > 1 ? h('strong', null, 'Card ' + (i + 1)) : null,
+              row('Subnet', [n.name, n.net && 'in Network: ' + n.net].filter(Boolean).join(', ') || '–'),
+              n.vpc ? row('VPC', n.vpc) : row('VLAN', n.vlan || 'none'),
+              row('Range', h('span', { style: { fontFamily: MONO, fontSize: 13 } }, n.cidr || 'not read')),
+              row('Gateway', h('span', null, h('span', { style: { fontFamily: MONO, fontSize: 13 } }, n.gw || 'not read'), n.gwOn ? ' on ' + n.gwOn : '')),
+              row('Address', h('span', { style: { fontFamily: MONO, fontSize: 13 } }, n.ips.join(', ') || 'not read')),
+              n.fips.length ? row('Floating IP', h('span', { style: { fontFamily: MONO, fontSize: 13 } }, n.fips.join(', '))) : null,
+              n.out && (n.out.sw || n.out.node)
+                ? row('Goes out by', [n.out.sw, n.out.node && 'on ' + n.out.node].filter(Boolean).join(' ') + (n.out.mode ? ' (' + n.out.mode.toLowerCase() + ')' : ''))
+                : null,
+              n.out
+                ? n.out.links.length
+                  ? n.out.links.map((l, k) =>
+                      h(
+                        'div',
+                        { key: 'l' + k, style: { paddingLeft: 118 } },
+                        h('span', { style: { fontFamily: MONO, fontSize: 13 } }, l.nic),
+                        ' → ',
+                        h('button', { type: 'button', className: 'wm-crumb', style: { padding: 0 }, onClick: () => go({ lv: 'focus', ref: l.ref }) }, l.to),
+                        l.port ? h('span', { style: { fontFamily: MONO, fontSize: 13 } }, ' ' + l.port) : null,
+                      ),
+                    )
+                  : h('div', { className: 'wm-bs', style: { paddingLeft: 118 } }, 'Its switch ports are not read: Network of the nodes, on the page of the cluster.')
+                : null,
+            ),
+          )
+        : h('p', { className: 'wm-muted', style: { margin: 0 } }, 'No network card read.'),
+    ),
     h(
       Acc,
       { id: 'cpu', open, setOpen, title: 'CPU', tag: (x.cpu || '–') + ' vCPU' },
@@ -1441,7 +1501,7 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
   const c = data && data.center;
   const side =
     c && c.kind === 'VM' && c.details
-      ? h(VmPanel, { key: c.ref, c, openVm: openVm ? () => openVm(c.ref) : null })
+      ? h(VmPanel, { key: c.ref, c, go, openVm: openVm ? () => openVm(c.ref) : null })
       : c && c.details
         ? h(
             'div',

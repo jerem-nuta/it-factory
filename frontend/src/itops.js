@@ -132,7 +132,7 @@ function Finish({ call, toast, done, op, body, look, word, missing, red, side, d
 
 // ---------- 1. IT operations
 const FLOWS = [
-  ['names', 'names', 'Reconcile names', 'The same VLAN or container has another name on each cluster.', ''],
+  ['names', 'names', 'Same name on every cluster', 'The same VLAN or container has another name on each cluster: give it one.', ''],
   ['subnet', 'net', 'New subnet', 'On the clusters you tick, with an address pool for each.', ''],
   ['container', 'disk', 'New storage container', 'The same name and settings on several clusters.', ''],
   ['policy', 'shield', 'New security policy', 'A category, the VMs you pick and the rules.', 'Runs at once, in Monitor'],
@@ -285,7 +285,7 @@ function Home({ d, names }) {
   );
 }
 
-// ---------- 2 and 3. Reconcile names
+// ---------- 2 and 3. Same name on every cluster (2.5d; it was Reconcile names. Jerem, 18 December 19:50: "I don't understand this : Reconcile names")
 function Names({ call, toast, done, boxes }) {
   const [d, setD] = useState(null),
     [err, setErr] = useState(''),
@@ -347,10 +347,10 @@ function Names({ call, toast, done, boxes }) {
   const top = h(
     React.Fragment,
     null,
-    crumbs('Reconcile names'),
+    crumbs('Same name on every cluster'),
     head(
-      'Reconcile names',
-      'One name for each VLAN and each storage container, on every cluster.',
+      'Same name on every cluster',
+      'The same network, or the same storage container, can have another name on each cluster. Here you give it one name on all of them.',
       h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 } },
@@ -358,8 +358,27 @@ function Names({ call, toast, done, boxes }) {
         muted(d.read.map((r) => r.pc + (r.at ? ' read ' + when(r.at) : ' never read')).join(', '), 14),
       ),
     ),
+    card(
+      'Why',
+      'soft',
+      h(
+        'p',
+        { style: { margin: 0 } },
+        h('b', null, 'Example: '),
+        'VLAN 141 is ',
+        mono('prod-web'),
+        ' on one cluster, ',
+        mono('VLAN141'),
+        ' on the second and ',
+        mono('Prod_Web'),
+        ' on the third. It is one network.',
+      ),
+      muted(
+        'A recovery plan finds a network by its name, and the copy of a disk goes to the container of the same name. With another name there, a VM can start without its network. Only the name changes: the VMs keep running.',
+      ),
+    ),
     tabs(
-      'What to reconcile',
+      'What to name',
       [
         ['subnets', 'Subnets (' + d.nSubnets + ')', '#Operations/names'],
         ['boxes', 'Storage containers (' + d.nContainers + ')', '#Operations/boxes'],

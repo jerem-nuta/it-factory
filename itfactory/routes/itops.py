@@ -55,7 +55,7 @@ def home(c: Ctx = Depends(admin)):
 
 @router.get("/names")
 def names(c: Ctx = Depends(admin)):
-    """Reconcile names: the subnets by VLAN and the storage containers, on every AHV cluster: GET /api/itops/names. Admins only.
+    """Same name on every cluster: the subnets by VLAN and the storage containers, on every AHV cluster: GET /api/itops/names. Admins only.
 
     "reading": how many Prism Centrals are being read now; the page waits for them after Read now, then shows what they say.
     """

@@ -144,94 +144,315 @@ function useRead(call, path, rev) {
   return d;
 }
 
-export function StorageView({ call }) {
+// 2.5d (Jerem, 18 December 19:36): "a default classification by prism central 1 / cluster1 / storage ... and you can order by name cluster , storage
+// name and so on". Grouped: what manages the clusters, its clusters, their containers or datastores. A column orders the clusters inside their
+// manager and the containers inside their cluster. And 19:37: "click on the storage then it brings the list of the vms".
+const VALUE = {
+  name: (r) => (r.name || '').toLowerCase(),
+  vms: (r) => r.vms || 0,
+  used: (r) => (r.used === undefined ? r.mine || 0 : r.used || 0),
+  size: (r) => (r.sto === undefined ? r.max || 0 : r.sto || 0),
+  full: (r) => r.pct || 0,
+};
+const order = (rows, by) =>
+  rows.slice().sort((a, b) => {
+    const x = VALUE[by.k](a),
+      y = VALUE[by.k](b),
+      n = (a.name || '').toLowerCase() < (b.name || '').toLowerCase() ? -1 : 1;
+    return x < y ? -by.dir : x > y ? by.dir : n;
+  });
+const how = (r) =>
+  r.type
+    ? [r.type, r.shared === false ? 'local to a host' : r.type === 'vSAN' ? '' : 'shared', r.nas && 'from ' + r.nas].filter(Boolean).join(', ')
+    : ['RF ' + (r.rf || '–'), r.comp ? 'compression' : '', r.dedup && r.dedup !== 'NONE' && r.dedup !== 'OFF' ? 'dedup' : '', r.ec && r.ec !== 'OFF' && r.ec !== 'NONE' ? 'EC-X' : '']
+        .filter(Boolean)
+        .join(', ');
+const full = (r) => [r.pct === null || r.pct === undefined ? '–' : pill(r.level, r.pct + '%'), bar(r.pct)];
+const nOf = (n, one, many) => n.toLocaleString('en-US') + ' ' + (n === 1 ? one : many);
+const boxKey = (r) => r.cl + '/' + r.name;
+
+// the VMs that have a disk in one container or datastore, under its line
+function Stored({ call, r, openVm, admin }) {
+  const [d, setD] = React.useState(null);
+  React.useEffect(() => {
+    call('GET', '/api/storage/vms?cl=' + encodeURIComponent(r.cl) + '&name=' + encodeURIComponent(r.name)).then(setD, (e) => setD({ err: e.message }));
+  }, [r.cl, r.name]);
+  const wrap = (...kids) => h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, padding: 16, borderRadius: 14, background: C.pale } }, ...kids);
+  if (!d) return wrap(h('p', { role: 'status', style: { margin: 0, color: C.grey } }, 'Reading its VMs…'));
+  if (d.err) return wrap(h('p', { role: 'alert', style: { margin: 0 } }, d.err));
+  if (!d.vms.length)
+    return wrap(muted('No VM has a disk in ' + r.name + ' on ' + r.cluster + '.' + (r.used > 1073741824 ? ' It holds ' + size(r.used) + ': images, volume groups or recovery points.' : '')));
+  return wrap(
+    h('div', { style: { fontWeight: 600 } }, nOf(d.vms.length, 'VM', 'VMs') + (admin ? '' : ' of yours') + ' in ' + r.name + ' on ' + r.cluster),
+    h(
+      'div',
+      { style: { maxHeight: 420, overflow: 'auto', background: '#fff', borderRadius: 10 } },
+      h(Sorted, {
+        rows: d.vms,
+        min: 520,
+        keyOf: (v) => v.ref,
+        initial: { i: 0, dir: 1 },
+        cols: [
+          ['VM', '34%', (v) => v.n.toLowerCase(), (v) => (openVm ? link(v.n, () => openVm(v.ref)) : v.n)],
+          ['Power', '12%', (v) => v.p, (v) => (v.p === 'ON' ? 'On' : v.p === 'OFF' ? 'Off' : v.p || '–')],
+          ['Disks here', '38%', (v) => v.disks.length, (v) => h('span', { style: { fontSize: 14 } }, v.disks.map((x) => x.disk + ' (' + size(x.size) + ')').join(', '))],
+          ['In all', '16%', (v) => v.size, (v) => size(v.size)],
+        ],
+      }),
+    ),
+  );
+}
+
+function StorageTree({ d, by, setBy, shown, setShown, call, openVm }) {
+  const cols = d.admin
+    ? [
+        ['name', 'Name', '32%'],
+        ['vms', 'VMs', '8%'],
+        ['used', 'Used', '13%'],
+        ['size', 'Size', '13%'],
+        ['full', 'Full', '14%'],
+        ['', 'How', '20%'],
+      ]
+    : [
+        ['name', 'Name', '50%'],
+        ['vms', 'Your VMs', '20%'],
+        ['used', 'Your disks there', '30%'],
+      ];
+  const td = (kids, o = {}) =>
+    h(
+      o.th ? 'th' : 'td',
+      { key: o.k, scope: o.th ? 'row' : undefined, style: { padding: '9px 10px', borderBottom: '1px solid ' + C.line, verticalAlign: 'top', textAlign: 'left', fontWeight: 400, ...o.s } },
+      kids,
+    );
+  // the clusters of each manager; a user who may not see it has the clusters alone
+  const clusters = d.admin ? d.clusters : [...new Map(d.containers.map((r) => [r.cl, { id: r.cl, name: r.cluster, pc: r.pc, site: r.site, over: [] }])).values()];
+  const tops = new Map();
+  clusters.forEach((c) => {
+    const o = (c.over || [])[0] || { name: c.pc || '', kind: '' };
+    const g = tops.get(o.name) || { name: o.name, kind: o.kind, clusters: [] };
+    g.clusters.push(c);
+    tops.set(o.name, g);
+  });
+  const groups = [...tops.values()].sort((a, b) => (!a.name ? 1 : !b.name ? -1 : a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1));
+  const alone = groups.length === 1 && !groups[0].name;
+  const sum = (xs, k) => xs.reduce((n, x) => n + (x[k] || 0), 0);
+  const cell = (r, k) => (k === 'vms' ? String(r.vms || 0) : k === 'used' ? size(d.admin ? r.used : r.mine) : k === 'size' ? size(r.sto === undefined ? r.max : r.sto) : k === 'full' ? full(r) : '');
+  const lines = [];
+  groups.forEach((g) => {
+    if (!alone) {
+      const sto = sum(g.clusters, 'sto'),
+        used = sum(g.clusters, 'used'),
+        p = sto ? Math.round((100 * used) / sto) : null,
+        t = { vms: sum(g.clusters, 'vms'), used, sto, pct: p, level: p === null ? '' : p >= 95 ? 'bad' : p >= 85 ? 'warn' : 'ok' };
+      lines.push(
+        h(
+          'tr',
+          { key: 'g' + g.name, style: { background: C.soft } },
+          td(
+            [
+              h('span', { key: 1, style: { fontWeight: 700, fontSize: 17 } }, g.name || 'No Prism Central'),
+              h('div', { key: 2, style: { color: C.grey, fontSize: 13 } }, [g.kind, nOf(g.clusters.length, 'cluster', 'clusters')].filter(Boolean).join(' · ')),
+            ],
+            { th: 1, k: 'n' },
+          ),
+          cols.slice(1).map(([k], i) => td(d.admin ? cell(t, k) : '', { k: i })),
+        ),
+      );
+    }
+    order(g.clusters, d.admin ? by : { k: 'name', dir: by.k === 'name' ? by.dir : 1 }).forEach((c) => {
+      const boxes = order(
+        d.containers.filter((r) => r.cl === c.id),
+        by,
+      );
+      lines.push(
+        h(
+          'tr',
+          { key: 'c' + c.id },
+          td(
+            [
+              h('span', { key: 1, style: { fontWeight: 650 } }, c.name),
+              h(
+                'div',
+                { key: 2, style: { color: C.grey, fontSize: 13 } },
+                [c.kind, (c.over || [])[1] && 'under ' + c.over[1].name, c.site, c.vgn ? nOf(c.vgn, 'volume group', 'volume groups') : ''].filter(Boolean).join(' · '),
+              ),
+            ],
+            { th: 1, k: 'n', s: { paddingLeft: alone ? 10 : 30 } },
+          ),
+          cols.slice(1).map(([k], i) => td(d.admin ? cell(c, k) : '', { k: i, s: { fontWeight: 600 } })),
+        ),
+      );
+      if (!boxes.length && d.admin)
+        lines.push(
+          h(
+            'tr',
+            { key: 'e' + c.id },
+            td(h('span', { style: { color: C.grey, fontSize: 14 } }, 'No container or datastore read yet.'), { k: 1, s: { paddingLeft: alone ? 34 : 54 } }),
+            td('', { k: 2, s: {} }),
+            cols.length > 2 ? h('td', { colSpan: cols.length - 2, style: { borderBottom: '1px solid ' + C.line } }) : null,
+          ),
+        );
+      boxes.forEach((r) => {
+        const on = shown === boxKey(r);
+        lines.push(
+          h(
+            'tr',
+            { key: 'b' + boxKey(r) },
+            td(
+              link(r.name, () => setShown(on ? '' : boxKey(r)), { open: on, aria: 'The VMs in ' + r.name + ' on ' + r.cluster }),
+              { th: 1, k: 'n', s: { paddingLeft: alone ? 34 : 54, borderBottom: on ? 0 : undefined } },
+            ),
+            cols.slice(1).map(([k], i) => td(k ? cell(r, k) : h('span', { style: { fontSize: 14 } }, how(r)), { k: i, s: on ? { borderBottom: 0 } : {} })),
+          ),
+        );
+        if (on)
+          lines.push(
+            h(
+              'tr',
+              { key: 'v' + boxKey(r) },
+              h('td', { colSpan: cols.length, style: { padding: '4px 10px 16px ' + (alone ? 34 : 54) + 'px', borderBottom: '1px solid ' + C.line } }, h(Stored, { call, r, openVm, admin: d.admin })),
+            ),
+          );
+      });
+    });
+  });
+  return h(
+    'div',
+    { style: { overflowX: 'auto' } },
+    h(
+      'table',
+      { style: { width: '100%', minWidth: d.admin ? 820 : 520, borderCollapse: 'collapse' } },
+      h(
+        'thead',
+        null,
+        h(
+          'tr',
+          null,
+          cols.map(([k, t, w], i) =>
+            h(
+              'th',
+              {
+                key: i,
+                scope: 'col',
+                'aria-sort': k && by.k === k ? (by.dir > 0 ? 'ascending' : 'descending') : undefined,
+                style: { width: w, padding: '8px 10px', textAlign: 'left', fontWeight: 500, fontSize: 14, color: C.grey, borderBottom: '1px solid ' + C.line },
+              },
+              k
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      onClick: () => setBy({ k, dir: by.k === k ? -by.dir : k === 'name' ? 1 : -1 }),
+                      style: { border: 0, background: 'transparent', padding: 0, font: 'inherit', color: 'inherit', cursor: 'pointer' },
+                    },
+                    t + (by.k === k ? (by.dir > 0 ? ' ▲' : ' ▼') : ''),
+                  )
+                : t,
+            ),
+          ),
+        ),
+      ),
+      h('tbody', null, lines),
+    ),
+  );
+}
+
+export function StorageView({ call, openVm }) {
   const d = useRead(call, '/api/storage');
+  const [view, setView] = React.useState('tree'),
+    [by, setBy] = React.useState({ k: 'name', dir: 1 }),
+    [shown, setShown] = React.useState(''),
+    [q, setQ] = React.useState('');
   if (!d) return h('p', { role: 'status', style: { color: C.grey } }, 'Reading the storage…');
   if (d.err) return h('p', { role: 'alert' }, d.err);
-  const full = d.containers.filter((x) => x.level === 'warn' || x.level === 'bad');
+  const alert = d.containers.filter((x) => x.level === 'warn' || x.level === 'bad').concat(d.clusters.filter((x) => x.level === 'warn' || x.level === 'bad').map((x) => ({ ...x, cluster: '' })));
+  const w = q.trim().toLowerCase();
+  const containers = d.containers.filter((r) => !w || [r.name, r.cluster, r.pc, r.site, r.type].join(' ').toLowerCase().includes(w));
+  const seen = w ? { ...d, containers, clusters: d.clusters.filter((c) => containers.some((r) => r.cl === c.id) || [c.name, c.pc, c.site, c.kind].join(' ').toLowerCase().includes(w)) } : d;
+  const any = seen.clusters.length || seen.containers.length;
+  const tab = (v, t) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        'aria-pressed': view === v,
+        onClick: () => setView(v),
+        style: { minHeight: 40, padding: '0 16px', border: 0, borderRadius: 10, font: 'inherit', fontWeight: 600, cursor: 'pointer', background: view === v ? '#fff' : 'transparent', color: C.navy },
+      },
+      t,
+    );
   return h(
     'div',
     { style: { display: 'flex', flexDirection: 'column', gap: 22 } },
-    full.length
+    alert.length
       ? h(
           'p',
           { role: 'alert', style: { margin: 0, padding: 12, borderRadius: 12, background: C.amberBg, color: C.amber } },
-          full.map((x) => x.name + ' on ' + x.cluster + ' is ' + x.pct + '% full').join('; ') + '.',
+          alert.map((x) => x.name + (x.cluster ? ' on ' + x.cluster : '') + ' is ' + x.pct + '% full').join('; ') + '.',
         )
       : null,
-    d.admin
-      ? h(
-          'section',
-          { 'aria-label': 'Clusters', style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-          h2('Clusters'),
-          h(Sorted, {
-            rows: d.clusters,
-            keyOf: (r) => r.name,
-            initial: { i: 4, dir: -1 },
+    d.admin ? null : muted('Where your VMs keep their disks. The capacity is seen by admins.'),
+    h(
+      'div',
+      { style: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' } },
+      h('input', {
+        type: 'search',
+        'aria-label': 'Find a storage, a cluster or a Prism Central',
+        placeholder: 'Find a storage, a cluster or a Prism Central',
+        value: q,
+        onChange: (e) => setQ(e.target.value),
+        style: { flex: '0 1 380px', minHeight: 46, padding: '0 14px', border: '1px solid ' + C.line, borderRadius: 12, font: 'inherit', background: '#fff' },
+      }),
+      d.admin
+        ? h(
+            'div',
+            { role: 'group', 'aria-label': 'How it is shown', style: { display: 'flex', gap: 4, padding: 4, borderRadius: 12, background: C.soft } },
+            tab('tree', 'By Prism Central'),
+            tab('list', 'List'),
+          )
+        : null,
+    ),
+    !any
+      ? muted(w ? 'Nothing found.' : 'No container read yet: they come with each reading of a Prism Central or a vCenter.')
+      : view === 'tree' || !d.admin
+        ? h(StorageTree, { d: seen, by, setBy, shown, setShown, call, openVm })
+        : h(Sorted, {
+            rows: seen.containers,
+            min: 900,
+            keyOf: boxKey,
+            more: (r) => (shown === boxKey(r) ? h(Stored, { call, r, openVm, admin: d.admin }) : null),
             cols: [
-              ['Cluster', '20%', (r) => r.name, (r) => [r.name, h('div', { key: 'k', style: { color: C.grey, fontSize: 13, fontWeight: 400 } }, [r.kind, r.site].filter(Boolean).join(' · '))]],
-              ['Prism Central', '16%', (r) => r.pc, (r) => r.pc],
-              ['Used', '16%', (r) => r.used || 0, (r) => size(r.used)],
-              ['Capacity', '14%', (r) => r.sto || 0, (r) => size(r.sto)],
-              ['Full', '18%', (r) => r.pct || 0, (r) => [r.pct === null ? '–' : pill(r.level, r.pct + '%'), bar(r.pct)]],
-              ['Volume groups', '16%', (r) => r.vgn || 0, (r) => String(r.vgn || 0)],
+              ['Prism Central', '15%', (r) => r.pc.toLowerCase(), (r) => h('span', { style: { fontWeight: 400 } }, r.pc || '–')],
+              ['Cluster', '15%', (r) => r.cluster.toLowerCase(), (r) => r.cluster + (r.site ? ' · ' + r.site : '')],
+              [
+                'Storage',
+                '20%',
+                (r) => r.name.toLowerCase(),
+                (r) => link(r.name, () => setShown(shown === boxKey(r) ? '' : boxKey(r)), { open: shown === boxKey(r), aria: 'The VMs in ' + r.name + ' on ' + r.cluster }),
+              ],
+              ['VMs', '7%', (r) => r.vms, (r) => String(r.vms)],
+              ['Used', '10%', (r) => r.used || 0, (r) => size(r.used)],
+              ['Size', '10%', (r) => r.max || 0, (r) => size(r.max)],
+              ['Full', '11%', (r) => r.pct || 0, full],
+              ['How', '12%', how, (r) => h('span', { style: { fontSize: 14 } }, how(r))],
             ],
           }),
-        )
-      : muted('The containers where your VMs keep their disks. Their capacity is seen by admins.'),
-    h(
-      'section',
-      { 'aria-label': 'Containers', style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-      h2('Containers'),
-      d.containers.length
-        ? h(Sorted, {
-            rows: d.containers,
-            keyOf: (r) => r.cluster + '/' + r.name,
-            cols: d.admin
-              ? [
-                  ['Container', '20%', (r) => r.name, (r) => r.name],
-                  ['Cluster', '16%', (r) => r.cluster, (r) => r.cluster + (r.site ? ' · ' + r.site : '')],
-                  ['VMs', '8%', (r) => r.vms, (r) => String(r.vms)],
-                  ['Used', '12%', (r) => r.used || 0, (r) => size(r.used)],
-                  ['Size', '12%', (r) => r.max || 0, (r) => size(r.max)],
-                  ['Full', '16%', (r) => r.pct || 0, (r) => [r.pct === null || r.pct === undefined ? '–' : pill(r.level, r.pct + '%'), bar(r.pct)]],
-                  [
-                    'How',
-                    '16%',
-                    (r) => r.rf || 0,
-                    (r) =>
-                      ['RF ' + (r.rf || '–'), r.comp ? 'compression' : '', r.dedup && r.dedup !== 'NONE' ? 'dedup' : '', r.ec && r.ec !== 'OFF' && r.ec !== 'NONE' ? 'EC-X' : '']
-                        .filter(Boolean)
-                        .join(', '),
-                  ],
-                ]
-              : [
-                  ['Container', '24%', (r) => r.name, (r) => r.name],
-                  ['Cluster', '20%', (r) => r.cluster, (r) => r.cluster],
-                  ['Your disks there', '40%', (r) => r.mine, (r) => r.disks.map((x) => x.vm + ' ' + x.disk + ' (' + size(x.size) + ')').join(', ')],
-                  ['In all', '16%', (r) => r.mine, (r) => size(r.mine)],
-                ],
-          })
-        : muted('No container read yet: they come with each reading of a Prism Central.'),
-    ),
-    d.admin
+    d.admin && d.arrays.length
       ? h(
           'section',
           { 'aria-label': 'Storage components', style: { display: 'flex', flexDirection: 'column', gap: 10 } },
           h2('Storage arrays, object storage and backup'),
-          d.arrays.length
-            ? h(Sorted, {
-                rows: d.arrays,
-                keyOf: (r) => r.ref,
-                cols: [
-                  ['Name', '26%', (r) => r.name, (r) => r.name],
-                  ['Type', '22%', (r) => r.kind, (r) => r.kind],
-                  ['Site', '18%', (r) => r.site, (r) => r.site || '–'],
-                  ['Addresses', '22%', (r) => r.ips.join(' '), (r) => h('span', { style: { fontFamily: MONO, fontSize: 13 } }, r.ips.join(', ') || '–')],
-                  ['Team', '12%', (r) => r.team, (r) => r.team || '–'],
-                ],
-              })
-            : muted('No storage component in Components yet (types Storage, Object storage, Backup).'),
+          h(Sorted, {
+            rows: d.arrays,
+            keyOf: (r) => r.ref,
+            cols: [
+              ['Name', '26%', (r) => r.name, (r) => r.name],
+              ['Type', '22%', (r) => r.kind, (r) => r.kind],
+              ['Site', '18%', (r) => r.site, (r) => r.site || '–'],
+              ['Addresses', '22%', (r) => r.ips.join(' '), (r) => h('span', { style: { fontFamily: MONO, fontSize: 13 } }, r.ips.join(', ') || '–')],
+              ['Team', '12%', (r) => r.team, (r) => r.team || '–'],
+            ],
+          }),
         )
       : null,
   );
