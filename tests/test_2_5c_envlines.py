@@ -71,6 +71,15 @@ def test_a_domain_controller_is_one_line_with_both(admin, network):
     assert ad(admin, "dc1.corp.test", i=r["id"])["added"] == [] and lines(admin)["dc1.corp.test"][2] == ["DNS"]
 
 
+def test_a_line_gets_its_name_when_it_is_known(admin, network):
+    """Saved as a DNS server first, with no reverse name; then the directory names it."""
+    assert dns(admin, "10.0.0.10")["added"] == ["dns-10-0-0-10, 10.0.0.10, in Production"]
+    network["at"] = {"dc1.corp.test": "10.0.0.10"}
+    assert ad(admin, "dc1.corp.test")["added"] == ["dc1.corp.test: category Directory"]
+    assert lines(admin) == {"dc1.corp.test": ("10.0.0.10", "Production", ["DNS", "Directory"])}
+    assert any("Server changed dc1.corp.test 10.0.0.10, Production; it was dns-10-0-0-10, its name is known now" in x for x in audit())
+
+
 def test_the_name_and_the_environment_components_has(admin, network):
     made(admin.post("/api/components", json={"name": "ipa", "kind": "Server", "fqdns": ["ipa.lab.test"], "ips": ["10.8.0.5"], "env": "Lab"}))
     assert dns(admin, "10.8.0.5")["added"] == ["ipa.lab.test, 10.8.0.5, in Lab"]

@@ -8,12 +8,13 @@ Jerem, 18 December 17:23: "if we add the dns or active directory, add automatica
 
 A line has its name, its address, its category, and the environment of its subnet (else of its component, else the first one). A server that
 is both has one line with both categories; a line that is there already gets the category. The name is the one Components or Network has,
-else its reverse name, else dns-10-0-0-53. Each is offered once (setting "envlines"): a line an admin deletes, or a category taken off it,
+else its reverse name, else dns-10-0-0-53 until a name is known. Each is offered once (setting "envlines"): a line an admin deletes, or a category taken off it,
 does not come back. What was saved before 2.5c is looked at once, when the server starts.
 """
 
 import asyncio
 import logging
+import re
 import socket
 from concurrent.futures import ThreadPoolExecutor, wait
 
@@ -27,6 +28,7 @@ log = logging.getLogger("itfactory")
 KEY, DNS, DIRECTORY, SYSTEM = "envlines", "DNS", "Directory", "IT Factory"
 WAIT = 3.0  # seconds in all for the names or the addresses that only the network knows
 LOOKUPS = ThreadPoolExecutor(8, thread_name_prefix="envlines")
+MADE = re.compile(r"(dns|dc)(-\d+){4}")  # a name made here, until a real one is known
 
 
 def addresses(names: list[str]) -> dict[str, str]:
@@ -72,6 +74,9 @@ def add(s, who: str, found: list[dict], why: str, ip: str = "") -> list[str]:
         name = next((n.strip().lower().rstrip(".") for n in known if n and net.is_name(n.strip().rstrip("."))), none)
         row = next((r for r in rows if a in [p.strip() for p in (r.ip or "").split(",")]), None) or next((r for r in rows if r.f.lower() == name), None)
         seen[a] = [*seen.get(a, []), x["cat"]]
+        if row is not None and MADE.fullmatch(row.f) and name != none and not any(r.f.lower() == name for r in rows):
+            record(s, who, ip, "Server changed", name, f"{row.ip}, {row.env}; it was {row.f}, its name is known now ({why})")
+            row.f = name
         if row is not None:
             if cat and cat not in (row.cats or []):
                 row.cats = [*(row.cats or []), cat]

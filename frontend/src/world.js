@@ -375,9 +375,9 @@ function AlienWorld({ r, go, admin, onlyMe }) {
     ),
     h(
       'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 } },
+      { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8, marginTop: 10, alignItems: 'center' } },
       r.some.map((b) => h(Box, { key: b.ref, b, dim: onlyMe && b.health === 'ok', open: () => go({ lv: 'focus', ref: b.ref }) })),
-      more > 0 ? h('button', { type: 'button', className: 'wm-crumb', style: { alignSelf: 'flex-start', minHeight: 32 }, onClick: open }, 'And ' + more + ' more') : null,
+      more > 0 ? h('button', { type: 'button', className: 'wm-crumb', style: { justifySelf: 'start', minHeight: 32 }, onClick: open }, 'And ' + more + ' more') : null,
     ),
     admin
       ? h(
