@@ -1976,7 +1976,7 @@ git push origin main v2.5d
 | If it says | Then |
 |---|---|
 | `error: Repository lacks these prerequisite commits` | Your `main` is older than 2.2, the version the update continues from. Start from the full package ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)) |
-| `fatal: Not possible to fast-forward, aborting.` | Your `main` has a commit of your own. `git log --oneline v2.5a..main` shows it. Keep it on a branch (`git branch mine`), then `git reset --hard v2.5a` and pull again |
+| `fatal: Not possible to fast-forward, aborting.` | Your `main` has a commit of your own. `git log --oneline v2.5c..main` shows it. Keep it on a branch (`git branch mine`), then `git reset --hard v2.5c` and pull again |
 | `error: Your local changes to the following files would be overwritten by merge` | Files of your folder were changed by hand. `git stash` puts them aside, then pull again (`git stash pop` brings them back) |
 | `would clobber existing tag` | The tag is already there: nothing to do for that line |
 
@@ -1991,7 +1991,7 @@ sudo docker compose up -d --build
 sudo bash scripts/check.sh
 ```
 
-`git describe` says `v2.5c`. An older version: your push did not reach the place the server pulls from ([step 3](#step-3-copy-the-code-to-the-server), **Check**). From 2.5c, `check.sh` begins with the version of the folder, and says when the app still runs another one.
+`git describe` says `v2.5d`. An older version: your push did not reach the place the server pulls from ([step 3](#step-3-copy-the-code-to-the-server), **Check**). From 2.5c, `check.sh` begins with the version of the folder, and says when the app still runs another one.
 
 The tables of the database are upgraded automatically when IT Factory starts. What people entered is kept.
 
