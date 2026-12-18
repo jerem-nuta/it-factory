@@ -11,12 +11,15 @@ import { startPlan } from './startplan.js';
 import { LevelMap } from './levels.js';
 import { RunView, NeedView, TalkView, ClusterPage, VmPage, capLines } from './views22.js';
 import { WorldMap } from './world.js';
+import { TwoCards } from './worldapps.js';
 import { PlacesEditor } from './places.js';
 import { DrView } from './dr.js';
 import { StorageView, BackupsView } from './stores.js';
 import { SecurityView } from './security.js';
 import { VcenterSetup, PortGroupsView } from './vcenter.js';
-import { NdbServers, NdbSetup } from './ndb.js';
+import { NdbSetup } from './ndb.js';
+import { NdbPage, ndbChips } from './ndbpage.js';
+import { AppPage } from './apppage.js';
 import { ReadLists, VolumeGroups } from './volumes.js';
 import { BusinessView } from './business.js';
 import { BreakGlassView } from './breakglass.js';
@@ -28,6 +31,7 @@ import { ItopsView } from './itops.js';
 import { OpsAskView } from './opsask.js';
 import { Values, COMMAS, LINES } from './values.js';
 import { ReadAll } from './readall.js';
+import { StateChip, TwoViews, viewOf, VIEWS } from './twoviews.js';
 import { certLink } from './kit.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
@@ -300,6 +304,11 @@ const VER_PRODUCTS = [
   'Proxmox VE',
   'Oracle Database',
   'Oracle Grid Infrastructure',
+  'SQL Server',
+  'PostgreSQL',
+  'MySQL',
+  'MariaDB',
+  'MongoDB',
   'Kubernetes',
   'Operating system',
   'Other',
@@ -320,6 +329,12 @@ const VER_OF_TYPE = {
   'Windows failover cluster': ['Hyper-V'],
   'Proxmox cluster': ['Proxmox VE'],
   'Oracle RAC': ['Oracle Database', 'Oracle Grid Infrastructure'],
+  'Oracle database': ['Oracle Database'], // 2.5e
+  'SQL Server': ['SQL Server'],
+  PostgreSQL: ['PostgreSQL'],
+  MySQL: ['MySQL'],
+  MariaDB: ['MariaDB'],
+  MongoDB: ['MongoDB'],
   Kubernetes: ['Kubernetes'],
 };
 // versions compared part by part: 7.0.1 is newer than 7.0, pc.2024.3.1 newer than pc.2024.3, 8.0 U3d newer than 8.0 U3
@@ -827,6 +842,10 @@ const ICON_NAMES = {
   layers: 'Layers',
   app: 'Window',
   box: 'Box',
+  ndb: 'NDB',
+  cvm: 'CVM',
+  vm: 'VM',
+  wheel: 'Wheel',
 };
 const BLUE = { ink: '#101a3a', soft: '#eef1f8', line: '#8a94b3', accent: '#2346e8', muted: '#55607f', pick: '#e3e9ff', rule: '#dce1ee' },
   RED_T = { ink: '#2a1210', soft: '#f8f0ef', line: '#a0827f', accent: '#b3161f', muted: '#6b5552', pick: '#fde8e6', rule: '#ecd9d7' };
@@ -5706,7 +5725,76 @@ const needText = (c) =>
 const byName = (a, b) => a.name.localeCompare(b.name);
 // The link itself goes to the page: changing the state here would change the link under the click.
 const openComp = () => () => {};
+// 2.5e: the words and the state of each component in the Management view and the Application view (GET /api/components/views, for admins), read
+// again when a component changed or a source was read
+const LOOK = { info: null };
+const lookAgain = (page, give) => {
+  if (S.role !== 'Admin') return;
+  const read = (c) => ['prism', 'vc', 'ndb'].map((k) => ((c.meta || {})[k] || {}).at || '').join(),
+    sig = S.elements.map((c) => [c.id, c.name, c.kind, c.env, c.team, c.part, c.deps.length, read(c)].join('|')).join('\n');
+  if (sig === page.lookSig) return;
+  page.lookSig = sig;
+  call('GET', '/api/components/views').then(
+    (info) => {
+      LOOK.info = info;
+      give(info);
+    },
+    () => {},
+  );
+};
+const viewText = (c) => [compText(c), verText(c), teamName(c.team) || ''].join(' ').toLowerCase();
+const spaceText = (n) => [n.name, n.as, n.a, n.b, n.team].join(' ').toLowerCase();
+const mapAt = (at) => set({ wmNav: { at, back: [], fwd: [], ctx: {} }, mapView: 'world' });
+const openSpace = (id, ns) => mapAt({ lv: 'k8s', id, view: 'ns', ns });
+// what a click does in the tree; t: the colours of the page
+const treeActs = (t) => ({
+  admin: S.role === 'Admin',
+  href: compHref,
+  // a part says only the categories that its cluster does not have
+  tags: (c) => {
+    const whole = c.part ? tagsOf(elOf(c.part)) : [];
+    return tagChips({ meta: { tags: tagsOf(c).filter((x) => !whole.includes(x)) } }, t);
+  },
+  openVm: (cl, id) => set({ over: { k: 'vm', cl, id } }),
+  openNs: (id, ns) => {
+    openSpace(id, ns);
+    go('DepMap');
+  },
+  onMap: (x) => x.c && mapAt({ lv: 'focus', ref: 'c:' + x.c.id }),
+});
+// The Tree of the Dependency map: the same two views, for everyone, with the components this person may see
+function MapTree({ list }) {
+  const [side, setSide] = React.useState(kept('map.side', 'management')),
+    [open, setOpen] = React.useState(kept('map.open2', null)),
+    [info, setInfo] = React.useState(LOOK.info),
+    page = React.useRef({});
+  React.useEffect(() => lookAgain(page.current, setInfo));
+  return h(TwoViews, {
+    t: BLUE,
+    list,
+    info: S.role === 'Admin' ? info : null,
+    tree: S.tree,
+    view: side,
+    setView: (v) => (keep('map.side', v), setSide(v)),
+    q: S.mapQ,
+    open,
+    setOpen: (v) => (keep('map.open2', v), setOpen(v)),
+    text: viewText,
+    act: treeActs(BLUE),
+  });
+}
+// 2.5e: the VMs of an NDB, in the order to start them (its page says the same)
+const ndbOrder = (c) => {
+  const x = LOOK.info && (LOOK.info.els[c.id] || {}).start;
+  return x && x.length > 1 ? x.join(', then ') : '';
+};
 class DepMap extends Base {
+  componentDidUpdate() {
+    if (S.mapView === 'order') lookAgain(this, () => !this.gone && this.forceUpdate());
+  }
+  componentWillUnmount() {
+    this.gone = true;
+  }
   // 2.5a: what is a VM and what is a machine, for the start order (admins; GET /api/places/stands)
   componentDidMount() {
     if (S.role === 'Admin')
@@ -5714,6 +5802,7 @@ class DepMap extends Base {
         (x) => set({ stands: x.rows || {} }),
         () => {},
       );
+    this.componentDidUpdate();
   }
   renderVals() {
     const list = S.elements,
@@ -5958,17 +6047,23 @@ class DepMap extends Base {
       view22: !isNew
         ? null
         : view === 'world'
-          ? h(WorldMap, {
-              call,
-              admin: S.role === 'Admin',
-              nav: S.wmNav,
-              setNav: (v) => set({ wmNav: v }),
-              openVm: (ref) => {
-                const [, cl, ...id] = ref.split(':');
-                openVm(cl, id.join(':'));
-              },
-              openCl: (id) => set({ over: { k: 'cl', id, tab: 'vm' } }), // 2.5d: the VMs of a cluster, in a table
-            })
+          ? h(
+              React.Fragment,
+              null,
+              h(WorldMap, {
+                call,
+                admin: S.role === 'Admin',
+                nav: S.wmNav,
+                setNav: (v) => set({ wmNav: v }),
+                openVm: (ref) => {
+                  const [, cl, ...id] = ref.split(':');
+                  openVm(cl, id.join(':'));
+                },
+                openCl: (id) => set({ over: { k: 'cl', id, tab: 'vm' } }), // 2.5d: the VMs of a cluster, in a table
+                openComp: (id) => go(compHref(id)),
+              }),
+              h(TwoCards),
+            )
           : view === 'run'
             ? h(RunView, { list, subnets: S.subnets, openCl, openVm, findVm: (q) => call('GET', '/api/vms/find?q=' + encodeURIComponent(q)).catch(() => ({ vms: [], more: 0 })) })
             : view === 'need'
@@ -6005,7 +6100,7 @@ class DepMap extends Base {
       vMap: view === 'map' && shown.length > 0,
       vList: view === 'list' && found.length > 0,
       vTree: view === 'tree' && found.length > 0,
-      treeView: h(CompTree, { list: shown, q: S.mapQ, t: BLUE, keepKey: 'map.open' }),
+      treeView: view === 'tree' ? h(MapTree, { list: shown }) : null,
       vOrder: view === 'order' && list.length > 0,
       notOrder: !['order', 'levels', ...NEW].includes(view) && list.length > 0,
       // focus
@@ -6095,7 +6190,7 @@ class DepMap extends Base {
           items: x.ids
             .map((id) => by.get(id))
             .sort(byName)
-            .map((c) => ({ name: c.name, icon: icon(c.kind), sub: c.ips[0] || c.fqdns[0] || c.kind, open: openComp(c.id), href: compHref(c.id) })),
+            .map((c) => ({ name: c.name, icon: icon(c.kind), sub: ndbOrder(c) || c.ips[0] || c.fqdns[0] || c.kind, open: openComp(c.id), href: compHref(c.id) })),
         }))
         .concat(
           // the VMs of each cluster, which have no component of their own
@@ -6475,8 +6570,36 @@ function capacityOf(c) {
     },
   };
 }
+// 2.5e: where a component is in Components: the view, then its folder; a click on one opens the page there
+const compCrumbs = (c) => {
+  const side = viewOf(S.tree, c.kind),
+    folders = treeFolders(),
+    f = folders.find((x) => (x.types || []).some((k) => k.toLowerCase() === (c.kind || '').toLowerCase())),
+    to = (more) => () => {
+      keep('comp.side', side);
+      keep('comp.view', 'tree');
+      keep('comp.q', '');
+      if (more) keep('comp.open2', uniq((kept('comp.open2', null) || []).concat(more)));
+    };
+  return [
+    { name: 'Components', href: '#CompAdmin', go: () => {} },
+    { name: viewName(side), href: '#CompAdmin', go: to() },
+  ].concat(f ? [{ name: f.name, href: '#CompAdmin', go: to(['f:' + f.id].concat(f.parent ? ['f:' + f.parent] : [])) }] : []);
+};
 class CompPage extends Base {
-  state = {};
+  state = { info: LOOK.info };
+  componentDidMount() {
+    this.look();
+  }
+  componentDidUpdate() {
+    this.look();
+  }
+  componentWillUnmount() {
+    this.gone = true;
+  }
+  look() {
+    lookAgain(this, (info) => !this.gone && this.setState({ info }));
+  }
   constructor(p) {
     super(p);
     if (!S.elements.some((c) => c.id === S.compId)) setTimeout(() => go('DepMap'));
@@ -6487,6 +6610,9 @@ class CompPage extends Base {
     if (!c) return { has: false };
     const links = linksOf(list),
       by = new Map(list.map((x) => [x.id, x])),
+      isNdb = S.role === 'Admin' && !!(c.meta || {}).ndb,
+      isApp = viewOf(S.tree, c.kind) === 'application',
+      said = S.role === 'Admin' && this.state.info ? (this.state.info.els || {})[c.id] : null,
       hit = impact(links, c.id),
       refs = (ids) =>
         [...ids]
@@ -6645,13 +6771,59 @@ class CompPage extends Base {
       has: true,
       tagsView: h(CompTags, { key: c.id, c }), // 2.5c
       ...((l) => ({ hasRead: S.role === 'Admin' && !!(l.lists || []).length, readBox: h(ReadLists, { lists: l.lists, at: l.at }) }))((c.meta || {}).prism || {}), // 2.5d: what each list of its last reading gave
-      ndbOn: S.role === 'Admin' && !!(c.meta || {}).ndb, // 2.5d: its DB servers, the VM of each, its databases with every name
-      ndbView: S.role === 'Admin' && (c.meta || {}).ndb ? h(NdbServers, { key: 'ndb' + c.id, comp: c, call, openVm: (cl, id) => set({ over: { k: 'vm', cl, id } }) }) : null,
-      backHref: '#' + (kept('comp.from', '') || 'DepMap'),
-      backText: kept('comp.from', '') ? 'Back to Components' : 'Dependency map',
+      // 2.5e: how an NDB is built and what it deployed; 2.5d: its DB servers, the VM of each, its databases with every name
+      ndbOn: isNdb,
+      ndbView: isNdb
+        ? h(NdbPage, {
+            key: 'ndb' + c.id,
+            comp: c,
+            call,
+            act,
+            openVm: (cl, id) => set({ over: { k: 'vm', cl, id } }),
+            href: compHref,
+            seeAll: () => {
+              keep('comp.side', 'application');
+              keep('comp.view', 'tree');
+              keep('comp.q', c.name);
+              go('CompAdmin');
+            },
+            tell: (form) => this.setState({ ndbForm: { id: c.id, form } }),
+          })
+        : null,
+      ndbUrl: isNdb ? c.meta.ndb.url : '',
+      chips: isNdb ? (this.state.ndbForm && this.state.ndbForm.id === c.id ? ndbChips(this.state.ndbForm.form) : null) : said && said.st ? h(StateChip, { st: said.st, t: BLUE }) : null,
+      // 2.5e: the words of the tree: Manages anna and angharad; AOS 7.3, 4 CVMs
+      said: !isNdb && !isApp && said ? [said.a, said.b].filter(Boolean).join(' · ') : '',
+      appOn: isApp,
+      appView: isApp
+        ? h(AppPage, {
+            key: 'app' + c.id,
+            comp: c,
+            call,
+            admin: S.role === 'Admin',
+            openVm: (cl, id) => set({ over: { k: 'vm', cl, id } }),
+            href: compHref,
+            openNs: treeActs(BLUE).openNs,
+            info: LOOK.info,
+          })
+        : null,
+      // 2.5e: an admin sees where it is in Components; the others go back to the map
+      hasCrumbs: S.role === 'Admin',
+      noCrumbs: S.role !== 'Admin',
+      crumbs: compCrumbs(c),
+      backHref: '#DepMap',
+      backText: 'Dependency map',
       name: c.name,
+      hasIcon: !isNdb,
       icon: icon(c.kind, 28),
-      sub: [c.kind, c.env, c.restricted ? 'admins only' : ''].filter(Boolean).join(', '),
+      editBorder: isNdb ? '1px solid #dce1ee' : '0',
+      editBg: isNdb ? '#ffffff' : '#2346e8',
+      editFg: isNdb ? '#101a3a' : '#ffffff',
+      sub: isNdb
+        ? ['NDB', (versOf(c).find((x) => x.p === 'NDB') || {}).v].filter(Boolean).join(' ') +
+          ' · it deploys, copies and patches databases. It is in Management; what it deploys is in Application.' +
+          (c.env ? ' ' + c.env + '.' : '')
+        : [said && said.as && !isApp ? said.as : c.kind, c.env, teamName(c.team) && 'team ' + teamName(c.team), c.restricted ? 'admins only' : ''].filter(Boolean).join(', '),
       desc: c.desc,
       see: () => {},
       seeHref: mapHref(c.id),
@@ -6663,7 +6835,7 @@ class CompPage extends Base {
           S.compBack = 'CompPage';
         }
       },
-      hasAround: near.size > 1,
+      hasAround: near.size > 1 && !isApp,
       around: h(MapView, {
         key: c.id,
         plain: true,
@@ -6687,6 +6859,7 @@ class CompPage extends Base {
       hasStops: hit.stop.size > 0,
       hasLimits: hit.limit.size > 0,
       safe: !hit.stop.size && !hit.limit.size,
+      failOn: !(isNdb && !hit.stop.size && !hit.limit.size), // the page of an NDB says what stops with it
       ...netOf(c, list, by),
       addrs: c.fqdns
         .map((v, k) => ({
@@ -6727,6 +6900,21 @@ class CompPage extends Base {
     };
   }
 }
+const ARRANGE_BTN = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 8,
+  minHeight: 44,
+  padding: '0 16px',
+  borderRadius: 12,
+  border: '1px solid ' + RED_T.rule,
+  background: '#ffffff',
+  color: RED_T.ink,
+  font: 'inherit',
+  fontSize: 15,
+  fontWeight: 600,
+  cursor: 'pointer',
+};
 class CompAdmin extends Base {
   state = {
     q: kept('comp.q', ''),
@@ -6734,18 +6922,37 @@ class CompAdmin extends Base {
     prod: kept('comp.prod', ''),
     sort: kept('comp.sort', 'name'),
     parts: kept('comp.parts', ''), // 2.5a: 'all' shows the nodes and the CVMs in the list
+    side: kept('comp.side', 'management'), // 2.5e: the Management view or the Application view
+    open: kept('comp.open2', null), // what is open in the tree; null: never chosen here
+    info: LOOK.info, // what the server says of each component (GET /api/components/views)
     shown: [], // the clusters whose parts were opened one by one
     arrange: false,
     fabric: takeFabric(),
   };
   // keep the filter, the view, the product and the order for the next visit of this page
   setState(o, cb) {
-    for (const k of ['q', 'view', 'prod', 'sort', 'parts']) if (o && typeof o === 'object' && k in o) keep('comp.' + k, o[k]);
+    for (const k of ['q', 'view', 'prod', 'sort', 'parts', 'side']) if (o && typeof o === 'object' && k in o) keep('comp.' + k, o[k]);
+    if (o && typeof o === 'object' && 'open' in o) keep('comp.open2', o.open);
     return super.setState(o, cb);
+  }
+  componentDidMount() {
+    this.look();
+  }
+  componentDidUpdate() {
+    this.look();
+  }
+  componentWillUnmount() {
+    this.gone = true;
+  }
+  look() {
+    lookAgain(this, (info) => !this.gone && this.setState({ info }));
   }
   renderVals() {
     const q = this.state.q.trim().toLowerCase(),
-      found = S.elements.filter((c) => !q || compText(c).includes(q) || verText(c).toLowerCase().includes(q)),
+      side = this.state.side,
+      mine = S.elements.filter((c) => viewOf(S.tree, c.kind) === side),
+      spaces = side === 'application' ? (this.state.info && this.state.info.ns) || [] : [],
+      found = mine.filter((c) => !q || compText(c).includes(q) || verText(c).toLowerCase().includes(q)),
       loops = loopsOf(S.elements, linksOf(S.elements)),
       edit = (id) => () => {
         S.compEdit = id;
@@ -6764,9 +6971,9 @@ class CompAdmin extends Base {
         : isClusterRoot(c)
           ? { href: '#ClusterNew', label: 'Edit the whole cluster ' + c.name, onClick: () => (S.clusterDraft = clusterDraftOf(c)) }
           : { href: '#CompEdit', label: 'Edit ' + c.name, onClick: edit(c.id) };
-    const vals = this.versions(edit),
+    const vals = this.versions(edit, mine),
       fab = this.state.fabric,
-      many = S.elements.length > 8 || !!this.state.q.trim(); // a kept filter stays visible, so it can be cleared
+      tree = this.state.view === 'tree';
     return {
       ...vals,
       // while a fabric is edited, only its editor shows
@@ -6776,19 +6983,36 @@ class CompAdmin extends Base {
       notFab: !fab,
       fabricEdit: fab ? h(FabricEdit, { key: fab.id || 'new', draft: fab, onDone: () => this.setState({ fabric: null }) }) : null,
       newFabric: fabEdit(null),
-      tabTree: !fab && this.state.view === 'tree' && !this.state.arrange,
-      arranging: !fab && this.state.view === 'tree' && this.state.arrange,
-      treeView: h(CompTree, { list: S.elements, q: this.state.q, t: RED_T, keepKey: 'comp.open', edit: editOf, arrange: () => this.setState({ arrange: true }) }),
+      arranging: !fab && tree && this.state.arrange,
+      twoViews: fab
+        ? null
+        : h(TwoViews, {
+            t: RED_T,
+            list: S.elements,
+            info: this.state.info,
+            tree: S.tree,
+            view: side,
+            setView: (v) => this.setState({ side: v }),
+            tabs: vals.views,
+            showTree: tree && !this.state.arrange,
+            q: this.state.q,
+            setQ: vals.tabVers || this.state.arrange ? null : (v) => this.setState({ q: v }),
+            open: this.state.open,
+            setOpen: (v) => this.setState({ open: v }),
+            text: viewText,
+            act: treeActs(RED_T),
+            foot: h('div', null, h('button', { type: 'button', onClick: () => this.setState({ arrange: true }), style: ARRANGE_BTN }, FOLDER_SVG, 'Arrange the folders')),
+          }),
       treeEdit: h(TreeEdit, { onDone: () => this.setState({ arrange: false }) }),
-      showQ: !fab && many && (vals.tabList || (this.state.view === 'tree' && !this.state.arrange)),
       add: edit(null),
-      many,
-      q: this.state.q,
-      onQ: (e) => this.setState({ q: e.target.value }),
       hasLoops: loops.length > 0,
       loops: loops.map((g) => g.map((id) => S.elements.find((c) => c.id === id).name).join(' and ')),
-      none: !found.length,
-      noneText: q ? 'Nothing matches this search.' : 'No component yet. Add the first one, such as your network.',
+      none: !found.length && !spaces.some((n) => !q || spaceText(n).includes(q)),
+      noneText: q
+        ? 'Nothing matches this search in the ' + VIEWS.find(([id]) => id === side)[1] + ' view.'
+        : side === 'application'
+          ? 'Nothing yet. The databases come with the reading of an NDB, the applications with the category AppType of the VMs.'
+          : 'No component yet. Add the first one, such as your network.',
       // 2.2: the capacity of each cluster, read from its Prism Central; sort by it
       sort: this.state.sort,
       onSort: (e) => this.setState({ sort: e.target.value }),
@@ -6796,8 +7020,8 @@ class CompAdmin extends Base {
       // under it when they are asked for; a search looks in the parts too
       partsAll: this.state.parts === 'all',
       onPartsAll: () => this.setState({ parts: this.state.parts === 'all' ? '' : 'all', shown: [] }),
-      partsN: String(S.elements.filter((c) => c.part).length),
-      hasPartsAll: !q && S.elements.some((c) => c.part),
+      partsN: String(mine.filter((c) => c.part).length),
+      hasPartsAll: !q && mine.some((c) => c.part),
       rows: (q ? found : found.filter((c) => !c.part || !S.elements.some((x) => x.id === c.part)))
         .slice()
         .sort((a, b) => {
@@ -6842,7 +7066,9 @@ class CompAdmin extends Base {
             ip: c.ips.join('\n'),
             vers: verText(c) || '—',
             needs: needText(c) || 'Nothing',
-            who: c.restricted ? 'Admins only' : 'Everyone',
+            // 2.5e: what a reading added for a team is seen by this team and the admins
+            who: c.restricted || ((c.meta || {}).src && !c.team) ? 'Admins only' : (c.meta || {}).src ? teamName(c.team) || 'Admins only' : 'Everyone',
+            canEdit: true,
             el: e.label,
             ol: 'Open ' + c.name,
             edit: e.onClick,
@@ -6850,7 +7076,32 @@ class CompAdmin extends Base {
             open: openComp(c.id),
             href: compHref(c.id),
           };
-        }),
+        })
+        .concat(
+          // 2.5e: the namespaces, in the Application view: no component, so nothing to edit
+          spaces
+            .filter((n) => !q || spaceText(n).includes(q))
+            .map((n) => ({
+              pad: '12px',
+              hasParts: false,
+              hasCap: false,
+              noCap: true,
+              capNone: '—',
+              isCl: false,
+              name: n.name,
+              kind: n.as,
+              icon: icon('Namespace'),
+              fq: n.a,
+              ip: '',
+              vers: '—',
+              needs: n.b,
+              who: n.team || 'Admins only',
+              canEdit: false,
+              ol: 'Open ' + n.name + ' on the map',
+              open: () => openSpace(n.k8s.sid, n.k8s.ns),
+              href: '#DepMap',
+            })),
+        ),
     };
   }
 }
@@ -7082,71 +7333,10 @@ class FabricEdit extends React.Component {
     );
   }
 }
-// ---------- the Components tree (2.0b): folders an admin defines, each holding component types (Administration, Components, Tree)
-// A component shows in the folder of its type; the parts of a cluster (nodes, CVMs) show under their cluster, sorted by type
-// when there are several. The same folders show in the Tree of the Dependency map, with only the components this person may see.
+// ---------- the folders of the Components tree (2.0b): an admin defines them, each holding component types (Administration, Components, Tree).
+// 2.5e: the tree itself is in twoviews.js, in two views.
 const NO_FOLDER = 'Not in a folder';
-const plural = (k) => (/s$/i.test(k) ? k : /(x|ch|sh)$/i.test(k) ? k + 'es' : k + 's'); // Switch, Switches; CVM, CVMs; Nodes stays
-const nKind = (n, k) => n + ' ' + (n === 1 ? k : plural(k));
 const treeFolders = () => (S.tree && S.tree.folders) || [];
-// The rows of the tree, flattened, as the page shows them. isOpen(key) says if a folder, a cluster or a group of parts is open;
-// a search opens everything that holds a match.
-function treeRows(list, folders, q, isOpen) {
-  const by = new Map(list.map((c) => [c.id, c])),
-    sub = new Map(),
-    typeAt = new Map();
-  folders.forEach((f) => {
-    sub.set(f.parent || '', (sub.get(f.parent || '') || []).concat(f));
-    (f.types || []).forEach((t) => typeAt.has(t.toLowerCase()) || typeAt.set(t.toLowerCase(), f.id));
-  });
-  const parts = new Map(),
-    tops = [];
-  list.forEach((c) => {
-    const up = c.part && c.part !== c.id ? by.get(c.part) : null;
-    if (up && !up.part) parts.set(up.id, (parts.get(up.id) || []).concat(c));
-    else tops.push(c);
-  });
-  const ql = (q || '').trim().toLowerCase(),
-    hit = (c) => !ql || compText(c).includes(ql) || verText(c).toLowerCase().includes(ql),
-    partsShown = (c) => (!ql || hit(c) ? parts.get(c.id) || [] : (parts.get(c.id) || []).filter(hit)),
-    shown = tops.filter((c) => hit(c) || partsShown(c).length > 0);
-  const inFolder = new Map();
-  shown.forEach((c) => {
-    const f = typeAt.get((c.kind || '').toLowerCase()) || '';
-    inFolder.set(f, (inFolder.get(f) || []).concat(c));
-  });
-  // the pseudo folder "Not in a folder" has no id: it holds no subfolder
-  const count = (id) => (inFolder.get(id) || []).length + (id ? sub.get(id) || [] : []).reduce((n, x) => n + count(x.id), 0);
-  const rows = [],
-    open = (k) => !!ql || isOpen(k),
-    sorted = (a) => a.slice().sort((x, y) => plainNum(x.name, y.name));
-  const comp = (c, depth) => {
-    const p = sorted(partsShown(c)),
-      key = 'c:' + c.id,
-      kinds = uniq(p.map((x) => x.kind));
-    rows.push({ t: 'comp', key, depth, c, n: p.length, sum: kinds.map((k) => nKind(p.filter((x) => x.kind === k).length, k)).join(', '), open: open(key) });
-    if (!p.length || !open(key)) return;
-    if (kinds.length < 2) return p.forEach((x) => rows.push({ t: 'comp', key: 'c:' + x.id, depth: depth + 1, c: x, n: 0 }));
-    kinds.forEach((k) => {
-      const gk = 'g:' + c.id + ':' + k,
-        of = p.filter((x) => x.kind === k);
-      rows.push({ t: 'group', key: gk, depth: depth + 1, name: plural(k), n: of.length, open: open(gk) });
-      if (open(gk)) of.forEach((x) => rows.push({ t: 'comp', key: 'c:' + x.id, depth: depth + 2, c: x, n: 0 }));
-    });
-  };
-  const folder = (f, depth) => {
-    const n = count(f.id),
-      key = 'f:' + f.id;
-    if (!n) return;
-    rows.push({ t: 'folder', key, depth, name: f.name, n, open: open(key) });
-    if (!open(key)) return;
-    (f.id ? sub.get(f.id) || [] : []).forEach((x) => folder(x, depth + 1));
-    sorted(inFolder.get(f.id) || []).forEach((c) => comp(c, depth + 1));
-  };
-  (sub.get('') || []).forEach((f) => folder(f, 0));
-  folder({ id: '', name: NO_FOLDER }, 0);
-  return { rows, total: shown.length, matched: ql ? list.filter(hit).length : list.length };
-}
 const FOLDER_SVG = h(
   'svg',
   {
@@ -7163,162 +7353,6 @@ const FOLDER_SVG = h(
   },
   h('path', { d: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }),
 );
-const chevron = (open) =>
-  h(
-    'svg',
-    {
-      'aria-hidden': true,
-      width: 18,
-      height: 18,
-      viewBox: '0 0 24 24',
-      fill: 'none',
-      stroke: 'currentColor',
-      strokeWidth: 2,
-      strokeLinecap: 'round',
-      strokeLinejoin: 'round',
-      style: { flex: 'none', transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' },
-    },
-    h('path', { d: 'M9 6l6 6-6 6' }),
-  );
-// The tree itself. props: list (the components shown), q (the search), t (colors), keepKey (where the open rows are kept for this tab),
-// edit(c) for admins ({ onClick, href, label }), arrange (admins: opens the folder editor)
-class CompTree extends React.Component {
-  state = { open: kept(this.props.keepKey, []) };
-  setOpen(open) {
-    keep(this.props.keepKey, open);
-    this.setState({ open });
-  }
-  render() {
-    const { list, q = '', t = RED_T, edit, arrange } = this.props,
-      on = new Set(this.state.open),
-      folders = treeFolders(),
-      { rows, total, matched } = treeRows(list, folders, q, (k) => on.has(k)),
-      every = treeRows(list, folders, '', () => true)
-        .rows.filter((r) => r.t !== 'comp' || r.n > 0)
-        .map((r) => r.key),
-      searching = !!q.trim(),
-      toggle = (k) => () => this.setOpen(on.has(k) ? this.state.open.filter((x) => x !== k) : this.state.open.concat(k)),
-      btn = {
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
-        minHeight: 44,
-        padding: '0 16px',
-        borderRadius: 12,
-        border: '1px solid ' + t.line,
-        background: '#ffffff',
-        color: t.ink,
-        font: 'inherit',
-        fontWeight: 600,
-        textDecoration: 'none',
-        boxSizing: 'border-box',
-        cursor: 'pointer',
-      },
-      pad = (d) => 8 + d * 28;
-    const row = (r) => {
-      if (r.t === 'folder' || r.t === 'group') {
-        const inner = [
-          searching ? null : chevron(r.open),
-          r.t === 'folder' ? h('span', { style: { color: t.accent, display: 'flex' } }, FOLDER_SVG) : null,
-          h('span', { style: { fontWeight: r.t === 'folder' ? 650 : 600 } }, r.name),
-          h('span', { style: { marginLeft: 4, padding: '1px 9px', borderRadius: 8, background: '#ffffff', color: t.muted, fontSize: 14, fontWeight: 600 } }, r.n),
-        ];
-        const style = {
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          width: '100%',
-          minHeight: 48,
-          boxSizing: 'border-box',
-          padding: '0 12px 0 ' + pad(r.depth) + 'px',
-          border: 0,
-          borderRadius: 12,
-          background: r.t === 'folder' ? t.soft : 'transparent',
-          color: t.ink,
-          font: 'inherit',
-          textAlign: 'left',
-          cursor: searching ? 'default' : 'pointer',
-        };
-        return h('li', { key: r.key }, searching ? h('div', { style }, inner) : h('button', { type: 'button', 'aria-expanded': r.open, onClick: toggle(r.key), style }, inner));
-      }
-      const c = r.c,
-        e = edit && edit(c),
-        addr = [c.fqdns[0], c.ips[0]].filter(Boolean).join('  ·  ') + (c.fqdns.length + c.ips.length > 2 ? '  +' + (c.fqdns.length + c.ips.length - 2) : '');
-      return h(
-        'li',
-        {
-          key: r.key,
-          style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 12px', padding: '4px 8px 4px ' + pad(r.depth) + 'px', borderBottom: '1px solid ' + (t.rule || t.line) },
-        },
-        r.n
-          ? h(
-              'button',
-              {
-                type: 'button',
-                'aria-expanded': r.open,
-                'aria-label': (r.open ? 'Hide the parts of ' : 'Show the parts of ') + c.name,
-                onClick: searching ? undefined : toggle(r.key),
-                disabled: searching,
-                style: { ...btn, padding: 0, width: 44, border: 0, background: 'transparent' },
-              },
-              chevron(r.open),
-            )
-          : h('span', { style: { width: 44, flex: 'none' } }),
-        h(
-          'a',
-          {
-            href: compHref(c.id),
-            onClick: openComp(c.id),
-            style: { display: 'flex', alignItems: 'center', gap: 12, minHeight: 52, flex: '1 1 260px', minWidth: 0, color: t.ink, textDecoration: 'none' },
-          },
-          h(
-            'span',
-            { style: { flex: 'none', width: 38, height: 38, borderRadius: 11, display: 'flex', alignItems: 'center', justifyContent: 'center', background: t.pick, color: t.accent } },
-            icon(c.kind),
-          ),
-          h(
-            'span',
-            { style: { minWidth: 0 } },
-            h('span', { style: { display: 'block', fontWeight: 600, color: t.accent, overflowWrap: 'anywhere', lineHeight: 1.3 } }, c.name),
-            h('span', { style: { display: 'block', fontSize: 15, color: t.muted } }, c.kind + (r.sum ? ' · ' + r.sum : '') + (c.restricted && edit ? ' · Admins only' : '')),
-            tagChips(c, t),
-          ),
-        ),
-        h('span', { style: { flex: '1 1 260px', minWidth: 0, fontFamily: "'JetBrains Mono', Consolas, monospace", fontSize: 13, color: t.ink, overflowWrap: 'anywhere' } }, addr),
-        e
-          ? h(
-              'span',
-              { style: { display: 'flex', gap: 8, flex: 'none' } },
-              h('a', { href: e.href, onClick: e.onClick, 'aria-label': e.label, style: btn }, 'Edit'),
-              h('a', { href: compHref(c.id), onClick: openComp(c.id), 'aria-label': 'Open ' + c.name, style: btn }, 'Open'),
-            )
-          : null,
-      );
-    };
-    return h(
-      'div',
-      { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
-      h(
-        'div',
-        { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
-        h(
-          'span',
-          { role: 'status', style: { color: t.muted, marginRight: 'auto' } },
-          searching
-            ? total
-              ? nOf(matched, 'component matches', 'components match') + ' this search, with the folders that hold them.'
-              : 'Nothing matches this search.'
-            : nOf(total, 'component', 'components') + ', each cluster with its parts under it.',
-        ),
-        searching ? null : h('button', { type: 'button', onClick: () => this.setOpen(every), style: btn }, 'Open all'),
-        searching ? null : h('button', { type: 'button', onClick: () => this.setOpen([]), style: btn }, 'Close all'),
-        arrange ? h('button', { type: 'button', onClick: arrange, style: btn }, FOLDER_SVG, 'Arrange the folders') : null,
-      ),
-      rows.length ? h('ul', { 'aria-label': 'Components by folder', style: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 } }, rows.map(row)) : null,
-    );
-  }
-}
 // The folder editor (admins): folders and subfolders, the types in each. Saved all at once.
 const newFolderId = (folders) => {
   let id;
@@ -7471,7 +7505,7 @@ class TreeEdit extends React.Component {
       h(
         'p',
         { style: { margin: 0, color: t.muted, maxWidth: '80ch' } },
-        'Each folder holds component types. A component shows in the folder of its type, and the nodes and CVMs of a cluster show under their cluster. A type sits in one folder. Everyone sees these folders, each with only the components they may see. At most ' +
+        'Each folder holds component types, and shows in the view of these types (Component types: Management or Application). A component shows in the folder of its type; a cluster shows under its Prism Central or its vCenter, and its CVMs and hosts under it. A type sits in one folder. Everyone sees these folders, each with only the components they may see. At most ' +
           TREE_DEPTH +
           ' levels.',
       ),
@@ -7491,6 +7525,7 @@ class TreeEdit extends React.Component {
               h('span', { style: { color: t.accent, display: 'flex' } }, FOLDER_SVG),
               h('label', { htmlFor: 'tn-' + f.id, style: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' } }, 'Name of folder ' + (i + 1)),
               h('input', { id: 'tn-' + f.id, value: f.name, maxLength: 60, onChange: (e) => ops.name(f.id, e.target.value), style: { ...field, flex: '1 1 220px', fontWeight: 600 } }),
+              f.types.length ? h('span', { style: { color: t.muted, fontSize: 15 } }, uniq(f.types.map((k) => viewName(viewOf(S.tree, k)))).join(' and ')) : null,
               icoBtn('Move ' + f.name + ' up', () => ops.up(f.id), '↑', j < 1),
               icoBtn('Move ' + f.name + ' down', () => ops.down(f.id), '↓', j >= s.length - 1),
               icoBtn('Move ' + f.name + ' out of its folder', () => ops.out(f.id), '←', !f.parent),
@@ -7723,9 +7758,9 @@ const vlanList = (t) => {
 };
 const cardsFrom = (ips, roles) => ips.filter(isV4).map((ip, i) => ({ nic: 'eth' + i, role: (roles || {})[ip] || '', ip, subnet: (subOfIp(ip) || {}).id || '', vs: '' }));
 // Components, Versions in use: each product, each version, which components run it, the newest first
-CompAdmin.prototype.versions = function (edit) {
+CompAdmin.prototype.versions = function (edit, list) {
   const s = this.state,
-    all = S.elements.flatMap((c) => versOf(c).map((x) => ({ c, p: x.p, v: x.v.trim() }))),
+    all = list.flatMap((c) => versOf(c).map((x) => ({ c, p: x.p, v: x.v.trim() }))),
     prods = uniq(all.map((x) => x.p)).sort((a, b) => VER_PRODUCTS.indexOf(a) - VER_PRODUCTS.indexOf(b));
   const prod = prods.includes(s.prod) ? s.prod : '',
     shown = prod ? [prod] : prods;
@@ -7752,7 +7787,7 @@ CompAdmin.prototype.versions = function (edit) {
     };
   });
   const behind = groups.reduce((n, g) => n + g.rows.slice(1).reduce((k, r) => k + r.comps.length, 0), 0),
-    none = S.elements.filter((c) => verUsual(c).length && !versOf(c).length);
+    none = list.filter((c) => verUsual(c).length && !versOf(c).length);
   return {
     tabList: s.view === 'list',
     tabVers: s.view === 'vers',
@@ -8496,8 +8531,10 @@ class CompEdit extends Base {
             region: (c.meta || {}).region || '',
             lvPc: (c.meta || {}).pc || '',
             lvVc: (c.meta || {}).vc || '',
+            lvMg: (c.meta || {}).mgmt || '',
+            team: c.team || '',
           }
-        : { name: '', kind: '', desc: '', env: '', fqdns: [], ips: [], restricted: false, all: '', deps: [], net: [], part: '', vers: [], region: '', lvPc: '', lvVc: '' },
+        : { name: '', kind: '', desc: '', env: '', fqdns: [], ips: [], restricted: false, all: '', deps: [], net: [], part: '', vers: [], region: '', lvPc: '', lvVc: '', lvMg: '', team: '' },
       groups: c ? c.deps.filter((d) => d.ids).map((d) => ({ ...d, ids: [...d.ids] })) : [],
       needs,
       used,
@@ -8671,6 +8708,11 @@ class CompEdit extends Base {
         : null,
       env: d.env,
       onEnv: (e) => up({ env: e.target.value }),
+      team: d.team || '',
+      onTeam: (e) => up({ team: e.target.value }),
+      teamOpts: [{ v: '', t: 'No team' }].concat(S.teams.map((t) => ({ v: t.id, t: t.name }))),
+      hasTeams: S.teams.length > 0,
+      teamHelp: ((this.old || {}).meta || {}).src ? 'Its team and the admins see it.' : 'It owns it: on the map, the other teams see it locked.',
       // Environments lists the servers the accounts of the vault open; a component is listed there when asked
       envRowShow: !this.envRowHas(),
       envRow: this.envRowOn(),
@@ -8773,9 +8815,15 @@ class CompEdit extends Base {
         const k = d.kind.trim(),
           up2 = (o) => this.setState((z) => ({ d: { ...z.d, ...o } }));
         const isPc = k === 'Prism Central',
-          isCl = NX_KINDS.includes(k);
+          isCl = NX_KINDS.includes(k),
+          isK8s = k === 'Kubernetes'; // 2.5e: its management cluster
         return {
-          on: isPc || isCl,
+          on: isPc || isCl || isK8s,
+          title: isK8s ? 'Management' : 'On the map by levels',
+          isK8s,
+          mg: d.lvMg || '',
+          onMg: (e) => up2({ lvMg: e.target.value }),
+          mgs: [{ v: '', t: 'None' }].concat(S.elements.filter((x) => x.kind === 'Kubernetes' && x.id !== this.id).map((x) => ({ v: x.id, t: x.name }))),
           isPc,
           isCl,
           region: d.region || '',
@@ -8805,6 +8853,7 @@ class CompEdit extends Base {
               kind: d.kind.trim(),
               desc: d.desc.trim(),
               env: d.env,
+              team: d.team || '',
               envRow: this.envRowOn(),
               fqdns: d.fqdns,
               ips: d.ips,
@@ -8813,6 +8862,7 @@ class CompEdit extends Base {
               vers: (d.vers || []).map((x) => ({ product: x.p, version: x.v.trim() })),
               ...(d.kind.trim() === 'Prism Central' ? { region: d.region.trim() } : {}),
               ...(NX_KINDS.includes(d.kind.trim()) ? { pc: d.lvPc, vc: d.lvVc } : {}),
+              ...(d.kind.trim() === 'Kubernetes' && (d.lvMg || '') !== (((this.old || {}).meta || {}).mgmt || '') ? { mgmt: d.lvMg || '' } : {}),
               needs: list('needs'),
               used: list('used'),
               part: d.part,
@@ -12171,6 +12221,7 @@ function popRows(kind, n, cfg) {
 const few = (names) => (!names.length ? 'None' : names.length <= 4 ? names.join(', ') : names.slice(0, 4).join(', ') + ' and ' + (names.length - 4) + ' more');
 const nOf = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 const USUAL_CATS = ['Directory', 'DNS', 'Network', 'Databases', 'Storage', 'Backup', 'Web apps', 'Virtualization', 'Monitoring', 'Remote access'];
+const viewName = (v) => VIEWS.find(([id]) => id === v)[1];
 class NameList extends Base {
   state = { d: null, del: false, busy: false, pop: null };
   renderVals() {
@@ -12215,13 +12266,13 @@ class NameList extends Base {
         ? await act(
             'PUT',
             base + '/items',
-            { orig: d.orig, name: nm, main: newMain ? mn : d.main, icon: d.icon || '' },
+            { orig: d.orig, name: nm, main: newMain ? mn : d.main, icon: d.icon || '', ...(cfg.icons ? { view: d.view || 'management' } : {}) },
             isNew ? cfg.Noun + ' ' + nm + ' added' : join ? d.orig + ' joined into ' + other : d.orig !== nm ? d.orig + ' is now ' + nm + (used ? ', on ' + uses : '') : cfg.Noun + ' saved',
           )
         : await act('PUT', base + '/mains', { orig: d.orig, name: nm }, isNew ? 'Main ' + N + ' ' + nm + ' added' : join ? d.orig + ' joined into ' + other : 'Saved');
       this.setState(r ? { d: null, busy: false } : { busy: false });
     };
-    const openCat = (c) => this.setState({ d: { kind: 'cat', orig: c, name: c, main: mo(c), mainName: '', icon: (L.icons || {})[c] || '' }, del: false });
+    const openCat = (c) => this.setState({ d: { kind: 'cat', orig: c, name: c, main: mo(c), mainName: '', icon: (L.icons || {})[c] || '', view: viewOf(S.tree, c) }, del: false });
     const P = s.pop,
       close = () => {
         const back = P && document.getElementById(P.from);
@@ -12283,8 +12334,8 @@ class NameList extends Base {
       isCat,
       icons: !!cfg.icons,
       isIcon: isCat && !!cfg.icons,
-      heads: cfg.icons ? ['Used by'] : ['Servers', 'Accounts', 'Components'],
-      span: cfg.icons ? 3 : 5,
+      heads: cfg.icons ? ['View in Components', 'Used by'] : ['Servers', 'Accounts', 'Components'],
+      span: cfg.icons ? 4 : 5,
       firstHead: cfg.Noun,
       addLabel: 'Add a ' + N,
       addMainLabel: 'Add a ' + mainWord,
@@ -12292,7 +12343,7 @@ class NameList extends Base {
       subtitle: d
         ? ''
         : cfg.icons
-          ? 'Types describe the components of the dependency map and choose their icon. Each one sits under a main type, so the menus stay short. Rename one here, and every component that has it follows.'
+          ? 'Types describe the components of the dependency map and choose their icon and their view, Management or Application. Each one sits under a main type, so the menus stay short. Rename one here, and every component that has it follows.'
           : 'Categories sort the servers in Environments, the accounts in the Vault and the components. IT Factory gives Nutanix, AHV, ESXi, Hyper-V and VMware by itself. Each one sits under a main category, so the menus stay short. Rename one here, and everything that has it follows.',
       has: names.length + mainsAll.length > 0,
       none: !names.length && !mainsAll.length,
@@ -12311,7 +12362,14 @@ class NameList extends Base {
           edit: () => this.setState({ d: { kind: 'main', orig: m, name: m }, del: false }),
           rows: list.map((c) => {
             const u = cfg.usedBy(c);
-            return { name: c, ic: cfg.icons ? icon(c, 20) : null, unused: u.every((x) => !x[2].length), cols: u.map((x, j) => cell(c, x, j)), el: 'Edit ' + c, edit: () => openCat(c) };
+            return {
+              name: c,
+              ic: cfg.icons ? icon(c, 20) : null,
+              unused: u.every((x) => !x[2].length),
+              cols: (cfg.icons ? [{ text: viewName(viewOf(S.tree, c)) }] : []).concat(u.map((x, j) => cell(c, x, j))),
+              el: 'Edit ' + c,
+              edit: () => openCat(c),
+            };
           }),
         };
       }),
@@ -12339,6 +12397,10 @@ class NameList extends Base {
       onIcon: (e) => this.setState({ d: { ...d, icon: e.target.value } }),
       iconOpts: [{ v: '', t: 'Guess from the name' }].concat(ICONS.map((k) => ({ v: k, t: ICON_NAMES[k] || k }))),
       iconNow: isCat && cfg.icons ? icon(nm || 'box', 28, d.icon || undefined) : null,
+      // 2.5e: the view of Components where its components are
+      viewVal: isCat ? d.view || 'management' : 'management',
+      onView: (e) => this.setState({ d: { ...d, view: e.target.value } }),
+      viewOpts: VIEWS.map(([v, name, what]) => ({ v, t: name + ': ' + what[0].toLowerCase() + what.slice(1) })),
       taken,
       joins: join ? other + ' already exists. Saving joins the two: ' + (used ? 'the ' + uses + ' of ' + d.orig + ' go into ' + other + ', and ' : '') + d.orig + ' disappears.' : '',
       renames: !isNew && !join && used && nm && nm !== d.orig ? (isCat ? 'Saving renames it on its ' + uses + '.' : 'Its ' + uses + ' stay in it.') : '',

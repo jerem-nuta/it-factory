@@ -87,7 +87,8 @@ def test_the_page_of_a_cluster_and_the_page_of_its_manager(esxi, admin):
         return admin.get(f"/api/map/focus?ref=c:{esxi[name]}").json()
     f = focus("angharad")
     assert [x["name"] for x in f["above"]] == ["Alien world", "pc-1", "vcenter01"]
-    assert [(x["name"], x["port"]) for x in f["in"]] == [("pc-1", "manages it"), ("vcenter01", "manages it")]
+    # 2.5e: what manages it is apart, not among what comes in: it goes on when they stop
+    assert f["in"] == [] and [(x["name"], x["why"]) for x in f["over"]] == [("pc-1", "manages it"), ("vcenter01", "manages it")]
     f = focus("vcenter01")
     assert [(x["name"], x["port"]) for x in f["out"]] == [("angharad", "managed by it"), ("vsan-1", "managed by it")]
     # anna needs pc-1, which says it already: once, not twice

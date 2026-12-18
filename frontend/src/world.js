@@ -7,6 +7,7 @@ import React from 'react';
 import { CloudsOnSite } from './clouds.js';
 import { K8sLevel, K8sOnSite } from './k8smap.js';
 import { dbFacts, dbNames } from './ndb.js';
+import { AppFocus, AppsLevel, Built, ManagedBy } from './worldapps.js';
 
 const h = React.createElement;
 const MONO = "'JetBrains Mono', Consolas, monospace";
@@ -36,6 +37,10 @@ const ICON = {
   fwd: '<path d="M9 6l6 6-6 6"/>',
   warn: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
   addr: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+  // 2.5e: a database, NDB that deploys them, and the wheel of Kubernetes
+  db: '<ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  ndb: '<ellipse cx="11" cy="6" rx="7" ry="2.8"/><path d="M4 6v9c0 1.5 3 2.8 7 2.8M18 6v4"/><circle cx="17.5" cy="16.5" r="3.6"/><path d="M17.5 14.8v1.9l1.3.8"/>',
+  wheel: '<path d="M12 2.8l7.8 3.8 1.9 8.4-5.4 6.2H7.7L2.3 15l1.9-8.4z"/><circle cx="12" cy="12.4" r="2.4"/><path d="M12 6.6V10M12 14.8v3.4M6.6 10.6l3.2 1.1M17.4 10.6l-3.2 1.1"/>',
   mgmt: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
 };
 const icon = (n, size = 18) =>
@@ -47,7 +52,7 @@ const icon = (n, size = 18) =>
     style: { flex: 'none', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' },
     dangerouslySetInnerHTML: { __html: ICON[n] || ICON.app },
   });
-const iconOf = (b) => {
+export const iconOf = (b) => {
   if (b.group) return 'group';
   if (b.alien) return 'alien';
   const k = (b.kind || '').toLowerCase();
@@ -56,9 +61,12 @@ const iconOf = (b) => {
   if (/firewall|gateway|router/.test(k)) return 'fw';
   if (/load balancer/.test(k)) return 'lb';
   if (/switch|network/.test(k)) return 'switch';
-  if (/storage|backup|array|nas|object|^database$|^clone$|^db server$/.test(k)) return 'disk';
+  if (k === 'database service') return 'ndb';
+  if (/oracle|sql|postgres|mariadb|mongo|^database$|^clone$/.test(k)) return 'db';
+  if (/kubernetes|^namespace$/.test(k)) return 'wheel';
+  if (/storage|backup|array|nas|object/.test(k)) return 'disk';
   if (/prism central|nutanix central|vcenter/.test(k)) return 'mgmt';
-  if (/cluster|kubernetes|node|host|server|cvm/.test(k)) return 'server';
+  if (/cluster|node|host|server|cvm/.test(k)) return 'server';
   if (k === 'region') return 'globe';
   if (k === 'site') return b.type === 'Cloud' ? 'cloud' : b.type === 'Edge' || b.type === 'Office' ? 'edge' : 'dc';
   if (k === 'rack') return 'rack';
@@ -113,7 +121,8 @@ function sub(b) {
   return bits.join(' · ');
 }
 
-function Box({ b, open, sel, dim, wire, wireColor, wireDash }) {
+// say: the words under its name, in place of the usual ones
+export function Box({ b, open, sel, dim, wire, wireColor, wireDash, say }) {
   const can = !b.locked && (b.ref || b.group);
   return h(
     'button',
@@ -132,7 +141,7 @@ function Box({ b, open, sel, dim, wire, wireColor, wireDash }) {
       'span',
       { style: { minWidth: 0, flex: 1 } },
       h('span', { className: 'wm-bn' }, b.locked ? b.kind + (b.count > 1 ? ' × ' + b.count : '') : b.group ? b.name : b.name),
-      h('span', { className: 'wm-bs' }, sub(b)),
+      h('span', { className: 'wm-bs' }, say || sub(b)),
       // 2.5d: a dot always says why (for a VM, the page of the VM says it)
       b.kind !== 'VM' && b.health && b.health !== 'ok' && (b.notes || []).length ? h('span', { className: 'wm-bs', style: { color: HEALTH[b.health] } }, b.notes.join(', ')) : null,
       b.blocked ? h('span', { className: 'wm-bs', style: { color: HEALTH.bad } }, b.blocked.toLocaleString('en-US') + ' blocked') : null,
@@ -832,8 +841,9 @@ const GROUPS = [
   ['project', 'Project'],
   ['env', 'Environment'],
   ['os', 'System'],
+  ['on', 'Cluster'], // 2.5e
 ];
-const keyOf = (b, by) =>
+export const keyOf = (b, by) =>
   b.locked
     ? 'Locked: ' + b.kind
     : by === 'auto'
@@ -852,7 +862,9 @@ const keyOf = (b, by) =>
                 ? 'Project: ' + (b.project || 'none')
                 : by === 'os'
                   ? 'System: ' + ((b.os || []).slice(-1)[0] || 'not read')
-                  : 'Environment: ' + (b.env || 'none');
+                  : by === 'on'
+                    ? 'On ' + (b.on || 'no cluster')
+                    : 'Environment: ' + (b.env || 'none');
 // vms: the VMs of a cluster (2.5d): one group alone is not folded, the largest come first, those with no keyword last
 function fold(boxes, by, open, vms) {
   if (boxes.length <= 8) return boxes;
@@ -869,7 +881,8 @@ function fold(boxes, by, open, vms) {
   return out.sort((a, b) => rank(a) - rank(b) || (b.members || []).length - (a.members || []).length);
 }
 
-function Side({ title, boxes, by, go, onlyMe, sel, setSel, prefix, vms, foot }) {
+// wireOf: the name a line knows a box by, in place of its place in the list; none: what an empty list says; say: the words under a box
+export function Side({ title, boxes, by, go, onlyMe, sel, setSel, prefix, vms, foot, wireOf, none, say }) {
   const [open, setOpen] = React.useState([]);
   const [all, setAll] = React.useState(false);
   const [q, setQ] = React.useState('');
@@ -895,10 +908,11 @@ function Side({ title, boxes, by, go, onlyMe, sel, setSel, prefix, vms, foot }) 
         { key: (b.ref || b.kind + b.team) + ':' + i },
         h(Box, {
           b,
-          wire: prefix + i,
+          wire: wireOf ? wireOf(b, i) : prefix + i,
           wireColor: b.blocked && b.blocked >= (b.n || 0) ? 'var(--m-bad)' : undefined,
           wireDash: !vms && (b.flow || b.group) ? undefined : '5 4',
           sel: sel && sel === b.ref,
+          say: say && !b.locked && !b.group ? say(b) : undefined,
           open: () => (b.group ? setOpen(open.concat(b.key)) : b.ref && (b.ref.startsWith('c:') || b.ref.startsWith('v:')) ? (setSel(b.ref), go({ lv: 'focus', ref: b.ref })) : null),
         }),
         b.more && b.more.length ? h('div', { className: 'wm-bs', style: { padding: '4px 0 0 34px' } }, 'Then: ' + b.more.map((m) => (m.locked ? m.kind + ' (locked)' : m.name)).join(', ')) : null,
@@ -906,7 +920,7 @@ function Side({ title, boxes, by, go, onlyMe, sel, setSel, prefix, vms, foot }) 
     ),
     rest > 0 ? h('button', { type: 'button', className: 'wm-btn', onClick: () => setAll(true) }, '+' + rest + ' more') : null,
     open.length ? h('button', { type: 'button', className: 'wm-btn', onClick: () => setOpen([]) }, 'Fold the groups again') : null,
-    !boxes.length ? h('p', { className: 'wm-muted', style: { margin: 0 } }, vms ? 'No VM in its last reading.' : 'Nothing.') : null,
+    !boxes.length ? h('p', { className: 'wm-muted', style: { margin: 0 } }, none || (vms ? 'No VM in its last reading.' : 'Nothing.')) : null,
     foot || null,
   );
 }
@@ -1040,6 +1054,8 @@ function FocusLevel({ d, go, by, onlyMe, openCl }) {
         ),
       ),
     ),
+    d.built ? h(Built, { d, go }) : null, // 2.5e: the VMs of an NDB
+    h(ManagedBy, { d, go }), // 2.5e: apart from what it needs
     d.below && d.below.length
       ? h(
           'section',
@@ -1077,11 +1093,7 @@ function FocusLevel({ d, go, by, onlyMe, openCl }) {
     h(
       'p',
       { className: 'wm-muted', style: { margin: 0 } },
-      'Solid lines: traffic of the last ' +
-        (d.hours || 24) +
-        ' hours (Flow logs). Dashed: dependencies, ' +
-        (on ? 'what manages it, and the VMs that run on it' : 'and what manages a cluster') +
-        '. Locked boxes belong to other teams.',
+      'Solid lines: traffic of the last ' + (d.hours || 24) + ' hours (Flow logs). Dashed: dependencies' + (on ? ', and the VMs that run on it' : '') + '. Locked boxes belong to other teams.',
     ),
   );
 }
@@ -1414,7 +1426,7 @@ const LEVELS = [
   ['k8s', 'Cluster'], // 2.4d: inside a Kubernetes cluster
 ];
 
-export function WorldMap({ call, admin, nav, setNav, openVm, openCl }) {
+export function WorldMap({ call, admin, nav, setNav, openVm, openCl, openComp }) {
   const n = nav && nav.at ? nav : { at: { lv: 'world' }, back: [], fwd: [], ctx: {} };
   const at = n.at;
   const [got, setGot] = React.useState({ key: '', d: null, err: '' });
@@ -1432,19 +1444,21 @@ export function WorldMap({ call, admin, nav, setNav, openVm, openCl }) {
     const url =
       at.lv === 'world'
         ? '/api/map/world'
-        : at.lv === 'region'
-          ? '/api/map/region?id=' + encodeURIComponent(at.id)
-          : at.lv === 'talk'
-            ? '/api/map/talk?id=' + encodeURIComponent(at.id) + '&by=' + (at.by || 'site')
-            : at.lv === 'site'
-              ? '/api/map/site?id=' + encodeURIComponent(at.id) + '&view=' + (at.view || 'logical')
-              : at.lv === 'rack'
-                ? '/api/map/rack?id=' + encodeURIComponent(at.id)
-                : at.lv === 'group'
-                  ? '/api/map/group?key=' + encodeURIComponent(at.key) + '&value=' + encodeURIComponent(at.value)
-                  : at.lv === 'k8s'
-                    ? '/api/map/k8s?id=' + encodeURIComponent(at.id) + '&view=' + (at.ns ? 'ns' : at.view || 'ns') + (at.ns ? '&ns=' + encodeURIComponent(at.ns) : '')
-                    : '/api/map/focus?ref=' + encodeURIComponent(at.ref) + '&depth=' + depth;
+        : at.lv === 'apps'
+          ? '/api/map/apps'
+          : at.lv === 'region'
+            ? '/api/map/region?id=' + encodeURIComponent(at.id)
+            : at.lv === 'talk'
+              ? '/api/map/talk?id=' + encodeURIComponent(at.id) + '&by=' + (at.by || 'site')
+              : at.lv === 'site'
+                ? '/api/map/site?id=' + encodeURIComponent(at.id) + '&view=' + (at.view || 'logical')
+                : at.lv === 'rack'
+                  ? '/api/map/rack?id=' + encodeURIComponent(at.id)
+                  : at.lv === 'group'
+                    ? '/api/map/group?key=' + encodeURIComponent(at.key) + '&value=' + encodeURIComponent(at.value)
+                    : at.lv === 'k8s'
+                      ? '/api/map/k8s?id=' + encodeURIComponent(at.id) + '&view=' + (at.ns ? 'ns' : at.view || 'ns') + (at.ns ? '&ns=' + encodeURIComponent(at.ns) : '')
+                      : '/api/map/focus?ref=' + encodeURIComponent(at.ref) + '&depth=' + depth;
     call('GET', url).then(
       (d) => live && setGot({ key, d, err: '' }),
       (e) => live && setGot({ key, d: null, err: e.message || 'This could not be read.' }),
@@ -1474,6 +1488,17 @@ export function WorldMap({ call, admin, nav, setNav, openVm, openCl }) {
     if (data.center) ctx.focus = { ref: data.center.ref, name: data.center.name };
     if (data.cluster) ctx.k8s = { id: data.cluster.id, name: data.cluster.name, full: data.cluster.full };
   }
+  // 2.5e: the view of what is shown. A VM is in none: it keeps the one it was opened from
+  const side =
+    at.lv === 'apps' || (at.lv === 'k8s' && at.ns)
+      ? 'application'
+      : at.lv === 'focus'
+        ? (data && data.center && data.center.view) || (n.ctx || {}).side || 'management'
+        : at.lv === 'group'
+          ? (n.ctx || {}).side || 'management'
+          : 'management';
+  ctx.side = side;
+  ctx[side] = at; // where to come back to from the other view
   const go = (to) => setNav({ at: to, back: n.back.concat([at]).slice(-40), fwd: [], ctx });
   const back = () => n.back.length && setNav({ at: n.back[n.back.length - 1], back: n.back.slice(0, -1), fwd: [at].concat(n.fwd), ctx });
   const fwd = () => n.fwd.length && setNav({ at: n.fwd[0], back: n.back.concat([at]), fwd: n.fwd.slice(1), ctx });
@@ -1497,8 +1522,9 @@ export function WorldMap({ call, admin, nav, setNav, openVm, openCl }) {
     else if (x.level === 'k8s') go(x.ns ? { lv: 'k8s', id: x.id, view: 'ns', ns: x.ns } : { lv: 'k8s', id: x.id, view: x.view });
   };
   // the breadcrumb: World › the path of what is shown
-  const crumbs = [{ name: 'World', to: { lv: 'world' } }];
-  const path = data && !data.missing ? (data.region && data.region.path) || (data.site && data.site.path) || (data.rack && data.rack.path) || (data.center && data.above) || [] : [];
+  const inApp = at.lv === 'apps' || (data && data.center && data.center.view === 'application');
+  const crumbs = [inApp ? { name: 'Application', to: { lv: 'apps' } } : { name: 'World', to: { lv: 'world' } }];
+  const path = data && !data.missing && !inApp ? (data.region && data.region.path) || (data.site && data.site.path) || (data.rack && data.rack.path) || (data.center && data.above) || [] : [];
   path.forEach((p) => {
     const to =
       p.kind === 'region'
@@ -1550,55 +1576,60 @@ export function WorldMap({ call, admin, nav, setNav, openVm, openCl }) {
   else if (at.lv === 'site') body = h(SiteLevel, { d: data, go, onlyMe });
   else if (at.lv === 'rack') body = h(RackLevel, { d: data, go });
   else if (at.lv === 'group') body = h(GroupLevel, { d: data, go });
+  else if (at.lv === 'apps') body = h(AppsLevel, { d: data, go });
   else if (at.lv === 'k8s')
     body = null; // 2.4d: K8sLevel draws its canvas and its panel (below)
-  else body = h(FocusLevel, { key: data.center.ref, d: data, go, by, onlyMe, openCl });
+  else if (data.missing) body = h('p', { className: 'wm-muted', style: { margin: 0 } }, 'This is not here any more, or it is not for you.');
+  else body = h(data.app ? AppFocus : FocusLevel, { key: data.center.ref, d: data, go, by, onlyMe, openCl, openComp });
   const c = data && data.center;
-  const side =
-    c && c.kind === 'VM' && c.details
-      ? h(VmPanel, { key: c.ref, c, go, openVm: openVm ? () => openVm(c.ref) : null })
-      : c && c.details
-        ? h(
-            'div',
-            { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-            h('h3', { className: 'wm-h' }, c.name),
-            h('p', { style: { margin: 0 } }, [c.details.kind, c.details.env, c.details.team && 'team ' + c.details.team].filter(Boolean).join(' · ')),
-            c.details.desc ? h('p', { className: 'wm-muted', style: { margin: 0 } }, c.details.desc) : null,
-            (c.details.ips || []).length ? h('p', { style: { margin: 0, fontFamily: MONO, fontSize: 13 } }, c.details.fqdns.concat(c.details.ips).join('\n')) : null,
-            c.details.cap
-              ? h(
-                  'div',
-                  { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
-                  h('span', { className: 'wm-bs' }, 'CPU ' + (c.details.cap.cpuPct !== null && c.details.cap.cpuPct !== undefined ? c.details.cap.cpuPct + '%' : '–')),
-                  bar(c.details.cap.cpuPct),
-                  h('span', { className: 'wm-bs' }, 'Memory ' + size(c.details.cap.memUsed) + ' of ' + size(c.details.cap.mem)),
-                  bar(c.details.cap.mem ? Math.round((100 * (c.details.cap.memUsed || 0)) / c.details.cap.mem) : null),
-                  h('span', { className: 'wm-bs' }, 'Storage ' + size(c.details.cap.stoUsed) + ' of ' + size(c.details.cap.sto)),
-                  bar(c.details.cap.sto ? Math.round((100 * (c.details.cap.stoUsed || 0)) / c.details.cap.sto) : null),
-                )
-              : null,
-            c.details.vms !== undefined ? h('p', { style: { margin: 0 } }, nOf(c.details.vms, 'VM', 'VMs') + (admin ? '' : ' of yours')) : null,
-            (c.details.ndb || []).length // 2.5d: the databases of an NDB server, with every name and their VM
-              ? h(
-                  'div',
-                  { role: 'list', 'aria-label': 'Databases', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-                  h('strong', null, nOf(c.details.ndb.length, 'database', 'databases')),
-                  c.details.ndb.length > 40 ? h('p', { className: 'wm-muted', style: { margin: 0 } }, 'The first 40 here. Its page lists them all.') : null,
-                  c.details.ndb
-                    .slice(0, 40)
-                    .map((x) =>
-                      h(
-                        'div',
-                        { key: x.name + x.on.join(), role: 'listitem' },
-                        h('strong', { style: { fontWeight: 600 } }, x.name),
-                        dbNames(x) ? h('div', { className: 'wm-bs' }, dbNames(x)) : null,
-                        h('div', { className: 'wm-bs' }, [x.engine, x.status, 'on ' + x.on.join(', ')].filter(Boolean).join(' · ')),
+  // 2.5e: in the Application view the thing in the middle says it all, and the four columns take the whole width
+  const panel =
+    data && data.app
+      ? null
+      : c && c.kind === 'VM' && c.details
+        ? h(VmPanel, { key: c.ref, c, go, openVm: openVm ? () => openVm(c.ref) : null })
+        : c && c.details
+          ? h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+              h('h3', { className: 'wm-h' }, c.name),
+              h('p', { style: { margin: 0 } }, [c.details.kind, c.details.env, c.details.team && 'team ' + c.details.team].filter(Boolean).join(' · ')),
+              c.details.desc ? h('p', { className: 'wm-muted', style: { margin: 0 } }, c.details.desc) : null,
+              (c.details.ips || []).length ? h('p', { style: { margin: 0, fontFamily: MONO, fontSize: 13 } }, c.details.fqdns.concat(c.details.ips).join('\n')) : null,
+              c.details.cap
+                ? h(
+                    'div',
+                    { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                    h('span', { className: 'wm-bs' }, 'CPU ' + (c.details.cap.cpuPct !== null && c.details.cap.cpuPct !== undefined ? c.details.cap.cpuPct + '%' : '–')),
+                    bar(c.details.cap.cpuPct),
+                    h('span', { className: 'wm-bs' }, 'Memory ' + size(c.details.cap.memUsed) + ' of ' + size(c.details.cap.mem)),
+                    bar(c.details.cap.mem ? Math.round((100 * (c.details.cap.memUsed || 0)) / c.details.cap.mem) : null),
+                    h('span', { className: 'wm-bs' }, 'Storage ' + size(c.details.cap.stoUsed) + ' of ' + size(c.details.cap.sto)),
+                    bar(c.details.cap.sto ? Math.round((100 * (c.details.cap.stoUsed || 0)) / c.details.cap.sto) : null),
+                  )
+                : null,
+              c.details.vms !== undefined ? h('p', { style: { margin: 0 } }, nOf(c.details.vms, 'VM', 'VMs') + (admin ? '' : ' of yours')) : null,
+              (c.details.ndb || []).length // 2.5d: the databases of an NDB server, with every name and their VM
+                ? h(
+                    'div',
+                    { role: 'list', 'aria-label': 'Databases', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+                    h('strong', null, nOf(c.details.ndb.length, 'database', 'databases')),
+                    c.details.ndb.length > 40 ? h('p', { className: 'wm-muted', style: { margin: 0 } }, 'The first 40 here. Its page lists them all.') : null,
+                    c.details.ndb
+                      .slice(0, 40)
+                      .map((x) =>
+                        h(
+                          'div',
+                          { key: x.name + x.on.join(), role: 'listitem' },
+                          h('strong', { style: { fontWeight: 600 } }, x.name),
+                          dbNames(x) ? h('div', { className: 'wm-bs' }, dbNames(x)) : null,
+                          h('div', { className: 'wm-bs' }, [x.engine, x.status, 'on ' + x.on.join(', ')].filter(Boolean).join(' · ')),
+                        ),
                       ),
-                    ),
-                )
-              : null,
-          )
-        : null;
+                  )
+                : null,
+            )
+          : null;
   return h(
     'section',
     { className: 'wm', 'data-map': theme, 'aria-label': 'The map of the whole company' },
@@ -1646,6 +1677,16 @@ export function WorldMap({ call, admin, nav, setNav, openVm, openCl }) {
       h(
         'div',
         { className: 'wm-row' },
+        seg(
+          [
+            ['management', 'Management'],
+            ['application', 'Application'],
+          ],
+          side,
+          // a click on the view that shows goes to its start
+          (v) => go(v === side ? { lv: v === 'application' ? 'apps' : 'world' } : (n.ctx || {})[v] || { lv: v === 'application' ? 'apps' : 'world' }),
+          'View',
+        ),
         h(
           'div',
           { className: 'wm-seg', role: 'group', 'aria-label': 'Level' },
@@ -1716,7 +1757,7 @@ export function WorldMap({ call, admin, nav, setNav, openVm, openCl }) {
       { className: 'wm-body' },
       at.lv === 'k8s' && data && !err
         ? h(K8sLevel, { key, d: data, at, go, onlyMe, call, openVm, reload: () => setRev(rev + 1) })
-        : [h('div', { className: 'wm-canvas', key: key }, body), side ? h('aside', { key: 'side', className: 'wm-side', 'aria-label': 'Details' }, side) : null],
+        : [h('div', { className: 'wm-canvas', key: key }, body), panel ? h('aside', { key: 'side', className: 'wm-side', 'aria-label': 'Details' }, panel) : null],
     ),
     goto ? h(GoTo, { call, close: () => setGoto(false), pick }) : null,
   );

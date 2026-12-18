@@ -50,6 +50,16 @@ def src(e: Element) -> dict:
     return (e.meta or {}).get("src") or {}
 
 
+def is_db(e: Element) -> bool:
+    """A database: by its type, or because a reading of NDB made it (its type may have another name since)."""
+    return e.kind in DATABASES or bool(src(e).get("ndb"))
+
+
+def is_app(e: Element) -> bool:
+    """An application: by its type, or because the AppType of some VMs made it."""
+    return e.kind == "Application" or bool(src(e).get("app"))
+
+
 def is_kind(d: dict) -> str:
     """The component type of a database of NDB."""
     eng = ndb.engine(d.get("engine", ""))
@@ -123,7 +133,7 @@ class Made:
         return said
 
     def runs_on(self, e: Element, clusters: list[Element]) -> None:
-        """It needs the cluster it runs on. On several: one that stops leaves it running with limits, and it stops when none is left.
+        """It needs the cluster it runs on. On several, one of them is enough: a group, so it has limits without one and stops when none is left.
 
         Written once for each set of clusters: the lines an admin draws, changes or takes away stay as they are.
         """
@@ -131,17 +141,17 @@ class Made:
         ids, old = sorted({c.id for c in clusters if c.id != e.id}), sorted(i for i in was.get("on") or [] if i in self.every)
         if not ids or ids == old:  # not known this time, or as before
             return
-        kind, before = "stop" if len(ids) == 1 else "limit", "stop" if len(old) == 1 else "limit"
-        for i in old:
-            if self.deps.get((e.id, i)) == before:  # ours, and not changed since
-                self.deps.pop((e.id, i))
-                self.s.execute(delete(Dependency).where(Dependency.element_id == e.id, Dependency.needs_id == i))
-        for i in ids:
-            if (e.id, i) not in self.deps and not self._loops(i, e.id):
-                self.s.add(Dependency(element_id=e.id, needs_id=i, kind=kind))
-                self.deps[(e.id, i)] = kind
+        if len(old) == 1 and self.deps.get((e.id, old[0])) == "stop":  # ours, and not changed since
+            self.deps.pop((e.id, old[0]))
+            self.s.execute(delete(Dependency).where(Dependency.element_id == e.id, Dependency.needs_id == old[0]))
         one_of = lambda x: {"ids": x, "need": 1, "k": "stop"}  # noqa: E731
-        e.groups = [g for g in e.groups or [] if g != one_of(old)] + ([one_of(ids)] if len(ids) > 1 else [])
+        groups = [g for g in e.groups or [] if g != one_of(old)]
+        if len(ids) > 1:
+            groups.append(one_of(ids))
+        elif (e.id, ids[0]) not in self.deps and not self._loops(ids[0], e.id):
+            self.s.add(Dependency(element_id=e.id, needs_id=ids[0], kind="stop"))
+            self.deps[(e.id, ids[0])] = "stop"
+        e.groups = groups
         e.meta = {**e.meta, "src": {**was, "on": ids}}
 
     def _loops(self, a: str, b: str) -> bool:
@@ -159,6 +169,14 @@ class Made:
     def said(self, action: str, name: str, detail: str) -> None:
         """One line in Activity."""
         record(self.s, self.who, self.ip, action, name, detail[:3000])
+
+
+def _version(x: Element, d: dict, when: str) -> None:
+    """The version of its engine, when NDB says it: in Versions in use, beside the others."""
+    from .prism import _set
+    eng = ndb.engine(d.get("engine", ""))
+    if d.get("ver") and eng in ENGINES:
+        _set(x, {"Oracle Database" if eng == "Oracle" else eng: (d["ver"], "")}, when, by="NDB")
 
 
 def some(names: list[str], most: int = 12) -> str:
@@ -191,10 +209,12 @@ def from_ndb(s, e: Element, got: dict, when: str, who: str, ip: str = "") -> lis
             moved += m.step(x, name, e.name, env, team, list(on.values()))
             if src(x).get("of") != name:
                 x.meta = {**x.meta, "src": {**src(x), "of": name}}
+            _version(x, d, when)
         elif d["id"] not in seen:
             eng, n = ndb.engine(d.get("engine", "")), len(d.get("servers") or [])
             what = f"{eng or 'Database'}{', ' + MANY[eng] if n > 1 and eng in MANY else ''}" + (f", a clone of {called.get(d.get('parent'), '') or 'another database'}" if d.get("clone") else "")
-            m.add(name, e.name, is_kind(d), f"{what}, deployed by {e.name}", {"ndb": e.id, "id": d["id"], "of": name}, env, team, list(on.values()))
+            x = m.add(name, e.name, is_kind(d), f"{what}, {'deployed by' if d.get('own', True) else 'registered in'} {e.name}", {"ndb": e.id, "id": d["id"], "of": name}, env, team, list(on.values()))
+            _version(x, d, when)
             new.append(name)
         seen.add(d["id"])
     gone = []

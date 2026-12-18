@@ -41,6 +41,7 @@ USERS = {
     # 2.3c: the map of the whole company, cut for each person inside (itfactory/companymap.py)
     "GET /api/map/world", "GET /api/map/region", "GET /api/map/site", "GET /api/map/rack", "GET /api/map/focus", "GET /api/map/find", "GET /api/map/group",
     "GET /api/map/talk",
+    "GET /api/map/apps",  # 2.5e: the Application view; what is of other teams is locked, as everywhere on the map
     # 2.3c, Disaster recovery: anyone asks for their own VMs, cancels their own request, takes out the VM they own (checked inside)
     "GET /api/dr", "POST /api/dr/requests", "POST /api/dr/requests/{request_id}/cancel", "POST /api/dr/out",
     "GET /api/storage", "GET /api/storage/vms", "GET /api/backups",  # 2.3c: Storage, Backup and replication, cut for each person inside

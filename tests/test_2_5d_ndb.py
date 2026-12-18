@@ -60,7 +60,7 @@ def hits(b, q):
 def test_a_vm_says_its_databases_with_every_name(lab, admin):
     v = admin.get(f"/api/clusters/{lab['anna']}/vms/v2").json()
     assert v["dbservers"] == [{"name": "pg-shop", "ndb": "ndb-1", "ndbId": lab["ndb"], "status": "UP", "engine": "PostgreSQL", "how": "its UUID"}]
-    assert v["databases"] == [{"id": "db-1", "name": "orders", "db": "ordersdb", "inside": ["shopdb"], "engine": "PostgreSQL", "status": "READY", "tm": "orders_TM", "sla": "Gold", "ndb": "ndb-1",
+    assert v["databases"] == [{"id": "db-1", "name": "orders", "db": "ordersdb", "inside": ["shopdb"], "engine": "PostgreSQL", "ver": "", "status": "READY", "tm": "orders_TM", "sla": "Gold", "ndb": "ndb-1",
                                "ndbId": lab["ndb"], "server": "pg-shop", "role": "primary", "nodes": 2, "clone": ""}]
     f = admin.get("/api/map/focus", params={"ref": f"v:{lab['anna']}:v3"}).json()["center"]["details"]
     assert [(x["name"], x["db"], x["clone"], x["role"]) for x in f["databases"]] == [("HRPRD", "", "", ""), ("orders-test", "ordersdb", "orders", "")] and f["dbservers"][0]["how"] == "its address"
@@ -76,18 +76,22 @@ def test_the_page_of_an_ndb_server_says_what_has_no_vm(lab, admin, user):
     assert d["noVm"] == 1 and d["loose"] == [{"name": "nowhere", "engine": "MongoDB"}] and d["servers"][0]["cluster"] == "EraCluster-B"
     assert user.get(f"/api/components/{lab['ndb']}/ndb").status_code == 403
     f = admin.get("/api/map/focus", params={"ref": f"c:{lab['ndb']}"}).json()
-    assert sorted((x["name"], x["kind"], x.get("notes")) for x in f["out"]) == [("app-01", "VM", ["not protected"]), ("db-01", "VM", ["not protected"]), ("lost-01", "DB server", ["no VM found"]),
-                                                                               ("other-01", "VM", ["not protected"])]
+    # 2.5e: the databases it deployed, each a component of the Application view, in place of their DB servers
+    assert [(x["name"], x["kind"], x["port"]) for x in f["out"]] == [("HRPRD", "Oracle database", "deployed by it"), ("lostdb", "MariaDB", "deployed by it"), ("nowhere", "MongoDB", "deployed by it"),
+                                                                     ("orders", "PostgreSQL", "deployed by it"), ("orders-test", "PostgreSQL", "deployed by it")]
     assert [(x["name"], x["on"]) for x in f["center"]["details"]["ndb"]] == [("HRPRD", ["db-01"]), ("lostdb", ["lost-01"]), ("orders", ["app-01", "other-01"]), ("orders-test", ["db-01"])]
 
 
 def test_go_to_finds_a_vm_by_the_name_of_a_database(lab, admin, carol, user):
-    app, dbv = f"v:{lab['anna']}:v2", f"v:{lab['anna']}:v3"
-    assert hits(admin, "shopdb") == [("Database", "shopdb", app, "PostgreSQL · in orders · on app-01, anna and 1 more")]
-    assert hits(admin, "ORDERSDB") == [("Database", "ordersdb", app, "PostgreSQL · in orders · on app-01, anna and 1 more"), ("Clone", "ordersdb", dbv, "PostgreSQL · in orders-test · on db-01, anna")]
+    app, dbv, c = f"v:{lab['anna']}:v2", f"v:{lab['anna']}:v3", {x["name"]: f"c:{x['id']}" for x in admin.state()["elements"]}
+    # 2.5e: for who sees the component of the database, any of its names finds it; by its own name it is found once
+    assert hits(admin, "shopdb") == [("Database", "shopdb", c["orders"], "PostgreSQL · in orders · on app-01, anna and 1 more")]
+    assert hits(admin, "ORDERSDB") == [("Database", "ordersdb", c["orders"], "PostgreSQL · in orders · on app-01, anna and 1 more"),
+                                       ("Clone", "ordersdb", c["orders-test"], "PostgreSQL · in orders-test · on db-01, anna")]
     assert ("DB server", "pg-shop", app, "on app-01, anna, NDB ndb-1") in hits(admin, "pg-shop")
-    assert hits(admin, "lostdb") == [("Database", "lostdb", f"c:{lab['ndb']}", "MariaDB · on lost-01, no VM found")]
-    assert hits(admin, "nowhere") == [("Database", "nowhere", f"c:{lab['ndb']}", "MongoDB · in ndb-1")]
+    for name, kind in (("lostdb", "MariaDB"), ("nowhere", "MongoDB")):
+        found = admin.get("/api/map/find", params={"q": name}).json()["hits"]
+        assert [(x["kind"], x["name"], x["ref"]) for x in found] == [(kind, name, c[name])] and hits(admin, name) == []
     # each person: the databases of their own VMs, and no word on the others. app-01 is in the project of carol's team, db-01 is bob's
     assert hits(carol, "shopdb")[0][2] == app and hits(carol, "hrprd") == [] and hits(carol, "lostdb") == []
     assert hits(user, "hrprd")[0][2] == dbv and hits(user, "shopdb") == []

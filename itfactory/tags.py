@@ -3,7 +3,7 @@
 Jerem, 18 December 17:22: "if there are some elements like prism central, or prism element or esxi cluster o nutanix (cvm) then tag
 automaticaly as nutanix, ahv cluster tag as ahv and vmware on nutanix as nutanix and esxi".
 
-    Prism Central                                     Nutanix
+    Prism Central; NDB (2.5e)                         Nutanix
     AHV cluster, its nodes and its CVMs               Nutanix, AHV
     ESXi cluster on Nutanix, its nodes and its CVMs   Nutanix, ESXi
     Hyper-V cluster on Nutanix, its nodes and CVMs    Nutanix, Hyper-V
@@ -36,7 +36,7 @@ MAIN = {NUTANIX: "Platforms", AHV: "Platforms", ESXI: "Platforms", HYPERV: "Plat
 GIVEN = tuple(MAIN)  # each one with the main name it is sorted under
 KIND = {"Prism Central": (NUTANIX,), "Nutanix Central": (NUTANIX,), "AHV cluster": (NUTANIX, AHV), "Nutanix ESXi cluster": (NUTANIX, ESXI),
         "Nutanix Hyper-V cluster": (NUTANIX, HYPERV), "VMware cluster": (ESXI,), "ESXi host": (ESXI,), "Hyper-V host": (HYPERV,), "vCenter": (VMWARE,),
-        "CVM": (NUTANIX,), "DNS service": ("DNS",), "Directory": ("Directory",)}
+        "CVM": (NUTANIX,), "Database service": (NUTANIX,), "DNS service": ("DNS",), "Directory": ("Directory",)}
 PARTS = ("Node", "Nodes", "CVM", "ESXi host", "Hyper-V host")  # what takes the categories of its cluster
 
 

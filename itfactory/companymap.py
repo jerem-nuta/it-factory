@@ -139,11 +139,19 @@ class World:
         self.my_names = {self.teams[i].lower() for i in self.my_teams if i in self.teams}
         self.team_by_name = {n.lower(): n for n in self.teams.values()}
         self.login = login_of(c.me)
-        self.deps = [(d.element_id, d.needs_id, d.kind) for d in s.scalars(select(Dependency)) if d.element_id in self.els and d.needs_id in self.els]
+        needs = {(d.element_id, d.needs_id): d.kind for d in s.scalars(select(Dependency)) if d.element_id in self.els and d.needs_id in self.els}
+        for e in self.els.values():  # 2.5e: those of a group too (1 of 2 clusters, 2 of 3 DNS servers): it goes on with limits without one of them
+            for g in e.groups or []:
+                for i in g.get("ids") or []:
+                    if i in self.els and i != e.id:
+                        needs.setdefault((e.id, i), g.get("k", "stop") if g.get("need", 1) >= len(g["ids"]) else "limit")
+        self.deps = [(a, b, k) for (a, b), k in needs.items()]
         self.vms: dict[str, tuple[Element, dict]] = {}
+        self.vms_at: dict[str, str] = {}  # 2.5e: a cluster -> when its VMs were read
         for row in s.scalars(select(Setting).where(Setting.key.like("vms:%"))):
             e = self.els.get(row.key[4:])
             if e is not None:
+                self.vms_at[e.id] = str((row.value or {}).get("at") or "")
                 for v in (row.value or {}).get("vms") or []:
                     self.vms[f"v:{e.id}:{v.get('id') or v['n']}"] = (e, v)
         self._site: dict[str, str] = {}
@@ -471,7 +479,8 @@ class World:
         src = (e.meta or {}).get("src") or {}
         below = [self.els[i] for i in src.get("on") or [] if i in self.els] if e.kind != "Kubernetes" else []
         rows = [self.els.get(src.get("ndb") or ""), *self.managers(e), *(m for x in below for m in self.managers(x))]
-        return list({x.id: x for x in rows if x is not None and x is not e}.values())
+        order = lambda x: (MANAGERS.index(x.kind) + 1 if x.kind in MANAGERS else 0, x.name.lower())  # noqa: E731
+        return sorted({x.id: x for x in rows if x is not None and x is not e}.values(), key=order)
 
     def pc_part(self, pc: Element | None, part: str) -> dict:
         """A part of the last reading of a Prism Central (prism.PC_PARTS), read once per request."""
@@ -920,7 +929,7 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
     """One thing in the centre: what comes in, what goes out, where it is, its ports, and for a VM its details."""
     from . import views
 
-    w, over = World(c), []
+    w, over, built = World(c), [], []
     kind, _, rest = ref.partition(":")
     if kind == "v":
         found = w.vms.get(ref)
@@ -958,7 +967,13 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
             outs += [w.el_box(x, "managed by it") for x in sorted(w.els.values(), key=lambda x: x.name.lower()) if x.id not in said and e in w.managers(x)]
         if (e.meta or {}).get("ndb"):  # 2.3c: an NDB server runs its databases on these VMs; 2.5d: found by their UUID, their address or their name
             rows = w.dbs().table(e)
+            # 2.5e: the databases it deployed, each a component of the Application view; a DB server when none of its databases is one
+            made = {src["id"]: x for x in w.els.values() if (src := (x.meta or {}).get("src") or {}).get("ndb") == e.id}
+            outs += [w.el_box(x, "deployed by it") for x in sorted(made.values(), key=lambda x: x.name.lower())]
+            built = views.built(w, e) if w.admin else []
             for x in rows:
+                if any(d["id"] in made for d in x["dbs"]):
+                    continue
                 outs.append(w.vm_box(*w.vms[x["ref"]], "DB server") if x["ref"] else {"ref": "", "name": x["name"], "kind": "DB server", "health": "ok", "port": x["engine"], "notes": ["no VM found"]})
             seen: dict[str, dict] = {}
             for x in rows if w.admin else []:
@@ -1004,8 +1019,14 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
                     x["more"] = merge_locked([w.el_box(w.els[b]) for a, b, k in w.deps if a == eid][:8] + [w.el_box(w.els[a]) for a, b, k in w.deps if b == eid][:8])
     if kind == "c":
         center["view"] = views.view_of(views.names(c.s), e.kind)
-    return ({"center": center, "in": ins, "out": outs, "above": above, "below": below, "admin": w.admin, "hours": HOURS, "over": [w.el_box(x) | {"why": views.why(w, e, x)} for x in over]}
-            | ({"on": runs_on(w, e)} if kind == "c" and runs_vms(e) else {}) | ({"app": views.around(w, e, ins, outs)} if center.get("view") == views.APPLICATION else {}))
+    out = {"center": center, "in": ins, "out": outs, "above": above, "below": below, "admin": w.admin, "hours": HOURS, "over": [w.el_box(x) | {"why": views.why(w, e, x)} for x in over]}
+    if built:
+        out["built"] = built
+    if kind == "c" and runs_vms(e):
+        out["on"] = runs_on(w, e)
+    if center.get("view") == views.APPLICATION:
+        out["app"] = views.around(w, e, ins, outs)
+    return out
 
 
 def runs_vms(e: Element) -> bool:
@@ -1218,7 +1239,14 @@ def find(c: Ctx, q: str) -> dict:
         for key, val in (("Owner", v.get("o", "")), ("Project", v.get("pj", "")), *(("System", t) for t in v.get("ost") or [])):  # 2.5d: "windows 2012"
             if val and q in val.lower():
                 groups[(key, val)] = groups.get((key, val), 0) + 1
-    hits += [x | {"level": "focus"} for x in w.dbs().find(q, w.vm_mine, w.admin)]  # 2.5d: a database, by any of its names, finds its VM
+    # 2.5d: a database, by any of its names, finds its VM; 2.5e: its component, when there is one that this person sees
+    made = {(src["ndb"], src["id"]): x for x in w.els.values() if (src := (x.meta or {}).get("src") or {}).get("ndb") and w.el_mine(x)}
+    for x in w.dbs().find(q, w.vm_mine, w.admin):
+        e = made.get(x.pop("of", None))
+        if e is None:
+            hits.append(x | {"level": "focus"})
+        elif q not in e.name.lower():  # by its own name it is there already
+            hits.append(x | {"level": "focus", "ref": f"c:{e.id}"})
     for (key, val), n in sorted(groups.items()):
         hits.append({"ref": f"g:{key}:{val}", "level": "group", "name": val, "kind": key, "where": f"{n} VM{'s' if n > 1 else ''}", "n": n})
     from .tables import SecSource

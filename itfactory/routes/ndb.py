@@ -84,7 +84,7 @@ def names(component_id: str, c: Ctx = Depends(admin)):
     run = {d["id"] for r in rows for d in r["dbs"]}
     loose = [{"name": d["name"], "engine": ndb.engine(d.get("engine", ""))} for d in ndb.Index.databases_of(kept) if d["id"] not in run]
     return {"at": kept.get("at", ""), "err": cfg.get("err", ""), "servers": [{k: v for k, v in r.items() if k != "ref"} for r in rows], "loose": loose[:200],
-            "noVm": sum(1 for r in rows if r["vm"] is None), "form": ndbform.form(w, x, kept), "vms": ndbform.candidates(w, x), "dbs": views.deployed(c, w, x)}
+            "noVm": sum(1 for r in rows if r["vm"] is None), "form": views.with_states(w, ndbform.form(w, x, kept)), "vms": ndbform.candidates(w, x, kept), "dbs": views.deployed(c, w, x)}
 
 
 @router.put("/components/{component_id}/ndb/form")

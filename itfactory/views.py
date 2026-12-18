@@ -15,19 +15,23 @@ components (the VMs of a database, of an application, of an NDB). Every word com
 and a state is said only when a reading gave it.
 """
 
+import datetime as dt
+
 from sqlalchemy import select
 
 from . import apps, k8s, k8sinv, ndb, ndbform, prism, vcenter
-from .companymap import CLUSTERS, HOST_KINDS, World, merge_locked
+from .companymap import CLUSTERS, HOST_KINDS, World, _time, merge_locked
 from .core import Ctx, get_setting
-from .tables import SecSource
+from .tables import SecSource, now
 
 MANAGEMENT, APPLICATION = "management", "application"
 # the types of the Application view, until an admin moves them; every other type is in Management
 APPS = ("Application", *apps.DATABASES)
 OK, WARN, BAD, INFO, GREY = "ok", "warn", "bad", "info", "grey"
+ENV = {"Production": INFO}  # its colour; the other environments are grey
 LABEL = {"Nutanix ESXi cluster": "ESXi on Nutanix", "Nutanix Hyper-V cluster": "Hyper-V on Nutanix", "VMware cluster": "VMware cluster, not on Nutanix"}
 VMWARE = {"CONNECTED": [OK, "Running"], "DISCONNECTED": [BAD, "Disconnected"], "NOT_RESPONDING": [BAD, "Not responding"]}
+OLD = dt.timedelta(hours=26)  # an automatic scan each night, and a little more
 
 
 def chosen(names: dict) -> dict[str, str]:
@@ -70,12 +74,23 @@ def vm_state(v: dict) -> list[str]:
     return [OK, "Running"] if p == "ON" else [GREY, "Off"] if p == "OFF" else [GREY, p.capitalize()] if p else []
 
 
+def env_of(name: str) -> list[str]:
+    """The environment, where nothing says a state."""
+    return [ENV.get(name, GREY), name] if name else []
+
+
+def aged(st: list[str], at: str) -> list[str]:
+    """A state, with the day of its reading once that is older than a day: what ran then may not run now."""
+    t = _time(at) if st else None
+    return [GREY, st[1], at] if t is not None and now() - t > OLD else st
+
+
 def read_state(e, part: str) -> list[str]:
     """What is read over the network: when, or that it is not."""
     x = (e.meta or {}).get(part) or {}
     if x.get("err"):
         return [BAD, "Not read"]
-    return [OK, "Read", x["at"]] if x.get("at") else [GREY, "Not read yet"] if x.get("url") else []
+    return aged([OK, "Read", x["at"]], x["at"]) if x.get("at") else [GREY, "Not read yet"] if x.get("url") else []
 
 
 class Look:
@@ -109,6 +124,15 @@ class Look:
         self.esx = self._esx()
         self.ns = self.namespaces()
 
+    def run(self, e) -> list[str]:
+        """The state that the last reading of its Prism wrote on a cluster, a node or a CVM."""
+        st = (e.meta or {}).get("run") or []
+        if not st:
+            return []
+        whole = self.w.els.get(e.part or "") or e
+        pc = next((m for m in self.w.managers(whole) if m.kind == "Prism Central"), None) or whole
+        return aged(st, ((pc.meta or {}).get("prism") or {}).get("at", ""))
+
     # ---------- what is where
     def up(self, e) -> str:
         """The component this one sits under in its view: a cluster under its Prism Central, else its vCenter; a host under its CVM; a part under its whole."""
@@ -129,7 +153,8 @@ class Look:
             return None
         cl, v = hit
         where = f"On {cl.name}" + (f", {v['host']}" if host and v.get("host") else "")
-        return {"key": ref, "vm": {"cl": cl.id, "id": v.get("id") or v["n"]}, "name": v["n"], "as": kind, "a": where, "m": (v.get("ips") or [""])[0], "st": vm_state(v)}
+        st = aged(vm_state(v), self.w.vms_at.get(cl.id, ""))
+        return {"key": ref, "vm": {"cl": cl.id, "id": v.get("id") or v["n"]}, "name": v["n"], "as": kind, "a": where, "m": (v.get("ips") or [""])[0], "st": st}
 
     def rows(self, refs, kind: str) -> list[dict]:
         """Some VMs, by name."""
@@ -151,7 +176,7 @@ class Look:
         """A cluster, with what it opens on (Jerem, 18 December 21:46 and 21:47)."""
         parts = self.parts.get(e.id, [])
         cvms, hosts = [x for x in parts if x.kind == "CVM"], [x for x in parts if x.kind in HOST_KINDS]
-        x: dict = {"as": dots(LABEL.get(e.kind, e.kind), n_of(len(hosts), "node" if e.kind in prism.NX_KINDS else "host") if hosts else ""), "st": (e.meta or {}).get("run") or []}
+        x: dict = {"as": dots(LABEL.get(e.kind, e.kind), n_of(len(hosts), "node" if e.kind in prism.NX_KINDS else "host") if hosts else ""), "st": self.run(e)}
         if e.kind in prism.NX_KINDS:
             each = ", one on each ESXi host" if e.kind == "Nutanix ESXi cluster" and cvms and len(cvms) == len(hosts) else ""
             vc = next((m.name for m in self.w.managers(e) if m.kind == "vCenter"), "")
@@ -159,9 +184,9 @@ class Look:
                         "st": x["st"] or read_state(e, "prism")}
         if e.kind == "VMware cluster":
             states = [self.esx.get(h.id) for h in hosts]
-            bad = sum(1 for st in states if st and st[0] != OK)
+            bad = sum(1 for st in states if st and st[0] in (WARN, BAD))
             return x | {"a": f"No CVM: it opens on its {n_of(len(hosts), 'host')}" if hosts else "", "b": version(e, "ESXi"),
-                        "st": [WARN, f"{n_of(bad, 'host')} to look at"] if bad else [OK, "Running"] if states and all(states) else []}
+                        "st": [WARN, f"{n_of(bad, 'host')} to look at"] if bad else next((st for st in states if st[0] == GREY), [OK, "Running"]) if states and all(states) else []}
         return x
 
     def host(self, e) -> dict:
@@ -170,7 +195,7 @@ class Look:
         main = next((a for a in e.ips or [] if a != ipmi), "")
         over = self.w.els.get(self.up(e))
         return {"as": "The host it runs on" if over is not None and over.kind == "CVM" else e.kind, "m": " · IPMI ".join(x for x in (main, ipmi) if x),
-                "b": dots(version(e, "AHV") or version(e, "ESXi") or version(e, "Hyper-V"), self.place(e)), "st": self.esx.get(e.id) or (e.meta or {}).get("run") or []}
+                "b": dots(version(e, "AHV") or version(e, "ESXi") or version(e, "Hyper-V"), self.place(e)), "st": self.esx.get(e.id) or self.run(e)}
 
     def place(self, e) -> str:
         """Paris DC1, rack A12, U20."""
@@ -186,9 +211,14 @@ class Look:
         n = len(self.dbs[e.id])
         own, agents = [v for r in f["roles"] if r["id"] != "agent" for v in r["vms"]], [v["on"] for r in f["roles"] if r["id"] == "agent" for v in r["vms"]]
         where = f" on {words(sorted({v['on'] for v in own}))}" if own and not agents else ""
+        rows = [r for r in (self.row(v["ref"], f"{role['one']} of NDB", True) for role in f["roles"] for v in role["vms"]) if r]
+        # it answered at its last reading: Running when its VMs say so too
+        st, down = read_state(e, "ndb"), sum(1 for r in rows if r["st"] and r["st"][1] == "Off")
+        if st and st[0] == OK and rows and all(r["st"] and len(r["st"]) < 3 for r in rows):
+            st = [WARN, f"{n_of(down, 'VM')} off"] if down else [OK, "Running"]
         return {"as": dots("NDB", f["name"]), "a": f"{n_of(n, 'database')} deployed" if kept.get("at") else "Not read yet",
-                "b": (n_of(len(own), "VM") + where if own else "Its VMs are not known") + (f", and an agent on {words(sorted(set(agents)))}" if agents else ""), "st": read_state(e, "ndb"),
-                "rows": [r for r in (self.row(v["ref"], f"{role['one']} of NDB", True) for role in f["roles"] for v in role["vms"]) if r]}
+                "b": (n_of(len(own), "VM") + where if own else "Its VMs are not known") + (f", and an agent on {words(sorted(set(agents)))}" if agents else ""), "st": st, "rows": rows,
+                "start": [x["name"] for x in f["start"]]}  # for Start order on the map
 
     def kubernetes(self, e) -> dict:
         """A Kubernetes cluster: what it manages, its nodes."""
@@ -196,28 +226,31 @@ class Look:
         src, inv = self.k8s.get(apps.k8s_source(e), (None, {}))
         x: dict = {"as": dots("Kubernetes management cluster" if mine or inv.get("capi") else "Kubernetes", inv.get("version", "")), "a": f"Manages {words(mine)}" if mine else ""}
         if src is None:
-            return x | {"as": "Kubernetes", "st": [INFO, e.env] if e.env else []}
+            return x | {"as": "Kubernetes", "st": env_of(e.env)}
         _site, vm = k8sinv.place(self.w, src, inv)
         nodes = inv.get("nodes") or []
         on = sorted({cl.name for hit in vm.values() if hit for cl in (hit[0],)})
         refs = {f"v:{hit[0].id}:{hit[1].get('id') or hit[1]['n']}" for hit in vm.values() if hit}
-        st = [BAD, "Not read"] if (src.meta or {}).get("err") else [OK, "Read", inv["at"]] if inv.get("at") else []
+        st = [BAD, "Not read"] if (src.meta or {}).get("err") else aged([OK, "Read", inv["at"]], inv["at"]) if inv.get("at") else []
+        if st and st[0] == OK and nodes:
+            down = sum(1 for n in nodes if not n.get("ready"))
+            st = [WARN, f"{n_of(down, 'node')} not ready"] if down else [OK, "Running"]
         return x | {"b": n_of(len(nodes), "node") + (f" on {words(on)}" if on else "") if nodes else "", "st": st, "rows": self.rows(refs, "Node · VM")}
 
     def other(self, e) -> dict:
         """A CVM, a switch, a DNS server: its state when a reading says it, what it runs on, its place."""
-        run = (e.meta or {}).get("run") or []
+        run = self.run(e)
         if e.kind == "CVM":
             return {"st": run}
         on = self.w.stands(e)
         host = self.w.els.get(on.get("id") or "") if on["as"] == "vm" else None
-        return {"st": run or ([INFO, e.env] if e.env else []), "a": f"On {host.name}" if host is not None else self.place(e) if on["as"] == "device" else ""}
+        return {"st": run or env_of(e.env), "a": f"On {host.name}" if host is not None else self.place(e) if on["as"] == "device" else ""}
 
     # ---------- Application
     def database(self, e) -> dict:
         """A database: who deployed it, its DB servers, who uses it."""
         src, users = apps.src(e), sorted({u.name for u in self.users.get(e.id, [])}, key=str.lower)
-        x = {"as": e.kind, "st": [INFO, e.env] if e.env else [], "b": f"Used by {words(users)}" if users else "Used by nobody yet"}
+        x = {"as": e.kind, "st": env_of(e.env), "b": f"Used by {words(users)}" if users else "Used by nobody yet"}
         if not src.get("ndb"):
             return x | {"a": "Not deployed by NDB"}
         if src["ndb"] not in self.ndbs:
@@ -226,7 +259,7 @@ class Look:
         d = self.dbs[by.id].get(src.get("id"))
         if d is None:
             return x | {"a": f"Not in {by.name} any more", "st": [WARN, "Gone"]}
-        eng, servers = ndb.engine(d.get("engine", "")), d.get("servers") or []
+        servers = d.get("servers") or []
         of = self.dbs[by.id].get(d.get("parent"), {}).get("name", "")
         called = {v["id"]: v for v in self.ndbs[by.id][1].get("dbservers") or []}
         rows = []
@@ -235,27 +268,28 @@ class Look:
             y = called.get(i, {})
             rows.append(self.row(ref, "DB server · VM") or {"key": f"{e.id}|{i}", "name": y.get("name") or "DB server", "as": "DB server", "a": "No VM found",
                                                             "m": (y.get("ips") or [""])[0], "st": []})
-        form = eng + (f", {apps.MANY[eng]}" if len(servers) > 1 and eng in apps.MANY else "")
-        return x | {"as": dots(form, f"a clone of {of or 'another database'}" if d.get("clone") else n_of(len(servers), "server") if servers else ""), "a": "Deployed by",
-                    "by": {"id": by.id, "name": by.name}, "rows": rows, "engine": eng, "servers": [r["name"] for r in rows],
+        if d.get("clone") and d.get("fresh") and not users:
+            x["b"] = f"Refreshed on {day(d['fresh'])}"
+        return x | {"as": dots(form_of(d), f"a clone of {of or 'another database'}" if d.get("clone") else n_of(len(servers), "server") if servers else ""),
+                    "a": "Deployed by" if d.get("own", True) else "Registered in", "by": {"id": by.id, "name": by.name}, "rows": rows, "servers": [r["name"] for r in rows],
                     "on": sorted({self.w.els[r["vm"]["cl"]].name for r in rows if r.get("vm")})}
 
     def application(self, e) -> dict:
         """An application: its VMs (those of its AppType), its databases, its namespaces."""
         app = str(apps.src(e).get("app") or e.name)
         refs = self.vms_of.get(app.lower(), [])
-        dbs = [x for x in self.needs.get(e.id, []) if x.kind in apps.DATABASES]
+        dbs = [x for x in self.needs.get(e.id, []) if apps.is_db(x)]
         ns = [n for n in self.ns if n["appId"] == e.id]
         said = [n_of(len(refs), "VM")] * bool(refs) + [n_of(len(dbs), "database")] * bool(dbs) + [n_of(len(ns), "namespace")] * bool(ns)
         team, gone = self.w.el_team(e), bool(apps.src(e)) and not refs
         app = self.written.get(app.lower(), app)
         why = f"No VM has the category AppType: {app} any more" if gone else f"From the category AppType: {app}" if refs else "Added by hand"
-        return {"as": ", ".join(said) or "No VM, no database", "a": f"Team {team}" if team else "No team yet", "b": why, "st": [WARN, "Gone"] if gone else [INFO, e.env] if e.env else [],
+        return {"as": ", ".join(said) or "No VM, no database", "a": f"Team {team}" if team else "No team yet", "b": why, "st": [WARN, "Gone"] if gone else env_of(e.env),
                 "rows": self.rows(refs, "VM"), "els": [x.id for x in sorted(dbs, key=lambda x: x.name.lower())], "ns": [n["key"] for n in ns]}
 
     def namespaces(self) -> list[dict]:
         """The namespaces of every Kubernetes cluster that Security reads, but the cluster's own."""
-        named = {x.name.lower(): x for x in self.w.els.values() if x.kind == "Application"} | {str(apps.src(x)["app"]).lower(): x for x in self.w.els.values() if apps.src(x).get("app")}
+        named = {x.name.lower(): x for x in self.w.els.values() if apps.is_app(x)} | {str(apps.src(x)["app"]).lower(): x for x in self.w.els.values() if apps.src(x).get("app")}
         comp = {apps.k8s_source(x): x for x in self.w.els.values() if x.kind == "Kubernetes" and apps.k8s_source(x)}
         out = []
         for sid, (src, inv) in self.k8s.items():
@@ -275,7 +309,7 @@ class Look:
                 wls = [{"key": f"k:{sid}:{name}:{kind}:{wl}", "name": wl, "as": k8s.KIND_WORDS.get(kind, "Workload"), "a": n_of(n, "pod") if up == n else f"{up} of {n_of(n, 'pod')} running",
                         "st": [OK, "Running"] if up == n else [WARN, "Not all running"] if up else [BAD, "Not running"]} for (kind, wl), (n, up) in sorted(mine.items(), key=lambda y: y[0][1])]
                 out.append({"key": f"k:{sid}:{name}", "k8s": {"sid": sid, "ns": name}, "name": name, "as": dots("Namespace", n_of(len(mine), "workload")), "a": f"On {src.name}",
-                            "b": f"Part of {app.name}" if app is not None else "Part of no application yet", "st": [INFO, env] if env else [], "rows": wls, "appId": app.id if app is not None else "",
+                            "b": f"Part of {app.name}" if app is not None else "Part of no application yet", "st": env_of(env), "rows": wls, "appId": app.id if app is not None else "",
                             "team": self.w.teams.get(teams.get(name, ""), "")})
         return sorted(out, key=lambda x: (x["name"].lower(), x["a"].lower()))
 
@@ -285,18 +319,18 @@ class Look:
         names = {n.lower(): e for e in hosts for n in (e.name, *(e.fqdns or []), *map(str, e.ips or []))}
         known = {(x["vc"], x.get("id")): e for e in hosts if (x := (e.meta or {}).get("vcsrc") or {}).get("vc")}
         for vc in [e for e in self.w.els.values() if e.kind == "vCenter"]:
-            for h in (get_setting(self.s, vcenter.inv_key(vc), {}) or {}).get("hosts") or []:
+            inv = get_setting(self.s, vcenter.inv_key(vc), {}) or {}
+            for h in inv.get("hosts") or []:
                 e = known.get((vc.id, h["id"])) or names.get(h["name"].lower()) or names.get(h["name"].lower().split(".")[0]) or names.get(str(h.get("mgmt") or "-"))
                 if e is not None and h.get("state"):
                     st = VMWARE.get(str(h["state"]).upper(), [])
-                    out[e.id] = [WARN, "In maintenance"] if h.get("maint") and st and st[0] == OK else st
+                    out[e.id] = aged([WARN, "In maintenance"] if h.get("maint") and st and st[0] == OK else st, inv.get("at", ""))
         return out
 
     def of(self, e) -> dict:
         """The words of one component."""
         fn = (self.manager if e.kind in ("Prism Central", "Nutanix Central", "vCenter") else self.ndb_server if e.id in self.ndbs else self.kubernetes if e.kind == "Kubernetes"
-              else self.cluster if e.kind in CLUSTERS else self.host if e.kind in HOST_KINDS else self.database if e.kind in apps.DATABASES
-              else self.application if e.kind == "Application" else self.other)
+              else self.cluster if e.kind in CLUSTERS else self.host if e.kind in HOST_KINDS else self.database if apps.is_db(e) else self.application if apps.is_app(e) else self.other)
         return {k: v for k, v in fn(e).items() if v not in ("", [], None)}
 
     def all(self) -> dict:
@@ -321,7 +355,7 @@ def deployed(c: Ctx, w: World, x) -> list[dict]:
             out.append({"id": e.id, "name": e.name, "engine": y["as"], "servers": y.get("servers") or [], "on": y.get("on") or [], "env": e.env, "team": w.el_team(e), "users": y["b"]})
         else:  # its component was deleted, or it was never added
             refs = [idx.vm.get((x.id, i), ("", ""))[0] for i in d.get("servers") or []]
-            out.append({"id": "", "name": d["name"], "engine": ndb.engine(d.get("engine", "")), "servers": [w.vms[r][1]["n"] for r in refs if r], "on": sorted({w.vms[r][0].name for r in refs if r}),
+            out.append({"id": "", "name": d["name"], "engine": form_of(d), "servers": [w.vms[r][1]["n"] for r in refs if r], "on": sorted({w.vms[r][0].name for r in refs if r}),
                         "env": "", "team": "", "users": ""})
     return sorted(out, key=lambda r: r["name"].lower())
 
@@ -345,9 +379,9 @@ def servers(w: World, e) -> list[tuple[str, dict]]:
 
 def vms_of(w: World, e) -> list[str]:
     """The VMs a component of the Application view is made of: the DB servers of a database, the VMs of an application."""
-    if e.kind in apps.DATABASES:
+    if apps.is_db(e):
         return [ref for ref, _v in servers(w, e) if ref]
-    if e.kind == "Application":
+    if apps.is_app(e):
         app = str(apps.src(e).get("app") or e.name).lower()
         return [ref for ref, (_cl, v) in w.vms.items() if apps.app_of(v).lower() == app]
     return []
@@ -361,7 +395,8 @@ def addresses(w: World, e) -> list[str]:
 def why(w: World, e, x) -> str:
     """What a manager does for a component."""
     if x.kind == "Database service":
-        return "deployed it"
+        d = described(w, e) or {"own": True, "made": ""}
+        return "it is registered there" if not d["own"] else f"deployed it on {d['made']}" if d["made"] else "deployed it"
     below = [w.els[i] for i in apps.src(e).get("on") or [] if i in w.els] if e.kind != "Kubernetes" else []
     its = [b.name for b in below if x in w.managers(b) and (w.admin or w.el_mine(b))]
     return f"manages {words(its)}" if its else "manages it"
@@ -376,7 +411,27 @@ def described(w: World, e) -> dict | None:
     if d is None:
         return None
     row = w.dbs()._row(by, d, hit[0][1] if hit and hit[0][1] else {"id": "", "name": ""})
-    return {k: row[k] for k in ("name", "db", "inside", "engine", "status", "tm", "sla", "clone", "ndb")}
+    more = {"form": form_of(d), "own": d.get("own", True), "made": day(d.get("made", "")), "fresh": day(d.get("fresh", "")) if d.get("clone") else ""}
+    return {k: row[k] for k in ("name", "db", "inside", "engine", "ver", "status", "tm", "sla", "clone", "ndb")} | more
+
+
+def form_of(d: dict) -> str:
+    """A database of NDB: Oracle 19c, RAC; PostgreSQL 18, high availability; SQL Server 2022."""
+    eng = ndb.engine(d.get("engine", ""))
+    return ndb.named(d) + (f", {apps.MANY[eng]}" if len(d.get("servers") or []) > 1 and eng in apps.MANY else "")
+
+
+def day(iso: str) -> str:
+    """4 March, with its year when it is not this one."""
+    t = _time(iso.replace(" ", "T")) if iso else None
+    return f"{t.day} {t:%B}" + (f" {t.year}" if t.year != now().year else "") if t is not None else ""
+
+
+def built(w: World, e) -> list[dict]:
+    """The VMs an NDB runs on, by what each does, for the map."""
+    kept = next((k for x, k in w.dbs().all if x.id == e.id), {})
+    f = ndbform.form(w, e, kept)
+    return [{"name": r["name"], "boxes": [w.vm_box(*w.vms[v["ref"]], r["one"]) for v in r["vms"]]} for r in f["roles"] if r["vms"]]
 
 
 def around(w: World, e, ins: list[dict], outs: list[dict]) -> dict:
@@ -384,12 +439,13 @@ def around(w: World, e, ins: list[dict], outs: list[dict]) -> dict:
     refs = vms_of(w, e)
     on = [w.els[i] for i in apps.src(e).get("on") or [] if i in w.els] or [w.els[b] for a, b, _k in w.deps if a == e.id and w.els[b].kind in CLUSTERS]
     on = list({x.id: x for x in (*on, *(w.vms[r][0] for r in refs))}.values())
-    parts = [w.vm_box(*w.vms[r], "DB server" if e.kind in apps.DATABASES else "") for r in sorted(refs, key=lambda r: w.vms[r][1]["n"].lower())]
+    db = apps.is_db(e)
+    parts = [w.vm_box(*w.vms[r], "DB server" if db else "") for r in sorted(refs, key=lambda r: w.vms[r][1]["n"].lower())]
     if w.admin:
         parts += [{"ref": "", "name": v.get("name") or "DB server", "kind": "DB server", "health": "ok", "notes": ["no VM found"]} for ref, v in servers(w, e) if not ref]
     used = {f"c:{x.id}" for x in on}
     needs = [x for x in outs if not x.get("flow") and x.get("ref", "") not in used]
-    by_app = {str(apps.src(x).get("app") or x.name).lower(): x for x in w.els.values() if x.kind == "Application"}
+    by_app = {str(apps.src(x).get("app") or x.name).lower(): x for x in w.els.values() if apps.is_app(x)}
     users: dict[str, dict] = {}
     for x in ins:
         app = by_app.get(str(x.get("app") or "").lower()) if x.get("flow") and x.get("kind") == "VM" else None
@@ -402,8 +458,9 @@ def around(w: World, e, ins: list[dict], outs: list[dict]) -> dict:
         else:
             was["ports"] = list(dict.fromkeys([*(was.get("ports") or []), *(x.get("ports") or [])]))
             was["n"], was["blocked"] = was.get("n", 0) + x.get("n", 0), was.get("blocked", 0) + x.get("blocked", 0)
-    return {"on": [w.el_box(x) for x in sorted(on, key=lambda x: x.name.lower())], "parts": merge_locked(parts), "partsName": "DB servers" if e.kind in apps.DATABASES else "Its VMs",
-            "needs": needs, "users": list(users.values()), "db": described(w, e) if e.kind in apps.DATABASES and w.el_mine(e) else None}
+    return {"on": [w.el_box(x) for x in sorted(on, key=lambda x: x.name.lower())], "parts": merge_locked(parts), "partsName": "DB servers" if db else "Its VMs",
+            "needs": needs, "users": list(users.values()), "db": described(w, e) if db and w.el_mine(e) else None,
+            "ns": [] if db else [n | {"rows": []} for n in _spaces(w.c, w) if n["appId"] == e.id]}
 
 
 def board(c: Ctx) -> dict:
@@ -414,16 +471,23 @@ def board(c: Ctx) -> dict:
     box = lambda e: w.el_box(e) | ({"by": over(e).name} if over(e) is not None and w.admin else {})  # noqa: E731
     groups: dict[str, list] = {}
     for e in mine:
-        if e.kind != "Application":
+        if apps.is_db(e):
             groups.setdefault("Oracle" if e.kind.startswith("Oracle") else e.kind, []).append(box(e))
-    teams = {t for t in w.my_names}
-    ns = [x | {"rows": []} for x in (Look(c, w).ns if w.admin else _my_ns(c, w)) if w.admin or x["team"].lower() in teams]
-    return {"dbs": [{"name": k, "rows": merge_locked(v)} for k, v in sorted(groups.items())], "apps": merge_locked([box(e) for e in mine if e.kind == "Application"]), "ns": ns, "admin": w.admin}
+    return {"dbs": [{"name": k, "rows": merge_locked(v)} for k, v in sorted(groups.items())], "apps": merge_locked([box(e) for e in mine if not apps.is_db(e)]),
+            "ns": [x | {"rows": []} for x in _spaces(c, w)], "admin": w.admin}
 
 
-def _my_ns(c: Ctx, w: World) -> list[dict]:
-    """The namespaces, for a user: the board keeps those of their teams."""
+def _spaces(c: Ctx, w: World) -> list[dict]:
+    """The namespaces this person may see: every one for admins, those of their teams for the others."""
     x = Look.__new__(Look)
     x.c, x.s, x.w = c, c.s, w
     x.k8s = {y.id: (y, get_setting(c.s, k8sinv.key(y.id), {}) or {}) for y in c.s.scalars(select(SecSource).where(SecSource.kind == "k8s"))}
-    return x.namespaces()
+    return [n for n in x.namespaces() if w.admin or n["team"].lower() in w.my_names]
+
+
+def with_states(w: World, form: dict) -> dict:
+    """The form of an NDB (ndbform.form), with the state of each of its VMs at the last reading."""
+    for role in form["roles"]:
+        for x in role["vms"]:
+            x["st"] = aged(vm_state(w.vms[x["ref"]][1]), w.vms_at.get(x["cl"], ""))
+    return form

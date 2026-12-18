@@ -23,7 +23,7 @@ from ..tables import Account, Element, Server
 
 router = APIRouter(prefix="/api")
 OTHER = "Other"
-ICONS = ("net", "shield", "cube", "hub", "globe", "group", "db", "disk", "server", "layers", "app", "box", "bolt")
+ICONS = ("net", "shield", "cube", "hub", "globe", "group", "db", "disk", "server", "layers", "app", "box", "bolt", "ndb", "cvm", "vm", "wheel")
 TYPE_MAINS = ["Network", "Compute", "Clusters", "Management", "Services", "Databases", "Storage", "Power"]  # Power (a UPS, a PDU): 2.5a, for the start order
 TYPE_MAIN = {"Network": "Network", "Switch": "Network", "Firewall": "Network", "Node": "Compute", "CVM": "Compute", "Nodes": "Compute", "Server": "Compute",
              "AHV cluster": "Clusters", "VMware cluster": "Clusters", "Proxmox cluster": "Clusters", "Kubernetes": "Clusters", "Prism Central": "Management",
@@ -79,9 +79,12 @@ def lists(s, which: str) -> dict:
 
 
 def tree(s) -> dict:
-    """The folders of the Components tree: the ones an admin saved, else the usual ones. "usual" lets an admin go back to them."""
+    """The folders of the Components tree: the ones an admin saved, else the usual ones. "usual" lets an admin go back to them.
+
+    2.5e: "views" gives the types of the Application view, and those an admin moved: {type: view}; every other one is in Management.
+    """
     saved = get_setting(s, "tree").get("folders")
-    return {"folders": saved if saved is not None else TREE, "saved": saved is not None, "usual": TREE}
+    return {"folders": saved if saved is not None else TREE, "saved": saved is not None, "usual": TREE, "views": views.chosen(lists(s, "type"))}
 
 
 def _tree_type(s, old: str, new: str | None) -> None:

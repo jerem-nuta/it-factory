@@ -743,6 +743,8 @@ def look(c, vc: Element, pick: set[str] | None, skip: set[str] | None = None) ->
     if not inv:
         raise Stop(400, "Read this vCenter first.")
     out = []
+    # 2.5e: the nodes of the Nutanix clusters on ESXi that are in Components: a cluster with these hosts is the same one, whatever was read of its datastores
+    nx = list(c.s.scalars(select(Element).where(Element.part.in_(select(Element.id).where(Element.kind == "Nutanix ESXi cluster")))))
     for cl in inv["clusters"]:
         hosts = [h for h in inv["hosts"] if h["cluster"] == cl["id"]]
         r = {"key": cl["id"], "name": cl["name"], "storage": cl["storage"], "ha": cl["ha"], "drs": cl["drs"], "vms": cl["vms"], "hosts": [], "state": "", "as": "", "problem": "",
@@ -760,7 +762,7 @@ def look(c, vc: Element, pick: set[str] | None, skip: set[str] | None = None) ->
             if not hosts:
                 continue
             r["state"] = "changes"
-        elif cl["storage"] == "Nutanix (AOS)":  # a Nutanix cluster on ESXi: its Prism Central adds it, with its CVMs, and reads its VMs
+        elif cl["storage"] == "Nutanix (AOS)" or _same_hosts(inv, cl, nx):  # a Nutanix cluster on ESXi: its Prism Central adds it, with its CVMs, and reads its VMs
             r["state"] = "nutanix"
             r["notes"].append("A Nutanix cluster on ESXi: add it from its Prism Central (Look for clusters there), which also reads its CVMs and its VMs.")
             continue

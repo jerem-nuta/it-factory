@@ -81,7 +81,11 @@ def _database(x: dict, clone: bool) -> dict:
     return {"id": str(x.get("id") or ""), "name": str(x.get("name") or "")[:80], "db": str(x.get("databaseName") or "")[:80], "inside": inside[:50],
             "engine": str(x.get("databaseType") or x.get("type") or ""), "status": str(x.get("status") or ""), "tm": str(x.get("timeMachineId") or ""),
             "clustered": bool(x.get("clustered")), "servers": [str(n["dbserverId"]) for n in nodes], "primary": [str(n["dbserverId"]) for n in nodes if n.get("primary")],
-            "clone": clone or bool(x.get("clone")), "parent": str(x.get("parentDatabaseId") or x.get("parentSourceDatabaseId") or "")}
+            "clone": clone or bool(x.get("clone")), "parent": str(x.get("parentDatabaseId") or x.get("parentSourceDatabaseId") or ""),
+            # 2.5e, as the sample answers of Nutanix's own Ansible collection show them (ntnx_ndb_databases_info, ntnx_ndb_clones_info): its version is
+            # one of its properties, a clone says the time machine it comes from and when it was refreshed, eraCreated is false for one registered
+            "ver": _props(x).get("version", "")[:40], "made": str(x.get("dateCreated") or "")[:19], "own": x.get("eraCreated") is not False,
+            "from": str(x.get("parentTimeMachineId") or ""), "fresh": str((x.get("metadata") or {}).get("lastRefreshTimestamp") or "")[:19] if isinstance(x.get("metadata"), dict) else ""}
 
 
 def parse(raw: dict) -> dict:
@@ -94,7 +98,8 @@ def parse(raw: dict) -> dict:
         out["dbservers"] = [{"id": str(x.get("id") or ""), "name": str(x.get("name") or "")[:80], "ips": _ips(x.get("ipAddresses")),
                              "cluster": cls.get(str(x.get("nxClusterId") or ""), ""),
                              "vm": str(x.get("vmClusterName") or x.get("name") or "")[:80], "vmId": str(x.get("vmClusterUuid") or ""),
-                             "status": str(x.get("status") or ""), "engine": str(x.get("databaseType") or ""), "era": str(x.get("eraVersion") or "")[:40]}
+                             "status": str(x.get("status") or ""), "engine": str(x.get("databaseType") or ""), "era": str(x.get("eraVersion") or "")[:40],
+                             "ver": _props(x).get("application_version", "")[:40]}
                             for x in raw["dbservers"] if isinstance(x, dict) and not x.get("placeholder")][:KEEP]
     for k in ("databases", "clones"):
         if raw.get(k) is not None:
@@ -103,6 +108,11 @@ def parse(raw: dict) -> dict:
         out["tms"] = [{"id": str(x.get("id") or ""), "name": str(x.get("name") or "")[:80], "db": str(x.get("databaseId") or ""),
                        "sla": str((x.get("sla") or {}).get("name") or x.get("slaName") or ""),
                        "status": str(x.get("status") or "")} for x in raw["tms"] if isinstance(x, dict)][:KEEP]
+    of = {t["id"]: t["db"] for t in out["tms"] or [] if t["id"]}
+    vers = {(x["id"], engine(x["engine"])): x["ver"] for x in out["dbservers"] or [] if x["ver"]}  # of a server of the same engine only
+    for d in Index.databases_of(out):
+        d["parent"] = d["parent"] or (of.get(d["from"], "") if d["clone"] else "")
+        d["ver"] = d["ver"] or next((vers[k] for i in d["servers"] if (k := (i, engine(d["engine"]))) in vers), "")
     if raw.get("networks") is not None:
         nets = []
         for x in raw["networks"]:
@@ -238,6 +248,28 @@ def engine(x: str) -> str:
     return {"postgres": "PostgreSQL", "oracle": "Oracle", "sqlserver": "SQL Server", "mssql": "SQL Server", "mariadb": "MariaDB", "mysql": "MySQL", "mongodb": "MongoDB"}.get(x.lower(), x)
 
 
+SQL_SERVER = {8: "2000", 9: "2005", 10: "2008", 11: "2012", 12: "2014", 13: "2016", 14: "2017", 15: "2019", 16: "2022", 17: "2025"}
+
+
+def release(eng: str, v: str) -> str:
+    """The version of an engine as people say it: 19.0.0.0 of Oracle is 19c, 16.0.1000.6 of SQL Server is 2022, 18.1 of PostgreSQL is 18."""
+    m = re.search(r"(\d+)(?:\.(\d+))?", v or "")
+    if not m:
+        return ""
+    first, second = int(m[1]), int(m[2] or 0)
+    if eng == "Oracle":  # 23.26 and later is 26ai: https://docs.oracle.com/en/database/oracle/oracle-database/26/upgrd/oracle-database-release-numbers.html
+        return f"{second}ai" if first == 23 and second >= 26 else f"{first}{'g' if first < 12 else 'c' if first < 23 else 'ai'}"
+    if eng == "SQL Server":
+        return str(first) if first >= 2000 else SQL_SERVER.get(first, "")
+    return str(first) if eng == "PostgreSQL" and first >= 10 else m[0]
+
+
+def named(d: dict) -> str:
+    """The engine of a database with its version: Oracle 19c, PostgreSQL 18; the engine alone when NDB did not say the version."""
+    eng = engine(d.get("engine", ""))
+    return f"{eng} {release(eng, d.get('ver', ''))}".strip()
+
+
 class Index:
     """2.5d: every DB server and database of NDB, with the VM each DB server is.
 
@@ -291,7 +323,7 @@ class Index:
         tm, of = self._tm[e.id].get(d.get("tm"), {}), self._name[e.id].get(d.get("parent"), "")
         many = len(d.get("servers") or []) > 1
         return {"id": d["id"], "name": d["name"], "db": d.get("db", "") if d.get("db") != d["name"] else "", "inside": [n for n in d.get("inside") or [] if n != d["name"]],
-                "engine": engine(d.get("engine", "")), "status": d.get("status", ""), "tm": tm.get("name", ""), "sla": tm.get("sla", ""), "ndb": e.name, "ndbId": e.id,
+                "engine": named(d), "ver": d.get("ver", ""), "status": d.get("status", ""), "tm": tm.get("name", ""), "sla": tm.get("sla", ""), "ndb": e.name, "ndbId": e.id,
                 "server": x["name"], "role": "" if not many or not d.get("primary") else "primary" if x["id"] in d["primary"] else "replica",
                 "nodes": len(d.get("servers") or []), "clone": (of or "another database") if d.get("clone") else ""}
 
@@ -341,8 +373,8 @@ class Index:
                 hit = next((n for n in (d["name"], d.get("db", ""), *(d.get("inside") or [])) if n and q in n.lower()), "")
                 ref, at = place([i for i in dict.fromkeys([*(d.get("primary") or []), *(d.get("servers") or [])]) if i in servers]) if hit else ("", "")
                 if ref:
-                    said = [engine(d.get("engine", "")), f"in {d['name']}" if hit != d["name"] else "", at]
-                    out.append({"name": hit, "kind": "Clone" if d.get("clone") else "Database", "ref": ref, "where": " · ".join(t for t in said if t)})
+                    said = [named(d), f"in {d['name']}" if hit != d["name"] else "", at]
+                    out.append({"name": hit, "kind": "Clone" if d.get("clone") else "Database", "ref": ref, "where": " · ".join(t for t in said if t), "of": (e.id, d["id"])})
             for x in servers.values():
                 called = self.vms[self.vm[(e.id, x["id"])][0]][1]["n"] if (e.id, x["id"]) in self.vm else ""
                 ref, at = place([x["id"]]) if q in x["name"].lower() and x["name"].lower() != called.lower() else ("", "")  # else the VM is found by its own name

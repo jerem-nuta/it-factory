@@ -4,9 +4,8 @@ Each database of NDB, each AppType and each Kubernetes cluster that is read is a
 a CVM on its host. The lab of test_2_5d_ndb.py: anna with four VMs, an NDB with four databases and a clone."""
 
 import pytest
-import test_2_5d_ndb as n
 from itfactory import db, ndb, prism
-from itfactory.core import put_setting
+from itfactory.core import now, put_setting
 from itfactory.tables import Dependency, Element, Team
 from sqlalchemy import select
 from test_2_5d_ndb import ANSWERS, lab  # noqa: F401
@@ -96,8 +95,10 @@ def test_its_team_its_environment_and_its_clusters_follow_the_readings(lab, admi
     answers["dbservers"][2]["nxClusterId"] = None  # dbs-3, other-01: the only VM of that name
     read(admin, lab)
     e = els()["orders"]
-    assert (e["team"], e["env"]) == ("Network", "Staging") and e["needs"] == [("anna", "limit"), ("vort", "limit")]
+    assert (e["team"], e["env"]) == ("Network", "Staging") and e["needs"] == []  # one of the two clusters is enough: a group says it, once
     assert e["groups"] == [{"ids": sorted([lab["anna"], lab["vort"]]), "need": 1, "k": "stop"}]  # it stops when both stop
+    f = admin.get("/api/map/focus", params={"ref": f"c:{lab['vort']}"}).json()  # the map of the cluster names it
+    assert [(x["name"], x["port"]) for x in f["in"] if x["kind"] == "PostgreSQL"] == [("orders", "needs it, works with limits without")]
 
 
 def test_an_ndb_set_to_add_nothing(lab, admin, answers):  # noqa: F811
@@ -139,6 +140,36 @@ def test_the_words_of_the_two_views(lab, admin):  # noqa: F811
     assert (x["as"], x["a"]) == ("Prism Central", "Manages anna")
     assert v["els"][lab["anna"]]["up"] == lab["pc-1"] and v["els"][lab["vort"]]["up"] == "" and v["els"][lab["anna-1"]]["up"] == lab["anna"]  # a node with no CVM here
     assert v["els"][lab["shop"]]["as"] == "1 VM" and v["els"][lab["shop"]]["b"] == "From the category AppType: Shop"
+
+
+@pytest.mark.parametrize(("eng", "said", "version"), [
+    ("Oracle", "19c", "19.0.0.0"), ("Oracle", "11g", "11.2.0.4.0"), ("Oracle", "21c", "21.3.0.0.0"), ("Oracle", "23ai", "23.9.0.25.07"), ("Oracle", "26ai", "23.26.1.0.0"),
+    ("SQL Server", "2022", "16.0.4165.4"), ("SQL Server", "2019", "SQL Server 2019"), ("SQL Server", "", "99.1"), ("PostgreSQL", "18", "18.1"), ("PostgreSQL", "9.6", "9.6.24"),
+    ("MySQL", "8.4", "8.4.3"), ("MariaDB", "11.4", "11.4.2-MariaDB"), ("MongoDB", "8.0", "8.0.4"), ("Oracle", "", ""), ("Oracle", "", "not known")])
+def test_a_version_as_people_say_it(eng, said, version):
+    assert ndb.release(eng, version) == said
+
+
+def test_the_version_the_day_and_the_clones_of_a_database(lab, admin, answers):  # noqa: F811
+    """As the sample answers of Nutanix's Ansible collection have them: properties, dateCreated, eraCreated, metadata.lastRefreshTimestamp."""
+    year = now().year
+    answers["databases"][0] |= {"properties": [{"name": "db_parameter_profile_id", "value": "a1b2"}, {"name": "version", "value": "18.1"}], "dateCreated": f"{year}-03-04 08:30:00", "eraCreated": True}
+    answers["databases"][1] |= {"dateCreated": f"{year - 1}-11-20 16:02:00", "eraCreated": False}  # registered, and its version is the one of its DB server
+    answers["dbservers"][1] |= {"properties": [{"name": "application_version", "value": "19.0.0.0"}]}
+    answers["clones"][0] |= {"parentDatabaseId": None, "parentTimeMachineId": "tm-1", "metadata": {"lastRefreshTimestamp": f"{year}-12-17 02:00:11"}}
+    read(admin, lab)
+    e, v = els(), admin.get("/api/components/views").json()["els"]
+    words = {k: (v[x["id"]]["as"], v[x["id"]]["a"], v[x["id"]]["b"]) for k, x in e.items()}
+    assert words["orders"] == ("PostgreSQL 18, high availability · 2 servers", "Deployed by", "Used by nobody yet")
+    assert words["HRPRD"] == ("Oracle 19c · 1 server", "Registered in", "Used by nobody yet")
+    assert words["orders-test"] == ("PostgreSQL · a clone of orders", "Deployed by", "Refreshed on 17 December")
+    vers = {x["name"]: (x["meta"] or {}).get("vers") for x in admin.state()["elements"]}
+    assert vers["orders"] == [{"product": "PostgreSQL", "version": "18.1"}] and vers["HRPRD"] == [{"product": "Oracle Database", "version": "19.0.0.0"}] and not vers["lostdb"]
+    why = {k: admin.get("/api/map/focus", params={"ref": f"c:{e[k]['id']}"}).json() for k in ("orders", "HRPRD")}
+    assert why["orders"]["over"][0]["why"] == "deployed it on 4 March" and why["HRPRD"]["over"][0]["why"] == "it is registered there"
+    d = why["HRPRD"]["app"]["db"]
+    assert (d["form"], d["own"], d["made"], d["fresh"]) == ("Oracle 19c", False, f"20 November {year - 1}", "")
+    assert [(x["name"], x["engine"]) for x in admin.get(f"/api/components/{lab['ndb']}/ndb").json()["dbs"]][0] == ("HRPRD", "Oracle 19c · 1 server")
 
 
 def test_a_cluster_opens_on_its_cvms_and_a_cvm_on_its_host(lab, admin):  # noqa: F811
@@ -260,4 +291,39 @@ def test_focus_in_the_application_view(lab, admin):  # noqa: F811
     assert "app" not in admin.get("/api/map/focus", params={"ref": f"c:{lab['anna']}"}).json()
     b = admin.get("/api/map/apps").json()
     assert [(g["name"], len(g["rows"])) for g in b["dbs"]] == [("MariaDB", 1), ("MongoDB", 1), ("Oracle", 1), ("PostgreSQL", 2)] and [x["name"] for x in b["apps"]] == ["shop"]
-    assert n.hits(admin, "orders")
+    # Go to: by its own name its component is found once, by any other of its names too; carol, who does not see it, gets the VM
+    found = admin.get("/api/map/find", params={"q": "orders"}).json()["hits"]
+    assert [(x["kind"], x["name"]) for x in found if x["ref"].startswith("c:")] == [("PostgreSQL", "orders"), ("PostgreSQL", "orders-test")]
+    assert [(x["name"], x["ref"]) for x in admin.get("/api/map/find", params={"q": "shopdb"}).json()["hits"]] == [("shopdb", f"c:{e['orders']['id']}")]
+
+
+def test_the_vms_of_two_ndbs_are_not_mixed(lab, admin):  # noqa: F811
+    """Jerem, 18 December 19:54: "we should be able to add several ndb environment"."""
+    with db.session() as s:
+        two = Element(name="ndb-lab", kind="Database service", ips=["10.0.0.79"], meta={"ndb": {"url": "https://10.0.0.79"}})
+        s.add(two)
+        s.flush()
+        lab2 = two.id
+        s.commit()
+    ha = [("ndb-haproxy-1", "ON", "10.0.0.71"), *((f"ndb-api-{i}", "ON", f"10.0.0.8{i}") for i in (1, 2, 3)), *((f"ndb-repo-{i}", "ON", f"10.0.0.9{i}") for i in (1, 2, 3)), ("ndb-agent-1", "ON", "10.0.0.75")]
+    vms(lab, [*ha, ("ndblab", "ON", "10.0.0.79"), ("ndb-lab-agent-1", "ON", "10.0.0.76")])
+    name, roles, *_ = form(admin, lab)
+    assert name == "High availability" and roles["agent"] == ["ndb-agent-1"] and "ndblab" not in str(roles)
+    f = admin.get(f"/api/components/{lab2}/ndb").json()["form"]  # one VM has its address: it is the server, whatever the names of the others
+    assert f["name"] == "Multi-cluster" and f["roles"][0]["id"] == "server" and [v["n"] for v in f["roles"][0]["vms"]] == ["ndblab"]
+    assert f["auto"]["words"].startswith("Multi-cluster: ndblab has its address")
+    # an admin gives ndb-agent-1 to the second one: the first has it no more
+    ref = lambda n: f"v:{lab['anna']}:{n}"  # noqa: E731
+    assert admin.put(f"/api/components/{lab2}/ndb/form", json={"form": "multi", "vms": {"server": [ref("ndblab")], "agent": [ref("ndb-agent-1")]}}).status_code == 200
+    assert "agent" not in form(admin, lab)[1]
+
+
+def test_a_state_is_grey_with_its_day_once_its_reading_is_old(lab, admin):  # noqa: F811
+    vms(lab, [("era-server", "ON", "10.0.0.70")])
+    old = "2026-12-01T10:00:00+00:00"
+    with db.session() as s:
+        k = prism.vms_key(lab["anna"])
+        put_setting(s, k, prism.get_setting(s, k, {}) | {"at": old})
+        s.commit()
+    v = admin.get("/api/components/views").json()["els"][lab["ndb"]]
+    assert v["rows"][0]["st"] == ["grey", "Running", old] and v["st"][1] == "Read"  # what ran on 1 December may not run now

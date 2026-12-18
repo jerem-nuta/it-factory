@@ -48,7 +48,7 @@ def test_an_ndb_server_is_read_with_a_read_only_account(ndbs, admin, user):
     assert user.put(f"/api/components/{ids['ndb-1']}/ndb", json={"url": "https://10.0.0.70", "acc": acc}).status_code == 403
     r = admin.put(f"/api/components/{ids['ndb-1']}/ndb", json={"url": "https://10.0.0.70", "acc": acc, "on": True})
     assert r.status_code == 200 and r.json()["ok"] is True, r.text
-    assert r.json()["lines"] == ["1 database(s)", "1 DB server(s)", "1 time machine(s)", "1 network(s)"]
+    assert r.json()["lines"] == ["1 database(s)", "1 DB server(s)", "1 time machine(s)", "1 network(s)", "added: 1 database"]
     assert set(ndb.PATHS.values()) <= {p for b, p in seen} <= set(ndb.PATHS.values()) | {"/era/v0.9/clones"}  # GET only, these six; the clones are not given here
     assert any(" NDB read ndb-1 1 database(s)" in x for x in audit()) and not any("Ndb-Passw0rd-1" in x for x in audit())
 
@@ -62,7 +62,7 @@ def test_ndb_shows_on_the_map_and_on_the_subnets(ndbs, admin, carol):
     assert [{k: x[k] for k in ("name", "engine", "status", "tm", "sla", "ndb", "ndbId")} for x in got] == [
         {"name": "orders", "engine": "PostgreSQL", "status": "READY", "tm": "orders_TM", "sla": "Gold", "ndb": "ndb-1", "ndbId": ids["ndb-1"]}]
     f = admin.get("/api/map/focus", params={"ref": f"c:{ids['ndb-1']}"}).json()
-    assert [(x["name"], x["kind"]) for x in f["out"]] == [("app-01", "VM")] and f["center"]["details"]["ndb"][0]["name"] == "orders"
+    assert [(x["name"], x["kind"]) for x in f["out"]] == [("orders", "PostgreSQL")] and f["center"]["details"]["ndb"][0]["name"] == "orders"
     sub = next(x for x in admin.state()["subnets"] if x["name"] == "db-140")
     assert sub["ndb"] == [{"ndb": "ndb-1", "name": "vm-140", "cluster": "anna", "how": "NDB's own IP pool", "pools": [["10.140.0.100", "10.140.0.150"]], "gw": "10.140.0.1"}]
     check = sub["checks"][-1]

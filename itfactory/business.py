@@ -58,7 +58,8 @@ def view(c: Ctx) -> dict:
             a["dbs"].add(f"{d['name']} ({d['engine']})")
     for e in w.els.values():
         if e.kind == "Application" and not e.restricted:
-            a = apps.setdefault(e.name.lower(), {"name": e.name, "what": "", "owner": set(), "where": set(), "vms": 0, "inPlan": 0, "plans": set(), "protected": 0, "dbs": set(), "env": set()})
+            app = str(((e.meta or {}).get("src") or {}).get("app") or e.name)  # 2.5e: one made from an AppType is this AppType, whatever its name here
+            a = apps.setdefault(app.lower(), {"name": e.name, "what": "", "owner": set(), "where": set(), "vms": 0, "inPlan": 0, "plans": set(), "protected": 0, "dbs": set(), "env": set()})
             a["what"] = e.descr or a["what"]
             if w.el_team(e):
                 a["owner"].add(w.el_team(e))

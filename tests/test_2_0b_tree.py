@@ -11,7 +11,9 @@ def test_the_usual_folders_until_an_admin_saves(admin, user):
     t = user.state()["tree"]
     assert not t["saved"] and t["folders"] == t["usual"]
     names = {f["id"]: f for f in t["folders"]}
-    assert names["nutanix-pe"]["parent"] == "nutanix" and names["nutanix-pe"]["types"] == ["AHV cluster", "Nutanix ESXi cluster", "Nutanix Hyper-V cluster"]
+    # 2.5e: the clusters are in the folder of their Prism Central, and sit under it
+    assert names["pc"]["parent"] == "" and names["pc"]["types"] == ["Prism Central", "Nutanix Central", "AHV cluster", "Nutanix ESXi cluster", "Nutanix Hyper-V cluster"]
+    assert t["views"]["PostgreSQL"] == t["views"]["Application"] == "application" and "Prism Central" not in t["views"]
     assert names["db-pg"]["parent"] == "db" and names["db-pg"]["types"] == ["PostgreSQL"]
     ids = [f["id"] for f in t["folders"]]
     assert all(ids.index(f["parent"]) < ids.index(f["id"]) for f in t["folders"] if f["parent"])  # a parent comes first
@@ -32,7 +34,7 @@ def test_an_admin_saves_folders_and_new_types_join(admin, user):
     assert folders(user.state())[1]["types"] == ["AHV cluster"]
     items = admin.state()["names"]["type"]["items"]
     assert "PostgreSQL" in items and "Patroni cluster" in items
-    assert any("Components tree changed 4 folders New types: PostgreSQL, Patroni cluster" in x for x in audit())
+    assert any("Components tree changed 4 folders New types: Patroni cluster" in x for x in audit())
 
 
 def test_folders_are_checked(admin):
@@ -62,4 +64,4 @@ def test_a_renamed_or_deleted_type_follows_in_the_folders(admin):
 def test_a_rename_in_the_usual_folders_saves_them(admin):
     assert admin.put("/api/names/type/items", json={"orig": "vCenter", "name": "VMware vCenter", "main": "Management"}).status_code == 200
     t = admin.state()["tree"]
-    assert t["saved"] and next(f for f in t["folders"] if f["id"] == "vmware-vc")["types"] == ["VMware vCenter"]
+    assert t["saved"] and next(f for f in t["folders"] if f["id"] == "vc")["types"] == ["VMware vCenter", "VMware cluster"]

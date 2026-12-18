@@ -32,15 +32,15 @@ const btn = (label, onClick, o = {}) =>
 // draft: an NDB server that is not saved yet (2.5a, New component)
 export function NdbSetup({ comp, accounts, act, draft }) {
   const cfg = (comp.meta || {}).ndb || {};
-  const [f, setF] = React.useState({ url: cfg.url || '', acc: cfg.acc || '', on: cfg.on !== false });
+  const [f, setF] = React.useState({ url: cfg.url || '', acc: cfg.acc || '', on: cfg.on !== false, add: cfg.add !== false });
   const [busy, setBusy] = React.useState(false);
   const [res, setRes] = React.useState(null);
   const accs = accounts.filter((a) => !a.approval && (a.has || []).length);
   const at = (comp.fqdns || [])[0] || (comp.ips || [])[0],
     url = f.url || (draft && at ? 'https://' + at : '');
   React.useEffect(() => {
-    if (draft) draft({ url: url.trim(), acc: f.acc, on: f.on });
-  }, [url, f.acc, f.on]);
+    if (draft) draft({ url: url.trim(), acc: f.acc, on: f.on, add: f.add });
+  }, [url, f.acc, f.on, f.add]);
   const run = async (method, path, body) => {
     setBusy(true);
     const r = await act(method, path, body);
@@ -82,6 +82,22 @@ export function NdbSetup({ comp, accounts, act, draft }) {
         'Read at each automatic scan',
       ),
     ),
+    // 2.5e (Jerem, 18 December 21:52: "IT Factory, at each reading of NDB")
+    h(
+      'label',
+      { style: { display: 'flex', alignItems: 'flex-start', gap: 8 } },
+      h('input', { type: 'checkbox', checked: f.add, onChange: (e) => setF({ ...f, add: e.target.checked }), style: { marginTop: 5 } }),
+      h(
+        'span',
+        null,
+        h('span', { style: { fontWeight: 600 } }, 'Add its databases to Components'),
+        h(
+          'span',
+          { style: { display: 'block', fontSize: 14, color: C.grey, maxWidth: '80ch' } },
+          'Each database and each clone it deployed becomes a component of the Application view, with its DB servers and the clusters it runs on. What you delete there is not added again. A team sees those on the VMs of its project; the admins see them all.',
+        ),
+      ),
+    ),
     draft
       ? h(
           'p',
@@ -91,7 +107,7 @@ export function NdbSetup({ comp, accounts, act, draft }) {
       : h(
           'div',
           { style: { display: 'flex', flexWrap: 'wrap', gap: 10 } },
-          btn('Save and read now', () => run('PUT', '/api/components/' + comp.id + '/ndb', { url: f.url.trim(), acc: f.acc, on: f.on }), {
+          btn('Save and read now', () => run('PUT', '/api/components/' + comp.id + '/ndb', { url: f.url.trim(), acc: f.acc, on: f.on, add: f.add }), {
             primary: true,
             disabled: busy || !/^https:\/\//.test(f.url.trim()) || !f.acc,
           }),
@@ -118,15 +134,9 @@ export const dbFacts = (d) => [d.engine, d.status, d.role, d.tm && 'time machine
 
 const U = kit(USER);
 // The page of an NDB server: each DB server with the VM it is, or none found, and its databases
-export function NdbServers({ comp, call, openVm }) {
-  const [d, setD] = React.useState(null),
-    [q, setQ] = React.useState('');
-  const at = ((comp.meta || {}).ndb || {}).at;
-  React.useEffect(() => {
-    call('GET', '/api/components/' + comp.id + '/ndb').then(setD, (e) => setD({ error: e.message }));
-  }, [comp.id, at]);
-  if (!d) return U.wait();
-  if (d.error) return U.bad(d.error);
+// data: the answer of GET /api/components/{id}/ndb, that the page of the NDB has (2.5e)
+export function NdbServers({ comp, openVm, data: d }) {
+  const [q, setQ] = React.useState('');
   const word = q.trim().toLowerCase(),
     all = (r) =>
       [r.name, r.vmName, r.cluster, r.engine, ...r.ips, r.vm && r.vm.n, r.vm && r.vm.clName, ...r.dbs.flatMap((x) => [x.name, x.db, x.clone, ...x.inside])].filter(Boolean).join(' ').toLowerCase(),

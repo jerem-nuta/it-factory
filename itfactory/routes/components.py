@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, or_, select
 
 from .. import config, net, prism, tags, tasks, web
 from ..core import Ctx, Stop, admin, client_ip
-from ..tables import Dependency, Element, Server, Setting, Subnet, new_id
+from ..tables import Dependency, Element, Server, Setting, Subnet, Team, new_id
 
 router = APIRouter(prefix="/api")
 
@@ -132,6 +132,7 @@ class ComponentIn(BaseModel):
     pc: str | None = Field(None, max_length=32)
     vc: str | None = Field(None, max_length=32)
     mgmt: str | None = Field(None, max_length=32)  # 2.5e: the Kubernetes cluster that manages this one
+    team: str | None = Field(None, max_length=32)  # 2.5e: the team that owns it (it was in Places and links only); None keeps it
 
 
 def _cards(c: Ctx, x: Element, cards: list[CardIn]) -> list[dict]:
@@ -208,6 +209,10 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
     x.fqdns, x.ips = list(dict.fromkeys(fqdns)), list(dict.fromkeys(ips))
     x.roles = {ip: role for ip, role in (x.roles or {}).items() if ip in x.ips}  # what each address is for (New cluster): kept while the address stays
     x.restricted, x.everything = body.restricted, body.all
+    if body.team is not None and body.team != (x.team or ""):
+        if body.team and c.s.get(Team, body.team) is None:
+            raise Stop(400, "This team does not exist any more. Open the page again.")
+        x.team = body.team
     x.access = ways(body.access, name)
     if body.vnics is not None:
         cards = _cards(c, x, body.vnics)
@@ -358,6 +363,8 @@ def _words(c: Ctx, x: Element) -> str:
     for v in x.net:
         legs = ", ".join(f"{n['nic'] or 'NIC'} to {names.get(n['sw'], '?')} {n['port']}".strip() for n in v["nics"]) or "no NIC"
         out.append(f"{v['name']}, {v['mode']}: {legs}.")
+    if x.team and (team := c.s.get(Team, x.team)) is not None:
+        out.append(f"Team: {team.name}.")
     vers = (x.meta or {}).get("vers") or []
     if vers:
         out.append("Versions: " + ", ".join(f"{v['product']} {v['version']}" for v in vers) + ".")
