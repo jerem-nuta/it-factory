@@ -16,7 +16,7 @@ export const viewOf = (tree, kind) => ((tree && tree.views) || {})[kind] || 'man
 const MOST = 50; // the VMs shown under one component; its page and the map have them all
 const FEW = 10; // an engine with no more databases than this is open at first
 // open at the first visit; the network, the storage, the services and the power stay closed, as in the validated picture
-const OPEN0 = ['pc', 'vc', 'ndb', 'k8s', 'hyperv', 'clusters', 'db', 'apps', 'k8sapps'];
+const OPEN0 = ['pc', 'vc', 'nsx', 'ndb', 'k8s', 'hyperv', 'clusters', 'db', 'apps', 'k8sapps'];
 const NS_FOLDER = { id: 'k8sapps', name: 'Kubernetes applications', parent: '', types: [] };
 
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });

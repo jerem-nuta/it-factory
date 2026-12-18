@@ -325,12 +325,14 @@ def tick(t: dt.datetime | None = None) -> int:
         todo = queue(s, subs, True, ports, SYSTEM, SYSTEM, cfg["report"]) if subs else []
         reads = prism.queue(s) if cfg["last"] == t.isoformat() else []  # this slot started now: read every Prism that asks for it, too
         vreads = vcenter.queue(s) if cfg["last"] == t.isoformat() else []  # 2.4a: and every vCenter
-        from . import ndb
+        from . import ndb, nsx
         ndbs = ndb.wanted(s) if cfg["last"] == t.isoformat() else []  # 2.3c: and every NDB server
+        nsxs = nsx.wanted(s) if cfg["last"] == t.isoformat() else []  # 2.5e: and every NSX Manager
         s.commit()
     prism.launch(reads)
     vcenter.launch(vreads)
     ndb.launch(ndbs)
+    ndb.launch(nsxs, "nsx", "NSX", nsx.run_one)
     if cfg["last"] == t.isoformat():  # 2.4c: and every Kubernetes cluster of Security, one after the other, away from the slot's thread
         threading.Thread(target=_k8s_quiet, args=(t,), name="k8s-reading", daemon=True).start()
     return launch(todo, True, ports, SYSTEM, SYSTEM, "", cfg["report"])

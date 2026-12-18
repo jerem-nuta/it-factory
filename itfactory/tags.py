@@ -35,7 +35,7 @@ NUTANIX, AHV, ESXI, HYPERV, VMWARE = "Nutanix", "AHV", "ESXi", "Hyper-V", "VMwar
 MAIN = {NUTANIX: "Platforms", AHV: "Platforms", ESXI: "Platforms", HYPERV: "Platforms", VMWARE: "Platforms", "DNS": "Infrastructure", "Directory": "Infrastructure"}
 GIVEN = tuple(MAIN)  # each one with the main name it is sorted under
 KIND = {"Prism Central": (NUTANIX,), "Nutanix Central": (NUTANIX,), "AHV cluster": (NUTANIX, AHV), "Nutanix ESXi cluster": (NUTANIX, ESXI),
-        "Nutanix Hyper-V cluster": (NUTANIX, HYPERV), "VMware cluster": (ESXI,), "ESXi host": (ESXI,), "Hyper-V host": (HYPERV,), "vCenter": (VMWARE,),
+        "Nutanix Hyper-V cluster": (NUTANIX, HYPERV), "VMware cluster": (ESXI,), "ESXi host": (ESXI,), "Hyper-V host": (HYPERV,), "vCenter": (VMWARE,), "NSX Manager": (VMWARE,),
         "CVM": (NUTANIX,), "Database service": (NUTANIX,), "DNS service": ("DNS",), "Directory": ("Directory",)}
 PARTS = ("Node", "Nodes", "CVM", "ESXi host", "Hyper-V host")  # what takes the categories of its cluster
 

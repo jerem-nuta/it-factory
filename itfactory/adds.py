@@ -8,6 +8,8 @@ at the automatic scan, what IT Factory has not:
               (routes/inventory.py); its external networks and its VPCs with their overlay subnets and floating IPs (routes/vpcs.py)
     vCenter   its clusters with their ESXi hosts, its hosts alone, the switches CDP or LLDP gives (vcenter.look); its port groups in
               Network: a subnet when its range is known (VMkernel adapters, VMware Tools), else the name of its VLAN
+    NSX       (2.5e, nsx.py) its Tier-1 gateways with their segments, as VPCs; the networks of its Tier-0 to the outside, as external
+              networks; its segments on a VLAN, as a name of that VLAN in Network
 
 The VMs, the storage containers, the policies and the plans need nothing: each page shows them from the last reading.
 
@@ -127,15 +129,23 @@ class Adding:
         self._nets(rows, "Subnets added from Prism")
         self._vpcs()
 
-    def _vpcs(self) -> None:
+    def nsx_nets(self) -> None:
+        """2.5e: the Tier-1 gateways, the segments and the external networks of an NSX Manager. After its reading is kept, as for Prism."""
+        from . import nsx
+
+        self._nets(nsx.vlans(self.e, get_setting(self.s, nsx.key(self.e), {})), "VLAN names added from NSX")
+        self._vpcs("NSX")
+
+    def _vpcs(self, src: str = "Prism") -> None:
         from .routes import vpcs
 
         s, seen = self.s, self.once("vpcs")
-        have = {x.name.lower() for x in s.scalars(select(VpcExternal))}
+        here = list(s.scalars(select(VpcExternal)))
+        have, same = {x.name.lower() for x in here}, {(x.cidr, x.nat) for x in here}  # 2.5e: the same network under another name is that one
         kept = get_setting(s, prism.nets_key(self.e), {}).get("nets") or []
         for n in kept:
             k = f"ext|{n['name']}"
-            if not n.get("ext") or not n.get("cidr") or k in seen or n["name"].lower() in have:
+            if not n.get("ext") or not n.get("cidr") or k in seen or n["name"].lower() in have or (n["cidr"], n.get("nat") is not False) in same:
                 continue
             try:
                 x = vpcs._external(self.c, vpcs.ExternalIn(name=n["name"], cidr=n["cidr"], vlan=n.get("vlan") or "", nat=n.get("nat") is not False), "")
@@ -162,7 +172,7 @@ class Adding:
         self.keep("vpcs", [k for k in offered if k not in left] + [f"ext|{n['name']}" for n in kept if n.get("ext") and n["name"].lower() in have])
         if added:
             self.said.append(words(len(added), "overlay subnet") + " in VPCs and overlay")
-            self.c.audit("Overlay subnets added from Prism", self.e.name, ", ".join(added)[:3000])
+            self.c.audit(f"Overlay subnets added from {src}", self.e.name, ", ".join(added)[:3000])
         if fips:
             self.said.append(words(len(fips), "floating IP") + " in VPCs and overlay")
             self.c.audit("Floating IPs added from Prism", self.e.name, ", ".join(fips)[:3000])

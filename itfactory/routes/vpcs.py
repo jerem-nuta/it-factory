@@ -253,7 +253,7 @@ def import_vpcs(body: ImportIn, c: Ctx = Depends(admin)):
 # ---------- 2.2: From Prism, the overlay subnets each Prism Central has
 
 def prism_rows(s) -> dict:
-    """The overlay subnets read from the Prism Centrals that IT Factory has not, and what adding each one does.
+    """The overlay subnets read from the Prism Centrals, and from the NSX Managers (2.5e), that IT Factory has not, and what adding each one does.
 
     A routed (No-NAT) subnet that overlaps the physical network or a routed subnet of another VPC is refused, as Add a VPC refuses
     it; one behind NAT that overlaps Network is allowed and said.
@@ -265,9 +265,12 @@ def prism_rows(s) -> dict:
     rows, read = [], []
     for row in s.scalars(select(Setting).where(Setting.key.like("pcvpcs:%"))):
         val = row.value or {}
-        read.append({"pc": val.get("pc", ""), "at": val.get("at", "")})
+        if not val.get("at"):  # nothing read, or not read any more
+            continue
+        src = "NSX" if val.get("src") == "nsx" else "Prism"  # 2.5e: the Tier-1 gateways of an NSX Manager, kept the same way
+        read.append({"pc": val.get("pc", ""), "at": val.get("at", ""), "src": src})
         for v in val.get("vpcs") or []:
-            mine = have.get(v["name"].lower())
+            mine, plat = have.get(v["name"].lower()), v.get("plat", "nutanix")
             for f in v.get("fips") or []:  # 2.5a: its floating IPs, the new ones and those that go somewhere else now
                 was = next((o for o in (mine.fips or [] if mine else []) if o["ext"] == f["ext"]), None)
                 if was and was["int"] == f["int"]:
@@ -285,22 +288,25 @@ def prism_rows(s) -> dict:
                 mode, bad, warn = (mine.mode if mine else v["mode"]), "", ""
                 word = "No-NAT" if mode == "nonat" else "NAT"
                 if not re.match(NAME, v["name"]):
-                    bad = "Its VPC name has characters a VPC name here does not take: rename it in Prism first."
+                    bad = f"Its VPC name has characters a VPC name here does not take: rename it in {src} first."
+                elif mine and mine.platform != plat:
+                    bad = f"{mine.name} is a {PLATFORMS[mine.platform]} here, with another network under it: rename one of the two."
                 elif not 16 <= n.prefixlen <= 30:
                     bad = f"A range from /16 to /30 only: {n} is not added."
                 elif mode == "nonat":
                     o = next(((a, b) for a, b, c in routed if c.overlaps(n) and a.lower() != v["name"].lower()), None)
                     p = next((label for label, pn in phys if pn.overlaps(n)), None)
                     bad = (f"Overlaps {o[1]} in {o[0]}: two routed ranges cannot be the same. Not added." if o else
-                           f"Overlaps {p} of the physical network: a No-NAT VPC announces it to the lab by BGP. Change it in Prism first." if p else "")
+                           f"Overlaps {p} of the physical network: a No-NAT {PLATFORMS[plat]} announces it to the lab by BGP. Change it in {src} first." if p else "")
                 else:
                     p = next((label for label, pn in phys if pn.overlaps(n)), None)
-                    warn = f"Overlaps {p} in Network: allowed, the VPC is behind NAT." if p else ""
+                    warn = f"Overlaps {p} in Network: allowed, the {PLATFORMS[plat]} is behind NAT." if p else ""
                 what = (f"Adds to {mine.name} ({'No-NAT' if mine.mode == 'nonat' else 'NAT'})." if mine else
-                        f"New VPC {v['name']}, {word}" + (f", on {v['ext']}" if v.get("ext") else "") + ", with this subnet.")
+                        f"New {PLATFORMS[plat]} {v['name']}, {word}" + (f", on {v['ext']}" if v.get("ext") else "") + ", with this subnet.")
+                more = {"plat": plat, "t0": v.get("t0", ""), "extCidr": v.get("extCidr", ""), "bgp": v.get("bgp") or {}}
                 rows.append({"key": f"{v['name']}|{n}", "vpc": v["name"], "name": x["name"][:40], "cidr": str(n), "gw": x.get("gw", ""), "mode": mode, "ext": v.get("ext", ""),
-                             "pc": val.get("pc", ""), "what": what, "warn": warn, "bad": bad})
-    return {"rows": rows, "fips": fips, "read": sorted(read, key=lambda r: r["pc"].lower())}
+                             "pc": val.get("pc", ""), "what": what, "warn": warn, "bad": bad, **more})
+    return {"rows": rows, "fips": fips, "read": sorted(read, key=lambda r: r["pc"].lower()), "nsx": any(r["src"] == "NSX" for r in read)}
 
 
 def add_fips(s, picked: list[dict]) -> tuple[list[str], list[str]]:
@@ -339,6 +345,13 @@ class PrismIn(BaseModel):
     keys: list[str] = Field(min_length=1, max_length=500)
 
 
+def _bgp(read: dict, x: VpcExternal | None) -> BgpIn:
+    """2.5e: the way out that NSX gives: the AS number of the Tier-0, its addresses and its neighbours on this external network."""
+    at = ipaddress.IPv4Network(x.cidr) if x is not None else None
+    here = {k: [GwIn(**g) for g in read.get(k) or [] if at is not None and ipaddress.IPv4Address(g["ip"]) in at][:8] for k in ("gws", "peers")}
+    return BgpIn(asn=read.get("asn", ""), **here)
+
+
 def add_rows(s, picked: list[dict], apart: bool = False) -> tuple[list[str], list[str]]:
     """Add overlay subnets read from Prism to their VPCs here: (what was added, what was refused).
 
@@ -363,8 +376,10 @@ def add_rows(s, picked: list[dict], apart: bool = False) -> tuple[list[str], lis
                     setattr(row, k, val)
                 row.changed = now()
             else:
-                x = exts.get(rs[0]["ext"].lower())
-                b = VpcIn(name=name, plat="nutanix", mode=rs[0]["mode"], ext=x.id if x is not None and x.nat == (rs[0]["mode"] == "nat") else "", subnets=more)
+                r, nat = rs[0], rs[0]["mode"] == "nat"
+                x = exts.get(r["ext"].lower()) or next((x for x in exts.values() if x.cidr == r["extCidr"]), None)  # 2.5e: or the same network under another name
+                x = x if x is not None and x.nat == nat else None
+                b = VpcIn(name=name, plat=r["plat"], mode=r["mode"], ext=x.id if x is not None else "", t0=r["t0"], subnets=more, bgp=_bgp(r["bgp"], x))
                 s.add(Vpc(id=new_id(), changed=now(), **check(s, b, "")))
             s.flush()
         except (Stop, ValidationError) as e:

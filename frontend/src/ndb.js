@@ -29,9 +29,35 @@ const btn = (label, onClick, o = {}) =>
     label,
   );
 
-// draft: an NDB server that is not saved yet (2.5a, New component)
-export function NdbSetup({ comp, accounts, act, draft }) {
-  const cfg = (comp.meta || {}).ndb || {};
+// What the form says for each source. 2.5e: NSX has the same form.
+const WORDS = {
+  ndb: {
+    name: 'NDB',
+    title: 'NDB (Nutanix Database Service)',
+    what: 'IT Factory reads its databases, DB servers, time machines and networks with a read-only account (GET only). They show on the map, on the pages of the DB server VMs and of the subnets, and its IP pools count as used. Each DB server is tied to its VM by its UUID, its address or its name.',
+    at: 'Address of NDB',
+    ph: 'https://ndb.emeagso2026.local',
+    // 2.5e (Jerem, 18 December 21:52: "IT Factory, at each reading of NDB")
+    add: 'Add its databases to Components',
+    adds: 'Each database and each clone it deployed becomes a component of the Application view, with its DB servers and the clusters it runs on. What you delete there is not added again. A team sees those on the VMs of its project; the admins see them all.',
+  },
+  // 2.5e (Jerem, 18 December 15:26, on the Tier-1 gateways and the segments: "Why not import ?")
+  nsx: {
+    name: 'NSX',
+    title: 'NSX Manager',
+    what: 'IT Factory reads its Tier-0 and Tier-1 gateways, its segments, its uplinks and its BGP neighbours with a read-only account (GET only). Give a user of NSX with the role Auditor. A user of a directory is written user@domain, as in NSX.',
+    at: 'Address of NSX Manager',
+    ph: 'https://nsx.emeagso2026.local',
+    add: 'Add what the readings find',
+    adds: 'Each Tier-1 gateway with its segments goes to VPCs and overlay, the network of a Tier-0 to the outside to its external networks, and each segment on a VLAN gives its name to that VLAN in Network. Nothing is changed in NSX, nothing is removed here, and what you delete here is not added again.',
+  },
+};
+
+// source: ndb or nsx; draft: a component that is not saved yet (2.5a, New component)
+export function NdbSetup({ comp, accounts, act, draft, source = 'ndb' }) {
+  const w = WORDS[source],
+    cfg = (comp.meta || {})[source] || {},
+    path = '/api/components/' + comp.id + '/' + source;
   const [f, setF] = React.useState({ url: cfg.url || '', acc: cfg.acc || '', on: cfg.on !== false, add: cfg.add !== false });
   const [busy, setBusy] = React.useState(false);
   const [res, setRes] = React.useState(null);
@@ -50,20 +76,16 @@ export function NdbSetup({ comp, accounts, act, draft }) {
   return h(
     'section',
     { 'aria-labelledby': 'ndb-t', style: { display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 } },
-    h('h2', { id: 'ndb-t', style: { margin: 0, fontSize: 19, fontWeight: 650 } }, 'NDB (Nutanix Database Service)'),
-    h(
-      'p',
-      { style: { margin: 0, color: C.grey, maxWidth: '80ch' } },
-      'IT Factory reads its databases, DB servers, time machines and networks with a read-only account (GET only). They show on the map, on the pages of the DB server VMs and of the subnets, and its IP pools count as used. Each DB server is tied to its VM by its UUID, its address or its name.',
-    ),
+    h('h2', { id: 'ndb-t', style: { margin: 0, fontSize: 19, fontWeight: 650 } }, w.title),
+    h('p', { style: { margin: 0, color: C.grey, maxWidth: '80ch' } }, w.what),
     h(
       'div',
       { style: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' } },
       h(
         'label',
         { style: { display: 'flex', flexDirection: 'column', gap: 4, color: C.grey, fontSize: 14 } },
-        'Address of NDB',
-        h('input', { value: url, placeholder: 'https://ndb.emeagso2026.local', onChange: (e) => setF({ ...f, url: e.target.value }), style: input({ width: 320 }) }),
+        w.at,
+        h('input', { value: url, placeholder: w.ph, onChange: (e) => setF({ ...f, url: e.target.value }), style: input({ width: 320 }) }),
       ),
       h(
         'label',
@@ -82,21 +104,11 @@ export function NdbSetup({ comp, accounts, act, draft }) {
         'Read at each automatic scan',
       ),
     ),
-    // 2.5e (Jerem, 18 December 21:52: "IT Factory, at each reading of NDB")
     h(
       'label',
       { style: { display: 'flex', alignItems: 'flex-start', gap: 8 } },
       h('input', { type: 'checkbox', checked: f.add, onChange: (e) => setF({ ...f, add: e.target.checked }), style: { marginTop: 5 } }),
-      h(
-        'span',
-        null,
-        h('span', { style: { fontWeight: 600 } }, 'Add its databases to Components'),
-        h(
-          'span',
-          { style: { display: 'block', fontSize: 14, color: C.grey, maxWidth: '80ch' } },
-          'Each database and each clone it deployed becomes a component of the Application view, with its DB servers and the clusters it runs on. What you delete there is not added again. A team sees those on the VMs of its project; the admins see them all.',
-        ),
-      ),
+      h('span', null, h('span', { style: { fontWeight: 600 } }, w.add), h('span', { style: { display: 'block', fontSize: 14, color: C.grey, maxWidth: '80ch' } }, w.adds)),
     ),
     draft
       ? h(
@@ -107,14 +119,14 @@ export function NdbSetup({ comp, accounts, act, draft }) {
       : h(
           'div',
           { style: { display: 'flex', flexWrap: 'wrap', gap: 10 } },
-          btn('Save and read now', () => run('PUT', '/api/components/' + comp.id + '/ndb', { url: f.url.trim(), acc: f.acc, on: f.on, add: f.add }), {
+          btn('Save and read now', () => run('PUT', path, { url: f.url.trim(), acc: f.acc, on: f.on, add: f.add }), {
             primary: true,
             disabled: busy || !/^https:\/\//.test(f.url.trim()) || !f.acc,
           }),
-          cfg.url ? btn('Read now', () => run('POST', '/api/components/' + comp.id + '/ndb/read'), { disabled: busy }) : null,
-          cfg.url ? btn('Stop reading NDB', () => run('DELETE', '/api/components/' + comp.id + '/ndb'), { disabled: busy }) : null,
+          cfg.url ? btn('Read now', () => run('POST', path + '/read'), { disabled: busy }) : null,
+          cfg.url ? btn('Stop reading ' + w.name, () => run('DELETE', path), { disabled: busy }) : null,
         ),
-    busy ? h('p', { role: 'status', style: { margin: 0, color: C.grey } }, 'Reading NDB…') : null,
+    busy ? h('p', { role: 'status', style: { margin: 0, color: C.grey } }, 'Reading ' + w.name + '…') : null,
     res && res.error ? h('p', { role: 'alert', style: { margin: 0, color: C.red } }, res.error) : null,
     cfg.at ? h('p', { style: { margin: 0, color: cfg.err ? C.red : C.grey } }, cfg.err ? 'Last try: ' + cfg.err : 'Last read: ' + (cfg.seen || 'nothing')) : null,
   );

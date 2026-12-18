@@ -19,7 +19,7 @@ import datetime as dt
 
 from sqlalchemy import select
 
-from . import apps, k8s, k8sinv, ndb, ndbform, prism, vcenter
+from . import apps, k8s, k8sinv, ndb, ndbform, nsx, prism, vcenter
 from .companymap import CLUSTERS, HOST_KINDS, World, _time, merge_locked
 from .core import Ctx, get_setting
 from .tables import SecSource, now
@@ -171,6 +171,15 @@ class Look:
         names = [x.name for x in mine]
         return {"as": dots(e.kind, version(e, "Prism Central").removeprefix("Prism Central ")), "st": read_state(e, "prism"),
                 "a": f"Manages {words(names)}" if names else "Manages no cluster of Components"}
+
+    def nsx_manager(self, e) -> dict:
+        """An NSX Manager: its gateways and its segments, and the vCenters it works with."""
+        kept = get_setting(self.s, nsx.key(e), {})
+        segs = [x for x in kept.get("segs") or [] if not x["vlans"]]
+        host = lambda x: {a.lower() for a in (x.name, *(x.fqdns or []), *(x.ips or []))}  # noqa: E731
+        vcs = [next((x.name for x in self.w.els.values() if x.kind == "vCenter" and a.lower() in host(x)), a) for a in kept.get("vcs") or []]
+        return {"as": dots("NSX", version(e, "NSX").removeprefix("NSX ")), "st": read_state(e, "nsx"),
+                "a": f"{n_of(len(kept.get('t1s') or []), 'Tier-1 gateway')}, {n_of(len(segs), 'segment')}" if kept else "", "b": f"Works with {words(vcs)}" if vcs else ""}
 
     def cluster(self, e) -> dict:
         """A cluster, with what it opens on (Jerem, 18 December 21:46 and 21:47)."""
@@ -330,7 +339,8 @@ class Look:
     def of(self, e) -> dict:
         """The words of one component."""
         fn = (self.manager if e.kind in ("Prism Central", "Nutanix Central", "vCenter") else self.ndb_server if e.id in self.ndbs else self.kubernetes if e.kind == "Kubernetes"
-              else self.cluster if e.kind in CLUSTERS else self.host if e.kind in HOST_KINDS else self.database if apps.is_db(e) else self.application if apps.is_app(e) else self.other)
+              else self.nsx_manager if e.kind == nsx.KIND else self.cluster if e.kind in CLUSTERS else self.host if e.kind in HOST_KINDS
+              else self.database if apps.is_db(e) else self.application if apps.is_app(e) else self.other)
         return {k: v for k, v in fn(e).items() if v not in ("", [], None)}
 
     def all(self) -> dict:

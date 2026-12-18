@@ -27,7 +27,8 @@ ICONS = ("net", "shield", "cube", "hub", "globe", "group", "db", "disk", "server
 TYPE_MAINS = ["Network", "Compute", "Clusters", "Management", "Services", "Databases", "Storage", "Power"]  # Power (a UPS, a PDU): 2.5a, for the start order
 TYPE_MAIN = {"Network": "Network", "Switch": "Network", "Firewall": "Network", "Node": "Compute", "CVM": "Compute", "Nodes": "Compute", "Server": "Compute",
              "AHV cluster": "Clusters", "VMware cluster": "Clusters", "Proxmox cluster": "Clusters", "Kubernetes": "Clusters", "Prism Central": "Management",
-             "Nutanix Central": "Management", "vCenter": "Management", "DNS service": "Services", "Directory": "Services", "Database service": "Services", "Application": "Services",
+             "Nutanix Central": "Management", "vCenter": "Management", "NSX Manager": "Management", "DNS service": "Services", "Directory": "Services",
+             "Database service": "Services", "Application": "Services",
              "Oracle database": "Databases", "Oracle RAC": "Databases", "SQL Server": "Databases", "PostgreSQL": "Databases", "MySQL": "Databases", "MariaDB": "Databases",
              "MongoDB": "Databases", "Database": "Databases",  # 2.5e: what NDB deploys
              "Storage": "Storage", "Object storage": "Storage", "Backup": "Storage", "Power": "Power"}
@@ -47,6 +48,7 @@ def _folder(id_: str, name: str, parent: str = "", types: tuple = ()) -> dict:
 TREE = [
     _folder("pc", "Prism Central", "", ("Prism Central", "Nutanix Central", "AHV cluster", "Nutanix ESXi cluster", "Nutanix Hyper-V cluster")),
     _folder("vc", "vCenter", "", ("vCenter", "VMware cluster")),
+    _folder("nsx", "NSX", "", ("NSX Manager",)),
     _folder("ndb", "NDB", "", ("Database service",)),
     _folder("k8s", "Kubernetes management", "", ("Kubernetes",)),
     _folder("hyperv", "Microsoft Hyper-V", "", ("Windows failover cluster",)),

@@ -30,6 +30,7 @@ const KIND = {
   'Prism Central': 'mgmt',
   'Nutanix Central': 'mgmt',
   vCenter: 'mgmt',
+  'NSX Manager': 'mgmt',
   'Database service': 'mgmt', // 2.5e: NDB deploys the databases, it is not one; they go on without it
   'Oracle RAC': 'db',
   Kubernetes: 'k8s',
@@ -74,7 +75,16 @@ export function startPlan(list, links, stands, order) {
         mine,
         links.filter((l) => !l.all && ids.has(l.a) && ids.has(l.b)),
       ).steps;
-    const called = key === 'mgmt' && mine.some((c) => c.kind === 'Database service') ? 'Prism Central, vCenter and NDB' : title;
+    const more =
+        key === 'mgmt'
+          ? [
+              ['NSX Manager', 'NSX'],
+              ['Database service', 'NDB'],
+            ]
+              .filter(([k]) => mine.some((c) => c.kind === k))
+              .map(([, name]) => name)
+          : [],
+      called = more.length ? ['Prism Central', 'vCenter', ...more].join(', ').replace(/, ([^,]*)$/, ' and $1') : title; // Prism Central, vCenter, NSX and NDB
     parts.forEach((x, i) => steps.push({ key, title: called + (parts.length > 1 ? ', ' + (i + 1) + ' of ' + parts.length : ''), hint: i ? '' : hint, ids: x }));
   });
   const late = links.filter((l) => !l.all && l.k === 'stop' && rank.get(stage.get(l.b)) > rank.get(stage.get(l.a)));

@@ -19,6 +19,7 @@ import { SecurityView } from './security.js';
 import { VcenterSetup, PortGroupsView } from './vcenter.js';
 import { NdbSetup } from './ndb.js';
 import { NdbPage, ndbChips } from './ndbpage.js';
+import { NsxPage } from './nsxpage.js';
 import { AppPage } from './apppage.js';
 import { ReadLists, VolumeGroups } from './volumes.js';
 import { BusinessView } from './business.js';
@@ -326,6 +327,7 @@ const VER_OF_TYPE = {
   'VMware cluster': ['ESXi'],
   'ESXi host': ['ESXi'],
   vCenter: ['vCenter'],
+  'NSX Manager': ['NSX'], // 2.5e
   'Windows failover cluster': ['Hyper-V'],
   'Proxmox cluster': ['Proxmox VE'],
   'Oracle RAC': ['Oracle Database', 'Oracle Grid Infrastructure'],
@@ -5730,7 +5732,7 @@ const openComp = () => () => {};
 const LOOK = { info: null };
 const lookAgain = (page, give) => {
   if (S.role !== 'Admin') return;
-  const read = (c) => ['prism', 'vc', 'ndb'].map((k) => ((c.meta || {})[k] || {}).at || '').join(),
+  const read = (c) => ['prism', 'vc', 'ndb', 'nsx'].map((k) => ((c.meta || {})[k] || {}).at || '').join(),
     sig = S.elements.map((c) => [c.id, c.name, c.kind, c.env, c.team, c.part, c.deps.length, read(c)].join('|')).join('\n');
   if (sig === page.lookSig) return;
   page.lookSig = sig;
@@ -6611,6 +6613,7 @@ class CompPage extends Base {
     const links = linksOf(list),
       by = new Map(list.map((x) => [x.id, x])),
       isNdb = S.role === 'Admin' && !!(c.meta || {}).ndb,
+      isNsx = S.role === 'Admin' && c.kind === 'NSX Manager',
       isApp = viewOf(S.tree, c.kind) === 'application',
       said = S.role === 'Admin' && this.state.info ? (this.state.info.els || {})[c.id] : null,
       hit = impact(links, c.id),
@@ -6791,6 +6794,8 @@ class CompPage extends Base {
           })
         : null,
       ndbUrl: isNdb ? c.meta.ndb.url : '',
+      nsxOn: isNsx,
+      nsxView: isNsx ? h(NsxPage, { key: 'nsx' + c.id, comp: c, call, go }) : null, // 2.5e: its gateways, its segments, its VLANs
       chips: isNdb ? (this.state.ndbForm && this.state.ndbForm.id === c.id ? ndbChips(this.state.ndbForm.form) : null) : said && said.st ? h(StateChip, { st: said.st, t: BLUE }) : null,
       // 2.5e: the words of the tree: Manages anna and angharad; AOS 7.3, 4 CVMs
       said: !isNdb && !isApp && said ? [said.a, said.b].filter(Boolean).join(' · ') : '',
@@ -7852,9 +7857,11 @@ class CompEdit extends Base {
           ? ['vcenter', this.vcDraft]
           : kind === 'Database service'
             ? ['ndb', this.ndbDraft]
-            : kind === 'Prism Central' || NX_KINDS.includes(kind)
-              ? ['prism', this.prDraft]
-              : ['', null];
+            : kind === 'NSX Manager'
+              ? ['nsx', this.nsxDraft]
+              : kind === 'Prism Central' || NX_KINDS.includes(kind)
+                ? ['prism', this.prDraft]
+                : ['', null];
     if (!body || !body.acc || !/^https:\/\//.test(body.url)) return false;
     toast('Reading ' + this.state.d.name.trim() + '. It can take a few minutes: Running tasks shows how far it is');
     const x = await act('PUT', '/api/components/' + id + '/' + path, body);
@@ -8815,6 +8822,13 @@ class CompEdit extends Base {
           ? this.old
             ? h(NdbSetup, { key: 'ndb-' + this.old.id, comp: this.old, accounts: S.accounts || [], act })
             : h(NdbSetup, { key: 'ndb-new', comp: { fqdns: d.fqdns, ips: d.ips }, accounts: S.accounts || [], act, draft: (x) => (this.ndbDraft = x) })
+          : null,
+      // 2.5e: reading an NSX Manager; the same form
+      nsxBox:
+        S.role === 'Admin' && (this.old ? this.old.kind : d.kind.trim()) === 'NSX Manager'
+          ? this.old
+            ? h(NdbSetup, { key: 'nsx-' + this.old.id, source: 'nsx', comp: S.elements.find((x) => x.id === this.old.id) || this.old, accounts: S.accounts || [], act })
+            : h(NdbSetup, { key: 'nsx-new', source: 'nsx', comp: { fqdns: d.fqdns, ips: d.ips }, accounts: S.accounts || [], act, draft: (x) => (this.nsxDraft = x) })
           : null,
       // 2.4a: reading a vCenter, and its clusters ticked into Components
       vcBox:
@@ -15368,8 +15382,9 @@ function FromPrism() {
   const R = { line: '#ecd9d7', grey: '#6b5552', red: '#b3161f', dark: '#9b1219', pale: '#f8f0ef' };
   if (!d) return null;
   // 2.5a: the floating IPs too. One that goes somewhere else now is not ticked: it changes what is here
-  const rows = d.rows
-      .map((r) => ({ ...r, line: r.cidr + ' · VPC ' + r.vpc + ' · ' + (r.mode === 'nonat' ? 'No-NAT' : 'NAT') + ' · ' + r.pc }))
+  const from = d.nsx ? 'From Prism and NSX' : 'From Prism', // 2.5e: the segments of an NSX Manager too
+    rows = d.rows
+      .map((r) => ({ ...r, line: r.cidr + (r.plat === 'nsx' ? ' · Tier-1 ' : ' · VPC ') + r.vpc + ' · ' + (r.mode === 'nonat' ? 'No-NAT' : 'NAT') + ' · ' + r.pc }))
       .concat((d.fips || []).map((x) => ({ ...x, fip: true, name: x.ext, line: 'floating IP · VPC ' + x.vpc + ' · ' + x.pc }))),
     ticked = (r) => !r.bad && !(r.key in off ? off[r.key] : r.old),
     on = rows.filter(ticked),
@@ -15387,8 +15402,12 @@ function FromPrism() {
     h(
       'div',
       { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 14px' } },
-      h('h2', { id: 'vp-prism', style: { margin: 0, fontSize: 19, fontWeight: 650 } }, rows.length ? 'From Prism: ' + count(rows) + ' to add' : 'From Prism: nothing to add'),
-      h('span', { style: { fontSize: 14, color: R.grey } }, d.err || when || 'No Prism Central read yet: add one in First start, or in Components, with a read-only account.'),
+      h('h2', { id: 'vp-prism', style: { margin: 0, fontSize: 19, fontWeight: 650 } }, from + (rows.length ? ': ' + count(rows) + ' to add' : ': nothing to add')),
+      h(
+        'span',
+        { style: { fontSize: 14, color: R.grey } },
+        d.err || when || 'No Prism Central and no NSX Manager read yet: add one in Components, with a read-only account (a Prism Central in First start too).',
+      ),
     ),
     rows.map((r) =>
       h(
@@ -15440,7 +15459,7 @@ function FromPrism() {
           },
           'Add ' + count(on),
         ),
-        h('span', { style: { fontSize: 14, color: R.grey } }, 'Nothing changes until you add. Nothing is changed in Prism.'),
+        h('span', { style: { fontSize: 14, color: R.grey } }, 'Nothing changes until you add. Nothing is changed in Prism' + (d.nsx ? ' or in NSX.' : '.')),
       ),
     no.length > 0 && h('div', { role: 'alert', style: { color: R.dark, fontSize: 15 } }, 'Not added: ', no.join('; '), '.'),
   );

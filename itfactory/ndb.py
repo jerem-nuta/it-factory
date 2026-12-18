@@ -209,22 +209,22 @@ def wanted(s) -> list[str]:
     return [e.id for e in s.scalars(select(Element)) if ((e.meta or {}).get("ndb") or {}).get("on")]
 
 
-def launch(ids: list[str]) -> None:
-    """Read these NDB servers in the background, one task each."""
+def launch(ids: list[str], kind: str = "ndb", what: str = "NDB", run=None) -> None:
+    """Read these in the background, one task each: the NDB servers, and with their own run the NSX Managers (2.5e)."""
     for i in ids:
-        threading.Thread(target=_bg, args=(i,), daemon=True).start()
+        threading.Thread(target=_bg, args=(i, kind, what, run or run_one), daemon=True).start()
 
 
-def _bg(eid: str) -> None:
+def _bg(eid: str, kind: str, what: str, run) -> None:
     with db.session() as s:
         e = s.get(Element, eid)
         if e is None:
             return
-        tid = tasks.begin(s, "ndb", e.id, f"Read NDB {e.name}", by="automatic scan")
+        tid = tasks.begin(s, kind, e.id, f"Read {what} {e.name}", by="automatic scan")
         s.commit()
         work = tasks.Work(tid)
         try:
-            words = run_one(s, e, "automatic scan")
+            words = run(s, e, "automatic scan")
             s.commit()
             work.end("done", ", ".join(words)[:600])
         except Refused as x:

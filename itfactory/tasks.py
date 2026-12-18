@@ -31,7 +31,7 @@ RELAY_LEASE = dt.timedelta(minutes=95)  # the updater stops a job after 80 minut
 LIVE = ("queued", "running")
 WORDS = {"scan": "Scan", "prism": "Prism reading", "automation": "Automation", "autotest": "Automation test", "deploy": "Cluster deployment",
          "subnetprism": "Create in Prism", "s3": "Export to S3", "update": "Update", "addon": "Add-on", "ha": "Deployment and recovery",
-         "logs": "Logs", "ndb": "NDB reading"}
+         "logs": "Logs", "ndb": "NDB reading", "nsx": "NSX reading"}
 HANDLERS: dict = {}  # kind: fn(row) called once by the server that finds the job lost; registered by each module
 STOPPABLE = {"scan", "prism", "automation", "deploy"}  # the kinds that look at "Stop after this step"
 

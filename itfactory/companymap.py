@@ -41,7 +41,7 @@ HOSTS = ("Node", *prism.HOST_ROLES, "CVM")
 # 2.5a, what goes in a rack. Jerem, 18 December 14:50: "only components physical can placed on a rack. CVM is virtual machine so in this case it
 # stick to a specific node, others vms are mainly on a specific cluster (vmware, proxmox or something else ..)"
 HOST_KINDS = ("Node", "Nodes", *prism.HOST_ROLES)  # always physical, whatever has their address
-ALWAYS_VM = ("Prism Central", "Nutanix Central", "vCenter", "Database service")
+ALWAYS_VM = ("Prism Central", "Nutanix Central", "vCenter", "Database service", "NSX Manager")
 NO_DEVICE = ("Application", "Switch fabric")  # like a cluster: made of other components
 SIDE = 200  # boxes sent on each side of Focus
 ON = 3000  # VMs sent for a cluster in Focus (2.5d)
@@ -69,7 +69,7 @@ def tier(e: Element) -> str:
         return "compute"
     if any(w in k for w in ("storage", "backup", "array", "nas", "object")):
         return "storage"
-    if e.kind in MANAGERS:
+    if e.kind in MANAGERS or e.kind == "NSX Manager":
         return "mgmt"
     return "services"
 
