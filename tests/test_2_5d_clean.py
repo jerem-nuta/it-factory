@@ -92,6 +92,7 @@ def test_a_saved_policy_a_policy_and_a_plan_with_no_vm_are_listed(lab, admin, w)
     items = [{"what": r["what"], "pc": r["pc"], "id": r["id"]} for r in unused(admin)["rows"] if r["name"] in ("app-saved", "app-old", "pp-old", "rp-old")]
     p = look(admin, items=items)
     assert (p["typed"], len(p["steps"]), p["errors"], p["title"]) == ("delete 4", 4, [], "Delete 4 things")
+    assert p["info"]["many"] is True and not any("Enforce" in t for _k, t in p["checks"])  # app-old is in Enforce and secures no VM: it cuts nothing
     x = go(admin, items=items, typed="delete 4")
     assert x["st"] == "done" and [s["state"] for s in x["steps"]] == ["done"] * 4
     assert not there(w, fakepc.P1, "pols", "app-old") and u("rp-old") not in a.plans

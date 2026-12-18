@@ -1557,7 +1557,7 @@ def _del_policy(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
         p.warn(f"On {pc.name}, {n_of(len(alone), 'VM')} will be in no security policy: {words(alone[:8])}{' and others' if len(alone) > 8 else ''}.")
     else:
         p.ok(f"No VM loses its last security policy on {pc.name}")
-    if x.mode == "enforced":
+    if x.mode == "enforced" and vms:
         p.warn("It is in Enforce: what it cuts today will pass.")
     if p.ask(pc, lambda get: prismwrite.read(get, "policy", i)) is not None:
         p.ok(f"{pc.name} answers, and it is still there")

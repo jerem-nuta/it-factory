@@ -237,7 +237,7 @@ def clean(c: Ctx, body: dict) -> Plan:
             out += 1
             continue
         fine += 1
-        p.checks += [x for x in q.checks if x[0] == "warn" or one]
+        p.checks += q.checks if one else [[k, f"{name} on {on}: {t}"] for k, t in q.checks if k == "warn"]
         for st in q.steps:
             p.steps.append(st | {"alone": True, "detail": f"{WHAT[it['what']].capitalize()}. {st['detail']}" if st["do"] == "delete" else st["detail"]})
         p.envs |= q.envs
