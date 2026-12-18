@@ -9,6 +9,9 @@ get() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2-; }
 HOST=$(get ITFACTORY_HOST); HTTP=$(get HTTP_PORT); HTTPS=$(get HTTPS_PORT); HTTP=${HTTP:-80}; HTTPS=${HTTPS:-443}
 KEY=/etc/it-factory/master.key
 CURL=(curl -s --noproxy '*' -m 10 --resolve "$HOST:$HTTPS:127.0.0.1" --resolve "$HOST:$HTTP:127.0.0.1")
+# 2.5c: the version first (Jerem, 18 December 17:25: "still 2.4e"): the code of this folder, then what the app runs
+CODE=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' itfactory/__init__.py 2>/dev/null); TAG=$(git describe --tags 2>/dev/null)
+echo "INFO    IT Factory ${CODE:-?}${TAG:+ ($TAG)} on $(hostname -s)"
 
 VKEY=/etc/it-factory/vault/vault.key
 if [ "$(get ITFACTORY_READONLY)" = 1 ]; then
@@ -59,6 +62,8 @@ for S in $(docker compose ps --services 2>/dev/null); do
   [ "$H" = healthy ] && say "container $S is healthy" ok || say "container $S is healthy" no "${H:-not running}"
 done
 R=$("${CURL[@]}" -k "https://$HOST:$HTTPS/health"); [[ "$R" == *'"ok"'* ]] && say "HTTPS answers, and the database works ($R)" ok || say "HTTPS answers, and the database works" no "$R"
+RUN=$(printf '%s' "$R" | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')
+if [ -n "$RUN" ]; then [ "$RUN" = "$CODE" ] && say "the app runs the version of this folder ($RUN)" ok || say "the app runs the version of this folder" no "it runs $RUN, the folder holds $CODE. Run: sudo docker compose up -d --build"; fi
 R=$("${CURL[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' "http://$HOST:$HTTP/"); [[ "$R" == "308 https://"* ]] && say "HTTP is sent to HTTPS" ok || say "HTTP is sent to HTTPS" no "$R (normal if you chose HTTP in General settings)"
 R=$("${CURL[@]}" -k -o /dev/null -w '%{http_code}' "https://$HOST:$HTTPS/api/state"); [ "$R" = 401 ] && say "nothing is shown without signing in" ok || say "nothing is shown without signing in" no "$R"
 R=$(echo | openssl s_client -connect "127.0.0.1:$HTTPS" -servername "$HOST" 2>/dev/null | openssl x509 -noout -enddate -checkend 1209600 2>/dev/null); [[ "$R" == *"will not expire"* ]] && say "the certificate is valid for more than 14 days" ok || say "the certificate is valid for more than 14 days" no "$R"
