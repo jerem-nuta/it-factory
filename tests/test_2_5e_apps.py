@@ -153,7 +153,7 @@ def test_a_kubernetes_cluster_is_a_component(admin, carol, lab_k8s):  # noqa: F8
     v = admin.get("/api/components/views").json()
     x = v["els"][k["id"]]
     assert k["meta"]["vers"] == [{"product": "Kubernetes", "version": x["as"].rsplit(" · ", 1)[1]}] and k["meta"]["vby"] == {"Kubernetes": "Security"}  # in Versions in use too
-    assert x["as"].startswith("Kubernetes · ") and x["b"].endswith("on anna") and x["st"] == ["ok", "Running"] and all(r["as"] == "Node · VM" for r in x["rows"]) and x["rows"]
+    assert x["as"].startswith("Kubernetes cluster · ") and x["b"].endswith("on anna") and x["st"] == ["ok", "Running"] and all(r["as"] == "Node · VM" for r in x["rows"]) and x["rows"]
     ns = {n["name"]: n for n in v["ns"]}
     assert "kube-system" not in ns and ns["shop"]["a"] == "On nkp-prod" and ns["shop"]["b"] == "Part of no application yet" and ns["shop"]["as"].startswith("Namespace · ")
     with db.session() as s:
@@ -179,6 +179,7 @@ def test_a_management_cluster_and_those_it_deployed(admin, lab_k8s, monkeypatch)
     v = admin.get("/api/components/views").json()["els"]
     boss = k["nkp-mgmt"]["id"]
     assert v[boss]["as"].startswith("Kubernetes management cluster") and v[boss]["a"] == "Manages nkp-dev and nkp-prod" and v[k["nkp-prod"]["id"]]["up"] == boss
+    assert tags("nkp-mgmt") == [] and v[boss]["as"] == "Kubernetes management cluster · 1.31.4"
     f = admin.get("/api/map/focus", params={"ref": f"c:{k['nkp-prod']['id']}"}).json()
     assert [(x["name"], x["why"]) for x in f["over"]] == [("nkp-mgmt", "manages it")]
     # an admin says that nothing manages it: a reading does not put it back
@@ -188,6 +189,40 @@ def test_a_management_cluster_and_those_it_deployed(admin, lab_k8s, monkeypatch)
     assert admin.post(f"/api/security/sources/{sid}/read").status_code == 200
     assert admin.get("/api/components/views").json()["els"][k["nkp-prod"]["id"]]["up"] == ""
     assert admin.put(f"/api/components/{boss}", json={"name": "nkp-mgmt", "kind": "Kubernetes", "mgmt": boss}).status_code == 400
+
+
+def tags(name):
+    with db.session() as s:
+        return (s.scalar(select(Element).where(Element.name == name)).meta or {}).get("tags") or []
+
+
+def test_a_cluster_of_nkp_and_the_namespaces_of_its_platform(admin, carol, lab_k8s, monkeypatch):  # noqa: F811
+    """Its Flux says it (kommander-flux, on the management cluster and on each one it manages). The namespaces of the platform are no application."""
+    d = full_cluster()
+    d["/api/v1/namespaces"] += [{"metadata": {"name": n, "labels": {}}} for n in ("kommander", "kommander-flux", "caren-system", "cert-manager", "default", "web")]
+    d["/apis/cluster.x-k8s.io/v1beta1/clusters"] = capi(("nkp-prod", "nkp-prod-api.lab.test"))
+    monkeypatch.setattr(k8s, "http", Stand(data=d))
+    sid = lab_k8s["sid"]
+    assert admin.post(f"/api/security/sources/{sid}/read").status_code == 200
+    e = made("k8s")["nkp-prod"]
+    v = admin.get("/api/components/views").json()
+    assert v["els"][e["id"]]["as"] == "NKP management cluster · 1.31.4" and tags("nkp-prod") == ["Nutanix", "NKP"]
+    seen = {n["name"] for n in v["ns"]}
+    assert "web" in seen and "shop" in seen and not seen & {"kommander", "kommander-flux", "caren-system", "cert-manager", "default", "kube-system"}
+    assert admin.put("/api/map/k8s/team", json={"id": sid, "ns": "cert-manager", "team": lab_k8s["shop"]}).status_code == 200  # one that a team owns is shown
+    assert "cert-manager" in {n["name"] for n in admin.get("/api/components/views").json()["ns"]}
+
+
+def test_a_database_added_by_hand(admin):
+    pg = {"name": "wiki", "kind": "PostgreSQL", "vers": [{"product": "PostgreSQL", "version": "16.4"}]}
+    srv = admin.post("/api/components", json={"name": "wiki-01", "kind": "Server"}).json()["id"]
+    wiki = admin.post("/api/components", json=pg | {"needs": [{"id": srv, "k": "stop"}]}).json()["id"]
+    rac = admin.post("/api/components", json={"name": "erp", "kind": "Oracle RAC", "vers": [{"product": "Oracle Database", "version": "19.22"}]}).json()["id"]
+    v = admin.get("/api/components/views").json()["els"]
+    assert (v[wiki]["as"], v[wiki]["a"], v[wiki]["b"]) == ("PostgreSQL 16", "Not deployed by NDB", "Added by hand, on wiki-01")
+    assert (v[rac]["as"], v[rac]["b"]) == ("Oracle 19c, RAC", "Added by hand")
+    assert admin.post("/api/components", json={"name": "Wiki app", "kind": "Application", "needs": [{"id": wiki, "k": "stop"}]}).status_code == 200
+    assert admin.get("/api/components/views").json()["els"][wiki]["b"] == "Used by Wiki app"
 
 
 def test_one_that_an_admin_made_is_that_one(admin, monkeypatch):

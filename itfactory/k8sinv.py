@@ -26,10 +26,20 @@ from .prism import UUID
 from .tables import SecSource, Team, now
 
 SYSTEM = {"kube-system", "kube-public", "kube-node-lease"}
+# 2.5e: the namespaces a platform brings with it: they run the cluster, not an application of people. Nutanix Kubernetes Platform has those of
+# Kommander, of Cluster API and of its add-ons; Rancher, OpenShift and Calico have theirs
+PLATFORM = ("kube-", "kommander", "openshift-", "cattle-", "calico-", "fleet-", "tigera-", "ntnx-", "capi-", "capx-", "caren-")
+PLATFORMS = {"cert-manager", "default", "local-path-storage", "metallb", "velero", "gatekeeper", "node-feature-discovery", "git-operator"}
+FLEET = "kommander-flux"  # on the management cluster of NKP and on each cluster it manages: https://docs.d2iq.com/dkp/2.8/application-discovery-commands
 MOST_PODS = 20000
 CNIS = [("cilium", "Cilium"), ("calico-node", "Calico"), ("kube-flannel", "Flannel"), ("antrea-agent", "Antrea"), ("kube-router", "kube-router"),
         ("weave-net", "Weave Net"), ("kube-ovn", "Kube-OVN"), ("ovnkube", "OVN-Kubernetes")]
 WARN = 85  # a node at or above 85 % of its CPU or memory needs someone
+
+
+def own(name: str) -> bool:
+    """2.5e: a namespace of the cluster itself, or of its platform."""
+    return name in SYSTEM or name in PLATFORMS or name.endswith("-system") or name.startswith(PLATFORM)
 
 
 def key(sid: str) -> str:

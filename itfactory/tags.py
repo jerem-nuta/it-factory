@@ -31,8 +31,8 @@ from .core import get_setting, put_setting, record
 from .tables import Element, Server
 
 log = logging.getLogger("itfactory")
-NUTANIX, AHV, ESXI, HYPERV, VMWARE = "Nutanix", "AHV", "ESXi", "Hyper-V", "VMware"
-MAIN = {NUTANIX: "Platforms", AHV: "Platforms", ESXI: "Platforms", HYPERV: "Platforms", VMWARE: "Platforms", "DNS": "Infrastructure", "Directory": "Infrastructure"}
+NUTANIX, AHV, ESXI, HYPERV, VMWARE, NKP = "Nutanix", "AHV", "ESXi", "Hyper-V", "VMware", "NKP"
+MAIN = {NUTANIX: "Platforms", AHV: "Platforms", ESXI: "Platforms", HYPERV: "Platforms", VMWARE: "Platforms", NKP: "Platforms", "DNS": "Infrastructure", "Directory": "Infrastructure"}
 GIVEN = tuple(MAIN)  # each one with the main name it is sorted under
 KIND = {"Prism Central": (NUTANIX,), "Nutanix Central": (NUTANIX,), "AHV cluster": (NUTANIX, AHV), "Nutanix ESXi cluster": (NUTANIX, ESXI),
         "Nutanix Hyper-V cluster": (NUTANIX, HYPERV), "VMware cluster": (ESXI,), "ESXi host": (ESXI,), "Hyper-V host": (HYPERV,), "vCenter": (VMWARE,), "NSX Manager": (VMWARE,),
@@ -47,7 +47,14 @@ def wanted(e: Element, cluster: Element | None) -> list[str]:
         if x is not None and x.kind in KIND and "cluster" in x.kind:
             aos = str(((x.meta or {}).get("vcsrc") or {}).get("storage") or "").startswith("Nutanix")  # a VMware cluster whose storage is AOS
             out += [*KIND[x.kind], *([NUTANIX] if aos else [])]
+    if is_nkp(e):
+        out += [NUTANIX, NKP]
     return [k for k in GIVEN if k in out] + system(e)
+
+
+def is_nkp(e: Element) -> bool:
+    """2.5e: a cluster of Nutanix Kubernetes Platform, as its reading in Security says (apps.from_k8s)."""
+    return e.kind == "Kubernetes" and bool((e.meta or {}).get("nkp"))
 
 
 def system(e: Element) -> list[str]:
@@ -128,7 +135,7 @@ def give(s, els: list[Element], rows: list[Server] = ()) -> dict[str, int]:
     by, names, n = {e.id: e for e in els}, None, {}
     for e in els:
         tagged = list((e.meta or {}).get("tagged") or [])
-        if e.kind not in KIND and e.kind not in PARTS and not tagged and not system(e):
+        if e.kind not in KIND and e.kind not in PARTS and not tagged and not system(e) and not is_nkp(e):
             continue
         up = (by.get(e.part) or s.get(Element, e.part)) if e.part else None
         want = wanted(e, up)

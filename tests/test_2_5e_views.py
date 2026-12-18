@@ -284,8 +284,10 @@ def test_focus_in_the_application_view(lab, admin):  # noqa: F811
     assert [(x["name"], x["why"]) for x in f["over"]] == [("ndb-1", "deployed it"), ("pc-1", "manages anna")]
     assert not {"ndb-1", "pc-1"} & {x.get("name") for x in f["in"] + f["out"]}  # it goes on when they stop: never among what it needs
     assert a["db"]["inside"] == ["shopdb"] and a["db"]["tm"] == "orders_TM" and a["db"]["sla"] == "Gold"
+    assert [(x["cpu"], x["mem"] >> 30) for x in a["parts"]] == [(2, 4), (1, 1)]
     # who needs it: shop says it, and the traffic of the last day says web-01 (app-01 and other-01 are its DB servers)
     assert {(x["name"], bool(x.get("flow"))) for x in a["users"]} >= {("shop", False)}
+    assert next(x["vms"] for x in a["users"] if x["name"] == "shop") == 1
     f = admin.get("/api/map/focus", params={"ref": f"c:{lab['shop']}"}).json()["app"]
     assert f["partsName"] == "Its VMs" and [x["name"] for x in f["parts"]] == ["app-01"] and [x["name"] for x in f["needs"]] == ["orders"]
     assert "app" not in admin.get("/api/map/focus", params={"ref": f"c:{lab['anna']}"}).json()

@@ -3,7 +3,7 @@
 // dashed frame: it goes on when they stop. The regions, the sites and the racks are in the Management view, as before.
 import React from 'react';
 import { dbNames } from './ndb.js';
-import { Box, Side, Wires, iconOf, keyOf, mapIcon } from './world.js';
+import { Box, Side, Wires, iconOf, keyOf, mapIcon, size } from './world.js';
 
 const h = React.createElement;
 const FIND = 24; // more boxes than this: a field to find one
@@ -133,7 +133,7 @@ export const Built = ({ d, go }) =>
     ),
   );
 
-const vmSay = (b) => (b.kind === 'VM' ? line('VM', b.on && 'on ' + b.on, (b.os || []).slice(-1)[0], b.power === 'OFF' && 'off') : undefined);
+const vmSay = (b) => (b.kind === 'VM' ? line('VM' + (b.on ? ' on ' + b.on : ''), b.cpu && b.mem && b.cpu + ' vCPU, ' + size(b.mem), b.power === 'OFF' && 'off') : undefined);
 
 export function AppFocus({ d, go, by: chosen, onlyMe, openComp }) {
   const root = React.useRef(null),

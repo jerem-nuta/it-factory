@@ -318,6 +318,9 @@ def from_k8s(s, source: SecSource, who: str = "automatic scan", ip: str = "") ->
         m.said("Component added", x.name, "Kubernetes, read in Security")
         out.append(f"{x.name} added to Components")
     put_setting(s, K8S, {"ids": sorted({*(offered.get("ids") or []), source.id})[-2000:]})
+    nkp = any(n.get("name") == k8sinv.FLEET for n in inv.get("namespaces") or [])
+    if x is not None and inv.get("namespaces") and nkp != bool((x.meta or {}).get("nkp")):  # a cluster of Nutanix Kubernetes Platform: its words and its categories
+        x.meta = {k: v for k, v in (x.meta or {}).items() if k != "nkp"} | ({"nkp": True} if nkp else {})
     if x is not None and inv.get("version"):
         from .prism import _set
         _set(x, {"Kubernetes": (inv["version"], None)}, inv.get("at", ""), by="Security")

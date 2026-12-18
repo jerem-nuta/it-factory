@@ -6043,6 +6043,7 @@ class DepMap extends Base {
         ['run', 'Where it runs'],
         ['need', 'What it needs'],
         ['talk', 'VM traffic'],
+        ['order', 'Start order'], // 2.5e: beside them, as in the validated picture
       ].map(([id, n]) => ({ name: n, on: view === id, bg: view === id ? '#ffffff' : 'transparent', fw: view === id ? 600 : 500, pick: () => set({ mapView: id }) })),
       oldView: !isNew,
       v22: isNew,
@@ -6082,7 +6083,6 @@ class DepMap extends Base {
         ['map', 'Map'],
         ['tree', 'Tree'],
         ['list', 'List'],
-        ['order', 'Start order'],
       ].map(([id, n]) => ({ name: n, on: view === id, bg: view === id ? '#ffffff' : 'transparent', fw: view === id ? 600 : 500, pick: () => set({ mapView: id }) })),
       // 2.1: Nutanix Central, Prism Centrals by region, vCenters, clusters, others by type, fabrics; then a Prism Central, a cluster, a CVM
       vLevels: view === 'levels' && list.length > 0,

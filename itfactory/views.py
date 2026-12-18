@@ -233,9 +233,10 @@ class Look:
         """A Kubernetes cluster: what it manages, its nodes."""
         mine = sorted((x.name for x in self.down.get(e.id, []) if x.kind == "Kubernetes"), key=str.lower)
         src, inv = self.k8s.get(apps.k8s_source(e), (None, {}))
-        x: dict = {"as": dots("Kubernetes management cluster" if mine or inv.get("capi") else "Kubernetes", inv.get("version", "")), "a": f"Manages {words(mine)}" if mine else ""}
+        called = "NKP" if (e.meta or {}).get("nkp") else "Kubernetes"
+        x: dict = {"as": dots(f"{called} management cluster" if mine or inv.get("capi") else f"{called} cluster", inv.get("version", "")), "a": f"Manages {words(mine)}" if mine else ""}
         if src is None:
-            return x | {"as": "Kubernetes", "st": env_of(e.env)}
+            return x | {"as": dots(x["as"], version(e, "Kubernetes").removeprefix("Kubernetes ")), "st": env_of(e.env)}
         _site, vm = k8sinv.place(self.w, src, inv)
         nodes = inv.get("nodes") or []
         on = sorted({cl.name for hit in vm.values() if hit for cl in (hit[0],)})
@@ -260,8 +261,12 @@ class Look:
         """A database: who deployed it, its DB servers, who uses it."""
         src, users = apps.src(e), sorted({u.name for u in self.users.get(e.id, [])}, key=str.lower)
         x = {"as": e.kind, "st": env_of(e.env), "b": f"Used by {words(users)}" if users else "Used by nobody yet"}
-        if not src.get("ndb"):
-            return x | {"a": "Not deployed by NDB"}
+        if not src.get("ndb"):  # added by hand: its version and what it runs on, as the admin said them
+            eng = next((k for k, kind in apps.ENGINES.items() if e.kind == kind), "Oracle" if e.kind == "Oracle RAC" else "")
+            ver = version(e, "Oracle Database" if eng == "Oracle" else eng).rpartition(" ")[2] if eng else ""
+            on = sorted({y.name for y in self.needs.get(e.id, []) if not apps.is_db(y)}, key=str.lower)
+            return x | {"as": f"{eng} {ndb.release(eng, ver)}".strip() + (", RAC" if e.kind == "Oracle RAC" else "") if eng else e.kind, "a": "Not deployed by NDB",
+                        "b": x["b"] if users else "Added by hand" + (f", on {words(on)}" if on else "")}
         if src["ndb"] not in self.ndbs:
             return x | {"a": "Its NDB is not in Components any more", "st": [WARN, "Gone"]}
         by, _kept = self.ndbs[src["ndb"]]
@@ -297,7 +302,7 @@ class Look:
                 "rows": self.rows(refs, "VM"), "els": [x.id for x in sorted(dbs, key=lambda x: x.name.lower())], "ns": [n["key"] for n in ns]}
 
     def namespaces(self) -> list[dict]:
-        """The namespaces of every Kubernetes cluster that Security reads, but the cluster's own."""
+        """The namespaces of every Kubernetes cluster that Security reads, but those of the cluster and of its platform (k8sinv.own): the map has them all."""
         named = {x.name.lower(): x for x in self.w.els.values() if apps.is_app(x)} | {str(apps.src(x)["app"]).lower(): x for x in self.w.els.values() if apps.src(x).get("app")}
         comp = {apps.k8s_source(x): x for x in self.w.els.values() if x.kind == "Kubernetes" and apps.k8s_source(x)}
         out = []
@@ -310,10 +315,10 @@ class Look:
             teams, over = k8sinv.ns_teams(self.s, sid, inv, self.w.teams), comp.get(sid)
             for x in inv.get("namespaces") or []:
                 name, labels = x["name"], {k: str(v) for k, v in (x.get("labels") or {}).items()}
-                if name in k8sinv.SYSTEM:
-                    continue
                 said = next((t for t in (labels.get("app.kubernetes.io/part-of"), labels.get("apptype"), name, name.rpartition("-")[0]) if t and t.lower() in named), "")
                 app, mine = named.get(said.lower()), runs.get(name, {})
+                if k8sinv.own(name) and app is None and not teams.get(name):
+                    continue
                 env = next((v.capitalize() for k in ("environment", "env") if (v := labels.get(k))), "") or (over.env if over is not None else "")
                 wls = [{"key": f"k:{sid}:{name}:{kind}:{wl}", "name": wl, "as": k8s.KIND_WORDS.get(kind, "Workload"), "a": n_of(n, "pod") if up == n else f"{up} of {n_of(n, 'pod')} running",
                         "st": [OK, "Running"] if up == n else [WARN, "Not all running"] if up else [BAD, "Not running"]} for (kind, wl), (n, up) in sorted(mine.items(), key=lambda y: y[0][1])]
@@ -451,6 +456,9 @@ def around(w: World, e, ins: list[dict], outs: list[dict]) -> dict:
     on = list({x.id: x for x in (*on, *(w.vms[r][0] for r in refs))}.values())
     db = apps.is_db(e)
     parts = [w.vm_box(*w.vms[r], "DB server" if db else "") for r in sorted(refs, key=lambda r: w.vms[r][1]["n"].lower())]
+    for x in parts:  # its size, as the page of the VM says it
+        if x.get("ref"):
+            x["cpu"], x["mem"] = w.vms[x["ref"]][1].get("cpu"), w.vms[x["ref"]][1].get("mem")
     if w.admin:
         parts += [{"ref": "", "name": v.get("name") or "DB server", "kind": "DB server", "health": "ok", "notes": ["no VM found"]} for ref, v in servers(w, e) if not ref]
     needs = merge_locked(w.needs(e, {x.id for x in on}))
@@ -480,6 +488,10 @@ def around(w: World, e, ins: list[dict], outs: list[dict]) -> dict:
         else:
             was["ports"] = list(dict.fromkeys([*(was.get("ports") or []), *(x.get("ports") or [])]))
             was["n"], was["blocked"] = was.get("n", 0) + x.get("n", 0), was.get("blocked", 0) + x.get("blocked", 0)
+    for x in users.values():  # an application, with how many VMs it has here
+        y = w.els.get(x.get("ref", "")[2:]) if x.get("ref", "").startswith("c:") else None
+        if y is not None and apps.is_app(y) and (n := sum(1 for r in vms_of(w, y) if w.vm_mine(w.vms[r][1]))):
+            x["vms"] = n
     return {"on": merge_locked([w.cluster_box(x) for x in sorted(on, key=lambda x: x.name.lower())]), "parts": merge_locked(parts), "partsName": "DB servers" if db else "Its VMs",
             "needs": needs, "users": list(users.values()), "db": described(w, e) if db and w.el_mine(e) else None,
             "ns": [] if db else [n | {"rows": []} for n in _spaces(w.c, w) if n["appId"] == e.id]}

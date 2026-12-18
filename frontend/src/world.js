@@ -1763,4 +1763,4 @@ export function WorldMap({ call, admin, nav, setNav, openVm, openCl, openComp })
   );
 }
 // 2.4a: the Security map draws its lines the same way, with the same colours (src/security.js)
-export { Wires, icon as mapIcon, theme0, bar as mapBar };
+export { Wires, icon as mapIcon, theme0, bar as mapBar, size };
