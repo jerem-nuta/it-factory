@@ -24,7 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from .. import access, automation, config, net
-from ..core import Ctx, Stop, admin, client_ip, get_setting, signed_in
+from ..core import Ctx, Stop, admin, client_ip, get_setting, record, signed_in
 from ..net import Refused
 from ..tables import Demand, DemandForm, Element, GroupRight, Project, Server, Subnet, Team, now
 
@@ -655,6 +655,13 @@ def done(demand_id: str, body: Reason, c: Ctx = Depends(signed_in)):
     return c.done()
 
 
+def answered(s, d: Demand, who: str, who_name: str, text: str) -> None:
+    """2.5a: IT operations wrote what the demand asks for: it is done, by the admin who wrote it."""
+    d.st, d.taker, d.reason, d.changed = "done", who, text[:1000], now()
+    d.log = json.dumps((_history(d) + [[now().isoformat(timespec="seconds"), who_name or who, f"Done: {text}"[:1000], "event"]])[-MAX_LOG:])
+    record(s, who, "", "IT demand done", f"{label(d)} {d.form_name}", text)
+
+
 @router.post("/demands/{demand_id}/cancel")
 def cancel(demand_id: str, c: Ctx = Depends(signed_in)):
     """Cancel: POST /api/demands/{demand_id}/cancel. Anyone signed in.
@@ -859,7 +866,7 @@ def everything(c: Ctx) -> dict:
                     "team": d.tname, "st": d.st, "mgrName": access.name_of(s, d.mgr, names) if d.mgr else "", "takerName": access.name_of(s, d.taker, names) if d.taker else "",
                     "reason": d.reason, "log": _history(d), "at": access.ms(d.at), "changed": access.ms(d.changed),
                     "mine": d.who == c.me, "canApprove": can_approve(c, d), "canWork": can_work(c, d) and d.st in ("todo", "doing"),
-                    "myTeam": bool(d.team) and d.team in mine_teams, "ask": d.ask or None, "canTeam": can_work(c, d)} | _automation_view(c, d))
+                    "myTeam": bool(d.team) and d.team in mine_teams, "ask": ({"op": d.ask["op"]} if (d.ask or {}).get("op") else d.ask) or None, "canTeam": can_work(c, d)} | _automation_view(c, d))
     res = {"forms": offered, "list": out}
     if c.is_admin:
         counts = dict(s.execute(select(Demand.form_id, func.count()).group_by(Demand.form_id)).all())

@@ -175,7 +175,7 @@ def test_storage_kinds():
 def test_the_web_services_api_missing_keeps_what_rest_gave(admin, vc):
     vc["wsErr"] = "pyVmomi is not installed here: the VLANs, switches and uplinks were not read (pyvmomi 8.0.3 in the PyPI mirror, then update)."
     vid, r = setup(admin)
-    assert r["ok"] and r["lines"][:2] == ["2 cluster(s)", "4 host(s)"] and r["lines"][-1].startswith("pyVmomi is not installed here")
+    assert r["ok"] and r["lines"][:2] == ["2 cluster(s)", "4 host(s)"] and any(x.startswith("pyVmomi is not installed here") for x in r["lines"])
     look = admin.post(f"/api/components/{vid}/vcenter/clusters").json()["clusters"]
     prod = next(x for x in look if x["name"] == "vsphere-prod")
     assert prod["storage"] == "" and prod["state"] == "new"

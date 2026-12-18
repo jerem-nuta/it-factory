@@ -28,12 +28,18 @@ const btn = (label, onClick, o = {}) =>
     label,
   );
 
-export function NdbSetup({ comp, accounts, act }) {
+// draft: an NDB server that is not saved yet (2.5a, New component)
+export function NdbSetup({ comp, accounts, act, draft }) {
   const cfg = (comp.meta || {}).ndb || {};
   const [f, setF] = React.useState({ url: cfg.url || '', acc: cfg.acc || '', on: cfg.on !== false });
   const [busy, setBusy] = React.useState(false);
   const [res, setRes] = React.useState(null);
   const accs = accounts.filter((a) => !a.approval && (a.has || []).length);
+  const at = (comp.fqdns || [])[0] || (comp.ips || [])[0],
+    url = f.url || (draft && at ? 'https://' + at : '');
+  React.useEffect(() => {
+    if (draft) draft({ url: url.trim(), acc: f.acc, on: f.on });
+  }, [url, f.acc, f.on]);
   const run = async (method, path, body) => {
     setBusy(true);
     const r = await act(method, path, body);
@@ -47,7 +53,7 @@ export function NdbSetup({ comp, accounts, act }) {
     h(
       'p',
       { style: { margin: 0, color: C.grey, maxWidth: '80ch' } },
-      'When this component is an NDB server, IT Factory reads its databases, DB servers, time machines and networks with a read-only account (GET only). They show on the map, on the pages of the DB server VMs and of the subnets, and its IP pools count as used.',
+      'IT Factory reads its databases, DB servers, time machines and networks with a read-only account (GET only). They show on the map, on the pages of the DB server VMs and of the subnets, and its IP pools count as used.',
     ),
     h(
       'div',
@@ -56,7 +62,7 @@ export function NdbSetup({ comp, accounts, act }) {
         'label',
         { style: { display: 'flex', flexDirection: 'column', gap: 4, color: C.grey, fontSize: 14 } },
         'Address of NDB',
-        h('input', { value: f.url, placeholder: 'https://ndb.emeagso2026.local', onChange: (e) => setF({ ...f, url: e.target.value }), style: input({ width: 320 }) }),
+        h('input', { value: url, placeholder: 'https://ndb.emeagso2026.local', onChange: (e) => setF({ ...f, url: e.target.value }), style: input({ width: 320 }) }),
       ),
       h(
         'label',
@@ -75,16 +81,22 @@ export function NdbSetup({ comp, accounts, act }) {
         'Read at each automatic scan',
       ),
     ),
-    h(
-      'div',
-      { style: { display: 'flex', flexWrap: 'wrap', gap: 10 } },
-      btn('Save and read now', () => run('PUT', '/api/components/' + comp.id + '/ndb', { url: f.url.trim(), acc: f.acc, on: f.on }), {
-        primary: true,
-        disabled: busy || !/^https:\/\//.test(f.url.trim()) || !f.acc,
-      }),
-      cfg.url ? btn('Read now', () => run('POST', '/api/components/' + comp.id + '/ndb/read'), { disabled: busy }) : null,
-      cfg.url ? btn('Stop reading NDB', () => run('DELETE', '/api/components/' + comp.id + '/ndb'), { disabled: busy }) : null,
-    ),
+    draft
+      ? h(
+          'p',
+          { style: { margin: 0, fontWeight: 600 } },
+          f.acc ? 'It is read when you press Save component.' : 'Choose an account, and it is read when you press Save component. Or leave it, and come back here later.',
+        )
+      : h(
+          'div',
+          { style: { display: 'flex', flexWrap: 'wrap', gap: 10 } },
+          btn('Save and read now', () => run('PUT', '/api/components/' + comp.id + '/ndb', { url: f.url.trim(), acc: f.acc, on: f.on }), {
+            primary: true,
+            disabled: busy || !/^https:\/\//.test(f.url.trim()) || !f.acc,
+          }),
+          cfg.url ? btn('Read now', () => run('POST', '/api/components/' + comp.id + '/ndb/read'), { disabled: busy }) : null,
+          cfg.url ? btn('Stop reading NDB', () => run('DELETE', '/api/components/' + comp.id + '/ndb'), { disabled: busy }) : null,
+        ),
     busy ? h('p', { role: 'status', style: { margin: 0, color: C.grey } }, 'Reading NDB…') : null,
     res && res.error ? h('p', { role: 'alert', style: { margin: 0, color: C.red } }, res.error) : null,
     cfg.at ? h('p', { style: { margin: 0, color: cfg.err ? C.red : C.grey } }, cfg.err ? 'Last try: ' + cfg.err : 'Last read: ' + (cfg.seen || 'nothing')) : null,

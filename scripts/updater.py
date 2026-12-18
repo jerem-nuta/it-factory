@@ -28,6 +28,7 @@ CONF = os.environ.get("ITFACTORY_UPDATER_CONF", "/etc/it-factory/updater.conf")
 VERSION = "3"  # 2: add-ons (2.2); 3: Deployment and recovery (2.3b)
 ID = re.compile(r"^[a-f0-9]{16}$")
 TAG = re.compile(r"^refs/tags/(release-([0-9]+\.[0-9]+[a-z]?))$")
+PLAIN = re.compile(r"^refs/tags/v([0-9]+\.[0-9]+[a-z]?)$")  # a version that is not signed
 # 2.2: the add-ons an admin turns on and off in Administration, Add-ons. Nothing else is ever run for them.
 ADDONS = {
     ("flows", "on"): ["bash", "scripts/setup-flows.sh"],
@@ -368,6 +369,11 @@ def check(job: str) -> dict:
     size = os.path.getsize(bundle) if os.path.exists(bundle) else 0
     heads = git("bundle", "list-heads", bundle, check=False) if size else None
     tags = [m for m in (TAG.match(line.split()[-1]) for line in (heads.stdout.splitlines() if heads and not heads.returncode else []) if line.split()) if m]
+    plain = [m[1] for m in (PLAIN.match(line.split()[-1]) for line in (heads.stdout.splitlines() if heads and not heads.returncode else []) if line.split()) if m]
+    if not tags and len(plain) == 1:  # 2.5a: the .update file, as it was sent
+        add(False, f"This is {plain[0]}, not signed yet", f"On your PC, in your it-factory folder: bash scripts/sign-update.sh it-factory-{plain[0]}.update (with its folder). "
+            f"Then upload the file it makes, it-factory-{plain[0]}-signed.bundle. Nothing was changed.")
+        return rest("It continues from the version in use", "Signed by an allowed key", "Version")
     if not add(len(tags) == 1, "It is an IT Factory update" if len(tags) == 1 else "It is not an IT Factory update",
                f"{size // 1024 or 1} KB" if len(tags) == 1 else "It must be a file made by scripts/sign-update.sh. Nothing was changed."):
         return rest("It continues from the version in use", "Signed by an allowed key", "Version")

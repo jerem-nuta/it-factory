@@ -193,7 +193,9 @@ def test_a_user_asks_another_admin_approves_and_it_is_written(admin, carol, pris
     assert r.status_code == 200, r.text
     rid = r.json()["request"]
     req = next(x for x in r.json()["dr"]["mine"]["requests"] if x["id"] == rid)
-    assert req["st"] == "wait" and [s["what"] for s in req["steps"]] == ["Create the recovery plan"]  # the category is there, the subnet and its test subnet too
+    # the subnet and its test subnet are there; since 2.5a, each stage gets a category of its own: AppType: WebShop stays for the security policies
+    assert req["st"] == "wait" and [s["what"] for s in req["steps"]] == ["Create the category of each stage", "Give each VM its stage", "Create the recovery plan"]
+    assert "RecoveryPlan: rp-shop db, then RecoveryPlan: rp-shop web, 2 stages" in req["steps"][2]["detail"]
     assert "admin" not in r.json()["dr"] or r.json()["dr"]["admin"] is False
     assert not fake.calls  # nothing written before the approval
     r = admin.post(f"/api/dr/requests/{rid}/approve")
@@ -202,7 +204,7 @@ def test_a_user_asks_another_admin_approves_and_it_is_written(admin, carol, pris
     assert req["st"] == "written"
     new = next(v for k, v in fake.plans.items() if v["spec"]["name"] == "rp-shop")["spec"]["resources"]
     assert [x["stage_work"]["recover_entities"]["entity_info_list"] for x in new["stage_list"]] == [
-        [{"categories": {"AppType": "WebShop", "AppTier": "db"}}], [{"categories": {"AppType": "WebShop", "AppTier": "web"}}]]  # db first, web last
+        [{"categories": {"RecoveryPlan": "rp-shop db"}}], [{"categories": {"RecoveryPlan": "rp-shop web"}}]]  # db first, web last, never two categories in one stage
     assert new["parameters"]["availability_zone_list"] == [{"availability_zone_url": "pc1-uuid", "cluster_reference_list": [{"kind": "cluster", "uuid": "anna-uuid"}]},
                                                            {"availability_zone_url": "pc2-uuid", "cluster_reference_list": [{"kind": "cluster", "uuid": "bertha-uuid"}]}]
     assert new["parameters"]["network_mapping_list"][0]["availability_zone_network_mapping_list"][1] == {

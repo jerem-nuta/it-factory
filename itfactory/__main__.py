@@ -408,6 +408,12 @@ def version_check(a) -> None:
         sys.exit(3)
 
 
+def prism_check(_):
+    """2.5a: each Prism Central answers for every address IT operations uses. It reads only."""
+    from . import prismcheck
+    prismcheck.main()
+
+
 def main():
     p = argparse.ArgumentParser(prog="itfactory", description=f"IT Factory {__version__}")
     sub = p.add_subparsers(required=True, metavar="command")
@@ -435,6 +441,7 @@ def main():
     x.add_argument("new_key_file")
     add("host", host, "print the address of IT Factory, as General settings has it")
     add("healthcheck", healthcheck, "used by Docker")
+    add("prism-check", prism_check, "2.5a: ask each Prism Central what IT operations needs; reads only, prints no name")
     x = add("standby-note", standby_note, "used by scripts/standby.sh: keep what happened to the last copy sent to the standby server")
     x.add_argument("--ok", action="store_true")
     x.add_argument("--to", default="")

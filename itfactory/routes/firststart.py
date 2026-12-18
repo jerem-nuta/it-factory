@@ -4,7 +4,8 @@ It takes a new IT Factory through what it needs, in order: the certificate autho
 certificate, DNS namespaces, the directory and its groups, the maintenance admins, the Prism Centrals and vCenters with
 their accounts, Environments, then backups and copies. Each step reads what is there already, so the assistant can stop
 and go on later; each one opens the page that does it. Prism Central and vCenter have a short form here, which writes
-through the usual routes (a vault account, a component, its Environments row, the Prism reading).
+through the usual routes (a vault account, a component, its Environments row, its reading). From 2.5a, the reading adds what it finds
+(adds.py): the clusters, their nodes and CVMs or ESXi hosts, the switches, the subnets.
 
 Shown to admins after sign-in until it is hidden (setting "firststart"). Activity is the one of each route used.
 """
@@ -16,14 +17,15 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from .. import config, crypto, net, prism, web
+from .. import config, crypto, itops, net, prism, vcenter, web
 from ..core import Ctx, Stop, admin, general, get_setting, maint_group, put_setting
 from ..tables import Account, AccountPassword, AccountServer, Directory, Element, GroupRight, LocalAccount, Server, new_id
 from . import components, vault
+from . import vcenter as vcenters
 
 router = APIRouter()
 SETTING = "firststart"  # {"hidden": bool, "skipped": [step ids], "by": who hid it}
-OPTIONAL = ("vcenter", "extras")  # steps that may stay undone
+OPTIONAL = ("vcenter", "itops", "extras")  # steps that may stay undone
 FQDN = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*$")
 
 
@@ -37,9 +39,9 @@ def _listed(s, x: Element) -> bool:
     return bool(names) and bool(s.scalar(select(func.count()).select_from(Server).where(func.lower(Server.f).in_(names))))
 
 
-def _prism_state(x: Element) -> tuple[str, str]:
-    """Where the reading of a Prism Central stands: (state, words)."""
-    p = (x.meta or {}).get("prism") or {}
+def _read_state(x: Element) -> tuple[str, str]:
+    """Where the reading of a Prism Central, or of a vCenter (2.5a), stands: (state, words)."""
+    p = (x.meta or {}).get("vc" if x.kind == "vCenter" else "prism") or {}
     if not p.get("url"):
         return "todo", "no account to read it yet"
     if p.get("err"):
@@ -47,6 +49,10 @@ def _prism_state(x: Element) -> tuple[str, str]:
     if p.get("at"):
         return "ok", "read"  # the page adds when, in the time of the browser
     return "todo", "not read yet"
+
+
+def _list(xs: list[Element], part: str) -> list[dict]:
+    return [{"id": x.id, "name": x.name, "state": _read_state(x)[0], "words": _read_state(x)[1], "at": str(((x.meta or {}).get(part) or {}).get("at") or "")} for x in xs]
 
 
 def steps(c: Ctx) -> list[dict]:
@@ -59,9 +65,11 @@ def steps(c: Ctx) -> list[dict]:
     rights = dict(s.execute(select(GroupRight.right, func.count()).group_by(GroupRight.right)).all())
     mg, locals_ = maint_group(s), s.scalar(select(func.count()).select_from(LocalAccount)) or 0
     pcs, vcs = _of(s, "Prism Central"), _of(s, "vCenter")
-    read = [x for x in pcs if _prism_state(x)[0] == "ok"]
+    read = [x for x in pcs if _read_state(x)[0] == "ok"]
     unlisted = [x.name for x in pcs + vcs if not _listed(s, x)]
     s3, syslog, flows = get_setting(s, "s3"), get_setting(s, "syslog"), get_setting(s, "flows")
+    acc = itops.account(s)
+    writes = (s.get(Account, acc).name if s.get(Account, acc) else "") if acc else ""
     return [
         {"id": "cas", "title": "Certificate authorities of the lab", "page": "CertAdmin",
          "why": "Publish your root CA and sub CA, so that IT Factory trusts your directory, your Prism Centrals and your vCenters.",
@@ -81,19 +89,22 @@ def steps(c: Ctx) -> list[dict]:
          "why": "The directory group of the maintenance admins (with a phone code), and a named local account for you, for when the directory is down.",
          "done": bool(mg), "now": (f"group {mg['name']}" if mg else "no group yet") + f", {locals_} named local account{'' if locals_ == 1 else 's'}"},
         {"id": "prism", "title": "Prism Centrals", "form": "prism",
-         "why": "Each Prism Central with a read-only account: IT Factory reads its clusters, hosts, VMs, subnets and versions.",
-         "done": bool(read), "now": "; ".join(f"{x.name}: {_prism_state(x)[1]}" for x in pcs) or "none yet",
-         "list": [{"id": x.id, "name": x.name, "state": _prism_state(x)[0], "words": _prism_state(x)[1], "at": str(((x.meta or {}).get("prism") or {}).get("at") or "")}
-                  for x in pcs]},
+         "why": "Each Prism Central with a read-only account. IT Factory reads it, then adds what it finds: its clusters, nodes, CVMs, switches and subnets. "
+                "Its VMs, policies and recovery plans show on their own pages.",
+         "done": bool(read), "now": "; ".join(f"{x.name}: {_read_state(x)[1]}" for x in pcs) or "none yet",
+         "list": _list(pcs, "prism")},
         {"id": "vcenter", "title": "vCenters", "form": "vcenter", "optional": True,
-         "why": "Each vCenter, with the account to sign in to it, kept in the vault. Leave it when there is no VMware.",
-         "done": bool(vcs), "now": ", ".join(x.name for x in vcs) or "none yet", "list": [{"id": x.id, "name": x.name} for x in vcs]},
+         "why": "Each vCenter with a read-only account. IT Factory reads it, then adds what it finds: its clusters, ESXi hosts, switches and subnets. Leave it when there is no VMware.",
+         "done": any(_read_state(x)[0] == "ok" for x in vcs), "now": "; ".join(f"{x.name}: {_read_state(x)[1]}" for x in vcs) or "none yet", "list": _list(vcs, "vc")},
         {"id": "env", "title": "Environments", "action": "env",
          "why": "A row in Environments for each Prism Central and vCenter, so that their accounts open from there.",
          "done": bool(pcs) and not unlisted, "now": ("not listed yet: " + ", ".join(unlisted)) if unlisted else ("all listed" if pcs else "add a Prism Central first")},
         {"id": "backup", "title": "Backups and copies", "page": "Replication", "maint": True,
          "why": "The nightly backup runs on the server (DEPLOYMENT.md, step 9). Here: the encrypted export to Nutanix Objects, off the server.",
          "done": bool(s3.get("on")), "now": "export to " + s3.get("bucket", "") if s3.get("on") else "no export to S3 yet"},
+        {"id": "itops", "title": "IT operations", "page": "Operations", "optional": True,  # 2.5a
+         "why": "The vault account that may change your Prism Centrals: subnets, containers, policies and plans, each step shown before it is written.",
+         "done": bool(writes), "now": f"writes with {writes}" if writes else "no account that writes yet"},
         {"id": "extras", "title": "Syslog and Flow logs", "page": "Monitoring", "page2": "Addons", "optional": True,
          "why": "Activity sent to your syslog server, and the Flow logs of each Prism Central for VM traffic.",
          "done": bool(syslog.get("on")) or bool(flows.get("allow")),
@@ -158,6 +169,7 @@ class PlaceIn(BaseModel):
     env: str = Field("", max_length=40)
     login: str = Field(min_length=1, max_length=256)
     password: str = Field(min_length=1, max_length=1000)
+    add: bool = True  # 2.5a: add what the readings find
 
 
 def _check(body: PlaceIn, what: str) -> tuple[str, str, str]:
@@ -228,7 +240,7 @@ def add_prism(body: PlaceIn, c: Ctx = Depends(admin)):
     a = _account(c, login, body.password, f"Read-only, to read {fqdn} (First start)")
     x = _component(c, "Prism Central", fqdn, ip, body.region, body.env)
     _link(c, a, x)
-    out = components.set_prism(x.id, components.PrismIn(url=url, acc=a.id, env="", on=True), c)
+    out = components.set_prism(x.id, components.PrismIn(url=url, acc=a.id, env="", on=True, add=body.add), c)
     return {**view(c), "ok": out.get("ok", False), "lines": out.get("lines") or [], "error": out.get("error", ""), "id": x.id}
 
 
@@ -236,13 +248,20 @@ def add_prism(body: PlaceIn, c: Ctx = Depends(admin)):
 def add_vcenter(body: PlaceIn, c: Ctx = Depends(admin)):
     """Add a vCenter: POST /api/first-start/vcenter. Admins only.
 
-    Its account goes in the vault (admins only), linked to its row in Environments. IT Factory does not read vCenter yet.
+    Opened first with the account typed, so that nothing is written when it does not open. Then: the account in the vault (admins only),
+    the component with its Environments row, its reading set and done, as Administration, Components does (2.5a; not read here before).
     """
     fqdn, ip, login = _check(body, "vCenter")
-    a = _account(c, login, body.password, f"To sign in to {fqdn} (First start)")
+    url = f"https://{fqdn}"
+    try:
+        vcenter.check(url, login, body.password, web.published_cas(c.s))
+    except net.Refused as e:
+        raise Stop(400, f"{fqdn} did not open with this account: {e}") from None
+    a = _account(c, login, body.password, f"Read-only, to read {fqdn} (First start)")
     x = _component(c, "vCenter", fqdn, ip, "", body.env)
     _link(c, a, x)
-    return {**view(c), "ok": True, "id": x.id}
+    out = vcenters.set_vcenter(x.id, vcenters.VcIn(url=url, acc=a.id, env="", on=True, add=body.add), c)
+    return {**view(c), "ok": out.get("ok", False), "lines": out.get("lines") or [], "error": out.get("error", ""), "id": x.id}
 
 
 @router.post("/api/first-start/environments")

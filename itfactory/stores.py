@@ -77,19 +77,24 @@ def backups(c: Ctx) -> dict:
     pds, vms, bare = [], [], []
     for e in sorted((x for x in w.els.values() if x.kind in CLUSTERS), key=lambda x: x.name.lower()):
         pr = (e.meta or {}).get("prot") or {}
-        rps = w.pc_part(w.pc_of(e), "rp").get("rps") or {}
+        pc = w.pc_of(e)
+        part = w.pc_part(pc, "rp")
+        rps, read = part.get("rps") or {}, part.get("at") or ""
         mine = [v for cl, v in w.vms.values() if cl.id == e.id and w.vm_mine(v)]
         for p in pr.get("pps") or []:
             covered = [v for v in mine if set(p.get("cats") or []) & set(v.get("cats") or [])]
             if not covered and not w.admin:
                 continue
-            x = pols.setdefault(p["name"], {"name": p["name"], "cats": p.get("cats") or [], "rpo": dur(p.get("rpo")), "rpoSec": p.get("rpo"), "from": [], "to": p.get("to") or [],
-                                            "toSites": sorted({site_name(t) for t in p.get("to") or []} - {""}), "vms": 0, "met": 0, "missed": 0, "unknown": 0, "last": ""})
+            to = w.goes_to(p)
+            x = pols.setdefault(p["name"], {"name": p["name"], "cats": p.get("cats") or [], "rpo": dur(p.get("rpo")), "rpoSec": p.get("rpo"), "from": [], "to": to,
+                                            "toSites": sorted({site_name(t) for t in to} - {""}), "vms": 0, "met": 0, "missed": 0, "unknown": 0, "last": "", "read": {}})
             if e.name not in x["from"]:
                 x["from"].append(e.name)
+            if pc is not None and read:
+                x["read"][pc.id if w.admin else pc.name] = {"pc": pc.name, "at": read}
             for v in covered:
                 last = rps.get(v.get("id") or "")
-                age = _ago(last["at"]) if last else None
+                age = _ago(last["at"], read) if last else None
                 x["vms"] += 1
                 if age is None or not p.get("rpo"):
                     x["unknown"] += 1
@@ -110,13 +115,17 @@ def backups(c: Ctx) -> dict:
             pol = [p["name"] for p in pr.get("pps") or [] if set(p.get("cats") or []) & set(v.get("cats") or [])]
             dom = [d["name"] for d in pr.get("pds") or [] if v["n"] in d.get("vms", [])]
             rpo = min((p.get("rpo") for p in pr.get("pps") or [] if p["name"] in pol and p.get("rpo")), default=None)
-            age = _ago(last["at"]) if last else None
+            age = _ago(last["at"], read) if last else None
             row = {"ref": f"v:{e.id}:{v.get('id') or v['n']}", "n": v["n"], "on": e.name, "policies": pol, "domains": dom, "last": last["at"] if last else "", "kind": (last or {}).get("kind", ""),
-                   "points": (last or {}).get("n", 0), "rpo": dur(rpo), "met": None if age is None or not rpo else age <= rpo * 1.5, "where": [names_of(w, x) for x in (last or {}).get("where") or []]}
+                   "points": (last or {}).get("n", 0), "rpo": dur(rpo), "rpoSec": rpo or 0, "age": None if age is None else int(age), "read": read,
+                   "met": None if age is None or not rpo else age <= rpo * 1.5, "where": [names_of(w, x) for x in (last or {}).get("where") or []]}
             (vms if pol or dom else bare).append(row)
     out = sorted(pols.values(), key=lambda x: x["name"])
     for x in out:
-        x["state"] = "missed" if x["missed"] else "met" if x["met"] else "unknown"
+        x["state"] = "missed" if x["missed"] else "met" if x["met"] else "unknown" if x["vms"] else "none"
+        x["to"] = [n for n in x["to"] if n not in x["from"]] or x["to"]  # a policy that copies both ways names its own cluster too
+        x["toSites"] = sorted({site_name(n) for n in x["to"]} - {""})
+        x["read"] = [{"id": k if w.admin else "", **v} for k, v in x["read"].items()]
     return {"admin": w.admin, "policies": out, "domains": pds, "vms": sorted(vms, key=lambda r: (r["met"] is not False, r["n"])), "bare": sorted(bare, key=lambda r: r["n"]),
             "read": any(w.pc_part(pc, "rp") for pc in [x for x in w.els.values() if x.kind == "Prism Central"])}
 

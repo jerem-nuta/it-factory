@@ -14,10 +14,12 @@ and propagated), HTTPS checked with the published CAs, every reading in Activity
         its storage kind: Nutanix (AOS) (NFS from the CVM at 192.168.5.2), vSAN, external (shared VMFS, NFS from a NAS, vVols), local.
 Kept on the vCenter component (meta.vc) and in the setting vcinv:<vCenter id>; the VMs of each cluster that is in Components in
 vms:<cluster id>, the shape Prism Central's VMs have, so a cluster's page, a VM's page and the maps show them as they show AHV VMs.
-Clusters and hosts are looked at, then ticked into Components (clusters.create, platform vmware). Nothing is ever written to vCenter.
+Clusters and hosts are looked at, then ticked into Components (clusters.create, platform vmware), or added by the reading itself
+(2.5a, adds.py), with the subnets whose range vCenter knows. Nothing is ever written to vCenter.
 """
 
 import ipaddress
+import re
 import threading
 import time
 from urllib.parse import urlsplit
@@ -101,7 +103,7 @@ def _rest(get) -> dict:
         hosts[hid] = {"id": hid, "name": str(h.get("name", ""))[:120], "cluster": in_cluster.get(hid, ""), "state": str(h.get("connection_state", "")),
                       "power": str(h.get("power_state", ""))}
     nets = {str(n.get("network", "")): {"name": str(n.get("name", ""))[:120], "type": str(n.get("type", ""))} for n in _list(get, "/api/vcenter/network")}
-    vms, host_of = {}, {}
+    vms, host_of, gws = {}, {}, {}
     for hid in hosts:
         for v in _try(lambda hid=hid: _list(get, f"/api/vcenter/vm?hosts={hid}"), []) or []:
             host_of[str(v.get("vm", ""))] = hid
@@ -129,10 +131,15 @@ def _rest(get) -> dict:
             st, ifs = get(f"/api/vcenter/vm/{vid}/guest/networking/interfaces")
             for i in ifs if st == 200 and isinstance(ifs, list) else []:
                 row = macs.get(str(i.get("mac_address", "")).lower())
-                ips = [str(a.get("ip_address", "")) for a in ((i.get("ip") or {}).get("ip_addresses") or []) if _v4(str(a.get("ip_address", "")))]
+                had = [a for a in ((i.get("ip") or {}).get("ip_addresses") or []) if isinstance(a, dict) and _v4(str(a.get("ip_address", "")))]
                 if row is not None:
-                    row["ips"] = ips[:4]
-    return {"version": version, "clusters": clusters, "hosts": list(hosts.values()), "nets": nets, "vms": list(vms.values())}
+                    row["ips"] = [str(a["ip_address"]) for a in had][:4]
+                    row["nets"] = [n for n in dict.fromkeys(span(str(a["ip_address"]), a.get("prefix_length")) for a in had) if n][:4]  # 2.5a
+            for name in {r["net"] for r in v["nics"] if r.get("nets") and r["net"] not in gws}:  # 2.5a: one VM of each network says its gateway
+                st, routes = get(f"/api/vcenter/vm/{vid}/guest/networking/routes")
+                default = [x for x in routes if isinstance(x, dict) and not x.get("prefix_length") and _v4(str(x.get("gateway_address")))] if st == 200 and isinstance(routes, list) else []
+                gws[name] = str(default[0]["gateway_address"]) if default else ""
+    return {"version": version, "clusters": clusters, "hosts": list(hosts.values()), "nets": nets, "vms": list(vms.values()), "gws": gws}
 
 
 def _v4(a: str) -> bool:
@@ -140,6 +147,15 @@ def _v4(a: str) -> bool:
         return ipaddress.ip_address(a).version == 4 and not ipaddress.ip_address(a).is_link_local
     except ValueError:
         return False
+
+
+def span(a: str, prefix) -> str:
+    """The range an address is in, from its prefix (24) or its mask (255.255.255.0): /8 to /30, else empty (a /32 is an address of its own)."""
+    try:
+        n = ipaddress.ip_network(f"{a}/{prefix}", strict=False)
+    except ValueError:
+        return ""
+    return str(n) if _v4(a) and 8 <= n.prefixlen <= 30 else ""
 
 
 # ---------- the Web Services API (pyVmomi)
@@ -163,7 +179,8 @@ def ws_read(url: str, login: str, password: str, cas: str) -> dict:
     except Exception as e:  # noqa: BLE001  pyVmomi gives many kinds of errors
         raise Refused(f"The Web Services API of vCenter cannot be reached. {web.why(e)}") from None
     try:
-        return _walk(si.RetrieveContent(), vim)
+        content = si.RetrieveContent()
+        return _walk(content, vim) | {"about": {"version": getattr(content.about, "version", "") or "", "build": getattr(content.about, "build", "") or ""}}
     finally:
         Disconnect(si)
 
@@ -217,7 +234,11 @@ def _walk(content, vim) -> dict:  # pragma: no cover  run against a real vCenter
             "pnics": [{"dev": p.device, "speed": p.linkSpeed.speedMb if p.linkSpeed else 0, "mac": p.mac, **({"peer": peers[p.device]} if p.device in peers else {})} for p in pn.values()],
             "vss": [{"name": v.name, "mtu": v.mtu, "nics": [pn[k].device for k in v.pnic or [] if k in pn]} for v in (net.vswitch if net else [])],
             "pgs": [{"name": g.spec.name, "vlan": g.spec.vlanId, "sw": g.spec.vswitchName} for g in (net.portgroup if net else [])],
-            "vmks": [{"dev": n.device, "ip": n.spec.ip.ipAddress if n.spec and n.spec.ip else "", "pg": n.portgroup or "", "uses": svc.get(n.device, [])} for n in (net.vnic if net else [])],
+            "vmks": [{"dev": n.device, "ip": n.spec.ip.ipAddress if n.spec and n.spec.ip else "", "pg": n.portgroup or "", "uses": svc.get(n.device, []),
+                      # 2.5a: its mask, and its distributed port group
+                      "mask": (n.spec.ip.subnetMask or "") if n.spec and n.spec.ip else "",
+                      "dvpg": getattr(getattr(n.spec, "distributedVirtualPort", None), "portgroupKey", "") or ""} for n in (net.vnic if net else [])],
+            "gw": getattr(getattr(net, "ipRouteConfig", None), "defaultGateway", "") or "",
         }
     for d in _view(content, vim, vim.DistributedVirtualSwitch):
         hosts = {m.config.host._moId: [p.pnicDevice for p in getattr(m.config.backing, "pnicSpec", None) or []] for m in d.config.host or []}
@@ -227,7 +248,7 @@ def _walk(content, vim) -> dict:  # pragma: no cover  run against a real vCenter
             if getattr(cfg, "uplink", False):
                 continue
             vl = cfg.defaultPortConfig.vlan if cfg.defaultPortConfig else None
-            row = {"name": cfg.name, "vlan": None, "trunk": [], "pvlan": None}
+            row = {"key": g.key, "name": cfg.name, "vlan": None, "trunk": [], "pvlan": None}
             if isinstance(vl, vim.dvs.VmwareDistributedVirtualSwitch.TrunkVlanSpec):
                 row["trunk"] = [[r.start, r.end] for r in vl.vlanId]
             elif isinstance(vl, vim.dvs.VmwareDistributedVirtualSwitch.PvlanSpec):
@@ -281,13 +302,61 @@ def read(url: str, login: str, password: str, cas: str) -> dict:
         got["ws"], got["wsErr"] = ws_read(url, login, password, cas), ""
     except Refused as e:
         got["ws"], got["wsErr"] = {"hosts": {}, "dvs": [], "clusters": {}}, str(e)
+    got["version"] = built(got["ws"].get("about") or {}) or got.get("version", "")  # the appliance API wants more rights than Read-only
     return got | {"took": round(time.monotonic() - t0, 1), "calls": calls[0]}
+
+
+def built(x: dict) -> str:
+    """A version of VMware with its build, such as 8.0.3 (24280767): two updates of 8.0.3 differ by the build only."""
+    return " ".join(p for p in (x.get("version") or "", f"({x['build']})" if x.get("build") else "") if p) if x.get("version") else ""
+
+
+def check(url: str, login: str, password: str, cas: str) -> None:
+    """2.5a, First start: open a session with this account and close it, so that nothing is written when it does not open."""
+    web.check_target(url)
+    base = url.rstrip("/")
+    try:
+        with web.client(cas, timeout=30) as c:
+            st, tok = fetch(c, base, "/api/session", method="POST", auth=httpx.BasicAuth(login, password))
+            if st == 401:
+                raise Refused("vCenter refused the user name or the password.")
+            if st not in (200, 201) or not isinstance(tok, str):
+                raise Refused(f"This does not answer like vCenter 7 or 8 (/api/session): {st}.")
+            fetch(c, base, "/api/session", tok, method="DELETE")
+    except httpx.HTTPError as e:
+        raise Refused(f"vCenter cannot be reached. {web.why(e)}") from None
+
+
+def ranges(got: dict) -> dict[str, dict]:
+    """2.5a: the range and the gateway of each port group, where vCenter knows them: {"name": {"cidr", "gw"}}.
+
+    The VMkernel adapters of the hosts say it first (address and mask); else the range most of its VMs have, from VMware Tools.
+    """
+    ws, gws = got["ws"], dict(got.get("gws") or {})
+    keys = {g["key"]: g["name"] for d in ws.get("dvs", []) for g in d["pgs"] if g.get("key")}
+    count: dict[str, dict[str, int]] = {}
+    for h in ws.get("hosts", {}).values():
+        for v in h.get("vmks", []):
+            pg, n = v.get("pg") or keys.get(v.get("dvpg", ""), ""), span(v.get("ip", ""), v.get("mask") or "none")
+            if pg and n:
+                count.setdefault(pg, {})[n] = count.get(pg, {}).get(n, 0) + 10000
+                if _v4(h.get("gw", "")) and ipaddress.ip_address(h["gw"]) in ipaddress.ip_network(n):
+                    gws[pg] = h["gw"]
+    for v in got["vms"]:
+        for nic in v["nics"]:
+            for n in nic.get("nets") or []:
+                count.setdefault(nic["net"], {})[n] = count.get(nic["net"], {}).get(n, 0) + 1
+    out = {}
+    for pg, ns in count.items():
+        best, gw = max(sorted(ns), key=ns.get), gws.get(pg, "")
+        out[pg] = {"cidr": best, "gw": gw if _v4(gw) and ipaddress.ip_address(gw) in ipaddress.ip_network(best) else ""}
+    return out
 
 
 def portgroups(got: dict) -> list[dict]:
     """Every port group: on a distributed switch once, on standard switches once per name and VLAN, with the hosts that have it."""
     ws, names = got["ws"], {h["id"]: h["name"] for h in got["hosts"]}
-    out = []
+    out, known = [], ranges(got)
     for d in ws.get("dvs", []):
         for g in d["pgs"]:
             out.append({"name": g["name"], "kind": "distributed", "sw": d["name"], "vlan": g["vlan"], "trunk": g["trunk"], "pvlan": g["pvlan"],
@@ -298,7 +367,7 @@ def portgroups(got: dict) -> list[dict]:
             row = std.setdefault((g["name"], g["vlan"]), {"name": g["name"], "kind": "standard", "sw": g["sw"], "vlan": g["vlan"], "trunk": [], "pvlan": None, "hosts": []})
             row["hosts"].append(names.get(hid, hid))
     out += sorted(std.values(), key=lambda x: (x["name"].lower(), x["vlan"] or 0))
-    return out
+    return [x | known.get(x["name"], {"cidr": "", "gw": ""}) for x in out]
 
 
 def inventory(got: dict) -> dict:
@@ -307,9 +376,14 @@ def inventory(got: dict) -> dict:
     hosts = []
     for h in got["hosts"]:
         x = ws.get("hosts", {}).get(h["id"], {})
-        mgmt = next((v["ip"] for v in x.get("vmks", []) if "Management" in v["uses"]), "") or next((v["ip"] for v in x.get("vmks", []) if v["dev"] == "vmk0"), "")
+        manage = [v for v in x.get("vmks", []) if "Management" in v["uses"]]
+        mgmt = next((v["ip"] for v in manage), "") or next((v["ip"] for v in x.get("vmks", []) if v["dev"] == "vmk0"), "")
         hosts.append(h | {k: x.get(k) for k in ("version", "build", "vendor", "model", "serial", "cores", "mem", "maint")} | {
             "pnics": x.get("pnics", []), "vss": x.get("vss", []), "vmks": x.get("vmks", []), "mgmt": mgmt,
+            # 2.5a: its cards on each distributed switch, and the switches its management is on
+            "dvsn": [{"name": d["name"], "nics": d["hosts"][h["id"]]} for d in ws.get("dvs", []) if d["hosts"].get(h["id"])],
+            "mgsw": sorted({g["sw"] for g in x.get("pgs", []) if g["name"] in {v.get("pg") for v in manage}} |
+                           {d["name"] for d in ws.get("dvs", []) if {g.get("key") for g in d["pgs"] if g.get("key")} & {v.get("dvpg") for v in manage}}),
             "cvm": any(v["name"].upper().startswith("NTNX-") and v["name"].upper().endswith("-CVM") for v in got["vms"] if v["host"] == h["id"])})
     clusters = []
     for cl in got["clusters"]:
@@ -321,11 +395,41 @@ def inventory(got: dict) -> dict:
     return {"version": got.get("version", ""), "clusters": clusters, "hosts": hosts, "dvs": dvs, "pgs": portgroups(got), "wsErr": got.get("wsErr", "")}
 
 
+def versions(s, vc: Element, when: str) -> list[str]:
+    """Write the versions of a vCenter, of its ESXi hosts and of its clusters in their Versions, from the inventory kept. Gives the changes.
+
+    2.5a, Jerem, 18 December 14:55: "the versions of prism central or others components is not added automaticaly when we add it".
+    """
+    from .prism import _set
+
+    inv = get_setting(s, inv_key(vc), {}) or {}
+    out = []
+
+    def put(e: Element, product: str, version: str) -> None:
+        w = _set(e, {product: (version, "")}, when, by="vCenter")
+        out.extend([f"{e.name}: " + ", ".join(w)] if w else [])
+    if inv.get("version"):
+        put(vc, "vCenter", inv["version"])
+    hosts = list(s.scalars(select(Element).where(Element.kind == "ESXi host")))
+    names = {n.lower(): e for e in hosts for n in (e.name, *(e.fqdns or []))}
+    ips = {a: e for e in hosts for a in e.ips or []}
+    for h in inv.get("hosts") or []:
+        e = names.get(h["name"].lower()) or names.get(short(h["name"])) or next((ips[k["ip"]] for k in h.get("vmks") or [] if k.get("ip") in ips), None)
+        if e is not None and built(h):
+            put(e, "ESXi", built(h))
+    for cl in inv.get("clusters") or []:
+        e = _target(s, vc, cl)
+        runs = [built(h) for h in inv.get("hosts") or [] if h["cluster"] == cl["id"] and built(h)]
+        if e is not None and runs:  # what most of its hosts run: during an upgrade, they differ for a while
+            put(e, "ESXi", max(sorted(set(runs)), key=runs.count))
+    return out
+
+
 def _target(s, vc: Element, cl: dict) -> Element | None:
     """The component of a vCenter cluster: the one added from it, else a VMware cluster of the same name."""
     every = list(s.scalars(select(Element).where(Element.kind == "VMware cluster")))
     return (next((e for e in every if ((e.meta or {}).get("vcsrc") or {}).get("vc") == vc.id and (e.meta or {})["vcsrc"].get("id") == cl["id"]), None)
-            or next((e for e in every if e.name.lower() == cl["name"].lower()), None))
+            or next((e for e in every if e.name.lower() in (cl["name"].lower(), short(cl["name"]))), None))
 
 
 def keep(s, vc: Element, got: dict, when: str) -> list[str]:
@@ -383,10 +487,22 @@ def run_one(s, vc: Element, who: str, ip: str = "", auto: bool = False) -> list[
         record(s, who, ip, "vCenter not read", vc.name, str(x))
         raise Refused(str(x)) from None
     when = now().isoformat(timespec="minutes")
-    words = keep(s, vc, got, when)
+    words, said = keep(s, vc, got, when), []
+    if cfg.get("add"):  # 2.5a: what it found is added, then kept again: the VMs of the new clusters, in the new subnets
+        from . import adds
+        from .prism import keep_vm_addresses
+
+        new = adds.Adding(s, vc, who, ip)
+        new.part("its clusters", new.vcenter_clusters)
+        new.part("its port groups", new.vcenter_nets)
+        words = keep(s, vc, got, when)
+        moved = keep_vm_addresses(s, vc, [{"id": v["id"], "name": v["name"], "ips": [a for n in v["nics"] for a in n["ips"]]} for v in got["vms"]])
+        words += [moved] if moved else []
+        said = new.end()
+    vers = versions(s, vc, when)
     vc.meta = {**(vc.meta or {}), "vc": {**cfg, "err": "", "at": when, "seen": ", ".join(words), "took": got["took"], "calls": got["calls"], "version": got.get("version", "")}}
-    record(s, who, ip, "vCenter read", vc.name, "; ".join(words))
-    return words
+    record(s, who, ip, "vCenter read", vc.name, "; ".join(words + vers)[:3000])
+    return said + words + vers
 
 
 def reading(s, e: Element, who: str, who_name: str, work: bool = True) -> str:
@@ -432,22 +548,91 @@ def launch(todo: list[tuple[str, str]]) -> None:
 
 # ---------- clusters into Components
 
-def look(c, vc: Element, pick: set[str] | None) -> list[dict]:
-    """Each cluster of the last reading: new (with what would be added) or already in Components.
+def _host_net(h: dict, sw) -> list[dict]:
+    """2.5a: the virtual switches of an ESXi host with the switch port of each card that CDP or LLDP names, as Network of the nodes keeps them."""
+    peers = {p["dev"]: p["peer"] for p in h.get("pnics") or [] if p.get("peer") and p["peer"].get("port")}
+    out = []
+    for v in [*(h.get("vss") or []), *(h.get("dvsn") or [])]:
+        nics = []
+        for dev in v.get("nics") or []:
+            x = peers.get(dev)
+            e = sw.find(re.sub(r"\(.*\)$", "", x.get("sw") or ""), x.get("ip", "")) if x else None  # CDP of a Cisco: tor-a(FDO2233445)
+            if e is not None:
+                nics.append({"nic": dev[:20], "sw": e.id, "port": x["port"][:60]})
+        if nics:
+            out.append({"name": v["name"][:30], "use": "Management" if v["name"] in (h.get("mgsw") or []) else "Workloads", "bond": "", "mode": "Active-backup", "stop": True, "nics": nics})
+    return out[:8]
 
-    With pick, the new ones ticked are added, each checked on its own through the cluster form (clusters.create, platform vmware):
-    a problem stops that one only.
+
+def short(name: str) -> str:
+    """A name Components takes: "Cluster Prod 01" gives cluster-prod-01."""
+    return re.sub(r"[^a-z0-9-]+", "-", name.strip().lower()).strip("-")[:63].strip("-")
+
+
+def _node(h: dict, fallback: str, net: list[dict]) -> dict:
+    """An ESXi host as a node of New cluster: its name, its addresses, its Host client, its network."""
+    ips = [{"role": "Management", "ip": h["mgmt"]}] if h.get("mgmt") else []
+    for v in h.get("vmks") or []:
+        for role in ("vMotion", "vSAN"):
+            if role in v["uses"] and v["ip"] and all(x["ip"] != v["ip"] for x in ips):
+                ips.append({"role": role, "ip": v["ip"]})
+    fq = h["name"] if "." in h["name"] and not _ipish(h["name"]) else ""
+    return {"name": short(h["name"].split(".")[0]) if not _ipish(h["name"]) else fallback[:63], "kind": "ESXi host", "ips": ips, "net": net,
+            "access": [{"kind": "web", "label": "Host client", "host": fq or h.get("mgmt", ""), "port": 443, "extra": "/ui", "url": "", "user": "root"}] if fq or h.get("mgmt") else []}
+
+
+def _missing(s, e: Element, hosts: list[dict]) -> list[dict]:
+    """The hosts of a vCenter cluster that its component does not have, by name or by management address."""
+    parts = list(s.scalars(select(Element).where(Element.part == e.id)))
+    names, ips = {x.name.lower() for x in parts}, {ip for x in parts for ip in x.ips or []}
+    return [h for h in hosts if short(h["name"].split(".")[0]) not in names and not (h.get("mgmt") and h["mgmt"] in ips) and (h.get("mgmt") or not _ipish(h["name"]))]
+
+
+def _apply(c, vc: Element, cl: dict, e: Element | None, hosts: list[dict], r: dict, cards: bool) -> Element:
+    """Add a cluster with its hosts, or the hosts a cluster misses, through the cluster form. Stop: the problem, in words."""
+    from .prism_import import Switches, _draft
+    from .routes.clusters import ClusterIn, change, create
+
+    sw = Switches(c.s, "Found by CDP or LLDP in vCenter")
+    net = lambda h: _host_net(h, sw) if cards else []  # noqa: E731
+    if e is None:
+        name = short(cl["name"]) or "vmware-cluster"
+        nodes = [_node(h, f"{name}-{i + 1}", net(h)) for i, h in enumerate(hosts)]
+        # its vCenter is a component already: the cluster depends on it (deps), its address stays on the vCenter
+        body = {"platform": "vmware", "name": name, "kind": "VMware cluster", "domain": (vc.fqdns or [""])[0].partition(".")[2], "env": vc.env or "",
+                "desc": f"Read from {vc.name}", "ips": [], "nodes": nodes, "ctls": [], "need": max(1, len(nodes) - 1), "deps": [vc.id], "take": True,
+                "servers": [name], "meta": {"platform": "vmware"}, "takeover": [x["ip"] for n in nodes for x in n["ips"]]}
+        e, _, _ = create(c, ClusterIn.model_validate(body))
+    else:
+        d = _draft(c.s, e)
+        had, more = len(d["nodes"]), [_node(h, f"{e.name}-{len(d['nodes']) + i + 1}", net(h)) for i, h in enumerate(hosts)]
+        d["nodes"] += more
+        if d["need"] == max(1, had - 1):  # one host may stop: still true with more hosts
+            d["need"] = max(1, len(d["nodes"]) - 1)
+        d["takeover"] = [x["ip"] for n in more for x in n["ips"]]
+        change(c, e.id, ClusterIn.model_validate(d))
+        r["changes"] = [f"New host {n['name']}" + (f": {n['ips'][0]['ip']}" if n["ips"] else "") for n in more]
+    e.meta = {**(e.meta or {}), "vc": vc.id, "vcsrc": {"vc": vc.id, "id": cl["id"], "storage": cl["storage"]}}
+    if sw.added:
+        r["notes"].append("Switches found by CDP or LLDP, added: " + ", ".join(x.name + (f" ({x.ips[0]})" if x.ips else "") for x in sw.added) + ".")
+    return e
+
+
+def look(c, vc: Element, pick: set[str] | None, skip: set[str] | None = None) -> list[dict]:
+    """Each cluster of the last reading: new (with what would be added), already in Components, or there with hosts to add.
+
+    With pick, the ones ticked are added, each checked on its own through the cluster form (clusters.create, platform vmware): a problem
+    stops that one only. skip (2.5a): the hosts an admin deleted here, which a reading does not add again.
     """
-    from .routes.clusters import ClusterIn, create
     inv = get_setting(c.s, inv_key(vc), None)
     if not inv:
         raise Stop(400, "Read this vCenter first.")
     out = []
-    dom = (vc.fqdns or [""])[0].partition(".")[2]
     for cl in inv["clusters"]:
         hosts = [h for h in inv["hosts"] if h["cluster"] == cl["id"]]
         r = {"key": cl["id"], "name": cl["name"], "storage": cl["storage"], "ha": cl["ha"], "drs": cl["drs"], "vms": cl["vms"], "hosts": [], "state": "", "as": "", "problem": "",
-             "done": False, "notes": []}
+             "done": False, "notes": [], "changes": []}
+        out.append(r)
         for h in hosts:
             r["hosts"].append({"name": h["name"], "version": " ".join(x for x in (h.get("version") or "", h.get("build") and f"({h['build']})" or "") if x), "model": h.get("model") or "",
                                "mgmt": h.get("mgmt", ""), "maint": bool(h.get("maint")),
@@ -456,53 +641,40 @@ def look(c, vc: Element, pick: set[str] | None) -> list[dict]:
         e = _target(c.s, vc, cl)
         if e is not None:
             r["state"], r["as"] = "there", e.name
-            out.append(r)
-            continue
-        if cl["storage"] == "Nutanix (AOS)":  # a Nutanix cluster on ESXi: its Prism Central adds it, with its CVMs, and reads its VMs
+            hosts = [h for h in _missing(c.s, e, hosts) if h["id"] not in (skip or ())]
+            if not hosts:
+                continue
+            r["state"] = "changes"
+        elif cl["storage"] == "Nutanix (AOS)":  # a Nutanix cluster on ESXi: its Prism Central adds it, with its CVMs, and reads its VMs
             r["state"] = "nutanix"
             r["notes"].append("A Nutanix cluster on ESXi: add it from its Prism Central (Look for clusters there), which also reads its CVMs and its VMs.")
-            out.append(r)
             continue
-        r["state"] = "new"
-        nodes = []
-        for i, h in enumerate(hosts):
-            name = h["name"].split(".")[0][:63] if not _ipish(h["name"]) else f"{cl['name']}-{i + 1}"[:63]
-            ips = [{"role": "Management", "ip": h["mgmt"]}] if h.get("mgmt") else []
-            for v in h.get("vmks", []):
-                for role in ("vMotion", "vSAN"):
-                    if role in v["uses"] and v["ip"] and all(x["ip"] != v["ip"] for x in ips):
-                        ips.append({"role": role, "ip": v["ip"]})
-            fq = h["name"] if "." in h["name"] and not _ipish(h["name"]) else ""
-            nodes.append({"name": name, "kind": "ESXi host", "ips": ips, "access": [{"kind": "web", "label": "Host client", "host": fq or h.get("mgmt", ""), "port": 443, "extra": "/ui",
-                                                                                       "url": "", "user": "root"}] if fq or h.get("mgmt") else []})
-        if not nodes:
-            r["problem"] = "No host in this cluster."
-            out.append(r)
-            continue
-        # its vCenter is a component already: the cluster depends on it (deps), its address stays on the vCenter
-        body = {"platform": "vmware", "name": cl["name"][:63], "kind": "VMware cluster", "domain": dom, "env": vc.env or "", "desc": f"Read from {vc.name}",
-                "ips": [], "nodes": nodes, "ctls": [], "need": max(1, len(nodes) - 1), "deps": [vc.id], "take": True,
-                "servers": [cl["name"]], "meta": {"platform": "vmware"}, "takeover": [x["ip"] for n in nodes for x in n["ips"]]}
-        sp = c.s.begin_nested()
-        keep_it = False
-        try:
-            made, _, _ = create(c, ClusterIn.model_validate(body))
-            made.meta = {**(made.meta or {}), "vc": vc.id, "vcsrc": {"vc": vc.id, "id": cl["id"], "storage": cl["storage"]}}
-            r["as"] = made.name
-            keep_it = pick is not None and cl["id"] in pick
-        except Stop as x:
-            r["problem"] = x.message
-        except ValidationError as x:
-            err = x.errors()[0]
-            r["problem"] = "vCenter gave a value IT Factory cannot keep: " + " ".join(str(p) for p in err["loc"]) + ", " + err["msg"] + "."
-        if keep_it:
-            sp.commit()
-            r["done"] = True
         else:
-            sp.rollback()
+            r["state"] = "new"
+            if not hosts:
+                r["problem"] = "No host in this cluster."
+                continue
+        for cards in (True, False):
+            sp, keep_it, r["problem"], notes = c.s.begin_nested(), False, "", list(r["notes"])
+            try:
+                r["as"] = _apply(c, vc, cl, e, hosts, r, cards).name
+                keep_it = pick is not None and cl["id"] in pick
+            except Stop as x:
+                r["problem"] = x.message
+            except ValidationError as x:
+                err = x.errors()[0]
+                r["problem"] = "vCenter gave a value IT Factory cannot keep: " + " ".join(str(p) for p in err["loc"]) + ", " + err["msg"] + "."
+            if keep_it:
+                sp.commit()
+                r["done"] = True
+            else:
+                sp.rollback()
+            if cards and r["problem"] and re.search(r"already used by|is used twice: ", r["problem"]):  # two cards on one switch port: LLDP is wrong somewhere
+                r["notes"] = [*notes, f"The network of its hosts is left out: {r['problem']}"]
+                continue
+            break
         if not any(h.get("mgmt") for h in hosts):
             r["notes"].append("No management address read for its hosts: fill them in after adding it.")
-        out.append(r)
     return out
 
 

@@ -62,6 +62,7 @@ class Person(Base):
     dir_id: Mapped[str] = mapped_column(String(32), default="")
     last_seen: Mapped[dt.datetime] = When()
     prefs: Mapped[dict] = mapped_column(Json, default=dict)  # choices of this person, such as the view of the projects
+    role: Mapped[str] = mapped_column(String(8), default="")  # 2.5a: what they were at their last sign-in (Admin, User...): who can approve in IT operations
 
 
 class Session(Base):
@@ -941,6 +942,45 @@ class DrRequest(Base):
 
 
 CONTENT += [DrRequest]
+
+
+# ---------- 2.5a: IT operations, what IT Factory changes in Prism Central
+
+class PrismChange(Base):
+    """2.5a: one change of Prism Central, shown as CHG-0041 (Jerem, 17 December 20:50 to 18 December 10:43).
+
+    Its steps are what was shown before the last button, and they are written in order: each has its state, its time and what Prism
+    Central answered. A step with "gate" waits for another admin where the environment needs it; one approval covers every such step.
+    "undo" keeps the old names for 30 days, "kept" the settings of what was deleted, to create it again. Why, the reason of a refusal
+    and the names of people are encrypted.
+    """
+    __tablename__ = "prism_change"
+    id: Mapped[str] = Id()
+    num: Mapped[int] = mapped_column(Integer, unique=True)
+    kind: Mapped[str] = mapped_column(String(10))  # names, ctrmove, subnet, container, policy, protect, enforce, monitor, out, delete, create, setting
+    title: Mapped[str] = mapped_column(String(300))
+    place: Mapped[str] = mapped_column(String(300), default="")  # where, in words: anna, vortirgen
+    envs: Mapped[list] = mapped_column(Json, default=list)  # the environments it touches
+    who: Mapped[str] = mapped_column(Name(), index=True)
+    who_name: Mapped[str] = mapped_column(Sealed("prism_change.who_name"), default="")
+    why: Mapped[str] = mapped_column(Sealed("prism_change.why"), default="")
+    st: Mapped[str] = mapped_column(String(9), default="wait", index=True)  # wait, running, done, stopped, refused, cancelled
+    gate: Mapped[bool] = mapped_column(Boolean, default=False)  # another admin must approve at least one step
+    by: Mapped[str] = mapped_column(Name(), default="")  # the admin who answered
+    by_name: Mapped[str] = mapped_column(Sealed("prism_change.by_name"), default="")
+    by_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Sealed("prism_change.reason"), default="")  # why it was refused
+    steps: Mapped[list] = mapped_column(Json, default=list)
+    info: Mapped[dict] = mapped_column(Json, default=dict)  # what the page shows beside the steps: facts, what is lost, what is kept
+    undo: Mapped[dict] = mapped_column(Json, default=dict)
+    kept: Mapped[list] = mapped_column(Json, default=list)
+    pcs: Mapped[list] = mapped_column(Json, default=list)  # the Prism Centrals it writes in (component ids), read again at its end
+    demand: Mapped[str] = mapped_column(String(32), default="")  # the IT demand it answers
+    at: Mapped[dt.datetime] = When()
+    changed: Mapped[dt.datetime] = When()
+
+
+CONTENT += [PrismChange]
 
 
 # ---------- 2.4a: Security, the protections read from each source

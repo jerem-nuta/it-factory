@@ -137,6 +137,16 @@ class Place:
         return f"in {self.range_name(r, x)}" if r else ""
 
 
+# 2.5a: a cluster works without what manages it. Its VMs run, only its management is gone.
+MANAGES = ("vCenter", "Prism Central", "Nutanix Central")
+
+
+def _need(c: Ctx, d: str, old: dict[str, str] | None = None) -> str:
+    """How much a cluster needs the component d: with limits what manages it, else as it was chosen before, else it stops without it."""
+    e = c.s.get(Element, d)
+    return "limit" if e is not None and e.kind in MANAGES else (old or {}).get(d, "stop")
+
+
 def confirm_name(rep: list[Element]) -> str:
     """The name to type before replacing: the replaced component the others are part of (the old cluster), else the first by name."""
     tops = sorted((e for e in rep if any(o.part == e.id for o in rep)), key=lambda e: e.name) or sorted((e for e in rep if not e.part), key=lambda e: e.name) or sorted(rep, key=lambda e: e.name)
@@ -399,7 +409,7 @@ def create(c: Ctx, body: ClusterIn) -> tuple[Element, int, int]:
     c.s.add_all([Dependency(element_id=x.id, needs_id=nodes[m.on].id, kind="stop") for x, m in zip(ctls, body.ctls, strict=True)])
     if body.runs_on:
         c.s.add_all([Dependency(element_id=x.id, needs_id=body.runs_on, kind="stop") for x in nodes])
-    c.s.add_all([Dependency(element_id=cl.id, needs_id=d, kind="stop") for d in ok["deps"]])
+    c.s.add_all([Dependency(element_id=cl.id, needs_id=d, kind=_need(c, d)) for d in ok["deps"]])
     members = ctls or (nodes[:body.cp] if ok["k8s"] else nodes)
     cl.groups = [{"ids": [x.id for x in members], "need": min(body.need, len(members)), "k": "stop"}]
     workers = nodes[body.cp:] if ok["k8s"] else []
@@ -696,7 +706,7 @@ def change(c: Ctx, cluster_id: str, body: ClusterIn) -> tuple[Element, int, int,
     c.s.add_all([Dependency(element_id=x.id, needs_id=nodes[m.on].id, kind="stop") for x, m in zip(ctls, body.ctls, strict=True)])
     if body.runs_on:
         c.s.add_all([Dependency(element_id=x.id, needs_id=body.runs_on, kind="stop") for x in nodes])
-    c.s.add_all([Dependency(element_id=cl.id, needs_id=d, kind="stop") for d in ok["deps"]])
+    c.s.add_all([Dependency(element_id=cl.id, needs_id=d, kind=_need(c, d, old_deps)) for d in ok["deps"]])
     members = ctls or (nodes[:body.cp] if ok["k8s"] else nodes)
     cl.groups = [{"ids": [x.id for x in members], "need": min(body.need, len(members)), "k": "stop"}]
     workers = nodes[body.cp:] if ok["k8s"] else []

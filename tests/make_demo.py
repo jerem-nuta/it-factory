@@ -204,6 +204,13 @@ def inventory(admin) -> list[str]:
         sql("UPDATE element SET meta = coalesce(meta, '{}'::jsonb) || CAST(:m AS jsonb) WHERE id = :i", m=json.dumps(meta), i=e["id"])
         sql("INSERT INTO setting (key, value) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             k=f"vms:{e['id']}", v=json.dumps({"at": now, "pc": "pc-workload1" if not i else "pc-workload2", "cluster": name, "vms": mine}))
+    # 2.5a: the newest copy of each VM, with one that is late, for the details of Backup and replication
+    ago = lambda m: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=m)).isoformat(timespec="seconds")  # noqa: E731
+    points = {f"vm-{n}": {"at": ago(m), "kind": "CRASH_CONSISTENT", "where": [], "n": k} for n, m, k in
+              (("web-01", 22, 24), ("web-02", 22, 24), ("web-03", 138, 22), ("web-04", 22, 24), ("orders-db-01", 41, 48), ("orders-db-02", 41, 48))}
+    for pc_, rps in (("pc-workload1", points), ("pc-workload2", {})):
+        sql("INSERT INTO setting (key, value) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            k=f"pcrp:{els[pc_]['id']}", v=json.dumps({"at": now, "pc": pc_, "rps": rps}))
     comp = lambda body: ok(admin.post("/api/components", json=body))  # noqa: E731
     need = lambda *xs: [{"id": els[n]["id"] if n in els else admin.state()["elements"][[e["name"] for e in admin.state()["elements"]].index(n)]["id"], "k": k} for n, k in xs]  # noqa: E731
     comp({"name": "orders-db", "kind": "Database", "desc": "PostgreSQL of the orders, two VMs", "env": "Production", "needs": need(("anna", "stop"), ("DNS", "stop"))})
@@ -318,7 +325,7 @@ def two_three_c(admin, maint) -> dict:
     if vm:
         gets.append(f"/api/map/focus?ref={vm}&depth=1")
     # a user sees a site only where they have something: the world, Go to and their pages
-    return {"admin": gets + ["/api/dr", "/api/storage", "/api/backups"], "user": ["/api/map/world", "/api/map/find?q=web", "/api/dr", "/api/storage", "/api/backups"],
+    return {"admin": gets + ["/api/dr", "/api/storage", "/api/backups", "/api/places/stands"], "user": ["/api/map/world", "/api/map/find?q=web", "/api/dr", "/api/storage", "/api/backups"],
             "maint": ["/api/break-glass"]}
 
 
@@ -617,3 +624,132 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
         (OUT / f"{role}.json").write_text(text + "\n", encoding="utf-8")
     bad = [f"{role}: {k} answered {v['status']}" for role, rec in data.items() for k, v in rec.items() if v["status"] != 200]
     assert not bad, bad
+
+
+# ---------- 2.5a: IT operations, on the stand-in Prism Centrals of tests/fakepc.py
+
+def _looks(admin, ids: dict) -> tuple[dict, list]:
+    """What each operation would write, for the choices a visitor of the demo makes: {operation: {key of its choices: answer}}; and all there is to delete.
+
+    The keys are those of lookKey in frontend/src/demo-shim.js; the first one is the example shown for any other choice.
+    """
+    from itertools import combinations, product
+
+    from fakepc import TIB, u
+
+    look = lambda op, body: ok(admin.post("/api/itops/look", json={"op": op, **body}))  # noqa: E731
+    ref = lambda n, cl="anna": f"v:{ids[cl]}:{u('vm ' + n)}"  # noqa: E731
+    out: dict = {}
+    d = ok(admin.get("/api/itops/names"))
+    rows = [r for r in d["subnets"] if r["differs"]]
+    picks = [[{"pc": x["pc"], "id": x["id"], "new": r["keep"]} for xs in r["cells"].values() for x in xs if x["name"] != r["keep"]] for r in rows]
+    out["names"] = {",".join(sorted(x["id"] for p in some for x in p)): look("names", {"pick": [x for p in some for x in p]}) for n in range(1, len(rows) + 1) for some in combinations(picks, n)}
+    miss = next((m["cl"], b["name"]) for b in d["containers"] for m in b["missing"])
+    here = max((b for b in d["containers"] if list(b["cells"]) == [miss[0]]), key=lambda b: b["cells"][miss[0]]["vms"])
+    flag = lambda b: "true" if b else "false"  # noqa: E731  as JavaScript writes them
+    out["ctrmove"] = {",".join(map(flag, (only, leave, del_))): look("ctrmove", {"cl": miss[0], "id": here["cells"][miss[0]]["id"], "new": miss[1], "only": only, "leave": leave, "del": del_})
+                      for only, leave, del_ in ((False, False, True), (False, False, False), (False, True, False), (False, True, True), (True, False, True), (True, False, False))}
+    two = [ids["anna"], ids["vortirgen"]]
+    net = {"name": "shop", "vlan": "146", "cidr": "10.68.46.0/24", "gw": "10.68.46.1", "ipam": True, "stretched": True, "who": "admins", "dns": [], "domain": ""}
+    out["subnet"] = {"": look("subnet", {**net, "clusters": [{"cl": two[0], "vs": "", "from": "10.68.46.10", "to": "10.68.46.131"}, {"cl": two[1], "vs": "", "from": "10.68.46.132", "to": "10.68.46.253"}]})}
+    out["container"] = {"": look("container", {"name": "shop-data", "clusters": two, "set": {"rf": 2, "comp": True, "delay": 0, "dedup": "OFF", "ec": "OFF", "adv": 5 * TIB, "res": 0}})}
+    vms = [{"ref": ref(n), "tier": t} for n, t in (("pay-web-01", "Web"), ("pay-web-02", "Web"), ("pay-app-01", "App"), ("pay-db-01", "DB"))]
+    peek = look("policy", {"peek": True, "pc": ids["pc-anna"], "vms": vms})
+    rules = [{k: r[k] for k in ("dir", "tier", "far", "ip", "proto", "port")} for r in peek["rules"] if r["on"]]
+    out["policy"] = {"": look("policy", {"name": "app-payroll", "value": "Payroll", "pc": ids["pc-anna"], "also": [ids["pc-vortirgen"]], "vms": vms, "rules": rules, "within": "ALLOW", "out": "ticked", "mode": "MONITOR"}), "peek": peek}
+    copies = {"name": "pp-payroll", "vms": [v["ref"] for v in vms], "to": two[1], "own": True, "cat": "", "rpo": 3600, "type": "CRASH_CONSISTENT", "keep": 24, "toKeep": 48}
+    out["protect"] = {f"{flag(on)},{flag(tests)}": look("protect", {**copies, "plan": {"on": on, "name": "rp-payroll", "order": "tier", "tests": tests}}) for on, tests in ((True, True), (True, False), (False, True), (False, False))}
+    lists = ok(admin.get("/api/itops/lists"))
+    crm = [p["id"] for p in lists["policies"] if p["name"] == "app-crm"]
+    first = look("enforce", {"policy": crm, "answers": []})
+    keys = [x["key"] for x in first["flows"]]
+    out["enforce"] = {"": first}
+    for said in product(("", "allow", "cut"), repeat=len(keys)):
+        ans = [{"key": k, "do": a} for k, a in zip(keys, said, strict=True) if a]
+        out["enforce"][",".join(sorted(f"{a['key']}={a['do']}" for a in ans))] = look("enforce", {"policy": crm, "answers": ans})
+    old = [r for r in ok(admin.get("/api/itops/vms?q=web-old"))["rows"]]
+    out["out"] = {}
+    for some in ([old[0], old[1]], [old[0]], [old[1]]):
+        for kinds in (("pp", "plan"), ("plan",), ("pp",), ("sec",), ("sec", "pp", "plan")):
+            take = [{"ref": v["ref"], **{k: [x["id"] for x in v[k]] if k in kinds else [] for k in ("sec", "pp", "plan")}} for v in some]
+            out["out"][" ".join(sorted(x["ref"] + ":" + ",".join(sorted(x["sec"] + x["pp"] + x["plan"])) for x in take))] = look("out", {"out": take})
+    out["delete"] = {}
+    kinds = {"subnet": "subnets", "policy": "policies", "protect": "protections", "plan": "plans", "category": "categories"}
+    items = [("container", c["name"], b["name"], c["pc"], b["id"]) for c in lists["clusters"] for b in c["boxes"]]
+    items += [(w, "", x["name"], x["pc"], x.get("ext") or x["id"]) for w, k in kinds.items() for x in lists[k][:60]]
+    return out, items
+
+
+def test_make_demo_operations(admin, monkeypatch):
+    """2.5a: IT operations and what people ask, as serve_25a.py shows them, put in the three recordings of test_make_demo (run after it)."""
+    import conftest
+    import fakepc
+    from conftest import _as
+    from fakepc import u
+
+    from itfactory import dr, itops
+
+    monkeypatch.setattr(tasks, "me", lambda: "it-factory-1")
+    monkeypatch.setitem(conftest.PEOPLE, "marie", ("pw-marie", "Marie Martin", ["Users", "Network"]))
+    w = fakepc.Prisms().install(monkeypatch)
+    monkeypatch.setattr(itops, "INLINE", True)
+    monkeypatch.setattr(dr, "INLINE", True)
+    ids = fakepc.lab(admin)
+    ok(admin.put("/api/rights", json={"map": RIGHTS}))
+    adam, carol, marie = _as("adam"), _as("carol"), _as("marie")
+    asks = {"policy": True, "container": True, "copies": True, "time": "2 working days"}
+    ok(admin.put("/api/itops/settings", json={"acc": ids["write"], "approve": {}, "ask": asks}))
+    for src, dst, port, proto, n in (("10.68.41.20", "10.68.45.11", 443, "TCP", 254800), ("10.68.45.11", "10.68.45.21", 8080, "TCP", 250600), ("10.68.45.21", "10.68.45.31", 5432, "TCP", 617400),
+                                     ("10.68.40.61", "10.68.45.11", 9100, "TCP", 80640), ("10.68.52.17", "10.68.45.31", 22, "TCP", 42), ("10.68.40.61", "10.68.43.31", 9100, "TCP", 312400),
+                                     ("10.68.52.17", "10.68.43.31", 22, "TCP", 42), ("10.68.43.21", "10.68.40.90", 25, "TCP", 3360)):
+        sql("INSERT INTO flow_hour (at, src, dst, port, proto, action, policy, n) VALUES (date_trunc('hour', now()), :s, :d, :p, :o, 'ALLOW', '', :n)", s=src, d=dst, p=port, o=proto, n=n)
+    change = lambda b, op, **body: ok(b.post("/api/itops/changes", json={"op": op, **body}))["change"]  # noqa: E731
+    done = change(admin, "container", name="nkp-data", set={"rf": 2, "comp": True, "delay": 0, "ec": "OFF", "dedup": "OFF", "adv": 10 << 40}, clusters=[ids["anna"], ids["vortirgen"]])
+    w.fail["DELETE /networking/config/subnets/" + u("net blanchefleur 713")] = "The subnet is being used by a task"
+    change(admin, "delete", what="subnet", items=[{"pc": ids["pc-vortirgen"], "id": u("net blanchefleur 713")}], why="The tests of the old firewall ended in November.", typed="test-old")
+    w.fail.clear()
+    ok(admin.put("/api/itops/settings", json={"acc": ids["write"], "approve": {"Production": True}, "ask": asks}))
+    out, items = _looks(admin, ids)
+    for what, _cl, name, pc, i in items:
+        r = admin.post("/api/itops/look", json={"op": "delete", "what": what, "items": [{"pc": pc, "id": i}]})
+        if r.status_code == 200:
+            out["delete"][f"{what} {i}"] = r.json()
+        assert r.status_code in (200, 400, 409), (what, name, r.text[:200])
+    waits = change(admin, "delete", what="subnet", items=[{"pc": ids["pc-anna"], "id": u("net anna 712")}, {"pc": ids["pc-vortirgen"], "id": u("net vortirgen 712")}],
+                   why="The old DMZ firewalls were removed on 10 December. Nothing uses VLAN 712 any more.")
+    crm = [f"v:{ids['anna']}:{u('vm ' + n)}" for n in ("crm-web-01", "crm-app-01", "crm-db-01")]
+    change(adam, "protect", name="pp-crm", vms=crm, to=ids["vortirgen"], plan={"on": True, "name": "rp-crm"}, why="The sales teams work in it all day.")
+    names = ok(admin.get("/api/itops/names"))
+    picks = [{"pc": x["pc"], "id": x["id"], "new": r["keep"]} for r in names["subnets"] if r["vlan"] == "141" for xs in r["cells"].values() for x in xs if x["name"] != r["keep"]]
+    # a demand of Carol, approved by her manager: the admin opens it in IT operations
+    mine = [{"ref": f"v:{ids['anna']}:{u('vm ' + n)}", "tier": t} for n, t in (("pay-web-01", "Web"), ("pay-web-02", "Web"), ("pay-app-01", "App"), ("pay-db-01", "DB"))]
+    seen = ok(carol.post("/api/ops-ask/policy/seen", json={"vms": mine}))
+    did = ok(carol.post("/api/ops-ask/policy", json={"app": "Payroll", "vms": mine, "rules": [x["k"] for x in seen["rules"] if x["on"]], "needed": "",
+                                                    "more": [{"who": "10.68.0.0/16", "port": "443", "proto": "TCP", "tier": "Web"}],
+                                                    "why": "The salaries are paid from it on the 25th, and the auditors ask who can reach it."}))["id"]
+    ok(marie.post(f"/api/demands/{did}/approve"))
+    demand = next(x for x in admin.state()["dem"]["list"] if x["id"] == did)
+    read = record(admin, ["/api/itops", "/api/itops/names", "/api/itops/lists", "/api/itops/vms?q=", f"/api/itops/asked/{did}"] +
+                  [f"/api/itops/changes/{x['id']}" for x in ok(admin.get("/api/itops"))["changes"]])
+    back = change(admin, "names", pick=picks)  # written after the recording of the lists: they still show names that differ
+    read |= record(admin, [f"/api/itops/changes/{back}"])
+    tested = ok(admin.post("/api/itops/settings/test", json={"acc": ids["write"]}))
+    forms = record(carol, ["/api/ops-ask/policy", "/api/ops-ask/container", "/api/ops-ask/copies"])
+    both = {"LOOK": {"status": 200, "body": out}, "CHANGE": {"status": 200, "body": {"": back, "container": done, "delete": waits, "enforce": waits, "out": waits, "protect": waits}}, "TESTED": {"status": 200, "body": tested},
+            "SEEN": {"status": 200, "body": seen}}
+    for role in ("admin", "maint", "user"):
+        path = OUT / f"{role}.json"
+        rec = json.loads(path.read_text())
+        st = rec["GET /api/state"]["body"]
+        st["dem"]["opsAsk"] = admin.state()["dem"]["opsAsk"]
+        rec |= forms | {"SEEN": both["SEEN"]}
+        if role != "user":
+            acc = next(a["id"] for a in st["accounts"] if a["name"] == "svc-prism-net")  # the account that writes, in the vault of the sample lab
+            st["opsN"] = 1
+            st["dem"]["list"] = [demand | {"num": f"DEM-{max([int(x['num'][4:]) for x in st['dem']['list']] + [0]) + 1:04d}"}, *[x for x in st["dem"]["list"] if x["id"] != did]]
+            text = json.dumps(read | both, ensure_ascii=False).replace(ids["write"], acc).replace("svc-itf-write", "svc-prism-net").replace('"num": "DEM-0001"', f'"num": "{st["dem"]["list"][0]["num"]}"')
+            rec |= json.loads(text)
+        text = json.dumps(rec, ensure_ascii=False, sort_keys=True, indent=0)
+        for secret in (fakepc.WRITE_PW if hasattr(fakepc, "WRITE_PW") else "Write-Passw0rd", "Read-Passw0rd"):
+            assert secret not in text, f"a password of the stand-in is in the {role} recording"
+        path.write_text(text + "\n", encoding="utf-8")

@@ -218,7 +218,7 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
         now_ = {v["product"]: v["version"] for v in vers}
         meta = {k: v for k, v in (x.meta or {}).items() if k != "vers"}
         # A version typed by hand is no longer the one Prism gave: forget where it came from, and the update Prism offered for it.
-        for k in ("vsrc", "upd"):
+        for k in ("vsrc", "upd", "vby"):
             if k in meta:
                 meta[k] = {p: w for p, w in meta[k].items() if p in now_ and now_[p] == before.get(p)}
         x.meta = {**meta, "vers": vers} if vers else meta
@@ -462,8 +462,9 @@ def delete_component(component_id: str, c: Ctx = Depends(admin)):
     c.audit("Component deleted", x.name, x.kind)
     from .. import security  # 2.4a: its Flow rules too; the changes stay in Activity
     security.forget(c.s, x.id)
-    from .. import vcenter  # 2.4a: what a vCenter said goes with it
-    for key in (prism.vms_key(x), prism.nets_key(x), vcenter.inv_key(x), *(prism.pc_key(k, x) for k in prism.PC_PARTS)):  # 2.1: what Prism said of it goes with it (2.3c: and its plans)
+    from .. import adds, vcenter  # 2.4a: what a vCenter said goes with it; 2.5a: and what a source offered
+    # 2.1: what Prism said of it goes with it (2.3c: and its plans)
+    for key in (prism.vms_key(x), prism.nets_key(x), prism.vpcs_key(x), vcenter.inv_key(x), adds.key(x), *(prism.pc_key(k, x) for k in prism.PC_PARTS)):
         if (row := c.s.get(Setting, key)) is not None:
             c.s.delete(row)
     c.s.delete(x)
@@ -480,7 +481,7 @@ class PrismIn(BaseModel):
     acc: str = Field(max_length=32)
     env: str = Field(max_length=40)
     on: bool = True  # read again at each automatic scan
-    add: bool = False  # 2.0b: then also add the new clusters, nodes and CVMs (prism_import.py)
+    add: bool = False  # 2.0b: also add the new clusters, nodes and CVMs; 2.5a: at each reading, with its subnets and VPCs (adds.py)
 
 
 @router.put("/components/{component_id}/prism")
@@ -492,13 +493,13 @@ def set_prism(component_id: str, body: PrismIn, c: Ctx = Depends(admin)):
     url = body.url.strip().rstrip("/")
     if not re.fullmatch(r"https://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?", url):
         raise Stop(400, "Give the address of Prism, such as https://prism.emeagso2026.local:9440")
-    cfg = {"url": url, "acc": body.acc, "env": body.env, "on": body.on, "add": body.on and body.add}
+    cfg = {"url": url, "acc": body.acc, "env": body.env, "on": body.on, "add": body.add, "nets": body.add}
     try:
         prism.credentials(c.s, cfg)
     except prism.Refused as e:
         raise Stop(400, str(e)) from None
     x.meta = {**(x.meta or {}), "prism": {**((x.meta or {}).get("prism") or {}), **cfg}}
-    c.audit("Prism reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}" + (", adding new clusters, nodes and CVMs" if cfg["add"] else ""))
+    c.audit("Prism reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}" + (", adding what the readings find" if cfg["add"] else ""))
     return _read_now(c, x)
 
 
@@ -573,9 +574,14 @@ def prism_add(component_id: str, body: PickIn, c: Ctx = Depends(admin)):
     got = _deep(c, x)
     out = prism_import.run(c, x, got, pick=set(body.keys))
     done = [r for r in out if r["done"]]
+    lines = []
     if done:
         c.audit("Clusters added from Prism", x.name, "; ".join(f"{r['as'] or r['name']} {'added' if r['state'] == 'new' else 'changed'}" for r in done))
-    return c.done(clusters=out)
+        lines = prism.apply(c.s, x, got)  # 2.5a: their versions and their VMs at once, not at the next reading (Jerem, 18 December 14:55)
+        c.audit("Versions read from Prism", x.name, "; ".join(lines) or "no change")
+        for name, detail in c.s.info.pop("security", []):
+            c.audit("Security rules changed", name, detail)
+    return c.done(clusters=out, lines=lines)
 
 
 @router.delete("/components/{component_id}/prism")

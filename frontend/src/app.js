@@ -7,6 +7,7 @@ import * as T from './templates.js';
 import { parseModel, findOps, setPath, closure, under, modelLink, SAMPLES } from './models.js';
 import { workbook } from './xlsx.js';
 import { MapView, linksOf, impact, startOrder, loopsOf, icon, TYPES, around, hiddenNear, setIconOf, ICONS, shapeOf } from './map.js';
+import { startPlan } from './startplan.js';
 import { LevelMap } from './levels.js';
 import { RunView, NeedView, TalkView, ClusterPage, VmPage, capLines } from './views22.js';
 import { WorldMap } from './world.js';
@@ -22,14 +23,16 @@ import { KeysView, ReadonlyAsks, ReadonlyServers, LockedPage, roBanner } from '.
 import { CloudsView, MyCloudsView, KubeconfigsView, kubeBanner } from './clouds.js';
 import { LintNote, lintFirst, filled, CheckView } from './lint.js';
 import { FormFromSample } from './formsample.js';
+import { ItopsView } from './itops.js';
+import { OpsAskView } from './opsask.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
 const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'BreakGlass', 'Keys', 'Maintenance', 'Logs']; // 2.4b: Keys
 const RED = [
   'FirstStart',
+  'Operations', // 2.5a
   'Places',
   'Clouds', // 2.4c
-  'CheckFile',
   'AdPasswords',
   'ClusterDeploy',
   'DemandForms',
@@ -59,6 +62,7 @@ const RED = [
 ];
 const TITLES = {
   Security: 'Security',
+  Operations: 'IT operations',
   Places: 'Places and links',
   Clouds: 'Clouds',
   MyClouds: 'My clouds',
@@ -76,6 +80,7 @@ const TITLES = {
   MaintLocked: 'Maintenance',
   Demands: 'IT demands',
   SubnetAsk: 'Ask for a subnet',
+  OpsAsk: 'IT demand',
   FreeSubnets: 'Free subnets',
   DemandForms: 'IT demand forms',
   MyText: 'Text size and font',
@@ -804,6 +809,7 @@ setIconOf((kind) => (S && S.names && S.names.type && S.names.type.icons ? S.name
 const ICON_NAMES = {
   net: 'Network',
   shield: 'Shield',
+  bolt: 'Power',
   cube: 'Cube',
   hub: 'Hub',
   globe: 'Globe',
@@ -1086,6 +1092,7 @@ class Base extends React.Component {
       userName: S.me.name,
       version: S.pub.version ? 'Version ' + S.pub.version : '',
       waiting: (S.role === 'Admin' && n) || '',
+      opsN: (S.role === 'Admin' && S.opsN) || '', // 2.5a: changes of Prism Central this admin can approve
       demBadge: S.dem.list.filter((d) => d.canApprove || (d.canWork && d.st === 'todo' && (d.myTeam || !d.team))).length || '',
       signOut,
       demoMenu: !DEMO,
@@ -1811,15 +1818,16 @@ class MySecrets extends Base {
         ),
       ),
       h('span', { style: { flex: 1 } }),
-      h(
-        'button',
-        {
-          type: 'button',
-          onClick: () => (readOnly() ? roToast() : this.setState({ tab: 'kube', kubeAdd: Date.now() })),
-          style: { minHeight: 46, padding: '0 20px', borderRadius: 12, border: 0, background: '#2346e8', color: '#ffffff', font: 'inherit', fontWeight: 600, cursor: 'pointer' },
-        },
-        'Add a kubeconfig',
-      ),
+      (s.tab === 'all' || kube) &&
+        h(
+          'button',
+          {
+            type: 'button',
+            onClick: () => (readOnly() ? roToast() : this.setState({ tab: 'kube', kubeAdd: Date.now() })),
+            style: { minHeight: 46, padding: '0 20px', borderRadius: 12, border: 0, background: '#2346e8', color: '#ffffff', font: 'inherit', fontWeight: 600, cursor: 'pointer' },
+          },
+          'Add a kubeconfig',
+        ),
     );
     return {
       tabsView,
@@ -1840,6 +1848,11 @@ class MySecrets extends Base {
         : null,
       has: !kube && list.length > 0,
       empty: !kube && list.length === 0,
+      // 2.5a (Jerem, 18 December 15:42: "the same view if I select logins or ssh keys or kubeconfigs"): each tab has its own form only
+      formPw: s.tab === 'all' || s.tab === 'pw',
+      formKey: s.tab === 'all' || s.tab === 'ssh',
+      emptyText:
+        { pw: 'No password saved yet. Make one below.', ssh: 'No SSH key saved yet. Make one below.' }[s.tab] || 'Nothing saved yet. Make a password or an SSH key below, or add a kubeconfig.',
       rows: list.map((r) => {
         const ssh = /^SSH/.test(r.type),
           kc = r.type === 'kubeconfig',
@@ -2788,7 +2801,7 @@ function exportSheets(inc, groups, people = []) {
             .filter(Boolean)
             .map((e) => e.name)
             .join(', '),
-          x.who === 'all' ? 'Everyone' : x.who === 'user' ? x.user : x.groups.map(gName).join(', '),
+          x.who === 'all' ? 'Everyone' : x.who === 'user' ? x.user : x.groups.map(gName).join(', ') || 'Admins only',
           rg(x, 'reserved'),
           rg(x, 'dhcp'),
           rg(x, 'ipam'),
@@ -3633,7 +3646,8 @@ function cidrOf(t) {
 // 'manage', 'take' or null
 const rightOn = (x) => x.my; // decided by the server
 const gName = (k) => k.split('|').slice(1).join('|');
-const whoText = (x) => (x.who === 'all' ? 'Everyone' : x.who === 'user' ? (x.user === me() && x.right === 'manage' ? 'You manage it' : short(x.user)) : x.groups.map(gName).join(', '));
+const whoText = (x) =>
+  x.who === 'all' ? 'Everyone' : x.who === 'user' ? (x.user === me() && x.right === 'manage' ? 'You manage it' : short(x.user)) : x.groups.map(gName).join(', ') || 'Admins only';
 const elOf = (id) => S.elements.find((e) => e.id === id);
 // 2.0b: on Nutanix the cluster FQDN is a DNS round-robin on every CVM (vortirgen.emeagso2026.local answers with each CVM address).
 const isCvm = (e) => !!e && (e.kind === 'CVM' || Object.values(e.roles || {}).includes('CVM'));
@@ -5120,7 +5134,9 @@ class SubnetEdit extends Base {
           : '';
     const whoErr =
       d.who === 'group' && !d.groups.length
-        ? 'Add at least one group.'
+        ? this.old && this.old.who === 'group' && !this.old.groups.length
+          ? '' // 2.5a: created in IT operations for the admins only
+          : 'Add at least one group.'
         : d.who === 'user' && !/^[^@\s]+@[^@\s]+$/.test(d.user.trim())
           ? 'Enter the person, such as claire.martin@myhomelab.local.'
           : '';
@@ -5170,6 +5186,7 @@ class SubnetEdit extends Base {
       setGroup: () => up({ who: 'group', right: 'take' }),
       setUser: () => up({ who: 'user', right: 'manage' }),
       whoErr,
+      whoAdm: d.who === 'group' && !d.groups.length && !whoErr,
       groups: d.groups.map((g) => ({ name: gName(g), label: 'Remove group ' + gName(g), remove: () => up({ groups: d.groups.filter((z) => z !== g) }) })),
       cg: this.combo(
         'cg',
@@ -5513,6 +5530,14 @@ const byName = (a, b) => a.name.localeCompare(b.name);
 // The link itself goes to the page: changing the state here would change the link under the click.
 const openComp = () => () => {};
 class DepMap extends Base {
+  // 2.5a: what is a VM and what is a machine, for the start order (admins; GET /api/places/stands)
+  componentDidMount() {
+    if (S.role === 'Admin')
+      call('GET', '/api/places/stands').then(
+        (x) => set({ stands: x.rows || {} }),
+        () => {},
+      );
+  }
   renderVals() {
     const list = S.elements,
       links = linksOf(list),
@@ -5555,7 +5580,8 @@ class DepMap extends Base {
     const q = S.mapQ.trim().toLowerCase(),
       found = shown.filter((c) => !q || compText(c).includes(q)),
       onQ = (e) => set({ mapQ: e.target.value });
-    const { steps, loops, notes } = startOrder(list, links),
+    const loops = loopsOf(list, links),
+      { steps, late } = startPlan(list, links, S.stands, startOrder),
       say = (x) =>
         x
           .map(name)
@@ -5884,17 +5910,44 @@ class DepMap extends Base {
           open: openComp(c.id),
           href: compHref(c.id),
         })),
-      steps: steps.map((x, i) => ({
-        n: i + 1,
-        items: x
-          .map((id) => by.get(id))
-          .sort(byName)
-          .map((c) => ({ name: c.name, icon: icon(c.kind), sub: c.ips[0] || c.fqdns[0] || c.kind, open: openComp(c.id), href: compHref(c.id) })),
-      })),
+      steps: steps
+        .map((x) => ({
+          title: x.title,
+          hint: x.hint,
+          items: x.ids
+            .map((id) => by.get(id))
+            .sort(byName)
+            .map((c) => ({ name: c.name, icon: icon(c.kind), sub: c.ips[0] || c.fqdns[0] || c.kind, open: openComp(c.id), href: compHref(c.id) })),
+        }))
+        .concat(
+          // the VMs of each cluster, which have no component of their own
+          list.some((c) => ((c.meta || {}).cap || {}).vms)
+            ? [
+                {
+                  title: 'The VMs of each cluster',
+                  hint: 'Databases first, then applications, then web servers.',
+                  items: list
+                    .filter((c) => ((c.meta || {}).cap || {}).vms)
+                    .sort(byName)
+                    .map((c) => ({
+                      name: 'VMs of ' + c.name,
+                      icon: icon('Server'),
+                      sub: c.meta.cap.vms + (c.meta.cap.vms === 1 ? ' VM' : ' VMs') + (c.meta.cap.vmsOn != null ? ', ' + c.meta.cap.vmsOn + ' on at the last reading' : ''),
+                      open: (e) => {
+                        if (e && e.preventDefault) e.preventDefault();
+                        set({ over: { k: 'cl', id: c.id, tab: 'vms' } });
+                      },
+                      href: compHref(c.id),
+                    })),
+                },
+              ]
+            : [],
+        )
+        .map((x, i) => ({ ...x, n: i + 1, hasHint: !!x.hint })),
       hasLoops: loops.length > 0,
       loops: loops.map((g) => g.map(name).join(' and ')),
-      hasNotes: notes.length > 0,
-      notes: notes.map((l) => name(l.a) + ' starts before ' + name(l.b) + ', so it works with limits at first.'),
+      hasNotes: late.length > 0,
+      notes: late.map((l) => name(l.a) + ' stops without ' + name(l.b) + ', which starts after it: check this dependency, or run ' + name(l.b) + ' somewhere else.'),
       print: () => window.print(),
     };
   }
@@ -6361,7 +6414,7 @@ class CompPage extends Base {
         note: [
           vs.length > 1 && verCmp(x.v, vs[0]) < 0 ? 'Behind ' + vs[0] + ', the newest here' : vs.length > 1 ? 'The newest here' : '',
           upd ? upd + ' available in LCM' : '',
-          from ? 'from Prism, ' + demWhen(Date.parse(from)) : '',
+          from ? 'from ' + ((m.vby || {})[x.p] || 'Prism') + ', ' + demWhen(Date.parse(from)) : '',
         ]
           .filter(Boolean)
           .join(' · '),
@@ -6421,6 +6474,8 @@ class CompPage extends Base {
       },
       ...wayVals,
       has: true,
+      backHref: '#' + (kept('comp.from', '') || 'DepMap'),
+      backText: kept('comp.from', '') ? 'Back to Components' : 'Dependency map',
       name: c.name,
       icon: icon(c.kind, 28),
       sub: [c.kind, c.env, c.restricted ? 'admins only' : ''].filter(Boolean).join(', '),
@@ -6500,10 +6555,19 @@ class CompPage extends Base {
   }
 }
 class CompAdmin extends Base {
-  state = { q: kept('comp.q', ''), view: kept('comp.view', 'tree'), prod: kept('comp.prod', ''), sort: kept('comp.sort', 'name'), arrange: false, fabric: takeFabric() };
+  state = {
+    q: kept('comp.q', ''),
+    view: kept('comp.view', 'tree'),
+    prod: kept('comp.prod', ''),
+    sort: kept('comp.sort', 'name'),
+    parts: kept('comp.parts', ''), // 2.5a: 'all' shows the nodes and the CVMs in the list
+    shown: [], // the clusters whose parts were opened one by one
+    arrange: false,
+    fabric: takeFabric(),
+  };
   // keep the filter, the view, the product and the order for the next visit of this page
   setState(o, cb) {
-    for (const k of ['q', 'view', 'prod', 'sort']) if (o && typeof o === 'object' && k in o) keep('comp.' + k, o[k]);
+    for (const k of ['q', 'view', 'prod', 'sort', 'parts']) if (o && typeof o === 'object' && k in o) keep('comp.' + k, o[k]);
     return super.setState(o, cb);
   }
   renderVals() {
@@ -6554,7 +6618,13 @@ class CompAdmin extends Base {
       // 2.2: the capacity of each cluster, read from its Prism Central; sort by it
       sort: this.state.sort,
       onSort: (e) => this.setState({ sort: e.target.value }),
-      rows: found
+      // 2.5a (Jerem, 18 December 15:10: "do not show all the sub components automaticaly"): a cluster or a fabric on one line, its parts
+      // under it when they are asked for; a search looks in the parts too
+      partsAll: this.state.parts === 'all',
+      onPartsAll: () => this.setState({ parts: this.state.parts === 'all' ? '' : 'all', shown: [] }),
+      partsN: String(S.elements.filter((c) => c.part).length),
+      hasPartsAll: !q && S.elements.some((c) => c.part),
+      rows: (q ? found : found.filter((c) => !c.part || !S.elements.some((x) => x.id === c.part)))
         .slice()
         .sort((a, b) => {
           const k = this.state.sort,
@@ -6569,11 +6639,20 @@ class CompAdmin extends Base {
           }
           return k === 'kind' ? a.kind.localeCompare(b.kind) || byName(a, b) : byName(a, b);
         })
+        .flatMap((c) => (!q && (this.state.parts === 'all' || this.state.shown.includes(c.id)) ? [c].concat(S.elements.filter((x) => x.part === c.id).sort(byName)) : [c]))
         .map((c) => {
           const e = editOf(c),
             cap = capLines(c),
-            isCl = NX_KINDS.includes(c.kind);
+            isCl = NX_KINDS.includes(c.kind),
+            n = S.elements.filter((x) => x.part === c.id).length,
+            open_ = this.state.shown.includes(c.id);
           return {
+            pad: !q && c.part ? '44px' : '12px',
+            hasParts: !q && n > 0 && this.state.parts !== 'all',
+            partsText: (open_ ? 'Hide its ' : 'Show its ') + n + (n === 1 ? ' part' : ' parts'),
+            partsOpen: open_ ? 'true' : 'false',
+            partsAria: (open_ ? 'Hide' : 'Show') + ' the parts of ' + c.name,
+            partsTurn: () => this.setState({ shown: open_ ? this.state.shown.filter((x) => x !== c.id) : this.state.shown.concat(c.id) }),
             hasCap: cap.length > 0,
             noCap: !cap.length,
             capNone: isCl ? 'Not read yet' : '—',
@@ -7542,6 +7621,25 @@ class CompEdit extends Base {
   envRowOn() {
     return this.envRowHas() ? false : (this.state.envRow ?? !this.old);
   }
+  // 2.5a: a new Prism Central, cluster, vCenter or NDB server with an account is read at once; then its page shows its versions and what came
+  async readNew(id) {
+    const kind = this.state.d.kind.trim(),
+      [path, body] =
+        kind === 'vCenter'
+          ? ['vcenter', this.vcDraft]
+          : kind === 'Database service'
+            ? ['ndb', this.ndbDraft]
+            : kind === 'Prism Central' || NX_KINDS.includes(kind)
+              ? ['prism', this.prDraft]
+              : ['', null];
+    if (!body || !body.acc || !/^https:\/\//.test(body.url)) return false;
+    toast('Reading ' + this.state.d.name.trim() + '. It can take a few minutes: Running tasks shows how far it is');
+    const x = await act('PUT', '/api/components/' + id + '/' + path, body);
+    if (x) toast(x.ok === false ? 'Saved, but the reading failed: ' + x.error : 'Saved and read. ' + (x.lines || []).slice(0, 3).join('. '));
+    S.compId = id;
+    go(compHref(id));
+    return true;
+  }
   prismVals() {
     const d = this.state.d,
       kind = d.kind || '';
@@ -7550,17 +7648,21 @@ class CompEdit extends Base {
       'IT Factory reads AOS, AHV, NCC, Prism Central and what LCM found, then fills in the versions of ' +
       (kind === 'Prism Central' ? 'this Prism Central, its AHV clusters, their nodes and CVMs' : 'this cluster, its nodes and CVMs') +
       '. Only reading: an account with the Viewer role is enough. IT Factory never starts an inventory or an upgrade.';
-    if (!this.old) return { on: true, help, isNew: true };
-    const now_ = S.elements.find((x) => x.id === this.old.id) || this.old,
+    // 2.5a: a new one too, read as soon as it is saved (Jerem, 18 December 14:55: "is not added automaticaly when we add it")
+    const isNew = !this.old,
+      at = this.old || { fqdns: d.fqdns, ips: d.ips, meta: {} };
+    const now_ = (this.old && S.elements.find((x) => x.id === this.old.id)) || at,
       cfg = (now_.meta || {}).prism || {},
-      p = this.state.pr || {
-        url: cfg.url || 'https://' + ((this.old.fqdns || [])[0] || (this.old.ips || [])[0] || 'prism') + ':9440',
+      p = {
+        url: cfg.url || 'https://' + ((at.fqdns || [])[0] || (at.ips || [])[0] || 'prism') + ':9440',
         acc: cfg.acc || '',
         env: cfg.env || '',
         auto: cfg.on !== false,
-        add: !!cfg.add,
+        add: cfg.url ? !!cfg.add : true, // on at first
+        ...(this.state.pr || {}),
       };
-    const up = (o) => this.setState({ pr: { ...p, ...o } });
+    const up = (o) => this.setState({ pr: { ...(this.state.pr || {}), ...o } });
+    this.prDraft = { url: p.url.trim(), acc: p.acc, env: p.env, on: p.auto, add: p.add };
     const accs = S.accounts.filter((a) => !a.approval && a.has.length),
       a = accs.find((x) => x.id === p.acc);
     const envs = a ? a.has.map((e) => ({ v: e, t: e || 'The same in every environment' })) : [];
@@ -7569,6 +7671,9 @@ class CompEdit extends Base {
     return {
       on: true,
       help,
+      isNew,
+      newSay: p.acc ? 'It is read when you press Save component.' : 'Choose an account, and it is read when you press Save component. Or leave it, and come back here later.',
+      isOld: !isNew,
       can: true,
       url: p.url,
       onUrl: (e) => up({ url: e.target.value }),
@@ -7586,6 +7691,11 @@ class CompEdit extends Base {
       toggleAuto: () => up({ auto: !p.auto }),
       add: p.add,
       toggleAdd: () => up({ add: !p.add }),
+      addHelp:
+        (kind === 'Prism Central'
+          ? 'At each reading: its new clusters with their nodes and CVMs, the switches they are plugged into, its subnets (every user sees them in Network) and its VPCs.'
+          : 'At each reading: its new nodes and CVMs.') + ' Nothing is changed or removed, and what you delete here is not added again.',
+      addOld: cfg.add && !cfg.nets && kind === 'Prism Central' && p.add ? 'Set before 2.5a: it adds clusters, nodes and CVMs only. Save and read now adds its subnets and its VPCs too.' : '',
       found: cfg.url ? h(PrismFound, { id: this.old.id }) : null,
       has: !!cfg.url,
       cant: !a || !/^https:\/\//.test(p.url.trim()) || this.state.prBusy,
@@ -7603,7 +7713,7 @@ class CompEdit extends Base {
       lines: res && res.ok ? (res.lines.length ? res.lines : ['Nothing changed.']) : [],
       save: async () => {
         this.setState({ prBusy: true, prRes: null });
-        const r = await act('PUT', '/api/components/' + this.old.id + '/prism', { url: p.url.trim(), acc: p.acc, env: p.env, on: p.auto, add: p.auto && p.add });
+        const r = await act('PUT', '/api/components/' + this.old.id + '/prism', { url: p.url.trim(), acc: p.acc, env: p.env, on: p.auto, add: p.add });
         this.setState({ prBusy: false, prRes: r, pr: null });
         if (r) toast(r.ok ? 'Versions read from Prism' : 'Saved, but Prism could not be read');
       },
@@ -8456,11 +8566,19 @@ class CompEdit extends Base {
       ...this.vers(),
       pa: this.partsAccess(),
       pr: this.prismVals(),
-      ndbBox: this.old && S.role === 'Admin' ? h(NdbSetup, { key: 'ndb-' + this.old.id, comp: this.old, accounts: S.accounts || [], act }) : null, // 2.3c
+      // 2.3c; 2.5a: an NDB server only (or one read already), not every component: NDB is no part of a Prism Central or of a cluster
+      ndbBox:
+        S.role === 'Admin' && (d.kind.trim() === 'Database service' || ((this.old || {}).meta || {}).ndb)
+          ? this.old
+            ? h(NdbSetup, { key: 'ndb-' + this.old.id, comp: this.old, accounts: S.accounts || [], act })
+            : h(NdbSetup, { key: 'ndb-new', comp: { fqdns: d.fqdns, ips: d.ips }, accounts: S.accounts || [], act, draft: (x) => (this.ndbDraft = x) })
+          : null,
       // 2.4a: reading a vCenter, and its clusters ticked into Components
       vcBox:
-        this.old && S.role === 'Admin' && this.old.kind === 'vCenter'
-          ? h(VcenterSetup, { key: 'vc-' + this.old.id, comp: S.elements.find((x) => x.id === this.old.id) || this.old, accounts: S.accounts || [], act, call })
+        S.role === 'Admin' && (this.old ? this.old.kind : d.kind.trim()) === 'vCenter'
+          ? this.old
+            ? h(VcenterSetup, { key: 'vc-' + this.old.id, comp: S.elements.find((x) => x.id === this.old.id) || this.old, accounts: S.accounts || [], act, call })
+            : h(VcenterSetup, { key: 'vc-new', comp: { fqdns: d.fqdns, ips: d.ips }, accounts: S.accounts || [], act, call, draft: (x) => (this.vcDraft = x) })
           : null,
       lvl: (() => {
         // 2.1: where it sits on the map by levels
@@ -8541,6 +8659,7 @@ class CompEdit extends Base {
         if (pw && !(await act('PUT', '/api/clusters/' + r.id + '/access', { parts: Object.fromEntries(Object.entries(pw).map(([k, l]) => [k, toAccess(l)])) }))) return this.setState({ busy: false });
         S.compId = r.id;
         if (S.compBack === 'DepMap') S.mapSel = r.id;
+        if (!this.old && (await this.readNew(r.id))) return;
         done();
       },
       canDel: !!this.old,
@@ -13573,7 +13692,20 @@ class Storage extends Base {
 }
 class Backups extends Base {
   renderVals() {
-    return { backupsView: h(BackupsView, { key: 'backups', call }) };
+    return {
+      backupsView: h(BackupsView, {
+        key: 'backups',
+        call,
+        openVm: (ref) => {
+          const [, cl, ...id] = ref.split(':');
+          set({ over: { k: 'vm', cl, id: id.join(':') } });
+        },
+        onMap: (ref) => {
+          set({ wmNav: { at: { lv: 'focus', ref }, back: [], fwd: [], ctx: {} }, mapView: 'world' });
+          go('DepMap');
+        },
+      }),
+    };
   }
 }
 // 2.3c: Administration, Places and links (the map of the whole company)
@@ -13581,6 +13713,12 @@ class Backups extends Base {
 class Clouds extends Base {
   renderVals() {
     return { cloudsView: h(CloudsView, { key: 'clouds', call, toast, envNames: S.envNames || [] }) };
+  }
+}
+// 2.5a: Administration, IT operations: the workflows that change Prism Central
+class Operations extends Base {
+  renderVals() {
+    return { itopsView: h(ItopsView, { key: 'itops' + location.hash, call, toast, set, accounts: S.accounts.filter((a) => !a.approval).map((a) => ({ id: a.id, name: a.name })) }) };
   }
 }
 class MyClouds extends Base {
@@ -13775,7 +13913,16 @@ function jobsView(j) {
 
 // 2.3b: First start, the assistant of a new IT Factory (Administration). Each step says what is there already; Prism Central and vCenter have a short form.
 class FirstStart extends Base {
-  state = { d: null, busy: false, pc: { fqdn: '', ip: '', region: '', env: '', login: '', password: '' }, vc: { fqdn: '', ip: '', env: '', login: '', password: '' }, pcNote: '', vcNote: '' };
+  state = {
+    d: null,
+    busy: false,
+    pc: { fqdn: '', ip: '', region: '', env: '', login: '', password: '', add: true },
+    vc: { fqdn: '', ip: '', env: '', login: '', password: '', add: true },
+    pcNote: '',
+    vcNote: '',
+    pcLines: [], // 2.5a: what came with the last one added
+    vcLines: [],
+  };
   componentDidMount() {
     this.read();
   }
@@ -13797,7 +13944,7 @@ class FirstStart extends Base {
     const st = this.state,
       f = st[k],
       pc = k === 'pc',
-      up = (o) => this.setState({ [k]: { ...this.state[k], ...o }, [k + 'Note']: '' });
+      up = (o) => this.setState({ [k]: { ...this.state[k], ...o }, [k + 'Note']: '', [k + 'Lines']: [] });
     const v = (name, value, on) => ({ [k + 'Id' + name]: 'fs-' + k + '-' + name.toLowerCase(), [k + name]: value, [k + 'On' + name]: on });
     return {
       ...v('Fqdn', f.fqdn, (e) => up({ fqdn: e.target.value.trim().slice(0, 253) })),
@@ -13806,20 +13953,25 @@ class FirstStart extends Base {
       ...v('Env', f.env || d.envs[0] || '', (e) => up({ env: e.target.value })),
       ...v('Login', f.login, (e) => up({ login: e.target.value.trim().slice(0, 256) })),
       ...v('Password', f.password, (e) => up({ password: e.target.value.slice(0, 1000) })),
-      [k + 'LoginHint']: pc ? 'A read-only account of Prism Central, such as svc-itf-ro@emeagso2026.local.' : 'Such as administrator@vsphere.local, or an account of your directory.',
+      ...v('Found', f.add, (e) => up({ add: e.target.checked })),
+      [k + 'FoundHelp']: pc
+        ? 'Its clusters with their nodes and CVMs, the switches they are plugged into, its subnets (every user sees them in Network) and its VPCs. Then what is new, at each reading.'
+        : 'Its clusters with their ESXi hosts, the switches they are plugged into, and the subnets whose range it knows (every user sees them in Network). Then what is new, at each reading.',
+      [k + 'LoginHint']: pc
+        ? 'A read-only account of Prism Central, such as svc-itf-ro@emeagso2026.local.'
+        : 'A read-only account of vCenter: the role Read-only, at the top of the inventory, propagated.',
       [k + 'CantAdd']: st.busy || !f.fqdn || !f.login || !f.password,
-      [k + 'AddText']: pc ? 'Read it, then add it' : 'Add it',
+      [k + 'AddText']: 'Read it, then add it',
       [k + 'Note']: st[k + 'Note'],
+      [k + 'Lines']: st[k + 'Lines'],
+      [k + 'HasLines']: st[k + 'Lines'].length > 0,
       [k + 'Add']: async () => {
-        this.setState({ busy: true, [k + 'Note']: pc ? 'Reading ' + f.fqdn + ' with this account…' : '' });
+        this.setState({ busy: true, [k + 'Lines']: [], [k + 'Note']: 'Reading ' + f.fqdn + ' with this account' + (f.add ? ', then adding what it finds' : '') + '. It can take a few minutes…' });
         try {
-          const r = await call('POST', '/api/first-start/' + (pc ? 'prism' : 'vcenter'), { ...f, env: f.env || d.envs[0] || '' });
-          const said = pc
-            ? r.ok
-              ? 'Added and read. ' + (r.lines || []).slice(0, 3).join(' ')
-              : 'Added, but the reading failed: ' + r.error
-            : 'Added, with its account in the vault and its row in Environments.';
-          this.setState({ d: r, [k]: { ...f, fqdn: '', ip: '', password: '' }, [k + 'Note']: said });
+          const r = await call('POST', '/api/first-start/' + (pc ? 'prism' : 'vcenter'), { ...f, env: f.env || d.envs[0] || '' }),
+            came = (r.lines || []).filter((x) => /^(Added|Not added)/.test(x));
+          const said = !r.ok ? 'Added, but the reading failed: ' + r.error : came.length ? 'Added and read. This came with it:' : 'Added and read. ' + (r.lines || []).slice(0, 3).join('. ');
+          this.setState({ d: r, [k]: { ...f, fqdn: '', ip: '', password: '' }, [k + 'Note']: said, [k + 'Lines']: came });
           load();
         } catch (e) {
           this.setState({ [k + 'Note']: e.message });
@@ -14817,14 +14969,24 @@ function FromPrism() {
   const [d, setD] = React.useState(null);
   const [off, setOff] = React.useState({});
   const [busy, setBusy] = React.useState(false);
+  const [no, setNo] = React.useState([]);
   const load = () => call('GET', '/api/vpcs/prism').then(setD, (e) => setD({ err: e.message, rows: [], read: [] }));
   React.useEffect(() => {
     load();
   }, []);
   const R = { line: '#ecd9d7', grey: '#6b5552', red: '#b3161f', dark: '#9b1219', pale: '#f8f0ef' };
   if (!d) return null;
-  const rows = d.rows,
-    on = rows.filter((r) => !r.bad && !off[r.key]),
+  // 2.5a: the floating IPs too. One that goes somewhere else now is not ticked: it changes what is here
+  const rows = d.rows
+      .map((r) => ({ ...r, line: r.cidr + ' · VPC ' + r.vpc + ' · ' + (r.mode === 'nonat' ? 'No-NAT' : 'NAT') + ' · ' + r.pc }))
+      .concat((d.fips || []).map((x) => ({ ...x, fip: true, name: x.ext, line: 'floating IP · VPC ' + x.vpc + ' · ' + x.pc }))),
+    ticked = (r) => !r.bad && !(r.key in off ? off[r.key] : r.old),
+    on = rows.filter(ticked),
+    count = (l) => {
+      const n = l.filter((r) => !r.fip).length,
+        m = l.length - n;
+      return [n || !m ? nOf(n, 'overlay subnet', 'overlay subnets') : '', m ? nOf(m, 'floating IP', 'floating IPs') : ''].filter(Boolean).join(' and ');
+    },
     when = d.read.length
       ? 'Read from ' + d.read.map((r) => r.pc + ' on ' + new Date(r.at).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })).join(', ')
       : '';
@@ -14834,12 +14996,8 @@ function FromPrism() {
     h(
       'div',
       { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '4px 14px' } },
-      h(
-        'h2',
-        { id: 'vp-prism', style: { margin: 0, fontSize: 19, fontWeight: 650 } },
-        rows.length ? 'From Prism: ' + nOf(rows.length, 'overlay subnet', 'overlay subnets') + ' to add' : 'From Prism: nothing to add',
-      ),
-      h('span', { style: { fontSize: 14, color: R.grey } }, d.err || when || 'No Prism Central read yet: read one in Components, its page, with a Viewer account.'),
+      h('h2', { id: 'vp-prism', style: { margin: 0, fontSize: 19, fontWeight: 650 } }, rows.length ? 'From Prism: ' + count(rows) + ' to add' : 'From Prism: nothing to add'),
+      h('span', { style: { fontSize: 14, color: R.grey } }, d.err || when || 'No Prism Central read yet: add one in First start, or in Components, with a read-only account.'),
     ),
     rows.map((r) =>
       h(
@@ -14848,7 +15006,7 @@ function FromPrism() {
         h('input', {
           type: 'checkbox',
           disabled: !!r.bad,
-          checked: !r.bad && !off[r.key],
+          checked: ticked(r),
           onChange: (e) => setOff({ ...off, [r.key]: !e.target.checked }),
           style: { width: 20, height: 20, margin: '2px 0 0', accentColor: R.red, flex: 'none' },
         }),
@@ -14860,7 +15018,7 @@ function FromPrism() {
             null,
             h('b', null, r.name),
             ' ',
-            h('span', { style: { color: R.grey } }, '· ' + r.cidr + ' · VPC ' + r.vpc + ' · ' + (r.mode === 'nonat' ? 'No-NAT' : 'NAT') + ' · ' + r.pc),
+            h('span', { style: { color: R.grey } }, '· ' + r.line),
             r.bad ? h('b', { style: { marginLeft: 8, color: R.dark } }, 'Refused') : r.warn ? h('b', { style: { marginLeft: 8, color: '#7a4b00' } }, 'To check') : null,
           ),
           h('span', { style: { fontSize: 14, color: r.bad ? R.dark : R.grey } }, r.bad || r.what + (r.warn ? ' ' + r.warn : '')),
@@ -14881,21 +15039,23 @@ function FromPrism() {
               const r = await act('POST', '/api/vpcs/prism/add', { keys: on.map((x) => x.key) });
               setBusy(false);
               if (r && r.added) {
-                toast(nOf(r.added.length, 'overlay subnet', 'overlay subnets') + ' added');
+                toast(count(r.added.map(() => ({})).concat((r.fips || []).map(() => ({ fip: true })))) + ' added');
+                setNo(r.refused || []);
                 setOff({});
                 load();
               }
             },
             style: { minHeight: 46, padding: '0 22px', border: 0, borderRadius: 12, background: R.red, color: '#ffffff', fontWeight: 600 },
           },
-          'Add ' + nOf(on.length, 'subnet', 'subnets'),
+          'Add ' + count(on),
         ),
         h('span', { style: { fontSize: 14, color: R.grey } }, 'Nothing changes until you add. Nothing is changed in Prism.'),
       ),
+    no.length > 0 && h('div', { role: 'alert', style: { color: R.dark, fontSize: 15 } }, 'Not added: ', no.join('; '), '.'),
   );
 }
 class Vpcs extends Base {
-  state = { tab: 'list', d: null, isNew: false, del: false, busy: false, u: null, unNote: '', imSrc: 'pc', imText: '', imRead: null, imErr: '', x: null, xDel: false };
+  state = { tab: 'list', d: null, isNew: false, del: false, busy: false, u: null, unNote: '', imSrc: 'nsx', imText: '', imRead: null, imErr: '', x: null, xDel: false };
   edit(v) {
     this.setState({
       tab: 'edit',
@@ -17096,7 +17256,7 @@ class Demands extends Base {
             ? [
                 {
                   id: '',
-                  builtIn: true,
+                  builtIn: 'SubnetAsk',
                   name: 'Ask for a subnet',
                   cat: 'Network',
                   icon: 'net',
@@ -17107,6 +17267,8 @@ class Demands extends Base {
                 },
               ]
             : [];
+        // 2.5a: what IT operations offers: a security policy, a storage container, copies
+        for (const f of D.opsAsk || []) built.push({ id: '', builtIn: 'OpsAsk/' + f.kind, name: f.name, cat: f.cat, icon: f.icon, team: '', approve: true, time: f.time, descr: f.descr });
         const q = s.q.trim().toLowerCase(),
           hit = built.concat(D.forms).filter((f) => !q || (f.name + ' ' + f.descr + ' ' + f.cat).toLowerCase().includes(q));
         const cats = uniq(hit.map((f) => f.cat)).sort((a, b) => (a === 'Other') - (b === 'Other') || a.localeCompare(b));
@@ -17122,7 +17284,7 @@ class Demands extends Base {
               approve: f.approve,
               time: f.time,
               aria: 'Ask with the form ' + f.name,
-              pick: f.builtIn ? guard(() => go('SubnetAsk')) : guard(() => this.setState({ fill: f.id, ans: demStart(f.fields), errs: {}, needed: '', project: '', sendErr: '' })),
+              pick: f.builtIn ? guard(() => go(f.builtIn)) : guard(() => this.setState({ fill: f.id, ans: demStart(f.fields), errs: {}, needed: '', project: '', sendErr: '' })),
             })),
         }));
         out.noForms = D.forms.length || built.length ? (hit.length ? '' : 'No form matches.') : 'No form yet. The admins publish them in Administration, IT demand forms.';
@@ -17228,7 +17390,7 @@ class Demands extends Base {
     };
   }
   giveVals(d, guard) {
-    if (!d.ask || !d.canWork) return { give: false };
+    if (!d.ask || d.ask.op || !d.canWork) return { give: false };
     const g = this.state.gv;
     if (!g || g.id !== d.id) {
       this.loadGive(d.id);
@@ -17417,6 +17579,8 @@ class Demands extends Base {
         ...demAutoVals(d, s.rerun === d.id),
         ...this.giveVals(d, guard),
         ...this.prismVals(d, guard),
+        ops: !!(d.ask && d.ask.op) && d.canWork && S.role === 'Admin',
+        openOps: () => go('Operations/' + (d.ask || {}).op + '/' + d.id),
       },
       note: s.note,
       onNote: (e) => this.setState({ note: e.target.value }),
@@ -17849,6 +18013,17 @@ const SA_SITES = 4; // stretched: two production sites, and up to two more (a wi
 // "A and B", "A, B and C": the sites of a stretched subnet, read as a sentence
 const andList = (xs) => (xs.length < 2 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]);
 const SA_SIZE = (need) => [30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20].find((p) => 2 ** (32 - p) - 3 >= need) || 20;
+// 2.5a: what people ask of IT operations (opsask.js): #OpsAsk/policy, /container, /copies
+class OpsAsk extends Base {
+  renderVals() {
+    const sent = (d) => {
+      if (d.state) set(d.state);
+      S.demOpen = d.id;
+      go('Demands');
+    };
+    return { opsAskView: h(OpsAskView, { key: 'opsask' + location.hash, call, toast, sent }) };
+  }
+}
 class SubnetAsk extends Base {
   state = { env: '', st: false, ns: 2, r: ['', '', '', ''], on: [{}, {}, {}, {}], what: '', n: '', ip: 'pool', fw: [], why: '', needed: '', err: '', busy: false };
   renderVals() {
@@ -19178,6 +19353,7 @@ class Replication extends Base {
 
 const PAGES = {
   Security,
+  Operations,
   Places,
   Clouds,
   MyClouds,
@@ -19196,6 +19372,7 @@ const PAGES = {
   Addons,
   Demands,
   SubnetAsk,
+  OpsAsk,
   FreeSubnets,
   DemandForms,
   MyText,
@@ -19425,6 +19602,9 @@ class App extends React.Component {
         }
       });
     if (p === 'CompPage' && a) S.compId = a;
+    // 2.5a (Jerem, 18 December 15:23): a component opened from Administration, Components goes back there, also after Edit and Save
+    if (p === 'CompAdmin') keep('comp.from', p);
+    else if (!['CompPage', 'CompEdit', 'ClusterNew', 'ClusterNet'].includes(p)) keep('comp.from', '');
     if (p === 'CertAdmin' && a) S.trustAddr = a; // 2.4f: opened by "Look at its certificates" of a directory, in a new tab
     if (p === 'DepMap') {
       S.focus = a ? { id: a, lv: ['1', '2', 'all'].includes(b) ? b : '1' } : null;
@@ -19701,7 +19881,11 @@ function TasksPanel() {
         h(
           'div',
           { style: { minWidth: 0 } },
-          h('div', { style: { fontWeight: 650, overflowWrap: 'anywhere' } }, t.title),
+          h(
+            'div',
+            { style: { fontWeight: 650, overflowWrap: 'anywhere' } },
+            t.kind === 'itops' && S.role === 'Admin' ? h('a', { href: '#Operations/change/' + t.ref, onClick: () => setOpen(false), style: { color: 'inherit' } }, t.title) : t.title,
+          ),
           h('div', { style: { fontSize: 13.5, color: '#55607f' } }, t.what + ' · on ' + t.server + (t.by ? ' · by ' + t.by : '')),
         ),
         h(

@@ -19,12 +19,12 @@ from ..tables import Account, Element, Server
 
 router = APIRouter(prefix="/api")
 OTHER = "Other"
-ICONS = ("net", "shield", "cube", "hub", "globe", "group", "db", "disk", "server", "layers", "app", "box")
-TYPE_MAINS = ["Network", "Compute", "Clusters", "Management", "Services", "Storage"]
+ICONS = ("net", "shield", "cube", "hub", "globe", "group", "db", "disk", "server", "layers", "app", "box", "bolt")
+TYPE_MAINS = ["Network", "Compute", "Clusters", "Management", "Services", "Storage", "Power"]  # Power (a UPS, a PDU): 2.5a, for the start order
 TYPE_MAIN = {"Network": "Network", "Switch": "Network", "Firewall": "Network", "Node": "Compute", "CVM": "Compute", "Nodes": "Compute", "Server": "Compute",
              "AHV cluster": "Clusters", "VMware cluster": "Clusters", "Proxmox cluster": "Clusters", "Kubernetes": "Clusters", "Prism Central": "Management",
              "Nutanix Central": "Management", "vCenter": "Management", "DNS service": "Services", "Directory": "Services", "Database service": "Services", "Application": "Services",
-             "Storage": "Storage", "Object storage": "Storage", "Backup": "Storage"}
+             "Storage": "Storage", "Object storage": "Storage", "Backup": "Storage", "Power": "Power"}
 TYPES = [*TYPE_MAIN, OTHER]
 USUAL_CATS = {"Directory": "Infrastructure", "DNS": "Infrastructure", "Network": "Infrastructure", "Databases": "Data", "Storage": "Data", "Backup": "Data",
               "Web apps": "Applications", "Virtualization": "Platforms", "Monitoring": "Operations", "Remote access": "Operations"}
@@ -54,6 +54,7 @@ TREE = [
     _folder("db-mysql", "MySQL", "db", ("MySQL",)),
     _folder("db-mariadb", "MariaDB", "db", ("MariaDB",)),
     _folder("db-mongo", "MongoDB", "db", ("MongoDB",)),
+    _folder("power", "Power", "", ("Power",)),
     _folder("network", "Network", "", ("Network", "Switch fabric", "Switch", "Firewall")),
     _folder("services", "Services", "", ("DNS service", "Directory", "Application")),
     _folder("storage", "Storage", "", ("Storage", "Object storage", "Backup")),

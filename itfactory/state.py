@@ -7,7 +7,7 @@ import zoneinfo
 
 from sqlalchemy import func, select
 
-from . import __version__, access, breakglass, config, db, net, replication, scanner
+from . import __version__, access, breakglass, config, db, itops, itopsask, net, replication, scanner
 from .core import EMERGENCY, Ctx, general, get_setting, in_maint_group, is_local, maintenance, rules
 from .routes import names as name_lists
 from .routes import adpasswords, bookings, demands, firststart, freesubnets, licences, network, places, vpcs
@@ -265,7 +265,7 @@ def build(c: Ctx) -> dict:
                   for x in s.scalars(select(ApiForm).order_by(func.lower(ApiForm.name))) if visible(x)],
         **workflows(c),
         "book": bookings.everything(c),
-        "dem": demands.everything(c) | {"subnetAsk": freesubnets.view(c)},  # 2.2: Ask for a subnet, built in
+        "dem": demands.everything(c) | {"subnetAsk": freesubnets.view(c), "opsAsk": itopsask.offered(c.s)},  # 2.2, 2.5a: the forms built in
         "adpw": adpasswords.view(c),  # 2.2: AD passwords
         "scanFamilies": get_setting(s, "scan", {"families": scanner.FAMILIES}).get("families") or scanner.FAMILIES, "portNames": scanner.PORT_NAMES,
         "calls": [{"id": x.id, "when": moment(x.at), "form": x.form, "env": x.env, "by": x.by, "account": x.account, "result": x.result, "req": x.req, "resp": x.resp}
@@ -273,6 +273,7 @@ def build(c: Ctx) -> dict:
     }
     out["biz"] = c.is_business  # 2.3c: the Business view in the menu
     out["bgChanged"] = breakglass.changed(c) if c.is_maint else 0  # 2.3c: the break-glass file is out of date (Maintenance menu)
+    out["opsN"] = itops.to_approve(c)  # 2.5a: changes of Prism Central this admin can approve (Administration, IT operations)
     if c.role == "Business":  # 2.3c: someone with only the Business right: the shape of the page, nothing of the lab
         out |= {"servers": [], "accounts": [], "secrets": [], "certs": [], "reqs": [], "elements": [], "subnets": [], "vlans": [], "vpcFlows": None, "calls": [],
                 "forms": [], "apiEnvs": [], "models": [], "people": []}

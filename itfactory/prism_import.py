@@ -12,8 +12,8 @@ kept with its switch only, as in Network of the nodes: a switch found by LLDP th
 Every change goes through the same checks as New cluster and Edit the whole cluster (routes/clusters.py). Looking first runs them
 and undoes them, so what the page shows is what would happen, problems included. Then only the clusters ticked are changed.
 
-At each automatic scan, a Prism set to "Add what is new" adds new clusters and missing nodes and CVMs, through the same path; other
-differences are only written in Activity, never applied by themselves.
+A Prism set to "Add what the readings find" adds new clusters and missing nodes and CVMs, through the same path, at each reading
+(adds.py, 2.5a; at the automatic scans only until then); other differences are only written in Activity, never applied by themselves.
 """
 
 import re
@@ -77,8 +77,8 @@ def usual_ways(kind: str, fq: str, ip: str, ipmi: str = "", hyp: str = "AHV") ->
 class Switches:
     """The switches of Components, found by the management address or the name LLDP gives; a new one is added when it is not there."""
 
-    def __init__(self, s):
-        self.s = s
+    def __init__(self, s, said: str = "Found by LLDP in Prism"):
+        self.s, self.said = s, said
         self.all = list(s.scalars(select(Element)))
         self.added: list[Element] = []
 
@@ -94,7 +94,7 @@ class Switches:
         nm = low or ("switch-" + ip.replace(".", "-") if ip else "")
         if not nm or any(e.name == nm for e in self.all + self.added):
             return None  # nothing to name it by, or the name is another component's: the card is not kept
-        e = Element(id=new_id(), name=nm, kind="Switch", descr="Found by LLDP in Prism", env="", fqdns=[], ips=[ip] if ip else [], roles={ip: "Management"} if ip else {},
+        e = Element(id=new_id(), name=nm, kind="Switch", descr=self.said, env="", fqdns=[], ips=[ip] if ip else [], roles={ip: "Management"} if ip else {},
                     part=None, groups=[], ranges=[], nets=[], meta={}, net=[], access=[way("ssh", ip)] if ip else [])
         self.s.add(e)
         self.added.append(e)
@@ -419,11 +419,11 @@ def news(s, pc: Element, got: dict) -> list[str]:
 
 
 class Auto:
-    """The automatic scan as the one who changes: what it does goes into Activity under the name of the Prism reading."""
+    """A reading as the one who changes: what it does goes into Activity under the name of the scan, or of the admin who asked for it."""
 
-    def __init__(self, s, who: str):
-        self.s, self.me = s, who
+    def __init__(self, s, who: str, ip: str = ""):
+        self.s, self.me, self.ip = s, who, ip
 
     def audit(self, action: str, target: str = "", detail: str = "") -> None:
         """Write one line in Activity, as Ctx.audit does."""
-        record(self.s, self.me, "", action, target, detail)
+        record(self.s, self.me, self.ip, action, target, detail)

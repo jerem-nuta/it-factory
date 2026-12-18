@@ -33,6 +33,11 @@ LINE_KINDS = {"dedicated": "Dedicated line", "vpn": "Internet VPN", "satellite":
 BLOCKED = {"DROP", "DROPPED", "DENY", "DENIED", "BLOCK", "BLOCKED", "REJECT", "REJECTED"}
 CLUSTERS = (*prism.NX_KINDS, "VMware cluster", "Proxmox cluster", "Kubernetes")
 HOSTS = ("Node", *prism.HOST_ROLES, "CVM")
+# 2.5a, what goes in a rack. Jerem, 18 December 14:50: "only components physical can placed on a rack. CVM is virtual machine so in this case it
+# stick to a specific node, others vms are mainly on a specific cluster (vmware, proxmox or something else ..)"
+HOST_KINDS = ("Node", "Nodes", *prism.HOST_ROLES)  # always physical, whatever has their address
+ALWAYS_VM = ("Prism Central", "Nutanix Central", "vCenter", "Database service")
+NO_DEVICE = ("Application", "Switch fabric")  # like a cluster: made of other components
 SIDE = 200  # boxes sent on each side of Focus
 FIND = 30
 HOURS = 24
@@ -67,13 +72,22 @@ def pct(used, total) -> int | None:
     return round(100 * used / total) if used is not None and total else None
 
 
-def _ago(iso: str) -> float | None:
-    """Seconds since an ISO time, or None."""
+def _time(iso) -> dt.datetime | None:
     try:
-        t = dt.datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        t = dt.datetime.fromisoformat(str(iso or "").replace("Z", "+00:00"))
     except ValueError:
         return None
-    return (dt.datetime.now(dt.timezone.utc) - (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc))).total_seconds()
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
+def _ago(iso: str, at: str) -> float | None:
+    """How old a copy was when its Prism Central was read, in seconds, or None.
+
+    2.5a: at the reading, not now (Jerem's lab, 18 December 14:57: "1 missed"). The newest copy known is the one of the last reading: compared
+    with now, every RPO of one hour looked missed 90 minutes after it.
+    """
+    copy, read = _time(iso), _time(at)
+    return max(0.0, (read - copy).total_seconds()) if copy and read else None
 
 
 def dur(sec) -> str:
@@ -86,6 +100,20 @@ def dur(sec) -> str:
             k = sec // n
             return f"{k} {w}{'s' if k > 1 else ''}"
     return f"{sec} seconds"
+
+
+def starts(stage: dict, v: dict) -> list[str] | None:
+    """How a stage of a recovery plan starts a VM: the categories that do, an empty list when the stage names the VM, None when it does not.
+
+    A stage that gives two categories together (the plans IT Factory made before 2.5a) starts the VMs that have both.
+    """
+    cats, both = set(v.get("cats") or []), stage.get("all") or []
+    alone = set(stage.get("cats") or []) - {k for g in both for k in g}
+    hit = (cats & alone) | {k for g in both if set(g) <= cats for k in g}
+    if hit:
+        return sorted(hit)
+    named = stage.get("vms") or []
+    return [] if v["n"] in named or (v.get("id") or "-") in named else None
 
 
 class World:
@@ -112,6 +140,11 @@ class World:
                 for v in (row.value or {}).get("vms") or []:
                     self.vms[f"v:{e.id}:{v.get('id') or v['n']}"] = (e, v)
         self._site: dict[str, str] = {}
+        self._stands: dict[str, dict] = {}
+        self._ext: dict[str, str] | None = None
+        self._nodes: dict[str, Element] | None = None
+        self._vm_at: dict[str, Element] | None = None
+        self._vm_named: dict[str, Element] = {}
         self._vsites: dict[str, dict] = {}  # virtual sites and regions, from the regions of the Prism Centrals
         if self.virtual:
             for e in self.els.values():
@@ -227,13 +260,61 @@ class World:
                     return p.id
         return ""
 
+    def stands(self, e: Element) -> dict:
+        """What a component is for the racks: {"as": ...}, with the "id" and the "name" of what it runs on when that is known.
+
+        "device": physical, it goes in a rack. "node": a CVM, it is where its node is. "vm": a VM that a reading saw, it is where its cluster
+        is. "virtual": a VM whose cluster is not known. "group": a cluster, a fabric or an application, whose parts go in the racks.
+        """
+        if e.id in self._stands:
+            return self._stands[e.id]
+        out = {"as": "device"}
+        if e.kind == "CVM":
+            if self._nodes is None:
+                self._nodes = {a: self.els[b] for a, b, _k in self.deps if self.els[a].kind == "CVM" and self.els[b].kind in HOST_KINDS}
+            node = self._nodes.get(e.id) or self.els.get(e.part or "")
+            out = {"as": "node", "id": node.id, "name": node.name} if node else {"as": "virtual"}
+        elif e.kind in CLUSTERS or e.kind in NO_DEVICE or "cluster" in (e.kind or "").lower():
+            out = {"as": "group"}
+        elif e.kind not in HOST_KINDS:
+            cl = self._runs_on(e)
+            out = {"as": "vm", "id": cl.id, "name": cl.name} if cl else {"as": "virtual"} if e.kind in ALWAYS_VM else out
+        self._stands[e.id] = out
+        return out
+
+    def _runs_on(self, e: Element) -> Element | None:
+        """The cluster whose last reading has this component as a VM: what a Prism Central says of itself, else by address, else by a name that only one VM has."""
+        host = ((e.meta or {}).get("prism") or {}).get("host") if e.kind == "Prism Central" else ""
+        mine = next((x for x in self.els.values() if host and x.kind in CLUSTERS and (x.meta or {}).get("ext") == host), None)
+        if mine is not None:
+            return mine
+        if self._vm_at is None:
+            self._vm_at, names = {}, {}
+            for cl, v in self.vms.values():
+                for a in v.get("ips") or []:
+                    self._vm_at[str(a)] = cl
+                names.setdefault(v["n"].lower(), []).append(cl)
+            self._vm_named = {n: cls[0] for n, cls in names.items() if len(cls) == 1}
+        hit = next((self._vm_at[a] for a in map(str, e.ips or []) if a in self._vm_at), None)
+        return hit or next((self._vm_named[n] for n in (e.name.lower(), *(f.lower() for f in e.fqdns or [])) if n in self._vm_named), None)
+
+    def place_of(self, e: Element) -> str:
+        """The place of a component: its own when it may be there, else the one of the node or of the cluster it runs on."""
+        on, p = self.stands(e), self.places.get(e.place or "")
+        if p is not None and on["as"] != "node" and (on["as"] == "device" or p.kind not in ("rack", "row")):
+            return p.id
+        host = self.els.get(on.get("id") or "")
+        return self.place_of(host) if host is not None and host is not e else ""
+
     def site_of(self, e: Element, depth: int = 0) -> str:
-        """The site of a component: its own place, else the place of what it is part of, else its Prism Central's."""
+        """The site of a component: its own place, else the place of what it runs on or is part of, else its Prism Central's."""
         if e.id in self._site:
             return self._site[e.id]
-        out = ""
-        if e.place:
+        out, on = "", self.stands(e)
+        if e.place and on["as"] != "node":
             out = self.up(e.place, "site")
+        if not out and depth < 5 and on.get("id") in self.els and on["id"] != e.id:
+            out = self.site_of(self.els[on["id"]], depth + 1)
         if not out and depth < 5 and e.part and e.part in self.els and e.part != e.id:
             out = self.site_of(self.els[e.part], depth + 1)
         meta = e.meta or {}
@@ -340,6 +421,13 @@ class World:
         if key not in self._pcs:
             self._pcs[key] = get_setting(self.c.s, prism.pc_key(part, pc), {})
         return self._pcs[key]
+
+    def goes_to(self, p: dict) -> list[str]:
+        """The clusters a protection policy copies to, by name: a cluster of another Prism Central too, once that one is read (2.5a)."""
+        if self._ext is None:
+            self._ext = {(e.meta or {}).get("ext"): e.name for e in self.els.values() if (e.meta or {}).get("ext")}
+        ids = p.get("ids")
+        return [self._ext.get(i) or n for i, n in zip(ids, p.get("to") or [], strict=False)] if ids else p.get("to") or []
 
     # ---------- what each site holds
 
@@ -467,12 +555,13 @@ def copies(w: World, sites: set[str]) -> list[dict]:
         a = w.site_of(e)
         pr = (e.meta or {}).get("prot") or {}
         mine = [v for cl, v in w.vms.values() if cl.id == e.id and w.vm_mine(v)]
-        rps = w.pc_part(w.pc_of(e), "rp").get("rps") or {}
+        part = w.pc_part(w.pc_of(e), "rp")
+        rps = part.get("rps") or {}
         for p in pr.get("pps") or []:
             vms = [v for v in mine if set(p.get("cats") or []) & set(v.get("cats") or [])]
             if not vms and not w.admin:
                 continue
-            for to in p.get("to") or []:
+            for to in w.goes_to(p):
                 t = names.get(to)
                 b = w.site_of(t) if t is not None else ""
                 k = (a, b or "?")
@@ -482,7 +571,7 @@ def copies(w: World, sites: set[str]) -> list[dict]:
                 met = missed = unknown = 0
                 for v in vms:
                     last = rps.get(v.get("id") or "")
-                    age = _ago(last["at"]) if last else None
+                    age = _ago(last["at"], part.get("at")) if last else None
                     if age is None or not p.get("rpo"):
                         unknown += 1
                     elif age <= p["rpo"] * 1.5:  # a copy may come a little after the RPO: half of it again is still met
@@ -620,7 +709,7 @@ def physical(w: World, sid: str) -> dict:
     used: dict[str, int] = {}
     count: dict[str, int] = {}
     for e in w.els.values():
-        if e.place in w.places and w.places[e.place].kind == "rack":
+        if e.place in w.places and w.places[e.place].kind == "rack" and w.stands(e)["as"] == "device":
             count[e.place] = count.get(e.place, 0) + 1
             if e.u:
                 used[e.place] = used.get(e.place, 0) + max(1, e.uh or 1)
@@ -640,8 +729,7 @@ def physical(w: World, sid: str) -> dict:
     direct = rows_of(sid)
     if direct:
         rooms.append({"id": "", "name": "Not in a room" if rooms else "Racks", "rows": direct})
-    loose = sorted(e.name for e in w.els.values() if not e.part and w.site_of(e) == sid and not (e.place in w.places and w.places[e.place].kind == "rack")
-                   and e.kind not in ("Application",))
+    loose = sorted(e.name for e in w.els.values() if w.stands(e)["as"] == "device" and w.site_of(e) == sid and not (e.place in w.places and w.places[e.place].kind == "rack"))
     return {"rooms": rooms, "notInRack": loose[:60], "notInRackN": len(loose)}
 
 
@@ -656,7 +744,7 @@ def rack(c: Ctx, pid: str) -> dict:
     size = int((p.meta or {}).get("u") or 42)
     units, loose = [], []
     for e in sorted(w.els.values(), key=lambda e: (-(e.u or 0), e.name.lower())):
-        if e.place != pid:
+        if e.place != pid or w.stands(e)["as"] != "device":
             continue
         b = w.el_box(e)
         if e.u:
@@ -716,7 +804,11 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
         center = w.el_box(e) | {"details": el_details(w, e)}
         ips = [str(a) for a in e.ips or []]
         sid = w.site_of(e)
-        above = w.path(e.place if e.place in w.places else sid) if (sid or e.place) else []
+        on = w.stands(e)
+        above = w.path((w.place_of(e) if w.admin else "") or sid)
+        host = w.els.get(on.get("id") or "") if w.admin or on["as"] == "vm" else None
+        if host is not None:  # 2.5a: a CVM is on its node, another VM on its cluster
+            above.append({"ref": f"c:{host.id}", "kind": host.kind, "name": host.name})
         if e.u and w.admin:
             above.append({"kind": "unit", "name": f"U{e.u}" + (f"-U{e.u + e.uh - 1}" if (e.uh or 1) > 1 else "")})
         ins = [w.el_box(w.els[a], "needs it" if k == "stop" else "needs it, works with limits without") for a, b, k in w.deps if b == e.id]
@@ -850,20 +942,21 @@ def vm_details(w: World, e: Element, v: dict) -> dict:
     rpo = None
     for p in pr.get("pps") or []:
         if set(p.get("cats") or []) & set(cats):
-            prot.append({"kind": "Protection policy", "name": p["name"], "rpo": dur(p.get("rpo")), "to": p.get("to") or []})
+            prot.append({"kind": "Protection policy", "name": p["name"], "rpo": dur(p.get("rpo")), "to": w.goes_to(p)})
             rpo = p.get("rpo") if rpo is None or (p.get("rpo") is not None and p["rpo"] < rpo) else rpo
     for d in pr.get("pds") or []:
         if v["n"] in d.get("vms", []):
             prot.append({"kind": "Protection domain", "name": d["name"], "rpo": d.get("every", ""), "to": d.get("to") or []})
-    last = (w.pc_part(pc, "rp").get("rps") or {}).get(v.get("id") or "")
-    age = _ago(last["at"]) if last else None
+    part = w.pc_part(pc, "rp")
+    last = (part.get("rps") or {}).get(v.get("id") or "")
+    age = _ago(last["at"], part.get("at")) if last else None
     met = None if age is None or not rpo else age <= rpo * 1.5
     # disaster recovery: the recovery plans that start it, by one of its categories or by name
     dr = []
     for p in w.pc_part(pc, "plans").get("plans") or []:
         for i, st in enumerate(p.get("stages") or []):
-            hit = sorted(set(st.get("cats") or []) & set(cats))
-            if hit or v["n"] in (st.get("vms") or []) or (v.get("id") or "") in (st.get("vms") or []):
+            hit = starts(st, v)
+            if hit is not None:
                 dr.append({"name": p["name"], "stage": i + 1, "stages": len(p.get("stages") or []), "by": ", ".join(hit) if hit else "by name", "maps": len(p.get("maps") or [])})
                 break
     uses = {}

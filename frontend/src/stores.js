@@ -61,8 +61,8 @@ const ago = (iso) => {
 const muted = (t) => h('p', { style: { margin: 0, color: C.grey, maxWidth: '80ch' } }, t);
 const h2 = (t) => h('h2', { style: { margin: 0, fontSize: 20, fontWeight: 650 } }, t);
 
-// a table whose columns sort on a click of their title: cols [[title, width, value(row) for sorting, cell(row)]]
-function Sorted({ rows, cols, min, keyOf, initial }) {
+// a table whose columns sort on a click of their title: cols [[title, width, value(row) for sorting, cell(row)]]; more(row): what opens under a line
+function Sorted({ rows, cols, min, keyOf, initial, more }) {
   const [by, setBy] = React.useState(initial || null);
   const list = by
     ? rows.slice().sort((a, b) => {
@@ -108,29 +108,39 @@ function Sorted({ rows, cols, min, keyOf, initial }) {
       h(
         'tbody',
         null,
-        list.map((r, k) =>
-          h(
-            'tr',
+        list.map((r, k) => {
+          const under = more ? more(r) : null;
+          return h(
+            React.Fragment,
             { key: keyOf ? keyOf(r) : k },
-            cols.map(([, , , cell], i) =>
-              h(
-                i ? 'td' : 'th',
-                { key: i, scope: i ? undefined : 'row', style: { padding: 10, borderBottom: '1px solid ' + C.line, verticalAlign: 'top', textAlign: 'left', fontWeight: i ? 400 : 600 } },
-                cell(r),
+            h(
+              'tr',
+              null,
+              cols.map(([, , , cell], i) =>
+                h(
+                  i ? 'td' : 'th',
+                  {
+                    key: i,
+                    scope: i ? undefined : 'row',
+                    style: { padding: 10, borderBottom: under ? 0 : '1px solid ' + C.line, verticalAlign: 'top', textAlign: 'left', fontWeight: i ? 400 : 600 },
+                  },
+                  cell(r),
+                ),
               ),
             ),
-          ),
-        ),
+            under ? h('tr', null, h('td', { colSpan: cols.length, style: { padding: '0 10px 16px', borderBottom: '1px solid ' + C.line } }, under)) : null,
+          );
+        }),
       ),
     ),
   );
 }
 
-function useRead(call, path) {
+function useRead(call, path, rev) {
   const [d, setD] = React.useState(null);
   React.useEffect(() => {
     call('GET', path).then(setD, (e) => setD({ err: e.message }));
-  }, []);
+  }, [rev]);
   return d;
 }
 
@@ -227,15 +237,148 @@ export function StorageView({ call }) {
   );
 }
 
-export function BackupsView({ call }) {
-  const d = useRead(call, '/api/backups');
+const DUR = [
+  [86400, 'day'],
+  [3600, 'hour'],
+  [60, 'minute'],
+];
+// 5400 is 1 hour 30 minutes; the two biggest parts are enough
+const long = (sec) => {
+  let left = Math.max(0, Math.round(sec));
+  const out = [];
+  for (const [n, w] of DUR) {
+    const k = Math.floor(left / n);
+    left -= k * n;
+    if (k) out.push(k + ' ' + w + (k > 1 ? 's' : ''));
+  }
+  return out.slice(0, 2).join(' ') || 'less than a minute';
+};
+const day = (iso) => {
+  const t = Date.parse(iso || '');
+  return isNaN(t) ? '' : new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+};
+const link = (t, onClick, o = {}) =>
+  h(
+    'button',
+    {
+      type: 'button',
+      onClick,
+      disabled: o.off,
+      'aria-expanded': o.open,
+      'aria-label': o.aria,
+      style: {
+        border: 0,
+        background: 'transparent',
+        padding: 0,
+        font: 'inherit',
+        fontWeight: 'inherit',
+        color: o.plain ? 'inherit' : C.blue,
+        textDecoration: 'underline',
+        textUnderlineOffset: 3,
+        textAlign: 'left',
+        cursor: 'pointer',
+      },
+    },
+    t,
+  );
+
+// 2.5a (Jerem, 18 December 14:57: "When this occurs can we open a link to have a details ?"): the VMs of one protection policy, each with its
+// newest copy, how old it was when its Prism Central was read, and how late that is
+function PolicyDetails({ p, vms, admin, openVm, onMap, again, busy }) {
+  const most = (p.rpoSec || 0) * 1.5;
+  return h(
+    'div',
+    { style: { display: 'flex', flexDirection: 'column', gap: 12, padding: 16, borderRadius: 14, background: C.pale } },
+    h(
+      'div',
+      { style: { display: 'flex', flexWrap: 'wrap', gap: '6px 14px', alignItems: 'center' } },
+      h('span', null, p.read.length ? p.read.map((r) => r.pc + ' was read on ' + day(r.at)).join(', ') + '.' : 'Its Prism Central was not read yet.'),
+      admin && p.read.length ? link(busy ? 'Reading…' : 'Read it again', () => again(p.read.map((r) => r.id)), { off: busy }) : null,
+    ),
+    vms.length
+      ? h(Sorted, {
+          rows: vms,
+          keyOf: (r) => r.ref,
+          min: 820,
+          cols: [
+            [
+              'VM',
+              '20%',
+              (r) => r.n,
+              (r) => [
+                h(
+                  React.Fragment,
+                  { key: 'v' },
+                  link(r.n, () => openVm(r.ref)),
+                ),
+                h(
+                  'div',
+                  { key: 'm', style: { fontSize: 13, fontWeight: 400 } },
+                  link('On the map', () => onMap(r.ref), { aria: r.n + ' on the map' }),
+                ),
+              ],
+            ],
+            ['Runs on', '14%', (r) => r.on, (r) => r.on],
+            ['Newest copy', '20%', (r) => r.last, (r) => day(r.last) || 'none seen'],
+            ['How old it was then', '17%', (r) => r.age ?? -1, (r) => (r.age === null ? '–' : long(r.age))],
+            ['Copies kept', '10%', (r) => r.points, (r) => String(r.points || '–')],
+            ['Kept on', '9%', (r) => r.where.join(), (r) => r.where.join(', ') || '–'],
+            [
+              'RPO',
+              '10%',
+              (r) => (r.met === false ? 0 : r.met ? 2 : 1),
+              (r) =>
+                r.met === false
+                  ? h(
+                      'div',
+                      { style: { display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' } },
+                      pill('bad', 'missed'),
+                      h('span', { style: { fontSize: 13, color: C.red } }, long(r.age - p.rpoSec) + ' late'),
+                    )
+                  : r.met
+                    ? pill('ok', 'met')
+                    : pill('', r.last ? 'no RPO' : 'no copy seen'),
+            ],
+          ],
+        })
+      : muted(p.cats.length ? 'No VM has ' + p.cats.join(' or ') + ': this policy copies nothing.' : 'This policy has no category: it copies nothing.'),
+    p.missed
+      ? muted(
+          'Missed: the newest copy was more than ' +
+            long(most) +
+            ' old when Prism Central was read (the RPO, ' +
+            p.rpo +
+            ', and half of it again). Look at the replication tasks of this VM in Prism Central, and at the link between the two clusters.',
+        )
+      : null,
+  );
+}
+
+export function BackupsView({ call, openVm, onMap }) {
+  const [rev, setRev] = React.useState(0),
+    [open, setOpen] = React.useState(''),
+    [busy, setBusy] = React.useState(false),
+    [bad, setBad] = React.useState('');
+  const d = useRead(call, '/api/backups', rev);
+  const again = async (ids) => {
+    setBusy(true);
+    setBad('');
+    for (const id of ids) {
+      const r = await call('POST', '/api/components/' + id + '/prism/read').catch((e) => ({ ok: false, error: e.message }));
+      if (!r.ok) setBad(r.error || 'The reading failed.');
+    }
+    setRev((n) => n + 1);
+    setBusy(false);
+  };
+  const turn = (r) => () => setOpen(open === r.name ? '' : r.name);
   if (!d) return h('p', { role: 'status', style: { color: C.grey } }, 'Reading the copies…');
   if (d.err) return h('p', { role: 'alert' }, d.err);
-  const met = (x) => (x === true ? pill('ok', 'RPO met') : x === false ? pill('bad', 'RPO missed') : pill('', 'not read'));
+  const met = (r) => (r.met === true ? pill('ok', 'RPO met') : r.met === false ? pill('bad', 'RPO missed') : pill('', !r.read ? 'not read' : r.last ? 'no RPO' : 'no copy seen'));
   return h(
     'div',
     { style: { display: 'flex', flexDirection: 'column', gap: 22 } },
     d.read ? null : muted('The recovery points of each VM come with the next reading of each Prism Central: until then the last copy is not known.'),
+    bad ? h('p', { role: 'alert', style: { margin: 0, padding: 12, borderRadius: 12, background: C.redBg, color: C.red } }, bad) : null,
     h(
       'section',
       { 'aria-label': 'Protection policies', style: { display: 'flex', flexDirection: 'column', gap: 10 } },
@@ -244,8 +387,17 @@ export function BackupsView({ call }) {
         ? h(Sorted, {
             rows: d.policies,
             keyOf: (r) => r.name,
+            more: (r) => (open === r.name ? h(PolicyDetails, { p: r, vms: d.vms.concat(d.bare).filter((v) => v.policies.includes(r.name)), admin: d.admin, openVm, onMap, again, busy }) : null),
             cols: [
-              ['Policy', '18%', (r) => r.name, (r) => [r.name, h('div', { key: 'c', style: { color: C.grey, fontSize: 13, fontWeight: 400 } }, r.cats.join(', '))]],
+              [
+                'Policy',
+                '18%',
+                (r) => r.name,
+                (r) => [
+                  h(React.Fragment, { key: 'n' }, link(r.name, turn(r), { plain: true, open: open === r.name })),
+                  h('div', { key: 'c', style: { color: C.grey, fontSize: 13, fontWeight: 400 } }, r.cats.join(', ')),
+                ],
+              ],
               ['Every', '10%', (r) => r.rpoSec || 0, (r) => r.rpo || '–'],
               ['From', '14%', (r) => r.from.join(), (r) => r.from.join(', ')],
               ['To', '18%', (r) => r.to.join(), (r) => r.to.join(', ') + (r.toSites.length ? ' (' + r.toSites.join(', ') + ')' : '')],
@@ -255,7 +407,19 @@ export function BackupsView({ call }) {
                 'RPO',
                 '18%',
                 (r) => r.missed * 1000 + r.unknown,
-                (r) => (r.state === 'missed' ? pill('bad', r.missed + ' missed') : r.state === 'met' ? pill('ok', r.met + ' met') : pill('', 'not read')),
+                (r) =>
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      onClick: turn(r),
+                      'aria-expanded': open === r.name,
+                      'aria-label': 'Details of ' + r.name,
+                      style: { border: 0, background: 'transparent', padding: 0, font: 'inherit', color: C.blue, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8 },
+                    },
+                    r.state === 'missed' ? pill('bad', r.missed + ' missed') : r.state === 'met' ? pill('ok', r.met + ' met') : r.state === 'none' ? pill('', 'no VM') : pill('', 'no copy seen'),
+                    h('span', { style: { textDecoration: 'underline', textUnderlineOffset: 3, fontSize: 14 } }, open === r.name ? 'Close' : 'Details'),
+                  ),
               ],
             ],
           })
@@ -294,7 +458,7 @@ export function BackupsView({ call }) {
               ['Protected by', '22%', (r) => r.policies.concat(r.domains).join(), (r) => r.policies.concat(r.domains).join(', ')],
               ['Newest copy', '16%', (r) => r.last, (r) => (r.last ? ago(r.last) + (r.points ? ' · ' + r.points + ' kept' : '') : '–')],
               ['Kept on', '14%', (r) => r.where.join(), (r) => r.where.join(', ') || '–'],
-              ['RPO', '16%', (r) => (r.met === false ? 0 : r.met ? 2 : 1), (r) => met(r.met)],
+              ['RPO', '16%', (r) => (r.met === false ? 0 : r.met ? 2 : 1), (r) => met(r)],
             ],
           })
         : muted('No VM protected.'),

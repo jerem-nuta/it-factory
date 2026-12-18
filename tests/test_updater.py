@@ -183,6 +183,65 @@ def test_sign_update_from(tmp_path):
         assert r.returncode == 1 and says in r.stderr, (bad, r.stderr)
 
 
+def test_sign_the_file_received_in_one_command(tmp_path):
+    """2.5a: scripts/sign-update.sh FILE.update: the version comes out of the file, the files of the folder are not touched, and the
+    signed file works from 2.2 on."""
+    made, pc, keys, inbox = tmp_path / "made", tmp_path / "pc", tmp_path / "keys", tmp_path / "Downloads"
+    for d in (made, keys, inbox):
+        d.mkdir()
+    sh(made, "git", "init", "-q", "-b", "main")
+    for v in ("2.1", "2.2", "2.4e"):
+        commit(made, v)
+    sh(tmp_path, "git", "clone", "-q", str(made), str(pc))  # the PC, on 2.4e
+    for v in ("2.5a", "2.5b"):
+        commit(made, v)
+        sh(made, "git", "bundle", "create", str(inbox / f"it-factory-{v}.update"), "main", f"v{v}", "^v2.2")
+    (pc / "scripts").mkdir()
+    shutil.copyfile(f"{HERE}/scripts/sign-update.sh", pc / "scripts" / "sign-update.sh")
+    (pc / "README.md").write_text("changed by hand, not committed\n")
+    sh(keys, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "k", "-f", str(keys / "k"))
+    env = {"ITFACTORY_SIGNING_KEY": str(keys / "k"), "GIT_COMMITTER_NAME": "J", "GIT_COMMITTER_EMAIL": "j@j"}
+    run = lambda *a, cwd=pc: subprocess.run([shutil.which("bash"), str(pc / "scripts" / "sign-update.sh"), *a], cwd=cwd, capture_output=True, text=True, env={**os.environ, **env})  # noqa: E731
+    was = sh(pc, "git", "rev-parse", "HEAD")
+    r = run(str(inbox / "it-factory-2.5a.update"))
+    assert r.returncode == 0 and "for a server on 2.2, or on any version after it" in r.stdout, r.stderr
+    assert "git push origin 'v2.5a^{commit}:refs/heads/main' v2.5a release-2.5a" in r.stdout and "git merge --ff-only v2.5a" in r.stdout
+    signed = inbox / "it-factory-2.5a-signed.bundle"
+    assert signed.exists() and sh(pc, "git", "rev-parse", "HEAD") == was and (pc / "README.md").read_text().startswith("changed by hand")
+    for v, ok_ in (("2.1", False), ("2.2", True), ("2.4e", True)):  # one file for every server since 2.2
+        sh(tmp_path, "git", "clone", "-q", "--single-branch", "--no-tags", "-b", f"v{v}", made.as_uri(), str(tmp_path / v))
+        assert (subprocess.run([shutil.which("git"), "bundle", "verify", str(signed)], cwd=tmp_path / v, capture_output=True).returncode == 0) is ok_, v
+    assert run("it-factory-2.5a.update", cwd=inbox).returncode == 0, "signed again, from the folder of the file"
+    # the next one, without 2.5a merged
+    assert run(str(inbox / "it-factory-2.5b.update")).returncode == 0 and (inbox / "it-factory-2.5b-signed.bundle").exists()
+    # what is refused, and nothing is signed
+    (inbox / "broken.update").write_bytes((inbox / "it-factory-2.5b.update").read_bytes()[:-400])
+    (inbox / "text.update").write_text("hello")
+    commit(made, "2.6")
+    sh(made, "git", "bundle", "create", str(inbox / "far.update"), "main", "v2.6", "^v2.5b")
+    sh(pc, "git", "tag", "-d", "v2.5b", "release-2.5b")
+    sh(pc, "git", "gc", "-q", "--prune=now")
+    sh(made, "git", "tag", "-f", "v2.5a", "v2.5b")
+    sh(made, "git", "bundle", "create", str(inbox / "again.update"), "main", "v2.5a", "^v2.2")
+    for name, says in (("text.update", "is not the .update file of one version"), ("far.update", "continues from a version your folder does not have"), ("none.update", "There is no file"),
+                       ("again.update", "a version is never written twice")):
+        r = run(str(inbox / name))
+        assert r.returncode == 1 and says in r.stderr and "Nothing was signed" in r.stderr, (name, r.stdout, r.stderr)
+    r = run(str(inbox / "broken.update"))
+    assert r.returncode == 1 and "is damaged: download it again" in r.stderr and not sh(pc, "git", "tag", "-l", "release-2.5b")
+    r = run("2.9")
+    assert r.returncode == 1 and "no version 2.9. Give the file" in r.stderr
+
+
+def test_the_file_received_is_not_signed_yet(lab, tmp_path):
+    """2.5a: the .update file uploaded as it is: the page says what to do with it."""
+    plain = tmp_path / "it-factory-1.0f.update"
+    sh(lab.pc, "git", "bundle", "create", str(plain), "main", "v1.0f", "^v1.0e")
+    st = lab.ask("check", plain)
+    assert st["state"] == "refused" and labels(st)[0] == (False, "This is 1.0f, not signed yet") and "scripts/sign-update.sh it-factory-1.0f.update" in st["checks"][0]["detail"]
+    assert labels(st)[1][0] is None and lab.head() == lab.at("1.0e")
+
+
 def test_the_other_servers_take_each_new_version_one_at_a_time(lab, tmp_path):
     """2.3b: this server first (the backup, the new tables, its checks), then each other server; one that fails keeps its version."""
     ha = lab.fake / "ha.sh"

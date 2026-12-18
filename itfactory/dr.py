@@ -17,6 +17,7 @@ and its test subnet with VLAN 3000 + its VLAN (a setting), the same range and no
 Every write is read first and sent with the ETag of Prism (prismdr.py), runs as a task, and goes to Activity.
 """
 
+import contextvars
 import re
 import threading
 
@@ -24,7 +25,7 @@ from sqlalchemy import func, select
 
 from . import db, prism, prismdr, prismnet, tasks, web
 from .automation import _account
-from .companymap import World
+from .companymap import World, starts
 from .core import Ctx, Stop, get_setting, record
 from .net import Refused
 from .tables import DrRequest, Element, Subnet, now
@@ -33,15 +34,28 @@ SETTING = {"acc": "", "testBase": 3000}
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{2,62}$")
 VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$")
 KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
+NO_WRITER = "Choose the account that writes first (Disaster recovery, Settings): a vault account that may change categories, VMs and recovery plans."
+OWN = "RecoveryPlan"  # the key of the categories that only recovery plans use
 TIER_ORDER = ["db", "database", "data", "app", "application", "batch", "web", "front", "frontend"]
 INLINE = False  # tests: the writes run in the request instead of a thread
+ACCOUNT: contextvars.ContextVar = contextvars.ContextVar("the account that writes, when IT operations runs the step (2.5a)", default="")
 STATES = {"stretched": "Exists, stretched (layer 2)", "same": "Exists, same VLAN and range", "paired": "Exists, paired by an admin",
           "differs": "Exists, gateway differs", "missing": "Missing: IT Factory creates it"}
+
+
+def n_of(n: int, one: str, many: str = "") -> str:
+    """1 VM, 3 VMs."""
+    return f"{n:,} {one if n == 1 else many or one + 's'}"
 
 
 def setting(s) -> dict:
     """The settings of Disaster recovery: the vault account that writes, the first VLAN of test subnets."""
     return get_setting(s, "dr", SETTING)
+
+
+def writer(s) -> str:
+    """The vault account that writes: its own setting, else the one of IT operations (2.5a: chosen once for both)."""
+    return setting(s).get("acc") or get_setting(s, "itops", {}).get("acc") or ""
 
 
 def label(x: DrRequest) -> str:
@@ -111,9 +125,8 @@ def members(lab: Lab, p: dict, cls: list[Element]) -> list[tuple[Element, dict, 
     for e, v in lab.w.vms.values():
         if ids and e.id not in ids:
             continue
-        cats = set(v.get("cats") or [])
         for i, st in enumerate(p.get("stages") or []):
-            if cats & set(st.get("cats") or []) or v["n"] in (st.get("vms") or []) or (v.get("id") or "") in (st.get("vms") or []):
+            if starts(st, v) is not None:
                 out.append((e, v, i))
                 break
     return out
@@ -246,7 +259,7 @@ def why(x: dict) -> str:
     if m is None:
         return ""
     if x["state"] == "missing":
-        return f"{m['rec']} does not exist on {', '.join(x['toCls']) or 'the recovery cluster'}: a failover would leave {m['vms']} VM(s) with no network."
+        return f"{m['rec']} does not exist on {', '.join(x['toCls']) or 'the recovery cluster'}: a failover would leave {n_of(m['vms'], 'VM')} with no network."
     if x["state"] == "differs":
         return f"{m['rec']} has another gateway on {', '.join(x['toCls'])}: change it in Prism Central."
     return f"Prism maps {m['name']} to {(m['prism'] or {}).get('net') or 'nothing'}; IT Factory expects {m['rec']}" + (f" (tests on {m['test']})." if m.get("test") else ".")
@@ -316,7 +329,7 @@ def form(c: Ctx) -> dict:
     return {"pcs": [{"id": pc.id, "name": pc.name, "clusters": [{"id": e.id, "name": e.name} for e in lab.clusters_of(pc)]} for pc in sorted(lab.pcs.values(), key=lambda x: x.name)],
             "cats": {k: sorted(v) for k, v in sorted(keys.items())}, "security": ["AppType", "AppTier"], "pps": {k: list(v.values()) for k, v in pps.items()},
             "plans": [{"id": p.get("id", ""), "name": p["name"], "pc": pc.id} for pc, p in lab.plans()], "inPlan": used,
-            "acc": bool(lab.cfg.get("acc")), "testBase": int(lab.cfg.get("testBase") or 3000)}
+            "acc": bool(writer(lab.s)), "testBase": int(lab.cfg.get("testBase") or 3000)}
 
 
 def everything(c: Ctx) -> dict:
@@ -329,18 +342,23 @@ def everything(c: Ctx) -> dict:
 
 # ---------- requests
 
-def _stages(lab: Lab, key: str, value: str, vms: list[tuple], order: str) -> list[dict]:
-    """The stages of a new plan: by AppTier when its VMs have one (db first, web last), else one stage."""
-    tiers = {}
+def _stages(key: str, value: str, name: str, vms: list[tuple], order: str) -> list[dict]:
+    """The stages of a new plan: by AppTier when its VMs have several (db first, web last), else one stage with the category chosen.
+
+    With several stages, each has a category of its own, such as RecoveryPlan: rp-payroll DB (2.5a). Before, a stage gave two categories
+    together, the plan's and AppTier: Nutanix does not say what it does then, and a VM could not leave its plan without leaving its tier.
+    """
+    tiers: dict[str, list] = {}
     for _e, v in vms:
-        tiers[(v["n"])] = next((x.split(": ", 1)[1] for x in v.get("cats") or [] if x.startswith("AppTier: ")), "")
-    names = sorted({t for t in tiers.values() if t}, key=lambda t: (TIER_ORDER.index(t.lower()) if t.lower() in TIER_ORDER else 50, t))
-    if order != "tier" or not names:
-        return [{"cats": {key: value}, "vms": [v["n"] for e, v in vms]}]
-    out = [{"cats": {key: value, "AppTier": t}, "vms": [n for n, x in tiers.items() if x == t]} for t in names]
-    rest = [n for n, x in tiers.items() if not x]
-    if rest:  # VMs with no tier start last, with every other VM of the category already up
-        out.append({"cats": {key: value}, "vms": rest, "rest": True})
+        tiers.setdefault(next((x.split(": ", 1)[1] for x in v.get("cats") or [] if x.startswith("AppTier: ")), ""), []).append(v)
+    if order != "tier" or len(tiers) < 2:
+        return [{"cats": {key: value}, "vms": [v["n"] for _e, v in vms], "ids": [v.get("id") or v["n"] for _e, v in vms]}]
+    out = []
+    for t in sorted(tiers, key=lambda t: (t == "", TIER_ORDER.index(t.lower()) if t.lower() in TIER_ORDER else 50, t)):  # no tier: last
+        mine = f"{name} {t}".strip()
+        if not VALUE.match(mine):
+            raise Stop(400, f"Choose a shorter name for the plan: each stage gets a category of its own, such as {OWN}: {mine}, of 64 characters at most.")
+        out.append({"cats": {OWN: mine}, "tier": t, "vms": [v["n"] for v in tiers[t]], "ids": [v.get("id") or v["n"] for v in tiers[t]]})
     return out
 
 
@@ -420,7 +438,7 @@ def ask(c: Ctx, kind: str, body: dict) -> DrRequest:
                   tests=bool(body.get("tests", True)), policy=policy, why=why, st="wait", reason="", by="", steps=plan_steps(lab, x, policy, bool(body.get("tests", True)), body.get("order")))
     c.s.add(r)
     c.s.flush()
-    c.audit("Recovery plan asked", f"{label(r)}: {r.plan}", f"{'new plan' if kind == 'new' else 'VMs added'}, {x['key']}: {x['value']}, {len(x['vms'])} VM(s), to {x['to_pc'].name}")
+    c.audit("Recovery plan asked", f"{label(r)}: {r.plan}", f"{'new plan' if kind == 'new' else 'VMs added'}, {x['key']}: {x['value']}, {n_of(len(x['vms']), 'VM')}, to {x['to_pc'].name}")
     return r
 
 
@@ -429,16 +447,27 @@ def plan_steps(lab: Lab, x: dict, policy: str, tests: bool, order) -> list[dict]
     key, value, pc, to_pc = x["key"], x["value"], x["pc"], x["to_pc"]
     cat = f"{key}: {value}"
     out = []
-    if x["new"]:
+    stages = _stages(key, value, x["name"], x["vms"], order) if x["plan"] is None else []
+    own = [st["cats"][OWN] for st in stages] if len(stages) > 1 else []  # the category of each stage
+    alone = bool(own) and key == OWN  # they take the place of the one chosen
+    if x["new"] and not alone:
         out.append({"what": "Create the category value", "detail": f"{cat} on {pc.name} and {to_pc.name}", "do": "category", "pcs": [pc.id, to_pc.id], "key": key, "value": value})
     lack = [(e, v) for e, v in x["vms"] if cat not in (v.get("cats") or [])]
-    if lack:
+    if lack and not alone:
         out.append({"what": "Add the category to the VMs", "detail": f"{cat} on {', '.join(v['n'] for e, v in lack)} (each VM read first, then changed with its ETag)",
                     "do": "vmcats", "pc": pc.id, "key": key, "value": value, "vms": [v.get("id") or v["n"] for e, v in lack]})
+    if own:
+        out.append({"what": "Create the category of each stage", "detail": f"{OWN}: {', '.join(own)} on {pc.name} and {to_pc.name}", "do": "category", "pcs": [pc.id, to_pc.id],
+                    "key": OWN, "value": own[0], "values": own})
+        who = "; ".join(f"{OWN}: {v} on {', '.join(st['vms'])}" for v, st in zip(own, stages, strict=True))
+        out.append({"what": "Give each VM its stage", "detail": f"{who} (each VM read first, then changed with its ETag)",
+                    "do": "vmcats", "pc": pc.id, "key": OWN, "value": own[0], "vms": [i for st in stages for i in st["ids"]],
+                    "groups": [{"value": v, "vms": st["ids"]} for v, st in zip(own, stages, strict=True)]})
     bare = [v["n"] for e, v in x["vms"] if not lab.w.protected(e, v)]
     if bare and policy:
-        out.append({"what": "Protect the VMs", "detail": f"add {cat} to the protection policy {policy}; the first copy of {len(bare)} VM(s) starts then", "do": "protect", "pc": pc.id,
-                    "policy": policy, "key": key, "value": value})
+        by = [f"{OWN}: {v}" for v in own] if alone else [cat]
+        out.append({"what": "Protect the VMs", "detail": f"add {', '.join(by)} to the protection policy {policy}; the first copy of {n_of(len(bare), 'VM')} starts then", "do": "protect", "pc": pc.id,
+                    "policy": policy, "key": key, "value": own[0] if alone else value} | ({"values": own} if alone else {}))
     src_az = ""
     if x["plan"]:
         p = x["plan"][1]
@@ -456,9 +485,9 @@ def plan_steps(lab: Lab, x: dict, policy: str, tests: bool, order) -> list[dict]
                             "do": "subnet", "cl": e.id, "name": m["test"], "vlan": str(m["testVlan"]), "cidr": m["cidr"], "gw": "", "pool": m["pool"]})
     mp = [{"src": m["name"], "rec": m["rec"], "test": m["test"] if tests else ""} for m in maps]
     if x["plan"] is None:
-        stages = _stages(lab, key, value, x["vms"], order)
+        by = ", then ".join(f"{OWN}: {v}" for v in own) or cat
         out.append({"what": "Create the recovery plan",
-                    "detail": f"{x['name']} on {pc.name}: {cat}, {len(stages)} stage(s), {len(mp)} network mapping(s) for failover" + (" and test" if tests else ""),
+                    "detail": f"{x['name']} on {pc.name}: {by}, {n_of(len(stages), 'stage')}, {n_of(len(mp), 'network mapping')} for failover" + (" and test" if tests else ""),
                     "do": "plan", "pc": pc.id, "toPc": to_pc.id, "cls": [e.id for e in x["to_cls"]], "fromCls": sorted({e.id for e, v in x["vms"]}), "name": x["name"],
                     "stages": stages, "maps": mp})
     else:
@@ -476,10 +505,10 @@ def _get_for(s, pc_id: str):
     url = ((pc.meta or {}).get("prism") or {}).get("url", "") if pc else ""
     if not url:
         raise Refused("This Prism Central has no address for its readings (Components, Edit, Versions from Prism).")
-    cfg = setting(s)
-    if not cfg.get("acc"):
-        raise Refused("Choose the account of Disaster recovery first (Disaster recovery, Settings): a vault account that may change categories, VMs and recovery plans.")
-    login, password = _account(s, {"acc": cfg["acc"], "env": "", "name": "Disaster recovery"})
+    acc = ACCOUNT.get() or writer(s)
+    if not acc:
+        raise Refused(NO_WRITER)
+    login, password = _account(s, {"acc": acc, "env": "", "name": "Disaster recovery"})
     return url, login, password, web.published_cas(s)
 
 
@@ -517,18 +546,29 @@ def _cat_ext(get, key: str, value: str) -> str:
 def _one(s, get, st: dict, pid: str) -> dict:
     try:
         if st["do"] == "category":
-            return prismdr.ensure_category(get, st["key"], st["value"], "IT Factory, Disaster recovery")
-        if st["do"] in ("vmcats", "vmout"):
-            ext = _cat_ext(get, st["key"], st["value"])
-            done = 0
-            for vm in st["vms"]:
-                r = prismdr.vm_categories(get, vm, [ext], remove=st["do"] == "vmout")
+            said = []
+            for v in st.get("values") or [st["value"]]:
+                r = prismdr.ensure_category(get, st["key"], v, "IT Factory, Disaster recovery")
                 if r["state"] == "failed":
-                    return r | {"detail": f"{vm}: {r['detail']}"}
-                done += 1
-            return {"state": "done", "detail": f"{done} VM(s) changed."}
+                    return r
+                said.append(r["detail"])
+            return r | {"detail": " ".join(said)}
+        if st["do"] in ("vmcats", "vmout"):
+            done = 0
+            for g in st.get("groups") or [{"value": st["value"], "vms": st["vms"]}]:
+                ext = _cat_ext(get, st["key"], g["value"])
+                for vm in g["vms"]:
+                    r = prismdr.vm_categories(get, vm, [ext], remove=st["do"] == "vmout")
+                    if r["state"] == "failed":
+                        return r | {"detail": f"{vm}: {r['detail']}"}
+                    done += 1
+            return {"state": "done", "detail": f"{n_of(done, 'VM')} changed."}
         if st["do"] == "protect":
-            return prismdr.protect(get, st["policy"], _cat_ext(get, st["key"], st["value"]))
+            for v in st.get("values") or [st["value"]]:
+                r = prismdr.protect(get, st["policy"], _cat_ext(get, st["key"], v))
+                if r["state"] == "failed":
+                    return r
+            return r
         if st["do"] == "plan":
             src, dst = s.get(Element, st["pc"]), s.get(Element, st["toPc"])
             az_src, az_dst = (src.meta or {}).get("ext", ""), (dst.meta or {}).get("ext", "") if dst else ""
@@ -637,7 +677,12 @@ def run(req_id: str, steps_key: str, by: str, ip: str, tid: str) -> None:
 
 
 def start(c: Ctx, r: DrRequest) -> None:
-    """Begin writing a request: a task, then a thread (or the request itself in the tests)."""
+    """Begin writing a request: a task, then a thread (or the request itself in the tests).
+
+    With no account that writes, it stops here and nothing changes: the request of Jerem's lab failed at its first step (18 December 14:58).
+    """
+    if not writer(c.s):
+        raise Stop(409, NO_WRITER)
     r.st, r.changed = "writing", now()
     tid = tasks.begin(c.s, "dr", r.id, f"{label(r)}: write {r.plan} in Prism Central"[:200], by=c.me, by_name=c.name, steps=len(r.steps))
     c.s.commit()
@@ -749,7 +794,7 @@ def take_out(c: Ctx, ref: str, reason: str) -> DrRequest:
                           "key": "RecoveryPlan", "value": val})
             vms = [y.get("id") or y["n"] for x, y, k in others if k == i and (y.get("id") or y["n"]) != (v.get("id") or v["n"])]
             if vms:
-                steps.append({"what": "Give the plan's other VMs its own category", "detail": f"RecoveryPlan: {val} on {len(vms)} VM(s)", "do": "vmcats", "pc": src_pc.id,
+                steps.append({"what": "Give the plan's other VMs its own category", "detail": f"RecoveryPlan: {val} on {n_of(len(vms), 'VM')}", "do": "vmcats", "pc": src_pc.id,
                               "key": "RecoveryPlan", "value": val, "vms": vms})
         steps.append({"what": "Change the recovery plan", "detail": f"{p['name']} starts its VMs by RecoveryPlan: " + ", ".join(values) + "; AppType and AppTier stay for the security policies",
                       "do": "planown", "pc": pc.id, "plan": p.get("id", ""), "values": values})

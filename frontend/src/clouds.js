@@ -507,7 +507,7 @@ export function CloudsView({ call, toast, envNames }) {
             d.personal,
             (x) => x.id,
           ),
-          muted('Only that they exist: not their subnets, their keys or what they hold (decision 9).'),
+          muted('Only that they exist: not their subnets, their keys or what they hold.'),
         )
       : null,
   );
@@ -636,7 +636,7 @@ export function MyCloudsView({ call, toast }) {
     card(
       'What the admins see',
       h2('What the admins see'),
-      muted('Only that your accounts exist: the provider, the account id, you, the last change. Not their subnets, their keys or what they hold (decision 9). A shared one is seen by the team too.'),
+      muted('Only that your accounts exist: the provider, the account id, you, the last change. Not their subnets, their keys or what they hold. A shared one is seen by the team too.'),
     ),
   );
 }
@@ -975,7 +975,7 @@ export function KubeconfigsView({ call, toast, secrets, done, download, copyLate
           ),
         )
       : null,
-    muted('IT Factory never reads a cluster with your kubeconfig: Security reads with its own read-only account (decision 15).'),
+    muted('IT Factory never reads a cluster with your kubeconfig: Security reads with its own read-only account.'),
   );
 }
 

@@ -57,7 +57,7 @@ def lab():
                                                                          "rules": [{"t": "APPLICATION", "src": ["AppType: Shop"], "dst": [], "in": True, "ports": ["TCP 443"]},
                                                                                    {"t": "APPLICATION", "src": [], "dst": ["AppType: Database"], "in": False, "ports": ["TCP 5432"]}]}]})
         recent = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=20)).isoformat()
-        put_setting(s, prism.pc_key("rp", pc), {"at": "x", "rps": {"v1": {"at": recent, "kind": "CRASH_CONSISTENT", "where": [], "n": 3}}})
+        put_setting(s, prism.pc_key("rp", pc), {"at": dt.datetime.now(dt.timezone.utc).isoformat(), "rps": {"v1": {"at": recent, "kind": "CRASH_CONSISTENT", "where": [], "n": 3}}})
         put_setting(s, prism.pc_key("plans", pc), {"at": "x", "plans": [{"id": "rp-1", "name": "rp-shop", "stages": [{"cats": ["AppType: Web"], "vms": [], "delay": 0}],
                                                                          "zones": [], "maps": [], "primary": 0}]})
         s.commit()

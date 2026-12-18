@@ -11,7 +11,7 @@ import ipaddress
 import re
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 
 from ..core import Ctx, Stop, admin, get_setting, put_setting
@@ -259,6 +259,7 @@ def prism_rows(s) -> dict:
     it; one behind NAT that overlaps Network is allowed and said.
     """
     have = {v.name.lower(): v for v in s.scalars(select(Vpc))}
+    fips = []
     phys = physical(s)
     routed = [(v.name, x["name"], ipaddress.IPv4Network(x["cidr"])) for v in have.values() if v.mode == "nonat" for x in v.subnets or []]
     rows, read = [], []
@@ -267,6 +268,13 @@ def prism_rows(s) -> dict:
         read.append({"pc": val.get("pc", ""), "at": val.get("at", "")})
         for v in val.get("vpcs") or []:
             mine = have.get(v["name"].lower())
+            for f in v.get("fips") or []:  # 2.5a: its floating IPs, the new ones and those that go somewhere else now
+                was = next((o for o in (mine.fips or [] if mine else []) if o["ext"] == f["ext"]), None)
+                if was and was["int"] == f["int"]:
+                    continue
+                to = lambda o: o["int"] + (f" ({o['vm']})" if o.get("vm") else "")  # noqa: E731
+                fips.append({"key": f"fip|{v['name']}|{f['ext']}|{f['int']}", "vpc": v["name"], **f, "pc": val.get("pc", ""), "old": bool(was),
+                             "what": (f"Goes to {to(f)} in Prism, and to {to(was)} here." if was else f"Goes to {to(f)}.") + ("" if mine else f" With {v['name']}, once it is here.")})
             for x in v.get("subnets") or []:
                 if mine and any(o["cidr"] == x["cidr"] for o in mine.subnets or []):
                     continue
@@ -292,7 +300,32 @@ def prism_rows(s) -> dict:
                         f"New VPC {v['name']}, {word}" + (f", on {v['ext']}" if v.get("ext") else "") + ", with this subnet.")
                 rows.append({"key": f"{v['name']}|{n}", "vpc": v["name"], "name": x["name"][:40], "cidr": str(n), "gw": x.get("gw", ""), "mode": mode, "ext": v.get("ext", ""),
                              "pc": val.get("pc", ""), "what": what, "warn": warn, "bad": bad})
-    return {"rows": rows, "read": sorted(read, key=lambda r: r["pc"].lower())}
+    return {"rows": rows, "fips": fips, "read": sorted(read, key=lambda r: r["pc"].lower())}
+
+
+def add_fips(s, picked: list[dict]) -> tuple[list[str], list[str]]:
+    """2.5a: add the floating IPs read from Prism to their VPCs, or change where one goes: (what was added, what was refused).
+
+    Each one goes through the check of the page (in the external network, used once, to a subnet of its VPC), and stops only itself.
+    """
+    added, refused = [], []
+    for r in picked:
+        row = next((v for v in s.scalars(select(Vpc)) if v.name.lower() == r["vpc"].lower()), None)
+        if row is None:
+            refused.append(f"floating IP {r['ext']}: its VPC {r['vpc']} is not here yet.")
+            continue
+        try:
+            b = VpcIn(name=row.name, plat=row.platform, mode=row.mode, ext=row.external, t0=row.tier0, subnets=[SubnetIn(**x) for x in row.subnets or []],
+                      fips=[FipIn(**f) for f in row.fips or [] if f["ext"] != r["ext"]] + [FipIn(ext=r["ext"], int=r["int"], vm=r["vm"])], bgp=BgpIn(**(row.bgp or {})))
+            v = check(s, b, row.id)
+        except (Stop, ValidationError) as e:
+            why = e.message if isinstance(e, Stop) else e.errors()[0]["msg"]
+            refused.append(f"floating IP {r['ext']} of {r['vpc']}: " + re.sub(r"^Floating IP \d+: ", "", why))
+            continue
+        row.fips, row.changed = v["fips"], now()
+        s.flush()
+        added.append(f"{r['ext']} to {r['int']} in {row.name}")
+    return added, refused
 
 
 @router.get("/vpcs/prism")
@@ -306,44 +339,69 @@ class PrismIn(BaseModel):
     keys: list[str] = Field(min_length=1, max_length=500)
 
 
-@router.post("/vpcs/prism/add")
-def add_from_prism(body: PrismIn, c: Ctx = Depends(admin)):
-    """Add the overlay subnets ticked: POST /api/vpcs/prism/add. Admins only. Nothing is changed in Prism.
+def add_rows(s, picked: list[dict], apart: bool = False) -> tuple[list[str], list[str]]:
+    """Add overlay subnets read from Prism to their VPCs here: (what was added, what was refused).
 
-    Each goes to its VPC here, made when it is not here yet, with the external network of the same name when its routing matches.
-
-    Activity: "Overlay subnets added from Prism".
+    A VPC that is not here yet is made, with the external network of the same name when its routing matches. A refusal stops everything,
+    as on the page; with apart (2.5a, a reading that adds what it finds), it stops that VPC only, and is given back in words.
     """
-    rows = {r["key"]: r for r in prism_rows(c.s)["rows"]}
-    picked = [rows[k] for k in dict.fromkeys(body.keys) if k in rows and not rows[k]["bad"]]
-    if not picked:
-        raise Stop(409, "Nothing to add: the subnets ticked are refused, or already here.")
     by_vpc: dict[str, list[dict]] = {}
     for r in picked:
         by_vpc.setdefault(r["vpc"], []).append(r)
-    exts = {x.name.lower(): x for x in c.s.scalars(select(VpcExternal))}
-    added = []
+    exts = {x.name.lower(): x for x in s.scalars(select(VpcExternal))}
+    added, refused = [], []
     for name, rs in by_vpc.items():
-        row = next((v for v in c.s.scalars(select(Vpc)) if v.name.lower() == name.lower()), None)
-        more = [SubnetIn(name=r["name"], cidr=r["cidr"], gw=r["gw"]) for r in rs]
+        row = next((v for v in s.scalars(select(Vpc)) if v.name.lower() == name.lower()), None)
+        sp = s.begin_nested()
         try:
+            more = [SubnetIn(name=r["name"], cidr=r["cidr"], gw=r["gw"]) for r in rs]
             if row is not None:
                 b = VpcIn(name=row.name, plat=row.platform, mode=row.mode, ext=row.external, t0=row.tier0, subnets=[SubnetIn(**x) for x in row.subnets or []] + more,
                           fips=[FipIn(**f) for f in row.fips or []], bgp=BgpIn(**(row.bgp or {})))
-                v = check(c.s, b, row.id)
+                v = check(s, b, row.id)
                 for k, val in v.items():
                     setattr(row, k, val)
                 row.changed = now()
             else:
                 x = exts.get(rs[0]["ext"].lower())
                 b = VpcIn(name=name, plat="nutanix", mode=rs[0]["mode"], ext=x.id if x is not None and x.nat == (rs[0]["mode"] == "nat") else "", subnets=more)
-                c.s.add(Vpc(id=new_id(), changed=now(), **check(c.s, b, "")))
-            c.s.flush()
-        except Stop as e:
-            raise Stop(400, f"{name}: {e.message}") from None
+                s.add(Vpc(id=new_id(), changed=now(), **check(s, b, "")))
+            s.flush()
+        except (Stop, ValidationError) as e:
+            why = e.message if isinstance(e, Stop) else e.errors()[0]["msg"]
+            sp.rollback()
+            if not apart:
+                raise Stop(400, f"{name}: {why}") from None
+            refused.append(f"{name}: {why}")
+            continue
+        sp.commit()
         added += [f"{r['name']} {r['cidr']} in {name}" for r in rs]
-    c.audit("Overlay subnets added from Prism", "", ", ".join(added)[:3000])
-    return c.done(added=added)
+    return added, refused
+
+
+@router.post("/vpcs/prism/add")
+def add_from_prism(body: PrismIn, c: Ctx = Depends(admin)):
+    """Add the overlay subnets ticked: POST /api/vpcs/prism/add. Admins only. Nothing is changed in Prism.
+
+    Each goes to its VPC here, made when it is not here yet, with the external network of the same name when its routing matches.
+
+    Activity: "Overlay subnets added from Prism", and "Floating IPs added from Prism" (2.5a).
+    """
+    got = prism_rows(c.s)
+    rows, fips = {r["key"]: r for r in got["rows"]}, {r["key"]: r for r in got["fips"]}
+    picked = [rows[k] for k in dict.fromkeys(body.keys) if k in rows and not rows[k]["bad"]]
+    ips = [fips[k] for k in dict.fromkeys(body.keys) if k in fips]
+    if not picked and not ips:
+        raise Stop(409, "Nothing to add: the subnets ticked are refused, or already here.")
+    added = add_rows(c.s, picked)[0] if picked else []
+    if added:
+        c.audit("Overlay subnets added from Prism", "", ", ".join(added)[:3000])
+    put, refused = add_fips(c.s, ips)  # after the subnets: a VPC made just now takes its floating IPs
+    if put:
+        c.audit("Floating IPs added from Prism", "", ", ".join(put)[:3000])
+    if not added and not put:
+        raise Stop(400, refused[0][0].upper() + refused[0][1:])
+    return c.done(added=added, fips=put, refused=refused)
 
 
 # ---------- external networks

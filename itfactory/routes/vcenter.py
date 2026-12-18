@@ -23,6 +23,7 @@ class VcIn(BaseModel):
     acc: str = Field(max_length=32)
     env: str = Field("", max_length=40)
     on: bool = True  # read again at each automatic scan
+    add: bool = False  # 2.5a: at each reading, add its new clusters and hosts, and its subnets (adds.py)
 
 
 class PickIn(BaseModel):
@@ -65,13 +66,13 @@ def set_vcenter(component_id: str, body: VcIn, c: Ctx = Depends(admin)):
     url = body.url.strip().rstrip("/")
     if not re.fullmatch(r"https://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?", url):
         raise Stop(400, "Give the address of vCenter, such as https://vcenter.emeagso2026.local")
-    cfg = {"url": url, "acc": body.acc, "env": body.env, "on": body.on}
+    cfg = {"url": url, "acc": body.acc, "env": body.env, "on": body.on, "add": body.add}
     try:
         vcenter.credentials(c.s, cfg)
     except Refused as e:
         raise Stop(400, str(e)) from None
     x.meta = {**(x.meta or {}), "vc": {**((x.meta or {}).get("vc") or {}), **cfg}}
-    c.audit("vCenter reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}")
+    c.audit("vCenter reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}" + (", adding what the readings find" if body.add else ""))
     if tasks.live(c.s, "vcenter", x.id):
         raise Stop(409, f"{x.name} is being read now. Wait for the end: the Running tasks panel shows it.")
     return _now(c, x)
@@ -109,10 +110,14 @@ def add_clusters(component_id: str, body: PickIn, c: Ctx = Depends(admin)):
     """Add the ticked clusters with their ESXi hosts, through the cluster form. Admins only. Activity: "Clusters added from vCenter"."""
     x = _vc(c, component_id)
     res = vcenter.look(c, x, set(body.keys))
-    done = [f"{r['as']}: {len(r['hosts'])} host(s), {r['storage'] or 'storage not read'}" for r in res if r["done"]]
-    if done:
-        c.audit("Clusters added from vCenter", x.name, "; ".join(done)[:3000])
-    return c.done(clusters=res)
+    done = [f"{r['as']}: " + ("; ".join(r["changes"]) or f"{len(r['hosts'])} host(s), {r['storage'] or 'storage not read'}") for r in res if r["done"]]
+    if not done:
+        return c.done(clusters=res)
+    c.audit("Clusters added from vCenter", x.name, "; ".join(done)[:3000])
+    # 2.5a: read again at once, so that their VMs and their versions are there (Jerem, 18 December 14:55); a reading that fails leaves the clusters
+    if not ((x.meta or {}).get("vc") or {}).get("url") or tasks.live(c.s, "vcenter", x.id):
+        return c.done(clusters=res)
+    return _now(c, x) | {"clusters": res}
 
 
 @router.get("/vcenter/portgroups")

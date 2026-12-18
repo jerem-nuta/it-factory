@@ -62,7 +62,7 @@ function Clusters({ comp, call, act }) {
     try {
       const d = await call('POST', '/api/components/' + comp.id + '/vcenter/clusters');
       setRes(d.clusters);
-      setPick(d.clusters.filter((x) => x.state === 'new' && !x.problem).map((x) => x.key));
+      setPick(d.clusters.filter((x) => ['new', 'changes'].includes(x.state) && !x.problem).map((x) => x.key));
     } catch (e) {
       setErr(e.message);
     }
@@ -95,7 +95,7 @@ function Clusters({ comp, call, act }) {
             h(
               'div',
               { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 } },
-              r.state === 'new' && !r.problem && !r.done
+              ['new', 'changes'].includes(r.state) && !r.problem && !r.done
                 ? h(
                     'label',
                     { style: { display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 650, fontSize: 17 } },
@@ -108,12 +108,21 @@ function Clusters({ comp, call, act }) {
                     r.name,
                   )
                 : h('span', { style: { fontWeight: 650, fontSize: 17 } }, r.name),
-              r.done ? chip('Added as ' + r.as) : r.state === 'there' ? chip('In Components: ' + r.as) : r.state === 'nutanix' ? chip('Nutanix: from Prism Central') : chip('New'),
+              r.done
+                ? chip(r.state === 'changes' ? 'Changed' : 'Added as ' + r.as)
+                : r.state === 'changes'
+                  ? chip('In Components: ' + r.as + ', hosts to add', true)
+                  : r.state === 'there'
+                    ? chip('In Components: ' + r.as)
+                    : r.state === 'nutanix'
+                      ? chip('Nutanix: from Prism Central')
+                      : chip('New'),
               r.storage ? chip('Storage: ' + r.storage) : chip('Storage not read', true),
               chip((r.ha ? 'HA' : 'No HA') + ' · ' + (r.drs ? 'DRS' : 'no DRS')),
               chip(r.vms + ' VM' + (r.vms === 1 ? '' : 's')),
             ),
             r.problem ? h('p', { role: 'alert', style: { margin: 0, padding: '8px 10px', borderRadius: 10, background: C.redBg, color: C.red } }, r.problem) : null,
+            (r.changes || []).map((n, i) => h('p', { key: 'c' + i, style: { margin: 0, fontWeight: 600 } }, n)),
             (r.notes || []).map((n, i) => h('p', { key: i, style: { margin: 0, color: C.amber } }, n)),
             h(
               'div',
@@ -165,18 +174,30 @@ function Clusters({ comp, call, act }) {
       : h(
           'p',
           { style: { margin: 0, color: C.grey } },
-          'Look for clusters lists what the last reading found, new or already in Components; the ticked new ones are added with their ESXi hosts. Nothing is removed.',
+          'Look for clusters lists what the last reading found, new or already in Components; the ones ticked are added with their ESXi hosts, or get the hosts they miss. Nothing is removed.',
         ),
   );
 }
 
-export function VcenterSetup({ comp, accounts, act, call }) {
+const byName = (comp) => 'https://' + ((comp.fqdns || [])[0] || (comp.ips || [])[0] || 'vcenter');
+// draft: a vCenter that is not saved yet (2.5a, New component): the form only, sent by the page once the component exists
+export function VcenterSetup({ comp, accounts, act, call, draft }) {
   const cfg = (comp.meta || {}).vc || {};
-  const [f, setF] = React.useState({ url: cfg.url || 'https://' + ((comp.fqdns || [])[0] || (comp.ips || [])[0] || 'vcenter'), acc: cfg.acc || '', env: cfg.env || '', on: cfg.on !== false });
+  const [f, setF] = React.useState({
+    url: cfg.url || (draft ? '' : byName(comp)),
+    acc: cfg.acc || '',
+    env: cfg.env || '',
+    on: cfg.on !== false,
+    add: cfg.url ? !!cfg.add : true,
+  });
   const [busy, setBusy] = React.useState(false);
   const [res, setRes] = React.useState(null);
   const accs = accounts.filter((a) => !a.approval && (a.has || []).length),
     a = accs.find((x) => x.id === f.acc);
+  const url = f.url || (draft ? byName(comp) : '');
+  React.useEffect(() => {
+    if (draft) draft({ url: url.trim(), acc: f.acc, env: f.env, on: f.on, add: f.add });
+  }, [url, f.acc, f.env, f.on, f.add]);
   const run = async (method, path, body) => {
     setBusy(true);
     const r = await act(method, path, body);
@@ -197,13 +218,18 @@ export function VcenterSetup({ comp, accounts, act, call }) {
       { style: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' } },
       h(
         'label',
-        { style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 14, fontWeight: 500 } },
+        { style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 14, fontWeight: 500, flex: '1 1 240px', minWidth: 0, maxWidth: 360 } },
         'Address of vCenter',
-        h('input', { value: f.url, placeholder: 'https://vcenter.emeagso2026.local', onChange: (e) => setF({ ...f, url: e.target.value }), style: input({ width: 320, fontFamily: MONO }) }),
+        h('input', {
+          value: url,
+          placeholder: 'https://vcenter.emeagso2026.local',
+          onChange: (e) => setF({ ...f, url: e.target.value }),
+          style: input({ width: '100%', minWidth: 0, boxSizing: 'border-box', fontFamily: MONO }),
+        }),
       ),
       h(
         'label',
-        { style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 14, fontWeight: 500 } },
+        { style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 14, fontWeight: 500, flex: '1 1 240px', minWidth: 0, maxWidth: 480 } },
         'Account of the vault',
         h(
           'select',
@@ -213,7 +239,7 @@ export function VcenterSetup({ comp, accounts, act, call }) {
               const x = accs.find((y) => y.id === e.target.value);
               setF({ ...f, acc: e.target.value, env: x ? x.has[0] : '' });
             },
-            style: input({ minWidth: 240 }),
+            style: input({ width: '100%', minWidth: 0, boxSizing: 'border-box' }),
           },
           [h('option', { key: '', value: '' }, accs.length ? 'Choose an account' : 'No account without approval has a password')].concat(
             accs.map((x) => h('option', { key: x.id, value: x.id }, x.name + (x.desc ? ', ' + x.desc : ''))),
@@ -240,15 +266,36 @@ export function VcenterSetup({ comp, accounts, act, call }) {
       ),
     ),
     h(
-      'div',
-      { style: { display: 'flex', flexWrap: 'wrap', gap: 10 } },
-      btn('Save and read now', () => run('PUT', '/api/components/' + comp.id + '/vcenter', { url: f.url.trim(), acc: f.acc, env: f.env, on: f.on }), {
-        primary: true,
-        disabled: busy || !/^https:\/\//.test(f.url.trim()) || !f.acc,
-      }),
-      cfg.url ? btn('Read now', () => run('POST', '/api/components/' + comp.id + '/vcenter/read'), { disabled: busy }) : null,
-      cfg.url ? btn('Stop reading', () => run('DELETE', '/api/components/' + comp.id + '/vcenter'), { disabled: busy }) : null,
+      'label',
+      { style: { display: 'flex', alignItems: 'flex-start', gap: 10 } },
+      h('input', { type: 'checkbox', checked: f.add, onChange: (e) => setF({ ...f, add: e.target.checked }), style: { width: 20, height: 20, margin: '2px 0 0', flex: 'none' } }),
+      h(
+        'span',
+        null,
+        h('span', { style: { fontWeight: 600 } }, 'Add what the readings find'),
+        h(
+          'span',
+          { style: { display: 'block', fontSize: 14, color: C.grey, maxWidth: '80ch' } },
+          'At each reading: its new clusters with their ESXi hosts, the switches they are plugged into, and the subnets whose range it knows (every user sees them in Network); the other port groups keep the name of their VLAN. Nothing is changed or removed, and what you delete here is not added again.',
+        ),
+      ),
     ),
+    draft
+      ? h(
+          'p',
+          { style: { margin: 0, fontWeight: 600 } },
+          f.acc ? 'It is read when you press Save component.' : 'Choose an account, and it is read when you press Save component. Or leave it, and come back here later.',
+        )
+      : h(
+          'div',
+          { style: { display: 'flex', flexWrap: 'wrap', gap: 10 } },
+          btn('Save and read now', () => run('PUT', '/api/components/' + comp.id + '/vcenter', { url: f.url.trim(), acc: f.acc, env: f.env, on: f.on, add: f.add }), {
+            primary: true,
+            disabled: busy || !/^https:\/\//.test(f.url.trim()) || !f.acc,
+          }),
+          cfg.url ? btn('Read now', () => run('POST', '/api/components/' + comp.id + '/vcenter/read'), { disabled: busy }) : null,
+          cfg.url ? btn('Stop reading', () => run('DELETE', '/api/components/' + comp.id + '/vcenter'), { disabled: busy }) : null,
+        ),
     busy ? h('p', { role: 'status', style: { margin: 0, color: C.grey } }, 'Reading vCenter…') : null,
     res && res.ok === false ? h('p', { role: 'alert', style: { margin: 0, padding: '10px 12px', borderRadius: 10, background: C.redBg, color: C.red } }, res.error) : null,
     res && res.ok

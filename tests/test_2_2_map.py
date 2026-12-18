@@ -81,7 +81,7 @@ def test_vms_keep_their_categories_disks_host_and_cards(admin, lab):
     assert web01["nics"] == [{"name": "vm-120", "vlan": "120", "cidr": "10.120.0.0/24", "type": "VLAN", "ips": ["10.120.0.11"]}]
     prot = anna["meta"]["prot"]
     assert prot["pds"] == [{"name": "pd-db", "on": True, "vms": ["db-01"], "every": "every 4 hours", "to": ["dr-site"]}]  # metro: not a protection domain to list
-    assert prot["pps"] == [{"name": "pp-web", "cats": ["AppType: Web"], "rpo": 3600, "vms": 1, "to": ["vortirgen"]}]
+    assert prot["pps"] == [{"name": "pp-web", "cats": ["AppType: Web"], "rpo": 3600, "vms": 1, "to": ["vortirgen"], "ids": ["vort-uuid"]}]
     assert base.el(admin, "vortirgen")["meta"]["prot"]["pds"] == []
     seen = base.el(admin, "pc01")["meta"]["prism"]["seen"]
     assert "1 protection policy" in seen and "1 protection domain(s)" in seen

@@ -80,6 +80,17 @@ export function PlacesEditor({ data, elements, teams, call, act, toast }) {
   const [ask, setAsk] = React.useState(null); // the 409 of the server: components in places removed
   const [paste, setPaste] = React.useState({ kind: 'places', text: '' });
   const [where, setWhere] = React.useState({});
+  const [stands, setStands] = React.useState({}); // 2.5a: what is not physical, and what it runs on (GET /api/places/stands)
+  React.useEffect(() => {
+    let live = true;
+    call('GET', '/api/places/stands').then(
+      (x) => live && setStands(x.rows || {}),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [elements.length]);
   const [q, setQ] = React.useState('');
   const kinds = (data && data.kinds) || {},
     types = (data && data.siteTypes) || {};
@@ -304,7 +315,13 @@ export function PlacesEditor({ data, elements, teams, call, act, toast }) {
   const placeOptions = [h('option', { key: '', value: '' }, 'Not placed')].concat(
     list.filter((p) => p.kind !== 'region' && !String(p.id).startsWith('new:')).map((p) => h('option', { key: p.id, value: p.id }, pathOf(p.id))),
   );
-  const cur = (e) => ({ place: e.place || '', u: e.u ?? null, uh: e.uh || 1, team: e.team || '', ...(where[e.id] || {}) });
+  const siteOptions = [h('option', { key: '', value: '' }, 'Not placed')].concat(
+    list.filter((p) => ['site', 'room'].includes(p.kind) && !String(p.id).startsWith('new:')).map((p) => h('option', { key: p.id, value: p.id }, pathOf(p.id))),
+  );
+  const cur = (e) => {
+    const cvm = (stands[e.id] || {}).as === 'node'; // on its node: a place it had before 2.5a goes away at the next save
+    return { place: cvm ? '' : e.place || '', u: cvm ? null : (e.u ?? null), uh: e.uh || 1, team: e.team || '', ...(where[e.id] || {}) };
+  };
   const setW = (e, patch) => setWhere({ ...where, [e.id]: { ...cur(e), ...patch } });
   const changed = elements.filter((e) => where[e.id] && JSON.stringify(cur(e)) !== JSON.stringify({ place: e.place || '', u: e.u ?? null, uh: e.uh || 1, team: e.team || '' }));
   const savePositions = async () => {
@@ -584,7 +601,7 @@ export function PlacesEditor({ data, elements, teams, call, act, toast }) {
       h(
         'p',
         { style: { margin: 0, color: C.muted, maxWidth: '85ch' } },
-        'A component goes in a site, a room, a row or a rack; units only in a rack. Its parts (nodes of a cluster) have their own row on the map of the rack: place them too. The team owns it: other teams see it locked on the map.',
+        'In a rack goes what is physical: nodes and hosts, switches, firewalls, storage, physical servers. A CVM is where its node is, and any other VM where its cluster is: you do not place them. A cluster goes in a site or a room, and its nodes in the racks. The team owns it: other teams see it locked on the map.',
       ),
       h(
         'div',
@@ -600,7 +617,11 @@ export function PlacesEditor({ data, elements, teams, call, act, toast }) {
               .flatMap((e) => [e].concat(elements.filter((x) => x.part === e.id)))
               .map((e) => {
                 const w = cur(e),
-                  isRack = (by.get(w.place) || {}).kind === 'rack';
+                  on = stands[e.id] || { as: 'device' },
+                  host = on.id ? elements.find((x) => x.id === on.id) : null,
+                  follows = on.as === 'node' || (on.as === 'vm' && e.kind !== 'Prism Central' && !w.place), // it is where its node or its cluster is
+                  isRack = on.as === 'device' && (by.get(w.place) || {}).kind === 'rack',
+                  odd = on.as !== 'device' && ['rack', 'row'].includes((by.get(w.place) || {}).kind); // left there before 2.5a
                 return h(
                   'tr',
                   { key: e.id },
@@ -611,40 +632,67 @@ export function PlacesEditor({ data, elements, teams, call, act, toast }) {
                     h('span', { style: { display: 'block', fontSize: 13, color: C.muted, fontWeight: 400 } }, e.kind),
                   ),
                   td(
-                    h(
-                      'select',
-                      {
-                        value: w.place,
-                        onChange: (ev) => setW(e, { place: ev.target.value, u: (by.get(ev.target.value) || {}).kind === 'rack' ? w.u : null }),
-                        style: input({ width: '100%' }),
-                        'aria-label': 'Place of ' + e.name,
-                      },
-                      placeOptions,
-                    ),
+                    follows
+                      ? h(
+                          'span',
+                          { style: { display: 'block', minHeight: 24 } },
+                          'On ',
+                          h('strong', { style: { fontWeight: 600 } }, on.name),
+                          on.as === 'node' ? '' : ', its cluster',
+                          h(
+                            'span',
+                            { style: { display: 'block', fontSize: 13, color: C.muted } },
+                            (host && pathOf(cur(host).place || (host.part && (elements.find((x) => x.id === host.part) || {}).place))) || 'not placed yet',
+                          ),
+                        )
+                      : [
+                          h(
+                            'select',
+                            {
+                              key: 's',
+                              value: w.place,
+                              onChange: (ev) => setW(e, { place: ev.target.value, u: (by.get(ev.target.value) || {}).kind === 'rack' ? w.u : null }),
+                              style: input({ width: '100%' }),
+                              'aria-label': 'Place of ' + e.name,
+                            },
+                            on.as === 'device'
+                              ? placeOptions
+                              : siteOptions.concat(odd ? [h('option', { key: 'odd', value: w.place }, pathOf(w.place) + ': not for ' + (on.as === 'group' ? 'a cluster' : 'a VM'))] : []),
+                          ),
+                          on.as === 'vm'
+                            ? h('span', { key: 'n', style: { display: 'block', fontSize: 13, color: C.muted } }, 'A VM of ' + on.name)
+                            : on.as === 'virtual'
+                              ? h('span', { key: 'n', style: { display: 'block', fontSize: 13, color: C.muted } }, 'A virtual machine: a site or a room')
+                              : null,
+                        ],
                   ),
                   td(
-                    h('input', {
-                      type: 'number',
-                      min: 1,
-                      max: 60,
-                      disabled: !isRack,
-                      value: w.u ?? '',
-                      onChange: (ev) => setW(e, { u: ev.target.value === '' ? null : +ev.target.value }),
-                      style: input({ width: '100%' }),
-                      'aria-label': 'Lowest unit of ' + e.name,
-                    }),
+                    on.as !== 'device'
+                      ? h('span', { 'aria-hidden': true, style: { color: C.muted } }, '–')
+                      : h('input', {
+                          type: 'number',
+                          min: 1,
+                          max: 60,
+                          disabled: !isRack,
+                          value: w.u ?? '',
+                          onChange: (ev) => setW(e, { u: ev.target.value === '' ? null : +ev.target.value }),
+                          style: input({ width: '100%' }),
+                          'aria-label': 'Lowest unit of ' + e.name,
+                        }),
                   ),
                   td(
-                    h('input', {
-                      type: 'number',
-                      min: 1,
-                      max: 20,
-                      disabled: !isRack,
-                      value: w.uh || 1,
-                      onChange: (ev) => setW(e, { uh: +ev.target.value || 1 }),
-                      style: input({ width: '100%' }),
-                      'aria-label': 'Height of ' + e.name,
-                    }),
+                    on.as !== 'device'
+                      ? h('span', { 'aria-hidden': true, style: { color: C.muted } }, '–')
+                      : h('input', {
+                          type: 'number',
+                          min: 1,
+                          max: 20,
+                          disabled: !isRack,
+                          value: w.uh || 1,
+                          onChange: (ev) => setW(e, { uh: +ev.target.value || 1 }),
+                          style: input({ width: '100%' }),
+                          'aria-label': 'Height of ' + e.name,
+                        }),
                   ),
                   td(
                     h(

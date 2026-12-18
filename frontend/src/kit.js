@@ -1,0 +1,469 @@
+// 2.5a: the parts the pages made in React share: the colours, the dates and sizes in words, the cards, tables, fields, steps and checks.
+// kit(ADMIN) gives them in the colours of Administration, kit(USER) in those of everyone's pages.
+import React from 'react';
+
+const h = React.createElement;
+// Administration: dark red.
+export const ADMIN = {
+  ink: '#2a1210',
+  muted: '#6b5552',
+  line: '#ecd9d7',
+  soft: '#f8f0ef',
+  btn: '#2a1210',
+  field: '#a0827f',
+  link: '#7a0f15',
+  blueBg: '#e3e9ff',
+  blue: '#1b2f8f',
+  blueLine: '#b9c6f5',
+  amberBg: '#fff1d6',
+  amber: '#5c3b00',
+  amberLine: '#e8b44a',
+  okBg: '#d8f3e6',
+  ok: '#07452f',
+  redBg: '#fde0dd',
+  redInk: '#8c0f16',
+  red: '#b3261e',
+  tint: '#fbf6f5',
+};
+// The pages of everyone: blue.
+export const USER = {
+  ...ADMIN,
+  ink: '#101a3a',
+  muted: '#55607f',
+  line: '#dce1ee',
+  soft: '#eef1f8',
+  btn: '#2346e8',
+  field: '#8a94b3',
+  link: '#2346e8',
+  tint: '#f6f8ff',
+};
+export const MONO = "'JetBrains Mono', Consolas, monospace";
+export const GIB = 2 ** 30,
+  TIB = 2 ** 40;
+const ICON = {
+  two: 'M3.2 19.5a5.8 5.8 0 0 1 11.6 0M15.6 5.2a3.3 3.3 0 0 1 0 6M17.4 14.2a5.8 5.8 0 0 1 3.4 5.3M12.3 8.2a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 0 1 6.6 0',
+  names: 'M4 7V5h11v2M9.5 5v13M7 18h5M15 12h6M18 12v6M16.5 18h3',
+  net: 'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4',
+  disk: 'M4 5.5v13c0 1.7 3.6 3 8 3s8-1.3 8-3v-13M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3M20 5.5c0 1.7-3.6 3-8 3s-8-1.3-8-3 3.6-3 8-3 8 1.3 8 3',
+  shield: 'M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z',
+  copies: 'M3 4h8v12H3zM13 8h8v12h-8zM7 19.5h4M11 19.5l-1.5-1.5M11 19.5l-1.5 1.5',
+  enforce: 'M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6zM8.8 12.2l2.3 2.3 4.2-4.6',
+  out: 'M13 5H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h7M10 12h10.5M17 8.5l3.5 3.5-3.5 3.5',
+  bin: 'M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  warn: 'M12 4l9 16H3zM12 10v4M12 17h.01',
+  x: 'M6 6l12 12M18 6L6 18',
+  info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 11v5M12 8h.01',
+  ring: 'M12 3.5a8.5 8.5 0 0 1 8.5 8.5',
+  undo: 'M9 7L4 12l5 5M4 12h10a6 6 0 0 1 6 6',
+  lock: 'M6.5 11h11a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5v-6A1.5 1.5 0 0 1 6.5 11M8 11V8a4 4 0 0 1 8 0v3',
+};
+export const icon = (n, size = 20, color = 'currentColor', sw = 1.8) =>
+  h(
+    'svg',
+    { 'aria-hidden': true, width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: color, strokeWidth: sw, strokeLinecap: 'round', strokeLinejoin: 'round', style: { flex: 'none' } },
+    h('path', { d: ICON[n] }),
+  );
+export const n_of = (n, one, many) => Number(n).toLocaleString('en') + ' ' + (n === 1 ? one : many || one + 's');
+export const words = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+export const size = (b) => (b == null ? '' : b >= TIB ? (b / TIB).toFixed(1) + ' TiB' : Math.round(b / GIB).toLocaleString('en') + ' GiB');
+const hm = (t) => String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const when = (iso, long) => {
+  const t = new Date(iso || '');
+  if (!iso || isNaN(t)) return '';
+  const now = new Date();
+  if (t.toDateString() === now.toDateString()) return (long ? 'today ' : '') + hm(t);
+  return t.getDate() + ' ' + MONTHS[t.getMonth()] + (long ? ' ' + hm(t) : '');
+};
+
+const hms = (iso) => {
+  const t = new Date(iso);
+  return isNaN(t) ? '' : hm(t) + ':' + String(t.getSeconds()).padStart(2, '0');
+};
+
+export function kit(C) {
+  const row = (gap, ...kids) => h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap } }, ...kids);
+  const TONE = { plain: [C.line, '#fff'], soft: [C.line, C.tint], blue: [C.blueLine, '#f3f6ff'], amber: [C.amberLine, '#fffaf0'], red: ['#e7a9a4', '#fff7f6'] };
+  const card = (label, tone, ...kids) =>
+    h(
+      'section',
+      {
+        'aria-label': label,
+        style: { display: 'flex', flexDirection: 'column', gap: 14, padding: 22, border: '1px solid ' + TONE[tone || 'plain'][0], borderRadius: 16, background: TONE[tone || 'plain'][1] },
+      },
+      ...kids,
+    );
+  const h2 = (t) => h('h2', { style: { margin: 0, fontSize: 20, fontWeight: 650, lineHeight: 1.3 } }, t);
+  const numH2 = (n, t) =>
+    row(
+      12,
+      h(
+        'span',
+        {
+          'aria-hidden': true,
+          style: { width: 30, height: 30, borderRadius: 999, background: C.ink, color: '#fff', fontSize: 15, fontWeight: 600, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' },
+        },
+        n,
+      ),
+      h2(t),
+    );
+  const muted = (t, s) => h('p', { style: { margin: 0, fontSize: s || 15, color: C.muted, maxWidth: '95ch' } }, t);
+  const sub = (t) => h('span', { style: { display: 'block', fontSize: 14, color: C.muted, fontWeight: 400 } }, t);
+  const mono = (t) => h('span', { style: { fontFamily: MONO, fontSize: 14 } }, t);
+  const CHIP = { ok: [C.okBg, C.ok], warn: [C.amberBg, C.amber], bad: [C.redBg, C.redInk], info: [C.blueBg, C.blue], grey: [C.soft, C.ink] };
+  const chip = (t, kind, ic) =>
+    h(
+      'span',
+      {
+        style: {
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          minHeight: 26,
+          padding: '0 10px',
+          borderRadius: 999,
+          fontSize: 14,
+          fontWeight: 600,
+          whiteSpace: 'nowrap',
+          background: CHIP[kind || 'grey'][0],
+          color: CHIP[kind || 'grey'][1],
+        },
+      },
+      ic ? icon(ic, 16, CHIP[kind || 'grey'][1], 2) : null,
+      t,
+    );
+  const two = (t) => chip(t || 'Another admin approves', 'info', 'two');
+  const LOOK = {
+    plain: { border: '1px solid ' + C.line, background: '#fff', color: C.ink },
+    primary: { border: '1px solid ' + C.btn, background: C.btn, color: '#fff' },
+    stop: { border: '1px solid ' + C.red, background: C.red, color: '#fff' },
+  };
+  const btn = (t, f, o = {}) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        onClick: f,
+        disabled: !!o.off,
+        'aria-label': o.aria,
+        style: {
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 8,
+          minHeight: 44,
+          padding: '0 ' + (o.small ? 14 : 20) + 'px',
+          borderRadius: 12,
+          font: 'inherit',
+          fontSize: o.small ? 15 : 16,
+          fontWeight: 600,
+          cursor: 'pointer',
+          opacity: o.off ? 0.55 : 1,
+          ...LOOK[o.look || 'plain'],
+        },
+      },
+      o.ic ? icon(o.ic, 18, 'currentColor', 2) : null,
+      t,
+    );
+  const BOX = {
+    width: '100%',
+    minHeight: 46,
+    boxSizing: 'border-box',
+    padding: '0 14px',
+    font: 'inherit',
+    fontWeight: 400,
+    color: C.ink,
+    background: '#fff',
+    border: '1px solid ' + C.field,
+    borderRadius: 12,
+  };
+  const label = (t, el, hint, basis) =>
+    h(
+      'label',
+      { style: { display: 'flex', flexDirection: 'column', gap: 6, flex: '1 1 ' + (basis || 220) + 'px', minWidth: 0, fontWeight: 600 } },
+      t,
+      el,
+      hint ? h('span', { style: { fontSize: 14, color: C.muted, fontWeight: 400 } }, hint) : null,
+    );
+  const text = (v, set, o = {}) =>
+    h('input', {
+      type: 'text',
+      value: v,
+      onChange: (e) => set(e.target.value),
+      'aria-label': o.aria,
+      placeholder: o.ph,
+      autoComplete: 'off',
+      spellCheck: false,
+      style: { ...BOX, ...(o.mono ? { fontFamily: MONO, fontSize: 15 } : {}), ...(o.small ? { minHeight: 44, padding: '0 10px', minWidth: o.w || 110 } : {}) },
+    });
+  const pick = (v, set, opts, o = {}) =>
+    h(
+      'select',
+      {
+        value: v,
+        onChange: (e) => set(e.target.value),
+        'aria-label': o.aria,
+        disabled: !!o.off,
+        style: { ...BOX, ...(o.small ? { minHeight: 44, padding: '0 10px', fontSize: 15, fontWeight: o.bold ? 600 : 400, minWidth: 96 } : {}) },
+      },
+      opts.map(([k, t]) => h('option', { key: k, value: k }, t)),
+    );
+  const box = (on, set, aria, off) =>
+    h('input', {
+      type: 'checkbox',
+      checked: !!on,
+      disabled: !!off,
+      onChange: (e) => set(e.target.checked),
+      'aria-label': aria,
+      style: { width: 20, height: 20, margin: '2px 0 0', flex: 'none', accentColor: C.btn },
+    });
+  const tick = (t, on, set, hint, off) =>
+    h('label', { style: { display: 'flex', gap: 10, alignItems: 'flex-start', minHeight: 28 } }, box(on, set, undefined, off), h('span', null, t, hint ? sub(hint) : null));
+  const radio = (name, t, hint, on, set) =>
+    h(
+      'label',
+      {
+        style: {
+          flex: '1 1 280px',
+          minWidth: 0,
+          boxSizing: 'border-box',
+          display: 'flex',
+          gap: 10,
+          alignItems: 'flex-start',
+          padding: '14px 16px',
+          borderRadius: 12,
+          border: (on ? 2 : 1) + 'px solid ' + (on ? C.btn : C.line),
+          background: on ? C.tint : '#fff',
+        },
+      },
+      h('input', { type: 'radio', name, checked: on, onChange: set, style: { width: 20, height: 20, margin: '2px 0 0', flex: 'none', accentColor: C.btn } }),
+      h('span', null, h('b', { style: { fontWeight: 600 } }, t), hint ? h('span', { style: { display: 'block', fontSize: 15, color: C.muted } }, hint) : null),
+    );
+  const twoWay = (name, opts, v, set) =>
+    h(
+      'div',
+      { role: 'group', 'aria-label': name, style: { display: 'inline-flex', flexWrap: 'wrap', gap: 2, padding: 3, borderRadius: 12, background: C.soft } },
+      opts.map(([k, t]) =>
+        h(
+          'button',
+          {
+            key: k,
+            type: 'button',
+            'aria-pressed': v === k,
+            onClick: () => set(k),
+            style: {
+              flex: '1 1 auto',
+              minHeight: 44,
+              padding: '0 12px',
+              borderRadius: 9,
+              border: 0,
+              font: 'inherit',
+              fontSize: 15,
+              whiteSpace: 'nowrap',
+              cursor: 'pointer',
+              fontWeight: v === k ? 600 : 500,
+              color: v === k ? '#fff' : C.ink,
+              background: v === k ? C.ink : 'transparent',
+            },
+          },
+          t,
+        ),
+      ),
+    );
+  const table = (aria, cols, rows, min) =>
+    h(
+      'div',
+      { style: { overflowX: 'auto', border: '1px solid ' + C.line, borderRadius: 14 } },
+      h(
+        'table',
+        { 'aria-label': aria, style: { width: '100%', minWidth: min || 720, borderCollapse: 'separate', borderSpacing: 0, fontSize: 15, lineHeight: '21px' } },
+        h(
+          'thead',
+          null,
+          h(
+            'tr',
+            null,
+            cols.map(([t, w], i) =>
+              h(
+                'th',
+                {
+                  key: i,
+                  scope: 'col',
+                  style: {
+                    width: w ? w + '%' : undefined,
+                    padding: 12,
+                    textAlign: 'left',
+                    verticalAlign: 'bottom',
+                    fontSize: 14,
+                    fontWeight: 600,
+                    color: C.muted,
+                    background: C.soft,
+                    borderBottom: '1px solid ' + C.line,
+                  },
+                },
+                t || h('span', { style: { fontSize: 0 } }, 'Choose'),
+              ),
+            ),
+          ),
+        ),
+        h(
+          'tbody',
+          null,
+          rows.map((r, i) =>
+            h(
+              'tr',
+              { key: r.key || i },
+              r.cells.map((c, k) =>
+                h(
+                  k === (r.name || 0) ? 'th' : 'td',
+                  {
+                    key: k,
+                    ...(k === (r.name || 0) ? { scope: 'row' } : {}),
+                    style: {
+                      padding: 12,
+                      textAlign: 'left',
+                      verticalAlign: 'top',
+                      fontWeight: k === (r.name || 0) ? 600 : 400,
+                      borderBottom: i === rows.length - 1 ? 0 : '1px solid ' + C.line,
+                      overflowWrap: 'anywhere',
+                    },
+                  },
+                  c,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  const MARK = { ok: ['check', '#0b7a4b'], warn: ['warn', '#8a5a00'], bad: ['x', C.red], info: ['info', C.ink] };
+  const Checks = ({ rows }) =>
+    h(
+      'ul',
+      { style: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 15 } },
+      rows.map(([k, t], i) =>
+        h(
+          'li',
+          { key: i, style: { display: 'flex', gap: 10, alignItems: 'flex-start' } },
+          h('span', { style: { paddingTop: 2 } }, icon(MARK[k][0], 19, MARK[k][1], 2.2)),
+          h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' } }, t),
+        ),
+      ),
+    );
+  const ST = {
+    done: [C.okBg, C.ok, 'check'],
+    exists: [C.okBg, C.ok, 'check'],
+    later: [C.amberBg, C.amber, 'warn'],
+    failed: [C.redBg, C.redInk, 'x'],
+    run: [C.ink, '#fff', 'ring'],
+    wait: [C.blueBg, C.blue, 'two'],
+  };
+  const Steps = ({ rows, state, waits }) => {
+    const first = state ? rows.findIndex((s) => !['done', 'exists', 'later'].includes(s.state)) : -1;
+    return h(
+      'ol',
+      { style: { listStyle: 'none', margin: 0, padding: 0 } },
+      rows.map((s, i) => {
+        const k = state ? s.state || (waits && s.gate ? 'wait' : '') : '',
+          look = ST[k] || [C.soft, C.ink, ''];
+        const right = !state
+          ? s.gate
+            ? two()
+            : null
+          : k === 'wait'
+            ? two(i === first ? 'Waiting for an admin' : 'Another admin approves')
+            : k === 'run'
+              ? 'Running'
+              : k === 'exists'
+                ? muted('Not needed', 14)
+                : k === 'later'
+                  ? chip('Later', 'warn')
+                  : s.at && k
+                    ? mono(hms(s.at))
+                    : null;
+        return h(
+          'li',
+          { key: i, style: { borderTop: i ? '1px solid ' + C.line : 0, display: 'flex', flexWrap: 'wrap', gap: '6px 14px', alignItems: 'flex-start', padding: '12px 0' } },
+          h(
+            'span',
+            {
+              style: {
+                width: 28,
+                height: 28,
+                flex: 'none',
+                borderRadius: 999,
+                background: look[0],
+                color: look[1],
+                fontSize: 14,
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              },
+            },
+            look[2] ? icon(look[2], 16, look[1], 2.4) : i + 1,
+          ),
+          h(
+            'span',
+            { style: { flex: '1 1 210px', minWidth: 0 } },
+            h('span', { style: { display: 'block', fontWeight: 600, overflowWrap: 'anywhere' } }, s.title),
+            h('span', { style: { display: 'block', fontSize: 15, color: C.muted, overflowWrap: 'anywhere' } }, s.detail),
+            s.note ? h('span', { style: { display: 'block', fontSize: 15, color: k === 'failed' ? C.redInk : C.ink, overflowWrap: 'anywhere' } }, s.note) : null,
+          ),
+          h('span', { style: { flex: 'none', display: 'inline-flex', alignItems: 'center', minHeight: 28 } }, right),
+        );
+      }),
+    );
+  };
+  const cols2 = (a, b, left, right) =>
+    h(
+      'div',
+      { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 18 } },
+      h('div', { style: { flex: a + ' 1 380px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 18 } }, left),
+      h('div', { style: { flex: b + ' 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 18 } }, right),
+    );
+  const head = (title, t, right, tags) =>
+    h(
+      'div',
+      { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 16 } },
+      h(
+        'div',
+        { style: { flex: '1 1 420px' } },
+        row(12, h('h1', { style: { margin: 0, fontSize: 32, fontWeight: 700, lineHeight: 1.15, letterSpacing: '-0.02em' } }, title), tags || null),
+        h('p', { style: { margin: '6px 0 0', color: C.muted, maxWidth: 780 } }, t),
+      ),
+      right || null,
+    );
+  const tabs = (aria, opts, on) =>
+    h(
+      'nav',
+      { 'aria-label': aria, style: { display: 'flex', flexWrap: 'wrap', gap: 4, padding: 4, borderRadius: 14, background: C.soft, alignSelf: 'flex-start' } },
+      opts.map(([k, t, href]) =>
+        h(
+          'a',
+          {
+            key: k,
+            href,
+            'aria-current': k === on ? 'page' : undefined,
+            style: {
+              display: 'inline-flex',
+              alignItems: 'center',
+              minHeight: 44,
+              padding: '0 16px',
+              borderRadius: 10,
+              color: C.ink,
+              textDecoration: 'none',
+              fontWeight: k === on ? 600 : 500,
+              background: k === on ? '#fff' : 'transparent',
+              boxShadow: k === on ? '0 1px 2px rgba(0,0,0,0.16)' : 'none',
+            },
+          },
+          t,
+        ),
+      ),
+    );
+  const bad = (t) => h('p', { role: 'alert', style: { margin: 0, padding: '12px 14px', borderRadius: 12, background: C.redBg, color: C.redInk, fontSize: 15 } }, t);
+  const wait = (t) => h('p', { role: 'status', style: { margin: 0, color: C.muted } }, t || 'Reading…');
+  return { BOX, Checks, Steps, bad, box, btn, card, chip, cols2, h2, head, label, mono, muted, numH2, pick, radio, row, sub, table, tabs, text, tick, two, twoWay, wait };
+}

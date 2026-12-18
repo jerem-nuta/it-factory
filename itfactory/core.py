@@ -225,7 +225,7 @@ def start_session(s: DbSession, response: Response, request: Request, person: st
         if p is None:
             p = Person(id=person)
             s.add(p)
-        p.name, p.dir_id, p.last_seen = name[:200], dir_id, now()
+        p.name, p.dir_id, p.last_seen, p.role = name[:200], dir_id, now(), role_for(s, person, dir_id, groups) or ""
     response.set_cookie(config.COOKIE, token, httponly=True, samesite="lax", secure=request.url.scheme == "https", path="/")
 
 

@@ -4,7 +4,7 @@ Prism is replaced by its answers, as the v4 API describes them (clustermgmt and 
 a cluster; a problem stops that cluster only; the automatic scan adds only what is new, or only says it."""
 
 import pytest
-from conftest import audit
+from conftest import audit, sql
 from itfactory import prism, web
 
 PW = "Viewer-Passw0rd-123"
@@ -153,8 +153,7 @@ def test_the_automatic_scan_says_or_adds_only_what_is_new(admin, fake):
     said = [x for x in audit() if "Prism has what Components has not" in x]
     assert len(said) == 1 and "anna: node anna-2; cluster Vortirgen (2 nodes)" in said[0]  # once, until it changes
     assert not el(admin, "vortirgen")
-    acc = next(a for a in admin.state()["accounts"] if a["name"] == "svc-prism-ro")["id"]
-    admin.put(f"/api/components/{pc}/prism", json={"url": "https://pc01.lab.test:9440", "acc": acc, "env": "", "on": True, "add": True})
+    sql("""update element set meta = jsonb_set(meta, '{prism,add}', 'true') where id = :i""", i=pc)  # ticked before 2.5a: its clusters only
     prism.run_all()
     assert el(admin, "vortirgen-2-cvm") and el(admin, "anna-2-cvm")
     a1 = el(admin, "anna-1")

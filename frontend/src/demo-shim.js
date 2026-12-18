@@ -39,9 +39,56 @@ function read(rec, path, query) {
       vms = q ? every.body.vms.filter((v) => v.n.toLowerCase().includes(q) || (v.ips || []).some((a) => a.startsWith(q))) : [];
     return answer(200, { vms, more: 0 });
   }
+  const vms = rec['GET /api/itops/vms?q='];
+  if (path === '/api/itops/vms' && vms) {
+    // 2.5a: the VMs of the forms of IT operations, filtered here as the server does
+    const p = new URLSearchParams(query),
+      words = (p.get('q') || '').trim().toLowerCase().split(/\s+/).filter(Boolean),
+      rows = vms.body.rows.filter((v) => {
+        const text = [v.n, v.ip, v.cl, v.app, v.tier, ...[...v.sec, ...v.pp, ...v.plan].map((x) => x.name)].join(' ').toLowerCase();
+        return (!p.get('pc') || v.pc === p.get('pc')) && (!p.get('cl') || v.clId === p.get('cl')) && (p.get('none') !== 'true' || !v.sec.length) && words.every((w) => text.includes(w));
+      });
+    return answer(200, { rows, n: rows.length });
+  }
   const hit = rec['GET ' + path + query] || rec[Object.keys(rec).find((k) => k.split('?')[0] === 'GET ' + path)];
   if (hit) return answer(hit.status, hit.body, hit.type || 'application/json');
   return answer(404, { error: 'Not in the demo: this page reads live data from your lab.' });
+}
+
+// 2.5a, IT operations: what an operation would write was recorded for the choices the sample lab offers (tests/make_demo.py, _looks). Any
+// other choice shows the example, with the names typed here.
+const sorted = (xs) => xs.slice().sort().join(',');
+const lookKey = (b) =>
+  ({
+    names: () => sorted(b.pick.map((x) => x.id)),
+    ctrmove: () => [!!b.only, !!b.leave, !!b.del].join(','),
+    policy: () => (b.peek ? 'peek' : ''),
+    protect: () => [!!b.plan.on, !!b.plan.tests].join(','),
+    enforce: () => sorted(b.answers.map((a) => a.key + '=' + a.do)),
+    out: () =>
+      b.out
+        .map((x) => x.ref + ':' + sorted([...x.sec, ...x.pp, ...x.plan]))
+        .sort()
+        .join(' '),
+    delete: () => b.what + ' ' + sorted(b.items.map((x) => x.id)),
+  })[b.op] || (() => '');
+const EXAMPLE = {
+  subnet: { name: 'shop', vlan: '146', cidr: '10.68.46.0/24', gw: '10.68.46.1' },
+  container: { name: 'shop-data' },
+  policy: { name: 'app-payroll', value: 'Payroll' },
+  protect: { name: 'pp-payroll' },
+};
+function look(rec, b) {
+  const all = ((rec.LOOK || {}).body || {})[b.op];
+  if (!all) return answer(409, { error: 'Not in the demo: this operation reads live data from your lab.' });
+  const hit = all[lookKey(b)()];
+  if (!hit) {
+    if (b.op === 'delete') return answer(409, { error: 'Not in the demo: choose another one.' });
+    note('Demo: an example recorded from the sample lab.');
+  }
+  let text = JSON.stringify(hit || Object.values(all)[0]);
+  for (const [k, was] of Object.entries(EXAMPLE[b.op] || {})) if (!b.peek && typeof b[k] === 'string' && b[k] && b[k] !== was) text = text.split(was).join(JSON.stringify(b[k]).slice(1, -1));
+  return answer(200, { ...JSON.parse(text), at: new Date().toISOString() });
 }
 
 let shown = 0;
@@ -89,7 +136,17 @@ window.fetch = async (input, o = {}) => {
     note('Demo: a sample kubeconfig, its keys hidden.');
     return answer(200, hit ? hit.body : { text: '# Demo: no kubeconfig here', name: 'demo-kubeconfig.yaml' });
   }
+  if (path === '/api/itops/look') return look(rec, JSON.parse(o.body || '{}'));
+  if (path === '/api/itops/settings/test' && rec.TESTED) return answer(200, rec.TESTED.body);
+  if (path === '/api/ops-ask/policy/seen' && rec.SEEN) {
+    const on = new Set((JSON.parse(o.body || '{}').vms || []).map((v) => v.tier));
+    return answer(200, { rules: rec.SEEN.body.rules.filter((x) => [x.from, x.to].some((e) => on.has(e.t))) });
+  }
   note('Demo: this change is not saved. Nothing leaves this window.');
+  if (path === '/api/itops/changes' && rec.CHANGE) {
+    const c = rec.CHANGE.body; // a change of the same kind, as it was recorded
+    return answer(200, { ok: true, change: c[JSON.parse(o.body || '{}').op] || c[''] });
+  }
   if (/\/(key|csr|backup|break-glass)$/.test(path)) return answer(200, 'Demo: no file here, nothing was made.', 'text/plain');
   return answer(200, { ok: true, id: 'demo' + Date.now().toString(36), jobs: [], steps: [], groups: [] });
 };

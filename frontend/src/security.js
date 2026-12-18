@@ -1152,7 +1152,7 @@ function K8sAdd({ call, toast, d, bump }) {
                   )
                 : null,
             ]
-          : muted('Asked of the cluster itself (SelfSubjectRulesReview). An account that can do more than read is refused (decision 14).'),
+          : muted('Asked of the cluster itself (SelfSubjectRulesReview). An account that can do more than read is refused.'),
         err ? h('p', { role: 'alert', style: { margin: 0, color: C.red, fontWeight: 600 } }, err) : null,
         h(
           'div',

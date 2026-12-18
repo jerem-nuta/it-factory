@@ -7,7 +7,8 @@ Network, VLAN subnets only (a VPC subnet is not on a VLAN):
     vlan    a VLAN without addresses in Prism: kept as a name of that VLAN (setting "vlans")
     same    nothing to add
     clash   Network has it on another VLAN, or it overlaps another subnet: said, not offered
-Nothing changes until an admin ticks the lines and adds them.
+Nothing changes until an admin ticks the lines and adds them, or, from 2.5a, when its reading adds what it finds (adds.py), which also
+compares the port groups of a vCenter this way.
 """
 
 import ipaddress
@@ -19,7 +20,7 @@ from sqlalchemy import select
 from .. import net, prism
 from ..core import Ctx, Stop, admin, get_setting, put_setting, signed_in
 from ..state import hidden
-from ..tables import Element, Setting, Subnet, new_id
+from ..tables import Element, IpAddress, Setting, Subnet, new_id
 
 router = APIRouter(prefix="/api")
 NAME = 40  # as a subnet name in Network
@@ -71,20 +72,20 @@ def rows(s) -> list[dict]:
 
 
 def _what(r: dict, subnets: list[Subnet], vlans: list[dict]) -> dict:
-    on = f" on {r['clname']}" if r["clname"] else ""
+    on, src = f" on {r['clname']}" if r["clname"] else "", r.get("src", "Prism")
     if not r["cidr"]:
         if not r["vlan"]:
-            return {"state": "clash", "said": "No VLAN and no addresses in Prism: nothing to add."}
+            return {"state": "clash", "said": f"No VLAN and no addresses in {src}: nothing to add."}
         if any(x.vlan == r["vlan"] and (_low(x.name) == _low(r["name"]) or _named(x.aliases or [], r["name"], r["clname"])) for x in subnets) or \
                 any(v["vlan"] == r["vlan"] and _named(v.get("names") or [], r["name"], r["clname"]) for v in vlans):
             return {"state": "same", "said": "Already in Network."}
-        return {"state": "vlan", "said": f"VLAN {r['vlan']} only (no addresses in Prism): kept as the name of VLAN {r['vlan']}{on}."}
+        return {"state": "vlan", "said": f"VLAN {r['vlan']} only (no addresses in {src}): kept as the name of VLAN {r['vlan']}{on}."}
     n = ipaddress.ip_network(r["cidr"])
     same = next((x for x in subnets if x.cidr == r["cidr"]), None)
     v = _vlan(r["vlan"])
     if same is not None:
         if same.vlan and v and same.vlan != v:
-            return {"state": "clash", "said": f"Network has {r['cidr']} ({same.name}) on VLAN {same.vlan}; Prism says VLAN {v}{on}. Check which is right.", "sid": same.id}
+            return {"state": "clash", "said": f"Network has {r['cidr']} ({same.name}) on VLAN {same.vlan}; {src} says VLAN {v}{on}. Check which is right.", "sid": same.id}
         if _low(same.name) == _low(r["name"]) or _named(same.aliases or [], r["name"], r["clname"]):
             return {"state": "same", "said": f"Already in Network ({same.name}).", "sid": same.id}
         return {"state": "alias", "said": f"Adds the name {r['name']}{on} to {same.name} ({r['cidr']}).", "sid": same.id}
@@ -128,15 +129,74 @@ def _pools(n, r: dict, ranges: list[dict], els: list[str]) -> list[dict]:
     return out
 
 
-def _new(c: Ctx, r: dict) -> str:
+def _new(s, r: dict) -> Subnet:
     n = ipaddress.ip_network(r["cidr"])
     x = Subnet(id=new_id(), name=r["name"][:NAME].strip() or r["cidr"], cidr=str(n), lo=int(n.network_address), hi=int(n.broadcast_address), vlan=_vlan(r["vlan"]),
                who="all", groups=[], person="", right="take", envs=[], els=[r["cl"]] if r["cl"] else [], ranges=[], aliases=[_alias(r)] if r["clname"] else [])
     x.gw = r["gw"] if r["gw"] and net.is_v4(r["gw"]) and x.lo < net.num(r["gw"]) < x.hi else ""
     x.ranges = _pools(n, r, [], x.els)
-    c.s.add(x)
-    c.s.flush()
-    return f"{x.name} ({x.cidr}, VLAN {x.vlan or 'none'}) added"
+    s.add(x)
+    return x
+
+
+def _take(s, made: list[Subnet], who: str) -> int:
+    """2.5a: the addresses the components have in subnets just added are taken there, as a new cluster takes its own. Gives how many."""
+    if not made:
+        return 0
+    s.flush()
+    every = list(s.scalars(select(Element)))
+    names, n = {e.id: e.name for e in every}, 0
+    for e in every:
+        for ip in e.ips or []:
+            x = next((x for x in made if net.is_v4(ip) and x.lo < net.num(ip) < x.hi), None)
+            if x is None or s.get(IpAddress, (x.id, ip)) is not None:
+                continue
+            what = [(e.roles or {}).get(ip) or e.kind, names.get(e.part or "", "")]
+            s.add(IpAddress(subnet_id=x.id, ip=ip, host=e.name[:63], fqdn=(e.fqdns or [""])[0], fn=", ".join(w for w in what if w)[:60], owner=who))
+            n += 1
+    return n
+
+
+def add_rows(s, who: str, todo: list[dict]) -> list[tuple[str, str]]:
+    """Add these lines of rows(): [(its state, what was added)]. Each is compared again: two clusters with the same network make one subnet and a name."""
+    subnets = list(s.scalars(select(Subnet)))
+    kept = get_setting(s, "vlans", {"list": []}).get("list") or []
+    vlans, made, done = [{**v, "names": list(v.get("names") or [])} for v in kept], [], []
+    for r in todo:
+        r = r | {"sid": ""} | _what(r, subnets, vlans)
+        on = f" on {r['clname']}" if r["clname"] else ""
+        if r["state"] == "new":
+            x = _new(s, r)
+            subnets.append(x)
+            made.append(x)
+            done.append(("new", f"{x.name} ({x.cidr}, VLAN {x.vlan or 'none'}) added"))
+        elif r["state"] == "alias":
+            x = next(x for x in subnets if x.id == r["sid"])
+            x.aliases = [*(x.aliases or []), _alias(r)]
+            if r["cl"] and r["cl"] not in x.els:
+                x.els = [*x.els, r["cl"]]
+            if r["pool"]:  # the IPAM pool it has on this cluster
+                x.ranges = _pools(ipaddress.ip_network(x.cidr), r, x.ranges, x.els)
+            done.append(("alias", f"{x.name}: name {r['name']}{on} added"))
+        elif r["state"] == "same" and r["sid"] and r["cl"]:  # 2.5a: the same network, with the same name, on one more cluster
+            x = next(x for x in subnets if x.id == r["sid"])
+            if r["cl"] not in (x.els or []):
+                x.els = [*(x.els or []), r["cl"]]
+                done.append(("link", f"{x.name}: used{on}"))
+            if r["pool"]:
+                x.ranges = _pools(ipaddress.ip_network(x.cidr), r, x.ranges, x.els)
+        elif r["state"] == "vlan":
+            one = next((v for v in vlans if v["vlan"] == r["vlan"]), None)
+            if one is None:
+                one = {"vlan": r["vlan"], "names": []}
+                vlans.append(one)
+            one["names"] = [*one["names"], _alias(r)]
+            done.append(("vlan", f"VLAN {r['vlan']}: name {r['name']}{on} added"))
+    if any(k == "vlan" for k, _ in done):
+        put_setting(s, "vlans", {"list": sorted(vlans, key=lambda v: int(v["vlan"]))})
+    _take(s, made, who)
+    s.flush()
+    return done
 
 
 @router.post("/prism-subnets/add")
@@ -145,32 +205,8 @@ def prism_subnets_add(body: PickIn, c: Ctx = Depends(admin)):
 
     Activity: "Subnets added from Prism".
     """
-    wanted, done = list(dict.fromkeys(body.keys)), []
-    for key in wanted:
-        r = next((x for x in rows(c.s) if x["key"] == key), None)  # again for each line: two clusters with the same network make one subnet and a name
-        if r is None or r["state"] in ("same", "clash"):
-            continue
-        if r["state"] == "new":
-            done.append(_new(c, r))
-        elif r["state"] == "alias":
-            x = c.s.get(Subnet, r["sid"])
-            x.aliases = [*(x.aliases or []), _alias(r)]
-            if r["cl"] and r["cl"] not in x.els:
-                x.els = [*x.els, r["cl"]]
-            if r["pool"]:  # the IPAM pool it has on this cluster
-                x.ranges = _pools(ipaddress.ip_network(x.cidr), r, x.ranges, x.els)
-            done.append(f"{x.name}: name {r['name']}{' on ' + r['clname'] if r['clname'] else ''} added")
-        else:
-            kept = get_setting(c.s, "vlans", {"list": []})
-            vl = kept.get("list") or []
-            one = next((v for v in vl if v["vlan"] == r["vlan"]), None)
-            if one is None:
-                one = {"vlan": r["vlan"], "names": []}
-                vl.append(one)
-            one["names"] = [*one["names"], _alias(r)]
-            put_setting(c.s, "vlans", {"list": sorted(vl, key=lambda v: int(v["vlan"]))})
-            done.append(f"VLAN {r['vlan']}: name {r['name']}{' on ' + r['clname'] if r['clname'] else ''} added")
-        c.s.flush()
+    every = {r["key"]: r for r in rows(c.s)}
+    done = [text for _state, text in add_rows(c.s, c.me, [every[k] for k in dict.fromkeys(body.keys) if k in every])]
     if not done:
         raise Stop(409, "Nothing to add: the lines ticked are already in Network, or need a check first.")
     c.audit("Subnets added from Prism", f"{len(done)} change(s)", "; ".join(done)[:3000])

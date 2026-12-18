@@ -6,11 +6,12 @@ Prism Central is replaced by its answers, as in test_1_9_prism.py: only svc-pris
 from conftest import audit
 from sqlalchemy import select
 from test_1_9_prism import PW, fake_prism  # noqa: F401  the fixture is used by name
+from test_2_5a_adds import VC, vc  # noqa: F401  the same
 
 from itfactory import db, prism
 from itfactory.tables import Account, AccountServer, Element, Server
 
-IDS = ["cas", "name", "dns", "directory", "maint", "prism", "vcenter", "env", "backup", "extras"]
+IDS = ["cas", "name", "dns", "directory", "maint", "prism", "vcenter", "env", "backup", "itops", "extras"]
 
 
 def step(view: dict, sid: str) -> dict:
@@ -30,7 +31,7 @@ def test_the_steps_say_what_is_there_and_only_admins_see_them(admin, user):
     assert user.post("/api/first-start/prism", json={"fqdn": "pc01.lab.test", "login": "a", "password": "b"}).status_code == 403
     v = admin.get("/api/first-start").json()
     assert [x["id"] for x in v["steps"]] == IDS
-    assert v["total"] == 8 and not v["finished"] and not v["hidden"]  # vCenters, syslog and Flow logs may stay undone
+    assert v["total"] == 8 and not v["finished"] and not v["hidden"]  # vCenters, IT operations, syslog and Flow logs may stay undone
     assert not step(v, "prism")["done"] and step(v, "prism")["now"] == "none yet"
     assert step(v, "env")["now"] == "add a Prism Central first" and step(v, "vcenter")["optional"]
     assert step(v, "maint")["maint"] and not v["maint"]  # alice is an admin, not a maintenance admin
@@ -69,16 +70,16 @@ def test_a_prism_central_is_read_before_anything_is_written(admin, fake_prism, m
     assert admin.post("/api/first-start/prism", json={**body, "fqdn": "-bad name"}).status_code in (400, 422)
 
 
-def test_a_vcenter_gets_its_account_and_its_row_in_environments(admin):
-    body = {"fqdn": "vc01.lab.test", "ip": "10.10.10.60", "env": "Production", "login": "administrator@vsphere.local", "password": "Vc-Passw0rd-1"}
+def test_a_vcenter_gets_its_account_and_its_row_in_environments(admin, vc):  # noqa: F811
+    body = {"fqdn": "vc01.lab.test", "ip": "10.10.10.60", "env": "Production", "login": VC["login"], "password": VC["password"], "add": False}  # opened, then read, since 2.5a
     r = admin.post("/api/first-start/vcenter", json=body)
     assert r.status_code == 200, r.text
-    vc = rows(Element, kind="vCenter")[0]
+    x = rows(Element, kind="vCenter")[0]
     acc = rows(Account)[0]
     srv = rows(Server, f="vc01.lab.test")[0]
-    assert vc.name == "vc01" and acc.restricted and srv.env == "Production"
-    assert [x.server_id for x in rows(AccountServer, account_id=acc.id)] == [srv.id]
-    assert step(r.json(), "vcenter")["done"] and "Vc-Passw0rd-1" not in "\n".join(audit())
+    assert x.name == "vc01" and acc.restricted and srv.env == "Production"
+    assert [y.server_id for y in rows(AccountServer, account_id=acc.id)] == [srv.id]
+    assert step(r.json(), "vcenter")["done"] and VC["password"] not in "\n".join(audit())
 
 
 def test_environments_rows_for_what_has_none(admin):

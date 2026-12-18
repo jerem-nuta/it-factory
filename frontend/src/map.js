@@ -538,6 +538,7 @@ function corners(pts) {
 const SHAPES = {
   net: '<rect x="9" y="3" width="6" height="5" rx="1.2"/><rect x="3" y="16" width="6" height="5" rx="1.2"/><rect x="15" y="16" width="6" height="5" rx="1.2"/><path d="M12 8v4M6 16v-4h12v4"/>',
   shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+  bolt: '<path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/>',
   cube: '<path d="M12 2.8l8.2 4.7v9L12 21.2l-8.2-4.7v-9z"/><path d="M12 12l8.2-4.5M12 12v9.2M12 12L3.8 7.5"/>',
   hub: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/>',
   globe: '<circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c3.4 3.2 3.4 14.4 0 17.6M12 3.2c-3.4 3.2-3.4 14.4 0 17.6"/>',
@@ -551,6 +552,7 @@ const SHAPES = {
 };
 const KINDS = [
   [/switch|network|router|vlan|fabric/, 'net'],
+  [/\b(power|ups|pdu|generator)\b/, 'bolt'],
   [/firewall|security/, 'shield'],
   [/kubernetes|k8s|nkp|openshift|rancher/, 'cube'],
   [/\bcvm|controller vm/, 'app'],
@@ -564,6 +566,7 @@ const KINDS = [
   [/app|service|registry/, 'app'],
 ];
 export const TYPES = [
+  'Power',
   'Network',
   'Switch fabric',
   'Switch',

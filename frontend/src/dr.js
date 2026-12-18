@@ -592,7 +592,6 @@ function Ask({ d, start, call, reload, toast, close }) {
   const set = (o) => setW({ ...w, ...o, look: o.look === undefined && o.step === undefined ? null : o.look !== undefined ? o.look : w.look });
   const toPc = f.pcs.find((p) => p.id === w.toPc) || { clusters: [] };
   const mineHere = allMine.filter((v) => v.pc === (f.pcs.find((p) => p.id === w.pc) || {}).name);
-  const cat = w.mode === 'existing' ? w.pick : w.key + ': ' + w.value;
   const chosen = w.mode === 'existing' ? mineHere.filter((v) => v.cats.includes(w.pick)) : mineHere.filter((v) => w.vms[v.ref]);
   const keys = Object.keys(f.cats);
   const body = () => ({
@@ -771,6 +770,7 @@ function Ask({ d, start, call, reload, toast, close }) {
         btn('By AppTier: databases first, web last', () => set({ order: 'tier' }), { pressed: w.order === 'tier', small: true }),
         btn('All together', () => set({ order: 'all' }), { pressed: w.order === 'all', small: true }),
       ),
+      w.order === 'tier' ? muted('VMs of several tiers: each stage gets a category of its own, such as RecoveryPlan: ' + (w.plan || 'rp-payroll') + ' DB.', 'o') : null,
       h(
         'label',
         { style: { display: 'flex', alignItems: 'center', gap: 8 } },
@@ -779,7 +779,7 @@ function Ask({ d, start, call, reload, toast, close }) {
       ),
       bare.length && pps.length
         ? field(
-            bare.length + ' VM(s) are not protected: add ' + cat + ' to a protection policy',
+            bare.length + ' VM(s) are not protected: add them to a protection policy',
             h(
               'select',
               { value: w.policy, onChange: (e) => set({ policy: e.target.value }), style: input({ minWidth: 260 }) },
@@ -941,7 +941,7 @@ export function DrView({ call, me, accounts, toast }) {
       ? h(
           'p',
           { role: 'note', style: { margin: 0, padding: 12, borderRadius: 12, background: C.amberBg, color: C.amber } },
-          'Nothing can be written yet: choose the account of Disaster recovery in Settings.',
+          'Nothing can be written yet: choose the account that writes, in Settings. It serves IT operations too.',
         )
       : null,
     asking ? h(Ask, { key: 'ask', d, start: asking, call, reload, toast, close: () => setAsking(null) }) : null,

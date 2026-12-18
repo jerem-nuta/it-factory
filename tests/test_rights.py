@@ -32,6 +32,7 @@ USERS = {
     "GET /api/tasks", "GET /api/tasks/{task_id}", "POST /api/tasks/{task_id}/stop",  # 2.3: Running tasks, each person's own (admins: the admin ones)
     "GET /api/demo",  # 2.2: the sample answers of the demo; the admin view only for admins, checked inside
     # 2.2, Ask for a subnet: anyone signed in asks when admins offer it; who sees and gives the subnets is checked inside
+    "GET /api/ops-ask/{kind}", "POST /api/ops-ask/{kind}", "POST /api/ops-ask/policy/seen",  # 2.5a: their own VMs only
     "POST /api/subnet-requests", "GET /api/demands/{demand_id}/subnets", "POST /api/demands/{demand_id}/subnet", "POST /api/demands/{demand_id}/subnet/prism",
     # 2.2, AD passwords: my own, when an admin turned it on (checked inside)
     "GET /api/me/ad-password", "POST /api/me/ad-password",
@@ -78,7 +79,7 @@ def needs(route, what, seen=None):
 
 
 def fill(path):
-    for name in ("task_id", "name", "job_id", "account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id", "team_id", "ask_id", "project_id", "link_id", "file_id", "policy_id", "source_id", "cloud_id"):
+    for name in ("task_id", "name", "job_id", "account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id", "team_id", "ask_id", "project_id", "link_id", "file_id", "policy_id", "source_id", "cloud_id", "change_id"):
         path = path.replace("{%s}" % name, "0" * 16)
     return path.replace("{ip}", "10.0.0.1").replace("{part}", "cert")
 

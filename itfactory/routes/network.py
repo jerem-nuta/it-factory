@@ -73,10 +73,11 @@ def _define(c: Ctx, x: Subnet, body: SubnetIn) -> None:
         x.cloud = body.cloud
     if x.vlan and not (x.vlan.isdigit() and 1 <= int(x.vlan) <= 4094):
         raise Stop(400, "The VLAN must be from 1 to 4094.")
+    admins = x.who == "group" and not x.groups  # 2.5a: created in IT operations for the admins only: it may stay so
     x.who, x.right = body.who, "take" if body.who == "all" else body.right
     x.groups = list(dict.fromkeys(body.groups)) if body.who == "group" else []
     x.person = body.user.strip().lower() if body.who == "user" else ""
-    if body.who == "group" and not x.groups:
+    if body.who == "group" and not x.groups and not admins:
         raise Stop(400, "Add at least one group.")
     if body.who == "user" and not re.fullmatch(r"[^@\s|]+@[^@\s|]+", x.person):
         raise Stop(400, "Enter the person as login@directory, such as claire.martin@myhomelab.local.")

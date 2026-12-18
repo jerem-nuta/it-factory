@@ -184,13 +184,33 @@ class WhereIn(BaseModel):
     rows: list[WhereRow] = Field(max_length=5000)
 
 
+@router.get("/places/stands")
+def stands(c: Ctx = Depends(admin)):
+    """What each component that is not physical is, and what it runs on: GET /api/places/stands. Admins. A component not listed goes in a rack."""
+    w = m.World(c)
+    return {"rows": {e.id: x for e in w.els.values() if (x := w.stands(e))["as"] != "device"}}
+
+
+def _fits(w: m.World, e: Element, p: Place) -> None:
+    """Only what is physical goes in a rack (Jerem, 18 December 14:50); a CVM is where its node is, and any other VM where its cluster is."""
+    on = w.stands(e)
+    if on["as"] == "node":
+        raise Stop(400, f"{e.name} is a virtual machine: it is where its node is. Place {on['name']}.")
+    if on["as"] != "device" and p.kind in ("rack", "row"):
+        why = {"vm": f"it is a virtual machine of {on.get('name')}: it is where this cluster is", "virtual": "it is a virtual machine: choose a site or a room",
+               "group": "it is made of other components: choose a site or a room, and place its nodes, hosts or switches in the racks"}[on["as"]]
+        raise Stop(400, f"Only what is physical goes in a rack. {e.name}: {why}.")
+
+
 @router.put("/places/where")
 def where(body: WhereIn, c: Ctx = Depends(admin)):
     """Where components are: PUT /api/places/where {rows: [{id, place, u, uh, team}]}. Admins.
 
-    A component goes in any place; units only in a rack, inside its height, and never over another component's units.
+    What is physical goes in any place, the rest in a site or a room, and a CVM nowhere: it is on its node (2.5a). Units only in a rack,
+    inside its height, and never over another component's units.
     """
     s = c.s
+    w = m.World(c)
     places = {p.id: p for p in s.scalars(select(Place))}
     teams = {t.id: t.name for t in s.scalars(select(Team))}
     els = {e.id: e for e in s.scalars(select(Element))}
@@ -201,6 +221,8 @@ def where(body: WhereIn, c: Ctx = Depends(admin)):
             raise Stop(400, "A component on the list no longer exists. Open the page again.")
         if r.place and r.place not in places:
             raise Stop(400, f"{e.name}: its place does not exist.")
+        if r.place:
+            _fits(w, e, places[r.place])
         if r.team and r.team not in teams:
             raise Stop(400, f"{e.name}: its team does not exist.")
         if r.u is not None:
@@ -215,6 +237,8 @@ def where(body: WhereIn, c: Ctx = Depends(admin)):
     taken: dict[str, dict[int, str]] = {}
     for e in els.values():
         r = sent.get(e.id)
+        if r is None and e.id in w.els and w.stands(e)["as"] != "device":
+            continue  # a VM left in a rack before 2.5a takes no unit there
         place, u, uh = (r.place, r.u, max(1, r.uh)) if r else (e.place, e.u, max(1, e.uh or 1))
         if u is not None and place:
             for k in range(u, u + uh):
