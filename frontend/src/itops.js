@@ -2097,7 +2097,9 @@ function Settings({ call, toast, done, d, accounts }) {
         })),
         760,
       ),
-      muted('At first, no environment needs an approval. Creating and renaming never do. A change that touches two environments needs one as soon as one of them does.'),
+      muted(
+        'At first, no environment needs an approval. Creating and renaming never do. A change that touches two environments needs one as soon as one of them does. What admins ask in Disaster recovery follows the same choice.',
+      ),
       waitsOff.length
         ? h(
             'p',
@@ -2133,7 +2135,7 @@ function Settings({ call, toast, done, d, accounts }) {
               : ['ok', 'Any admin but the one who asks: ' + words(d.others.slice(0, 4)) + (d.others.length > 4 ? ' and ' + (d.others.length - 4) + ' others' : '') + '.'],
             ['info', 'The emergency account cannot approve.'],
             ['info', 'Turning the approval off again waits for another admin too.'],
-            ['info', 'What users ask for in IT demands still goes to a manager.'],
+            ['info', 'What users ask for still goes to a manager in IT demands, and to an admin in Disaster recovery.'],
           ],
         }),
       ),

@@ -41,14 +41,15 @@ class AskIn(BaseModel):
 
 @router.post("/requests")
 def ask(body: AskIn, c: Ctx = Depends(signed_in)):
-    """Ask for a recovery plan: POST /api/dr/requests. Anyone, for their own VMs; an admin who is not the asker approves.
+    """Ask for a recovery plan: POST /api/dr/requests. Anyone, for their own VMs; an admin approves what a user asks.
 
-    With dry, the request is checked and its steps given back, and nothing is kept.
+    An admin's own request is written at once, unless another admin approves in the environment of its VMs: the option of IT operations (2.5b).
+    With dry, the request is checked: its steps and who approves it are given back, and nothing is kept.
     """
     if body.dry:
-        return {"steps": dr.preview(c, body.kind, body.model_dump())}
+        return dr.preview(c, body.kind, body.model_dump())
     r = dr.ask(c, body.kind, body.model_dump())
-    return _done(c, request=r.id, num=dr.label(r))
+    return _done(c, request=r.id, num=dr.label(r), st=r.st)
 
 
 class Reason(BaseModel):
@@ -59,7 +60,10 @@ class Reason(BaseModel):
 
 @router.post("/requests/{request_id}/approve")
 def approve(request_id: str, c: Ctx = Depends(admin)):
-    """Approve, then write in Prism Central: POST /api/dr/requests/{id}/approve. An admin who is not the asker."""
+    """Approve, then write in Prism Central: POST /api/dr/requests/{id}/approve. Admins.
+
+    Where another admin approves (the option of IT operations), neither the one who asked nor the emergency account.
+    """
     dr.approve(c, request_id)
     return _done(c)
 
@@ -109,9 +113,12 @@ class OutIn(BaseModel):
 
 @router.post("/out")
 def take_out(body: OutIn, c: Ctx = Depends(signed_in)):
-    """Take my VM out of its recovery plan, with a reason, without approval: POST /api/dr/out."""
+    """Take my VM out of its recovery plan, with a reason, without approval: POST /api/dr/out.
+
+    An admin takes out the VM of someone else too: it waits where another admin approves (2.5b).
+    """
     r = dr.take_out(c, body.ref, body.reason)
-    return _done(c, request=r.id, num=dr.label(r))
+    return _done(c, request=r.id, num=dr.label(r), st=r.st)
 
 
 class SettingsIn(BaseModel):

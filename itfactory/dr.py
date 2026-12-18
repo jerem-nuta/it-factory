@@ -4,10 +4,13 @@ Recovery plans between two Prism Centrals, read at each reading of Prism Central
 - shows each plan with the VMs it starts and, for each subnet of those VMs, where it recovers: the same stretched subnet, the
   same VLAN and range on the recovery cluster, a subnet an admin paired once (Network, "recovers to"), or missing; and what
   Prism maps today. Then an admin writes what is missing, after looking at the steps (Check before running);
-- takes requests for a new plan, or for VMs added to a plan, built from a category, existing or new (13:42). They always wait
-  for an admin who is not the asker, with a business justification (13:43); then IT Factory writes every step in Prism Central:
-  the category value on both Prism Centrals, the category on the VMs, the protection policy, the missing subnets, the plan;
-- lets the owner of a VM take it out of its plan, with a reason, without approval (13:44). Only the category RecoveryPlan of the
+- takes requests for a new plan, or for VMs added to a plan, built from a category, existing or new (13:42), with a business
+  justification (13:43). The request of a user always waits for an admin. The one of an admin is written at once, unless one of its
+  VMs is in an environment where another admin approves: the option of IT operations, off at first (2.5b, approval.py; before, it
+  always waited). Then IT Factory writes every step in Prism Central: the category value on both Prism Centrals, the category on
+  the VMs, the protection policy, the missing subnets, the plan;
+- lets the owner of a VM take it out of its plan, with a reason, without approval (13:44); an admin who takes out the VM of someone
+  else follows the same option (2.5b), as Take VMs out of IT operations does. Only the category RecoveryPlan of the
   plan is taken off; when the plan starts its VMs by another category (AppType, which security policies use too), the plan first
   gets categories of its own, RecoveryPlan: <plan> (one per stage), put on its other VMs, so the VM keeps every category it has,
   its security policy and its copies (14:32).
@@ -23,10 +26,10 @@ import threading
 
 from sqlalchemy import func, select
 
-from . import db, prism, prismdr, prismnet, tasks, web
+from . import approval, db, prism, prismdr, prismnet, tasks, web
 from .automation import _account
 from .companymap import World, starts
-from .core import Ctx, Stop, get_setting, record
+from .core import EMERGENCY, Ctx, Stop, get_setting, record
 from .net import Refused
 from .tables import DrRequest, Element, Subnet, now
 
@@ -226,6 +229,37 @@ def fix_steps(maps: list[dict], src_pc: Element | None, dst_cls: list[Element], 
     return out
 
 
+# ---------- who approves a request (2.5b)
+
+def envs_of(lab: Lab, vms: list[dict]) -> list[str]:
+    """The environments of the VMs of a request, from the last reading. A VM that is no longer there counts for its cluster."""
+    out = set()
+    for x in vms:
+        e, v = lab.w.vms.get(f"v:{x['cl']}:{x['id']}") or (lab.w.els.get(x["cl"]), {})
+        out.add(approval.vm_env(e, v))
+    return sorted(out or {approval.NONE}, key=approval.ENVS.index)
+
+
+def another(lab: Lab, vms: list[dict]) -> list[str]:
+    """The environments of these VMs where another admin approves what admins do (IT operations, Settings). None: an admin writes it at once.
+
+    It is about admins only: what a user asks waits for an admin in any case, and the page of a user does not name these environments.
+    """
+    return approval.where(lab.s, envs_of(lab, vms)) if lab.c.is_admin else []
+
+
+def can_write(c: Ctx, who: str, on: list[str]) -> bool:
+    """This person may have a request that waits written: an admin; where another admin approves, neither the asker nor the emergency account."""
+    return c.is_admin and not (on and (who == c.me or c.me == EMERGENCY))
+
+
+def to_answer(c: Ctx) -> int:
+    """How many requests of other people wait for an admin: the number in the menu, as IT operations has one. Read with every page: no VM is read."""
+    if not c.is_admin or (c.me == EMERGENCY and approval.where(c.s, approval.ENVS)):
+        return 0
+    return c.s.scalar(select(func.count()).select_from(DrRequest).where(DrRequest.st == "wait", DrRequest.who != c.me)) or 0
+
+
 # ---------- what each person sees
 
 def overview(c: Ctx) -> dict:
@@ -296,14 +330,16 @@ def mine(c: Ctx) -> dict:
         apps.setdefault(app, []).append({"ref": f"v:{e.id}:{v.get('id') or v['n']}", "cl": e.id, "id": v.get("id") or v["n"], "n": v["n"], "on": e.name,
                                          "pc": pc.name if pc else "", "protected": lab.w.protected(e, v), "plan": plan_of.get((e.id, v.get("id") or v["n"])),
                                          "cats": v.get("cats") or [], "project": v.get("pj", "")})
-    reqs = [view(x) for x in c.s.scalars(select(DrRequest).order_by(DrRequest.at.desc()).limit(300)) if x.who == c.me or c.is_admin]
+    reqs = [view(lab, x) for x in c.s.scalars(select(DrRequest).order_by(DrRequest.at.desc()).limit(300)) if x.who == c.me or c.is_admin]
     return {"apps": [{"app": k, "vms": sorted(v, key=lambda x: x["n"])} for k, v in sorted(apps.items())], "requests": reqs}
 
 
-def view(x: DrRequest) -> dict:
-    """A request, for the page."""
+def view(lab: Lab, x: DrRequest) -> dict:
+    """A request, for the page. While it waits: where another admin approves it (on), and whether this person may have it written."""
+    on = another(lab, x.vms) if x.st == "wait" else []
     return {"id": x.id, "num": label(x), "kind": x.kind, "who": x.who, "whoName": x.who_name, "plan": x.plan, "pc": x.pc, "toPc": x.to_pc, "toCls": x.to_cls, "cat": x.cat,
             "vms": x.vms, "order": x.order, "tests": x.tests, "policy": x.policy, "why": x.why, "st": x.st, "by": x.by, "reason": x.reason, "steps": x.steps,
+            "mine": x.who == lab.c.me, "on": on, "canWrite": x.st == "wait" and can_write(lab.c, x.who, on),
             "at": x.at.isoformat(timespec="seconds"), "changed": x.changed.isoformat(timespec="seconds")}
 
 
@@ -336,7 +372,8 @@ def everything(c: Ctx) -> dict:
     """GET /api/dr."""
     out = {"admin": c.is_admin, "mine": mine(c), "form": form(c)}
     if c.is_admin:
-        out |= {"overview": overview(c), "pairs": pairs_view(c), "settings": {k: v for k, v in setting(c.s).items() if k in SETTING}}
+        out |= {"overview": overview(c), "pairs": pairs_view(c),
+                "settings": {k: v for k, v in setting(c.s).items() if k in SETTING} | {"on": approval.where(c.s, approval.ENVS), "emergency": c.me == EMERGENCY}}
     return out
 
 
@@ -416,29 +453,53 @@ def check(lab: Lab, kind: str, body: dict, who_admin: bool) -> dict:
     return {"pc": pc, "to_pc": to_pc, "to_cls": to_cls, "key": key, "value": value, "new": new, "vms": vms, "name": name, "plan": plan}
 
 
-def preview(c: Ctx, kind: str, body: dict) -> list[dict]:
-    """What a request would write, checked, with nothing kept (the last step of the form)."""
+def _rows(vms: list[tuple]) -> list[dict]:
+    return [{"cl": e.id, "id": v.get("id") or v["n"], "n": v["n"]} for e, v in vms]
+
+
+def preview(c: Ctx, kind: str, body: dict) -> dict:
+    """What a request would write, checked, with nothing kept (the last step of the form), and who approves it."""
     lab = Lab(c)
     x = check(lab, kind, body, c.is_admin)
-    return plan_steps(lab, x, str(body.get("policy") or "")[:80], bool(body.get("tests", True)), body.get("order"))
+    rows = _rows(x["vms"])
+    on = another(lab, rows)
+    return {"steps": plan_steps(lab, x, str(body.get("policy") or "")[:80], bool(body.get("tests", True)), body.get("order")),
+            "envs": envs_of(lab, rows), "on": on, "now": c.is_admin and not on, "others": approval.approvers(c.s, c.me) if c.is_admin and on else []}
+
+
+def _someone(c: Ctx, on: list[str]) -> None:
+    """Where another admin approves, there must be one."""
+    if c.is_admin and on and not approval.approvers(c.s, c.me):
+        raise Stop(409, "No other admin has signed in yet: nobody can approve this request. Ask another admin to sign in once.")
+
+
+def _who_approves(c: Ctx, on: list[str]) -> str:
+    """For Activity, when a request is asked."""
+    return "an admin approves" if not c.is_admin else f"another admin approves {approval.said(on)}" if on else "no approval needed"
 
 
 def ask(c: Ctx, kind: str, body: dict) -> DrRequest:
-    """A new plan, or VMs added to one: checked, kept, waiting for an admin who is not the asker."""
+    """A new plan, or VMs added to one: checked and kept. An admin's is written at once where nobody else approves; the others wait."""
     lab = Lab(c)
     x = check(lab, kind, body, c.is_admin)
     why = " ".join(str(body.get("why") or "").split())[:2000]
     if len(why) < 10:
         raise Stop(400, "Say why, for the business: what stops, for whom, if this application does not start on the other site.")
     policy = str(body.get("policy") or "")[:80]
+    rows = _rows(x["vms"])
+    on = another(lab, rows)
+    _someone(c, on)
     num = (c.s.scalar(select(func.max(DrRequest.num))) or 0) + 1
     r = DrRequest(num=num, kind=kind, who=c.me, who_name=c.name, plan=x["name"], plan_id=(x["plan"][1].get("id", "") if x["plan"] else ""), pc=x["pc"].id,
                   to_pc=x["to_pc"].id, to_cls=[e.id for e in x["to_cls"]], cat={"key": x["key"], "value": x["value"], "new": x["new"]},
-                  vms=[{"cl": e.id, "id": v.get("id") or v["n"], "n": v["n"]} for e, v in x["vms"]], order="all" if body.get("order") == "all" else "tier",
+                  vms=rows, order="all" if body.get("order") == "all" else "tier",
                   tests=bool(body.get("tests", True)), policy=policy, why=why, st="wait", reason="", by="", steps=plan_steps(lab, x, policy, bool(body.get("tests", True)), body.get("order")))
     c.s.add(r)
     c.s.flush()
-    c.audit("Recovery plan asked", f"{label(r)}: {r.plan}", f"{'new plan' if kind == 'new' else 'VMs added'}, {x['key']}: {x['value']}, {n_of(len(x['vms']), 'VM')}, to {x['to_pc'].name}")
+    c.audit("Recovery plan asked", f"{label(r)}: {r.plan}",
+            f"{'new plan' if kind == 'new' else 'VMs added'}, {x['key']}: {x['value']}, {n_of(len(x['vms']), 'VM')}, to {x['to_pc'].name}; {_who_approves(c, on)}")
+    if c.is_admin and not on:
+        start(c, r)
     return r
 
 
@@ -695,16 +756,22 @@ def start(c: Ctx, r: DrRequest) -> None:
 
 
 def approve(c: Ctx, rid: str) -> None:
-    """An admin who is not the asker approves: IT Factory then writes every step."""
+    """An admin approves: IT Factory then writes every step.
+
+    The asker cannot where another admin approves. Elsewhere an admin has their own request written, such as one that waited when the
+    option was turned off, or since 2.5a.
+    """
     r = c.s.get(DrRequest, rid, with_for_update=True)
-    if r is None or r.kind == "out":
+    if r is None:
         raise Stop(404, "This request does not exist.")
     if r.st != "wait":
         raise Stop(409, "This request was answered already.")
-    if r.who == c.me:
-        raise Stop(403, "Another admin approves your own request.")
+    on = another(Lab(c), r.vms)
+    if not can_write(c, r.who, on):
+        raise Stop(403, f"Another admin approves your own request {approval.said(on)}." if r.who == c.me else
+                   f"The emergency account cannot approve {approval.said(on)}: sign in with your own account.")
     r.by = c.me
-    c.audit("Recovery plan approved", f"{label(r)}: {r.plan}", f"asked by {r.who_name or r.who}")
+    c.audit("Recovery plan approved", f"{label(r)}: {r.plan}", "by the admin who asked: no approval needed" if r.who == c.me else f"asked by {r.who_name or r.who}")
     start(c, r)
 
 
@@ -760,13 +827,17 @@ def fix(c: Ctx, pc_id: str, plan_id: str, write: bool) -> dict:
 
 
 def take_out(c: Ctx, ref: str, reason: str) -> DrRequest:
-    """The owner takes a VM out of its plan, with a reason, without approval (13:44). Its other categories stay."""
+    """The owner takes a VM out of its plan, with a reason, without approval (13:44). Its other categories stay.
+
+    An admin who is not its owner does it too, at once or after the answer of another admin, as the environment of the VM says (2.5b).
+    """
     lab = Lab(c)
     found = lab.w.vms.get(ref)
     if found is None:
         raise Stop(404, "This VM is not in the last reading of its Prism Central.")
     e, v = found
-    if not (lab.w.login_match(v) or c.is_admin):
+    owner = lab.w.login_match(v)
+    if not (owner or c.is_admin):
         raise Stop(403, "Only the owner of a VM in Prism Central (or an admin) takes it out of its recovery plan.")
     reason = " ".join(reason.split())[:500]
     if len(reason) < 5:
@@ -798,11 +869,17 @@ def take_out(c: Ctx, ref: str, reason: str) -> DrRequest:
                               "key": "RecoveryPlan", "value": val, "vms": vms})
         steps.append({"what": "Change the recovery plan", "detail": f"{p['name']} starts its VMs by RecoveryPlan: " + ", ".join(values) + "; AppType and AppTier stay for the security policies",
                       "do": "planown", "pc": pc.id, "plan": p.get("id", ""), "values": values})
+    rows = _rows([(e, v)])
+    on = [] if owner else another(lab, rows)
+    _someone(c, on)
     num = (c.s.scalar(select(func.max(DrRequest.num))) or 0) + 1
     r = DrRequest(num=num, kind="out", who=c.me, who_name=c.name, plan=p["name"], plan_id=p.get("id", ""), pc=src_pc.id, to_pc=to_pc.id if to_pc else "", to_cls=[],
-                  cat={}, vms=[{"cl": e.id, "id": v.get("id") or v["n"], "n": v["n"]}], order="all", tests=False, policy="", why=reason, st="wait", by="", reason="", steps=steps)
+                  cat={}, vms=rows, order="all", tests=False, policy="", why=reason, st="wait", by="", reason="", steps=steps)
     c.s.add(r)
     c.s.flush()
+    if on:
+        c.audit("Recovery plan asked", f"{label(r)}: {v['n']} out of {p['name']}", f"{reason}; {_who_approves(c, on)}")
+        return r
     c.audit("VM taken out of its recovery plan", f"{label(r)}: {v['n']} out of {p['name']}", reason)
     start(c, r)
     return r

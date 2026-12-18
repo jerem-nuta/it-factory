@@ -912,8 +912,9 @@ CONTENT += [Place, PlaceLink]
 class DrRequest(Base):
     """2.3c: a request about a recovery plan: a new plan, VMs added to a plan, or a VM taken out of one by its owner.
 
-    A new plan and VMs added always wait for an admin who is not the asker (Jerem, 16 December 13:42: "recovery plan is always
-    based on an approval and business justification"); then IT Factory checks and writes in Prism Central (a task). A VM taken
+    A new plan and VMs added have a business justification (Jerem, 16 December 13:42). What a user asks for waits for an admin; what
+    an admin asks for is written at once, unless another admin approves in the environment of its VMs: the option of IT operations
+    (2.5b, 18 December 16:28; until 2.5a it always waited). IT Factory then checks and writes in Prism Central (a task). A VM taken
     out by its owner needs no approval (13:44), only a reason. The justification, the reason and the names are encrypted.
     """
     __tablename__ = "dr_request"

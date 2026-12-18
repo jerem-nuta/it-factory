@@ -11,7 +11,7 @@ import re
 import httpx
 from sqlalchemy import select
 
-from . import dr, itops, prism, prismdr, prismwrite, security, web
+from . import approval, dr, itops, prism, prismdr, prismwrite, security, web
 from .core import Ctx, Stop, get_setting
 from .dr import n_of
 from .net import Refused
@@ -65,24 +65,14 @@ class Lab(dr.Lab):
             raise Stop(400, f"{e.name} is not an AHV cluster: IT operations does not change it.")
         return e
 
-    def env(self, e: Element) -> str:
-        """The environment of a component."""
-        return e.env if e is not None and e.env in itops.ENVS else itops.NONE
-
-    def vm_env(self, e: Element, v: dict) -> str:
-        """The environment of a VM: its category Environment in Prism Central, or else its cluster."""
-        for t in v.get("cats") or []:
-            k, _, val = t.partition(": ")
-            hit = next((x for x in itops.ENVS if x.lower() == val.lower()), "")
-            if k.lower() == "environment" and hit:
-                return hit
-        return self.env(e)
+    env = staticmethod(approval.env_of)
+    vm_env = staticmethod(approval.vm_env)
 
     def net_envs(self, net: dict) -> set[str]:
         """The environments of a subnet: those of Network, or else its cluster."""
         row = next((x for x in self.subnets if net.get("cidr") and x.cidr == net["cidr"]), None)
-        if row is not None and any(e in itops.ENVS for e in row.envs or []):
-            return {e for e in row.envs if e in itops.ENVS}
+        if row is not None and any(e in approval.ENVS for e in row.envs or []):
+            return {e for e in row.envs if e in approval.ENVS}
         return {self.env(self.by_ext.get(net.get("cluster")))}
 
     def pps(self, pc: Element) -> list[dict]:
@@ -178,7 +168,7 @@ class Plan:
 
     def end(self) -> "Plan":
         """Once every step is there: does its environment need another admin?"""
-        need = itops.needs(self.lab.s, self.envs)
+        need = approval.needs(self.lab.s, self.envs)
         for st in self.steps:
             st["gate"] = st["gate"] and need
         self.gate = any(st["gate"] for st in self.steps)
@@ -187,14 +177,14 @@ class Plan:
 
     def view(self, c: Ctx) -> dict:
         """As the page shows it."""
-        on = [e for e in sorted(self.envs, key=itops.ENVS.index) if itops.needs(self.lab.s, [e])]
+        on = approval.where(self.lab.s, self.envs)
         return {
             "title": self.title,
             "place": self.place,
-            "envs": sorted(self.envs, key=itops.ENVS.index),
+            "envs": sorted(self.envs, key=approval.ENVS.index),
             "gate": self.gate,
             "gateIn": on,
-            "others": itops.approvers(c.s, c.me),
+            "others": approval.approvers(c.s, c.me),
             "steps": [{"title": st["title"], "detail": st["detail"], "gate": st["gate"]} for st in self.steps],
             "checks": self.checks,
             "errors": self.errors,
@@ -1099,7 +1089,7 @@ def enforce(c: Ctx, body: dict) -> Plan:
     got = uncovered(c, lab, first)[0]
     vms = [(e, v) for x in pols for _k, e, v in lab.guarded(x)]
     answers = {str(a.get("key")): a.get("do") for a in body.get("answers") or []}
-    p.envs = {lab.vm_env(e, v) for e, v in vms} or {itops.NONE}
+    p.envs = {lab.vm_env(e, v) for e, v in vms} or {approval.NONE}
     p.more |= {
         "flows": got["rows"],
         "matched": got["matched"],
@@ -1168,7 +1158,7 @@ def monitor(c: Ctx, body: dict) -> Plan:
         raise Stop(409, "This policy is not in Enforce.")
     for x in pols:
         pc = lab.source_pc(x)
-        p.envs |= {lab.vm_env(e, v) for _k, e, v in lab.guarded(x)} or {itops.NONE}
+        p.envs |= {lab.vm_env(e, v) for _k, e, v in lab.guarded(x)} or {approval.NONE}
         p.step(f"Move {x.name} back to Monitor", f"On {pc.name}: nothing is cut any more, and Flow logs show what the rules would stop.", "mode", pc=pc.id, id=x.ext, mode="MONITOR")
         p.pcs.append(pc.id)
     p.title, p.place = f"{pols[0].name}: back to Monitor", words(lab.source_pc(x).name for x in pols)
@@ -1358,7 +1348,7 @@ def delete(c: Ctx, body: dict) -> Plan:
     p.typed, p.place = name, words(dict.fromkeys(where))
     p.title = f"Delete the {WHAT[what]} {name}"
     p.info["kept"] = "Its settings stay in the change: Create it again makes the same one." if what != "category" else "Its name stays in the change: Create it again makes the same value, on no VM."
-    p.envs = p.envs or {itops.NONE}
+    p.envs = p.envs or {approval.NONE}
     if not uses:
         p.info["uses"] = []
     return p.end()
@@ -1438,7 +1428,7 @@ def _del_policy(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
     if x is None:
         raise Stop(409, "This security policy is not in the last reading any more.")
     vms = lab.guarded(x)
-    p.envs |= {lab.vm_env(e, v) for _k, e, v in vms} or {itops.NONE}
+    p.envs |= {lab.vm_env(e, v) for _k, e, v in vms} or {approval.NONE}
     alone = [v["n"] for _k, _e, v in vms if [q for q in lab.policies(v) if q is not x] == []]
     if alone:
         p.warn(f"On {pc.name}, {n_of(len(alone), 'VM')} will be in no security policy: {words(alone[:8])}{' and others' if len(alone) > 8 else ''}.")
@@ -1467,7 +1457,7 @@ def _del_protect(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
     if x is None:
         raise Stop(409, "This protection policy is not in the last reading any more.")
     vms = [(e, v) for _k, e, v in lab.vms_of(pc=pc) if set(x["cats"]) & set(v.get("cats") or [])]
-    p.envs |= {lab.vm_env(e, v) for e, v in vms} or {itops.NONE}
+    p.envs |= {lab.vm_env(e, v) for e, v in vms} or {approval.NONE}
     if vms:
         p.warn(f"{n_of(len(vms), 'VM')} will have no new copy: {words(v['n'] for _e, v in vms[:8])}{' and others' if len(vms) > 8 else ''}. The copies already made stay until they expire.")
     else:
@@ -1496,7 +1486,7 @@ def _del_plan(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
     if x is None:
         raise Stop(409, "This recovery plan is not in the last reading any more.")
     vms = dr.members(lab, x, [])
-    p.envs |= {lab.vm_env(e, v) for e, v, _i in vms} or {itops.NONE}
+    p.envs |= {lab.vm_env(e, v) for e, v, _i in vms} or {approval.NONE}
     if vms:
         p.warn(f"{n_of(len(vms), 'VM')} will not start on the other site after a disaster: {words(v['n'] for _e, v, _i in vms[:8])}{' and others' if len(vms) > 8 else ''}.")
     else:
@@ -1529,7 +1519,7 @@ def _del_category(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
     else:
         p.ok(f"No policy and no plan uses it on {pc.name}")
     vms = [(e, v) for _k, e, v in lab.vms_of(pc=pc) if name in (v.get("cats") or [])]
-    p.envs |= {lab.vm_env(e, v) for e, v in vms} or {itops.NONE}
+    p.envs |= {lab.vm_env(e, v) for e, v in vms} or {approval.NONE}
     if vms:
         p.warn(
             f"{n_of(len(vms), 'VM')} on {pc.name} {'has' if len(vms) == 1 else 'have'} it, and lose{'s' if len(vms) == 1 else ''} it: "
@@ -1574,7 +1564,7 @@ def again(c: Ctx, body: dict) -> Plan:
             name=k["name"],
         )
         p.pcs.append(pc.id)
-    p.envs = set(x.envs) or {itops.NONE}
+    p.envs = set(x.envs) or {approval.NONE}
     p.title, p.place = f"Create {words(dict.fromkeys(k['name'] for k in x.kept))} again", x.place
     return p.end()
 
@@ -1584,7 +1574,8 @@ def off(c: Ctx, envs: list[str]) -> Plan:
     lab = Lab(c)
     p = Plan(lab, "setting")
     for e in envs:
-        p.step(f"No approval in {e} any more", "A delete, Monitor to Enforce, VMs taken out and a new recovery plan then run at once there.", "setting", gate=True, pc="", env=e, on=False)
+        what = "A delete, Monitor to Enforce, VMs taken out and a new recovery plan then run at once there, in Disaster recovery too."
+        p.step(f"No approval in {e} any more", what, "setting", gate=True, pc="", env=e, on=False)
     p.envs, p.gate = set(envs), True
     p.title, p.place = f"Turn the approval off in {words(envs)}", "IT operations, Settings"
     return p
@@ -1651,7 +1642,7 @@ def lists(c: Ctx) -> dict:
             "vlan": n.get("vlan", ""),
             "cidr": n.get("cidr", ""),
             "cl": ext[n["cluster"]].name if n.get("cluster") in ext else "",
-            "envs": sorted(lab.net_envs(n), key=itops.ENVS.index),
+            "envs": sorted(lab.net_envs(n), key=approval.ENVS.index),
         }
         for pid, xs in lab.nets.items()
         for n in xs
@@ -1670,7 +1661,7 @@ def lists(c: Ctx) -> dict:
             "vms": len(lab.guarded(x)),
             "rules": len(lab.sec.by_pol.get(x.id, [])),
             "since": itops._time(x.since),
-            "envs": sorted({lab.vm_env(e, v) for _k, e, v in lab.guarded(x)}, key=itops.ENVS.index),
+            "envs": sorted({lab.vm_env(e, v) for _k, e, v in lab.guarded(x)}, key=approval.ENVS.index),
             "catchall": security.unclassified_only(x),
         }
         for x in sorted(lab.sec.pols.values(), key=lambda x: x.name.lower())

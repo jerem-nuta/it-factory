@@ -117,11 +117,11 @@ def lab(admin):
         s.add_all([anna, bertha])
         s.flush()
         put_setting(s, prism.vms_key(anna), {"at": "x", "vms": copy.deepcopy(VMS)})
-        put_setting(s, prism.nets_key(pc1), {"at": "x", "nets": [{"name": "prod-web-120", "vlan": "120", "cidr": "10.68.120.0/24", "gw": "10.68.120.1", "cluster": "anna-uuid"},
-                                                               {"name": "prod-crm-125", "vlan": "125", "cidr": "10.68.125.0/24", "gw": "10.68.125.1", "cluster": "anna-uuid",
+        put_setting(s, prism.nets_key(pc1), {"at": "x", "nets": [{"id": "n1-120", "name": "prod-web-120", "vlan": "120", "cidr": "10.68.120.0/24", "gw": "10.68.120.1", "cluster": "anna-uuid"},
+                                                               {"id": "n1-125", "name": "prod-crm-125", "vlan": "125", "cidr": "10.68.125.0/24", "gw": "10.68.125.1", "cluster": "anna-uuid",
                                                                 "pool": [["10.68.125.50", "10.68.125.99"]]}]})
-        put_setting(s, prism.nets_key(pc2), {"at": "x", "nets": [{"name": "prod-web-120", "vlan": "120", "cidr": "10.68.120.0/24", "gw": "10.68.120.1", "cluster": "bertha-uuid"},
-                                                               {"name": "test-prod-web-120", "vlan": "3120", "cidr": "10.68.120.0/24", "gw": "", "cluster": "bertha-uuid"}]})
+        put_setting(s, prism.nets_key(pc2), {"at": "x", "nets": [{"id": "n2-120", "name": "prod-web-120", "vlan": "120", "cidr": "10.68.120.0/24", "gw": "10.68.120.1", "cluster": "bertha-uuid"},
+                                                               {"id": "n2-3120", "name": "test-prod-web-120", "vlan": "3120", "cidr": "10.68.120.0/24", "gw": "", "cluster": "bertha-uuid"}]})
         put_setting(s, prism.pc_key("plans", pc1), {"at": "x", "plans": [copy.deepcopy(PLAN)]})
         put_setting(s, prism.pc_key("plans", pc2), {"at": "x", "plans": [copy.deepcopy(PLAN)]})  # the copy on the other Prism Central: shown once
         for name, cidr, vlan in (("prod-web-120", "10.68.120.0/24", "120"), ("prod-crm-125", "10.68.125.0/24", "125")):
@@ -130,6 +130,17 @@ def lab(admin):
         ids = {x.name: x.id for x in (pc1, pc2, anna, bertha)}
     acc = admin.post("/api/accounts", json={"name": "itf-dr", "desc": "Disaster recovery", "passwords": {"": "Dr-Passw0rd-9"}}).json()["id"]
     return ids | {"acc": acc}
+
+
+def approval(*envs):
+    """2.5b: another admin approves in these environments (IT operations, Settings); adam is the other admin."""
+    from conftest import Browser
+    adam = Browser()
+    adam.login("adam")
+    with db.session() as s:
+        put_setting(s, "itops", {"acc": "", "approve": dict.fromkeys(envs, True)})
+        s.commit()
+    return adam
 
 
 @pytest.fixture
@@ -212,8 +223,9 @@ def test_a_user_asks_another_admin_approves_and_it_is_written(admin, carol, pris
     assert any(" Recovery plan approved rp-shop" in x or "Recovery plan approved DR-" in x for x in audit())
 
 
-def test_an_admin_never_approves_their_own_request(admin, prisms):
+def test_an_admin_never_approves_their_own_request_where_another_admin_does(admin, prisms):
     fake, ids = prisms
+    approval("No environment")  # 2.5b: an option of each environment, as in IT operations (test_2_5b_dr_option.py)
     body = {"kind": "new", "plan": "rp-pay", "pc": ids["pc-north"], "toPc": ids["pc-south"], "toCls": [ids["bertha"]], "cat": {"key": "AppType", "value": "Payroll", "new": True},
             "vms": [{"cl": ids["anna"], "id": "v-pay"}], "order": "tier", "tests": True, "policy": "pp-gold", "why": "Payroll must run on the 25th, whatever happens."}
     r = admin.post("/api/dr/requests", json=body)
@@ -222,17 +234,15 @@ def test_an_admin_never_approves_their_own_request(admin, prisms):
     req = next(x for x in r.json()["dr"]["mine"]["requests"] if x["id"] == rid)
     assert [s["what"] for s in req["steps"]] == ["Create the category value", "Add the category to the VMs", "Protect the VMs", "Create the recovery plan"]
     r = admin.post(f"/api/dr/requests/{rid}/approve")
-    assert r.status_code == 403 and "Another admin" in r.json()["error"]
+    assert r.status_code == 403 and "Another admin" in r.json()["error"] and not fake.calls
 
 
 def test_a_new_category_is_made_on_both_prism_centrals_then_protected(admin, prisms, monkeypatch):
     fake, ids = prisms
     body = {"kind": "new", "plan": "rp-pay", "pc": ids["pc-north"], "toPc": ids["pc-south"], "toCls": [ids["bertha"]], "cat": {"key": "AppType", "value": "Payroll", "new": True},
             "vms": [{"cl": ids["anna"], "id": "v-pay"}], "order": "tier", "tests": True, "policy": "pp-gold", "why": "Payroll must run on the 25th, whatever happens."}
+    adam = approval("No environment")
     rid = admin.post("/api/dr/requests", json=body).json()["request"]
-    from conftest import Browser
-    adam = Browser()
-    adam.login("adam")
     r = adam.post(f"/api/dr/requests/{rid}/approve")
     assert r.status_code == 200, r.text
     req = next(x for x in r.json()["dr"]["mine"]["requests"] if x["id"] == rid)

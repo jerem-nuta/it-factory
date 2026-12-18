@@ -1093,6 +1093,7 @@ class Base extends React.Component {
       version: S.pub.version ? 'Version ' + S.pub.version : '',
       waiting: (S.role === 'Admin' && n) || '',
       opsN: (S.role === 'Admin' && S.opsN) || '', // 2.5a: changes of Prism Central this admin can approve
+      drN: (S.role === 'Admin' && S.drN) || '', // 2.5b: requests of Disaster recovery that wait for an admin
       demBadge: S.dem.list.filter((d) => d.canApprove || (d.canWork && d.st === 'todo' && (d.myTeam || !d.team))).length || '',
       signOut,
       demoMenu: !DEMO,
@@ -13643,7 +13644,7 @@ const syForm = (y) => ({
 // 2.3c: Disaster recovery, for everyone (admins see the plans, the pairs, the requests to answer and the settings)
 class Recovery extends Base {
   renderVals() {
-    return { drView: h(DrView, { key: 'dr', call, me: me(), accounts: S.accounts || [], toast }) };
+    return { drView: h(DrView, { key: 'dr', call, accounts: S.accounts || [], toast, onAnswered: load }) }; // 2.5b: load, for the number in the menu
   }
 }
 // 2.3c: Check a file (Administration): the checks of what people paste, for any file

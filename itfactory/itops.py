@@ -23,14 +23,13 @@ import threading
 import httpx
 from sqlalchemy import func, select
 
-from . import config, db, dr, ntnxapi, prism, prismdr, prismnet, prismwrite, tasks, web
+from . import db, dr, ntnxapi, prism, prismdr, prismnet, prismwrite, tasks, web
+from .approval import ENVS, approvers
 from .core import EMERGENCY, Ctx, Stop, get_setting, put_setting, record
 from .dr import n_of
 from .net import Refused
-from .tables import Account, Demand, Element, Person, PrismChange, Subnet, now
+from .tables import Account, Demand, Element, PrismChange, Subnet, now
 
-NONE = "No environment"
-ENVS = [*config.ENVIRONMENTS, NONE]
 SETTING = {"acc": "", "approve": {}}  # and "ask": what people may ask for in IT demands (itopsask.py)
 KEEP = dt.timedelta(days=30)  # the old names
 INLINE = False  # tests: the change runs in the request
@@ -52,17 +51,6 @@ def account(s) -> str:
 def label(x: PrismChange) -> str:
     """How a change is shown: CHG-0041."""
     return f"CHG-{x.num:04d}"
-
-
-def needs(s, envs) -> bool:
-    """One of these environments needs the approval of another admin."""
-    on = setting(s).get("approve") or {}
-    return any(on.get(e) for e in envs)
-
-
-def approvers(s, me: str) -> list[str]:
-    """The other admins who have signed in: any of them can approve. The emergency account cannot."""
-    return sorted(p.name or p.id for p in s.scalars(select(Person).where(Person.role == "Admin")) if p.id not in (me, EMERGENCY))
 
 
 @contextlib.contextmanager

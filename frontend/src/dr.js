@@ -1,8 +1,10 @@
 // 2.3c, Disaster recovery (Jerem, 16 December 13:07 to 14:34, as the 2.4 sample showed it): for admins the overview, the
 // recovery plans with their network mappings, the subnet pairs, the requests to answer and the settings; for everyone their
-// applications, Ask for a recovery plan (built from a category, existing or new, always approved by an admin who is not the
-// asker, with a business justification) and Take it out (the owner of a VM, with a reason). Everything comes from /api/dr.
+// applications, Ask for a recovery plan (built from a category, existing or new, with a business justification) and Take it out (the
+// owner of a VM, with a reason). Everything comes from /api/dr. Who approves (2.5b): an admin, what a user asks; another admin, what an
+// admin asks in an environment where IT operations says so (Settings), and nobody elsewhere.
 import React from 'react';
+import { words } from './kit.js';
 
 const h = React.createElement;
 const C = {
@@ -91,6 +93,17 @@ const REQ = {
   refused: ['no', 'Refused'],
   cancelled: ['in', 'Cancelled'],
 };
+const NO_ENV = 'No environment';
+// Environments in a sentence: "in Production and Lab", "for VMs with no environment"
+const inEnvs = (xs) => [words(xs.filter((e) => e !== NO_ENV)) && 'in ' + words(xs.filter((e) => e !== NO_ENV)), xs.includes(NO_ENV) && 'for VMs with no environment'].filter(Boolean).join(' and ');
+const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+// The state of a request, with who it waits for
+const state = (r) =>
+  r.st === 'wait'
+    ? ['wa', r.mine && r.canWrite ? 'Waiting for you' : r.mine && r.on.length ? 'Waiting for another admin' : 'Waiting for an admin']
+    : r.st === 'written' && (!r.by || r.by === r.who)
+      ? ['ok', 'Written']
+      : REQ[r.st] || ['in', r.st];
 const KIND = { new: 'New recovery plan', add: 'VMs added to a plan', out: 'VM taken out', fix: 'Network mappings fixed' };
 const STEP = { done: ['ok', 'Done'], exists: ['ok', 'There already'], failed: ['no', 'Failed'] };
 const when = (iso) => {
@@ -428,6 +441,17 @@ function Settings({ d, accounts, call, reload, toast }) {
         ),
         btn('Save', save, { primary: true }),
       ),
+      h('h3', { key: 'h', style: { margin: '6px 0 0', fontSize: 17, fontWeight: 650 } }, 'Who approves'),
+      h(
+        'p',
+        { key: 'w', style: { margin: 0, maxWidth: '80ch' } },
+        d.settings.on.length
+          ? cap(inEnvs(d.settings.on)) + ', another admin approves what you ask here. Elsewhere, it is written at once.'
+          : 'No environment needs an approval: what you ask here is written at once.',
+        ' What users ask always waits for an admin.',
+      ),
+      muted('It is the same choice as in IT operations: the environment of the VMs decides.', 'i'),
+      h('div', { key: 'l' }, h('a', { href: '#Operations/settings', style: { color: C.blue, fontWeight: 600 } }, 'Change it in IT operations, Settings')),
     ],
     { label: 'Settings' },
   );
@@ -435,7 +459,7 @@ function Settings({ d, accounts, call, reload, toast }) {
 
 // ---------- everyone
 
-function Requests({ d, me, admin, call, reload, toast }) {
+function Requests({ d, admin, call, reload, toast }) {
   const [open, setOpen] = React.useState('');
   const [why, setWhy] = React.useState('');
   const act = async (path, body, ok) => {
@@ -460,7 +484,7 @@ function Requests({ d, me, admin, call, reload, toast }) {
             { key: 'h', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 } },
             h('strong', { style: { fontFamily: MONO } }, r.num),
             h('strong', null, KIND[r.kind] + ': ' + r.plan),
-            pill(...(REQ[r.st] || ['in', r.st])),
+            pill(...state(r)),
             h('span', { style: { color: C.grey, fontSize: 14, marginLeft: 'auto' } }, (r.whoName || r.who) + ', ' + when(r.at)),
           ),
           r.kind !== 'fix' ? muted((r.cat.key ? r.cat.key + ': ' + r.cat.value + (r.cat.new ? ' (new)' : '') + ' · ' : '') + r.vms.map((v) => v.n).join(', '), 'v') : null,
@@ -471,11 +495,21 @@ function Requests({ d, me, admin, call, reload, toast }) {
             'div',
             { key: 'b', style: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' } },
             btn(open === r.id ? 'Hide the steps' : 'Show the ' + nOf(r.steps.length, 'step'), () => setOpen(open === r.id ? '' : r.id), { small: true }),
-            admin && r.st === 'wait' && r.who !== me
-              ? btn('Approve and write', () => act('/api/dr/requests/' + r.id + '/approve', undefined, 'Approved: writing in Prism Central.'), { small: true, primary: true })
+            r.canWrite
+              ? btn(
+                  r.mine ? 'Write it now' : 'Approve and write',
+                  () => act('/api/dr/requests/' + r.id + '/approve', undefined, r.mine ? 'Writing in Prism Central.' : 'Approved: writing in Prism Central.'),
+                  { small: true, primary: true },
+                )
               : null,
-            admin && r.st === 'wait' && r.who === me ? h('span', { style: { color: C.grey, fontSize: 14 } }, 'Another admin approves your request.') : null,
-            admin && r.st === 'wait'
+            r.st === 'wait' && r.on.length && admin && !r.canWrite
+              ? h(
+                  'span',
+                  { style: { color: C.grey, fontSize: 14 } },
+                  r.mine ? cap(inEnvs(r.on)) + ', another admin approves your request.' : 'The emergency account cannot approve ' + inEnvs(r.on) + ': sign in with your own account.',
+                )
+              : null,
+            admin && r.st === 'wait' && !r.mine
               ? [
                   h('input', {
                     key: 'i',
@@ -494,7 +528,7 @@ function Requests({ d, me, admin, call, reload, toast }) {
                 ]
               : null,
             admin && r.st === 'failed' ? btn('Write again, from the step that failed', () => act('/api/dr/requests/' + r.id + '/again', undefined, 'Writing again.'), { small: true }) : null,
-            r.who === me && r.st === 'wait' ? btn('Cancel my request', () => act('/api/dr/requests/' + r.id + '/cancel', undefined, 'Cancelled.'), { small: true }) : null,
+            r.mine && r.st === 'wait' ? btn('Cancel my request', () => act('/api/dr/requests/' + r.id + '/cancel', undefined, 'Cancelled.'), { small: true }) : null,
           ),
         ],
         { label: r.num },
@@ -610,8 +644,7 @@ function Ask({ d, start, call, reload, toast, close }) {
   });
   const look = async () => {
     try {
-      const r = await call('POST', '/api/dr/requests', { ...body(), dry: true });
-      setW({ ...w, step: 4, look: r.steps });
+      setW({ ...w, step: 4, look: await call('POST', '/api/dr/requests', { ...body(), dry: true }) });
     } catch (e) {
       toast(e.message);
     }
@@ -619,9 +652,11 @@ function Ask({ d, start, call, reload, toast, close }) {
   const send = async () => {
     try {
       const r = await call('POST', '/api/dr/requests', body());
-      toast(r.num + ' sent. An admin who is not you approves it; you will see it in the requests.');
+      toast(
+        r.st === 'wait' ? r.num + ' sent. ' + (d.admin ? 'Another admin' : 'An admin') + ' approves it; you will see it in the requests.' : r.num + ': IT Factory writes it. Each step shows here.',
+      );
       reload();
-      close();
+      close(true);
     } catch (e) {
       toast(e.message);
     }
@@ -798,13 +833,33 @@ function Ask({ d, start, call, reload, toast, close }) {
         'Why, for the business: what stops, for whom, if this application does not start on the other site',
         h('textarea', { rows: 4, value: w.why, onChange: (e) => set({ why: e.target.value }), style: { ...input({ padding: 10 }), minHeight: 110 } }),
       ),
-      muted('A recovery plan always waits for an admin who is not you. Then IT Factory writes every step in Prism Central, and you see each one in the requests.', 'm'),
+      muted(
+        (d.admin ? 'The check says whether another admin approves it: the environment of the VMs decides.' : 'An admin approves it.') +
+          ' Then IT Factory writes every step in Prism Central, and you see each one in the requests.',
+        'm',
+      ),
     ),
     // Check and send
     h(
       'div',
       { key: 4, style: { display: 'flex', flexDirection: 'column', gap: 12 } },
-      w.look ? [h('strong', { key: 't' }, 'IT Factory will write, after the approval:'), h('div', { key: 's' }, steps(w.look))] : muted('Check it first.', 'c'),
+      w.look
+        ? [
+            h('strong', { key: 't' }, w.look.now ? 'IT Factory will write:' : 'IT Factory will write, after the approval:'),
+            h('div', { key: 's' }, steps(w.look.steps)),
+            h(
+              'p',
+              { key: 'w', role: 'note', style: { margin: 0, padding: 12, borderRadius: 12, background: w.look.now ? C.soft : C.amberBg, color: w.look.now ? C.navy : C.amber } },
+              w.look.now
+                ? 'No approval is needed ' + inEnvs(w.look.envs) + ': it is written when you press the button.'
+                : !w.look.on.length
+                  ? 'An admin approves it.'
+                  : w.look.others.length
+                    ? cap(inEnvs(w.look.on)) + ', another admin approves: ' + words(w.look.others.slice(0, 3)) + (w.look.others.length > 3 ? ' or another one' : '') + '. You cannot.'
+                    : cap(inEnvs(w.look.on)) + ', another admin approves, and no other admin has signed in yet. Ask one to sign in once.',
+            ),
+          ]
+        : muted('Check it first.', 'c'),
     ),
   ];
   const can = [
@@ -857,14 +912,14 @@ function Ask({ d, start, call, reload, toast, close }) {
           ? btn('Next', () => setW({ ...w, step: w.step + 1 }), { primary: true, disabled: !can[w.step]() })
           : w.step === 3
             ? btn('Check', look, { primary: true, disabled: !can[3]() })
-            : btn('Send for approval', send, { primary: true, disabled: !w.look }),
+            : btn(w.look && w.look.now ? 'Write it in Prism Central' : 'Send for approval', send, { primary: true, disabled: !w.look || (w.look.on.length > 0 && !w.look.others.length) }),
       ),
     ],
     { label: 'Ask for a recovery plan', soft: true },
   );
 }
 
-export function DrView({ call, me, accounts, toast }) {
+export function DrView({ call, accounts, toast, onAnswered }) {
   const [d, setD] = React.useState(null);
   const [tab, setTab] = React.useState('');
   const [sel, setSel] = React.useState('');
@@ -877,6 +932,13 @@ export function DrView({ call, me, accounts, toast }) {
   React.useEffect(() => {
     reload();
   }, []);
+  const changed = () => (reload(), onAnswered()); // the number in the menu too
+  const writing = !!d && !d.err && d.mine.requests.some((r) => r.st === 'writing');
+  React.useEffect(() => {
+    if (!writing) return undefined;
+    const t = setInterval(reload, 4000); // the steps show as they are written
+    return () => clearInterval(t);
+  }, [writing]);
   if (!d) return h('p', { role: 'status', style: { color: C.grey } }, 'Reading the recovery plans…');
   if (d.err) return h('p', { role: 'alert' }, d.err);
   const tabs = d.admin
@@ -896,8 +958,8 @@ export function DrView({ call, me, accounts, toast }) {
   const out = async (ref, reason) => {
     try {
       const r = await call('POST', '/api/dr/out', { ref, reason });
-      toast(r.num + ': taken out of its recovery plan.');
-      reload();
+      toast(r.num + (r.st === 'wait' ? ' sent. Another admin approves it.' : ': taken out of its recovery plan.'));
+      changed();
     } catch (e) {
       toast(e.message);
     }
@@ -944,11 +1006,11 @@ export function DrView({ call, me, accounts, toast }) {
           'Nothing can be written yet: choose the account that writes, in Settings. It serves IT operations too.',
         )
       : null,
-    asking ? h(Ask, { key: 'ask', d, start: asking, call, reload, toast, close: () => setAsking(null) }) : null,
+    asking ? h(Ask, { key: 'ask', d, start: asking, call, reload: changed, toast, close: (sent) => (setAsking(null), sent && setTab('req')) }) : null,
     t === 'ov' ? h(Overview, { d, open }) : null,
     t === 'plans' ? h(Plans, { d, sel, open: setSel, call, reload, toast }) : null,
     t === 'pairs' ? h(Pairs, { d, call, reload, toast }) : null,
-    t === 'req' ? h(Requests, { d, me, admin: d.admin, call, reload, toast }) : null,
+    t === 'req' ? h(Requests, { d, admin: d.admin, call, reload: changed, toast }) : null,
     t === 'mine'
       ? [
           h(
