@@ -21,7 +21,7 @@ import ipaddress
 
 from sqlalchemy import select
 
-from . import approval, dr, itops, itopsplan, prism, security
+from . import approval, dr, itops, itopsplan, itopsvc, prism, security, vcenter
 from .core import Ctx, Stop, get_setting
 from .dr import n_of
 from .itopsplan import WHAT, Lab, Plan, finds, some, words
@@ -31,6 +31,7 @@ AHV = prism.NX["AHV"][0]
 OWN_BOXES = ("selfservicecontainer", "nutanixmanagementshare")  # Prism's own containers, whatever they hold
 MOST = 60  # deletes in one change
 ANYWAY = "Take it off the list anyway"
+KIND = WHAT | {"group": "port group"}  # in vCenter: never listed by unused(), offered by the Delete of a subnet
 NET_COLS = ("name", "cidr", "lo", "hi", "gw", "vlan", "who", "cloud", "groups", "person", "right", "envs", "els", "ranges", "aliases", "free", "stretch", "given", "recovers")
 
 
@@ -161,9 +162,47 @@ def _where(lab: Lab, row: Subnet, cards: dict) -> list[dict]:
             by = lab.by_name(e, "net", n["name"]) if e is not None else []
             why = (f"{n_of(len(here), 'VM')} {'uses' if len(here) == 1 else 'use'} it" if here else f"the recovery plan {plans[0]} maps it" if plans else
                    finds(by) if by else "IT operations changes AHV clusters only" if e is not None and e.kind != AHV else "")
-            out.append({"pc": pid, "pcName": lab.pcs[pid].name, "id": n["id"], "name": n["name"], "cl": e.id if e is not None else "", "clName": e.name if e is not None else n.get("clname") or "",
-                        "vms": sorted(here, key=str.lower)[:200], "why": why})
+            out.append({"what": "subnet", "on": f"Prism Central {lab.pcs[pid].name}", "pc": pid, "pcName": lab.pcs[pid].name, "id": n["id"], "name": n["name"],
+                        "cl": e.id if e is not None else "", "clName": e.name if e is not None else n.get("clname") or "", "vms": sorted(here, key=str.lower)[:200], "why": why})
     return sorted(out, key=lambda x: (x["pcName"].lower(), x["clName"].lower()))
+
+
+def _groups(lab: Lab, row: Subnet, cards: dict) -> list[dict]:
+    """The port groups with its VLAN in each vCenter that was read (2.5d). One on standard vSwitches is one place, with all its hosts."""
+    out = []
+    for vc in sorted((e for e in lab.w.els.values() if e.kind == "vCenter"), key=lambda e: e.name.lower()):
+        mine = {e.id for e in lab.w.els.values() if (e.meta or {}).get("vc") == vc.id}
+        for g in (get_setting(lab.s, vcenter.inv_key(vc), {}) or {}).get("pgs") or [] if row.vlan else []:
+            if str(g.get("vlan")) != row.vlan:
+                continue
+            here = sorted({n for (cid, name), ns in cards.items() if cid in mine and name == g["name"] for n in ns}, key=str.lower)
+            out.append({"what": "group", "pc": vc.id, "pcName": vc.name, "id": "|".join((g["kind"], g["sw"], g["name"])), "name": g["name"], "cl": "", "clName": f"{g['name']} on {g['sw']}",
+                        "on": f"vCenter {vc.name}, {g['kind']} switch, {n_of(len(g.get('hosts') or []), 'host')}", "vms": here[:200],
+                        "why": f"{n_of(len(here), 'VM')} {'uses' if len(here) == 1 else 'use'} it" if here else ""})
+    return out
+
+
+def _del_group(p: Plan, lab: Lab, vc: Element, i: str) -> tuple[str, str]:
+    """A port group goes, on every host that has it: refused while a VM or an address of a host uses it."""
+    kind, sw, name = (i.split("|", 2) + ["", ""])[:3]
+    inv = get_setting(lab.s, vcenter.inv_key(vc), {}) or {}
+    g = next((g for g in inv.get("pgs") or [] if (g["kind"], g["sw"], g["name"]) == (kind, sw, name)), None)
+    if g is None:
+        raise Stop(409, "This port group is not in the last reading of its vCenter any more.")
+    ids = {h["id"]: h.get("cluster", "") for h in inv.get("hosts") or [] if h["name"] in set(g.get("hosts") or [])}
+    cls = sorted({c for c in ids.values() if c})
+    p.envs |= {lab.env(e) for e in lab.w.els.values() if (at := vcenter.cluster_in(lab.s, e)) is not None and at[0].id == vc.id and at[2]["id"] in cls} or {approval.NONE}
+    got = p.ask_vc(vc, lambda v: {k: x for k, x in v.users(kind, name, int(g.get("vlan") or 0), sw).items() if k in ("vms", "vmks")})
+    if got is not None:
+        if got["vms"]:
+            p.bad(f"In {vc.name}, {n_of(len(got['vms']), 'VM')} {'has' if len(got['vms']) == 1 else 'have'} a card on {name}: {some(got['vms'])}.")
+        if got["vmks"]:
+            p.bad(f"In {vc.name}, the hosts have an address on {name}: {some(got['vmks'])}.")
+        if not got["vms"] and not got["vmks"]:
+            p.ok(f"In {vc.name}, nothing has a card on {name}")
+    p.step(f"Delete {name} in {vc.name}", f"VLAN {g.get('vlan') or 'none'}, on {sw} of {n_of(len(g.get('hosts') or []), 'host')}.", "groupgone", gate=True, pc="", vc=vc.id, what="group",
+           kind=kind, sw=sw, name=name, vlan=str(g.get("vlan") or 0), cls=cls, where=vc.name)
+    return name, vc.name
 
 
 def _num(a) -> int:
@@ -187,20 +226,15 @@ def places(c: Ctx, ids: list[str]) -> dict:
     """Where these subnets are: IT Factory, each cluster of each Prism Central, each port group of a vCenter: GET /api/itops/places."""
     lab = Lab(c)
     cards, rows = _cards(lab), []
-    from . import vcenter
-
     for row in sorted((x for x in lab.subnets if x.id in set(ids[:MOST])), key=lambda x: x.name.lower()):
-        there = _where(lab, row, cards)
+        there = _where(lab, row, cards) + _groups(lab, row, cards)
         vms = sorted({n for x in there for n in x["vms"]} | set(_users(lab, row)), key=str.lower)
-        groups = []
-        for vc in (e for e in lab.w.els.values() if e.kind == "vCenter"):
-            groups += [{"vc": vc.name, "name": g["name"]} for g in (get_setting(c.s, vcenter.inv_key(vc), {}) or {}).get("pgs") or [] if row.vlan and str(g.get("vlan")) == row.vlan]
         taken = list(c.s.scalars(select(IpAddress).where(IpAddress.subnet_id == row.id)))
-        rows.append({"id": row.id, "name": row.name, "cidr": row.cidr, "vlan": row.vlan, "vms": vms[:200], "nVms": len(vms), "places": there, "groups": groups[:50],
+        rows.append({"id": row.id, "name": row.name, "cidr": row.cidr, "vlan": row.vlan, "vms": vms[:200], "nVms": len(vms), "places": there[:200],
                      "ips": len(taken), "hand": sum(1 for x in taken if x.owner)})
     if not rows:
         raise Stop(404, "These subnets do not exist any more.")
-    return {"rows": rows, "acc": bool(itops.account(c.s))}
+    return {"rows": rows, "acc": bool(itops.account(c.s)), "accVc": bool(itopsvc.account(c.s))}
 
 
 # ---------- the change
@@ -216,9 +250,11 @@ def clean(c: Ctx, body: dict) -> Plan:
         raise Stop(400, f"{MOST} at a time: untick some, and delete them after.")
     one, names, where, fine, out = len(items) + len(nets) == 1, [], [], 0, 0
     fns = {"subnet": itopsplan._del_subnet, "container": itopsplan._del_box, "policy": itopsplan._del_policy, "protect": itopsplan._del_protect, "plan": itopsplan._del_plan,
-           "category": itopsplan._del_category}
+           "category": itopsplan._del_category, "group": _del_group}
     for it in items:
         pc, fn = lab.pcs.get(str(it.get("pc"))), fns.get(str(it.get("what")))
+        if it.get("what") == "group":
+            pc = next((e for e in lab.w.els.values() if e.id == str(it.get("pc")) and e.kind == "vCenter"), None)
         if pc is None or fn is None:
             raise Stop(400, "Choose what to delete.")
         q = Plan(lab, "delete")
@@ -231,17 +267,18 @@ def clean(c: Ctx, body: dict) -> Plan:
         if q.errors:
             if one:
                 for k, e in enumerate(sorted(q.errors, key=lambda x: "VM" not in x)):  # what uses it first
-                    p.bad((f"The {WHAT[it['what']]} {name} stays on {on}. " if not k else "") + e)
+                    p.bad((f"The {KIND[it['what']]} {name} stays on {on}. " if not k else "") + e)
             else:
-                p.warn(f"Left out, the {WHAT[it['what']]} {name} on {on}: {q.errors[0]}")
+                p.warn(f"Left out, the {KIND[it['what']]} {name} on {on}: {q.errors[0]}")
             out += 1
             continue
         fine += 1
         p.checks += q.checks if one else [[k, f"{name} on {on}: {t}"] for k, t in q.checks if k == "warn"]
         for st in q.steps:
-            p.steps.append(st | {"alone": True, "detail": f"{WHAT[it['what']].capitalize()}. {st['detail']}" if st["do"] == "delete" else st["detail"]})
+            p.steps.append(st | {"alone": True, "detail": f"{KIND[it['what']].capitalize()}. {st['detail']}" if st["do"] in ("delete", "groupgone") else st["detail"]})
         p.envs |= q.envs
-        p.pcs.append(pc.id)
+        if it["what"] != "group":
+            p.pcs.append(pc.id)
         names.append(name)
         where.append(on)
     if fine and not one:
@@ -259,7 +296,7 @@ def clean(c: Ctx, body: dict) -> Plan:
         p.title = "Delete"
         return p.end()
     what = {str(x.get("what")) for x in items} | ({"subnet"} if nets else set())
-    kinds = WHAT[next(iter(what))] if len(what) == 1 else "thing"
+    kinds = "subnet" if nets and what <= {"subnet", "group"} else KIND[next(iter(what))] if len(what) == 1 else "thing"
     many = len(dict.fromkeys(names))
     p.typed = names[0] if many == 1 else f"delete {many}"
     p.title = f"Delete the {kinds} {names[0]}" if many == 1 else f"Delete {n_of(many, kinds, kinds[:-1] + 'ies' if kinds.endswith('y') else '')}"
@@ -274,7 +311,8 @@ def _own(lab: Lab, p: Plan, i: str, going: set, anyway: bool) -> None:
     row = next((x for x in lab.subnets if x.id == i), None)
     if row is None:
         raise Stop(409, "This subnet is not in Network any more.")
-    there = _where(lab, row, _cards(lab))
+    cards = _cards(lab)
+    there = _where(lab, row, cards) + _groups(lab, row, cards)
     vms = sorted({n for x in there for n in x["vms"]} | set(_users(lab, row)), key=str.lower)
     if vms and not anyway:
         p.bad(f"{n_of(len(vms), 'VM')} {'uses' if len(vms) == 1 else 'use'} {row.name}: {some(vms)}. Move them first, or tick {ANYWAY}.")
@@ -287,7 +325,7 @@ def _own(lab: Lab, p: Plan, i: str, going: set, anyway: bool) -> None:
         p.warn(f"{n_of(n, 'address', 'addresses')} taken in {row.name} {'goes' if n == 1 else 'go'} with it.")
     stay = [x for x in there if (x["pc"], x["id"]) not in going]
     if stay:
-        p.note(f"{row.name} stays on {words(dict.fromkeys(x['clName'] or x['pcName'] for x in stay))} in Prism Central. A reading does not bring it back here.")
+        p.note(f"{row.name} stays on {words(dict.fromkeys(x['pcName'] if x['what'] == 'group' else x['clName'] or x['pcName'] for x in stay))}. A reading does not bring it back here.")
     said = [row.cidr, f"VLAN {row.vlan}" if row.vlan else "", f"with {n_of(n, 'address', 'addresses')} taken" if n else ""]
     p.step(f"Delete {row.name} in IT Factory", ", ".join(x for x in said if x) + ".", "netgone", pc="", what="net", id=row.id, name=row.name, where="IT Factory")
 

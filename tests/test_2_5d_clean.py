@@ -209,7 +209,7 @@ def test_a_subnet_that_vms_use_is_refused(nets, admin):
     assert "10 VMs use web: " in p["errors"][0] and "Take it off the list anyway" in p["errors"][0]
     assert admin.post("/api/itops/changes", json={"op": "clean", "net": [nets["web"]], "typed": "web"}).status_code == 409
     p = look(admin, net=[nets["web"]], anyway=True)
-    assert p["errors"] == [] and any("10 VMs keep running on web" in t for _k, t in p["checks"]) and any("stays on anna, blanchefleur and vortirgen in Prism Central" in t for _k, t in p["checks"])
+    assert p["errors"] == [] and any("10 VMs keep running on web" in t for _k, t in p["checks"]) and any("stays on anna, blanchefleur and vortirgen. A reading" in t for _k, t in p["checks"])
     assert go(admin, net=[nets["web"]], anyway=True, typed="web")["st"] == "done" and sql("select count(*) from subnet where name = 'web'") == [(0,)]
     place = {"what": "subnet", "pc": nets["pc-anna"], "id": u("net anna 141")}
     assert "4 VM cards are on prod-web" in look(admin, items=[place])["errors"][0]

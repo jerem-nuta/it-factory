@@ -227,9 +227,14 @@ def new_subnet(get, cluster: str, st: dict) -> dict:
         st.get("dns") or [],
         st.get("domain", ""),
         "Made by IT Factory, IT operations",
+        bool(st.get("ipam")),
     )
     if st.get("vs"):
         doc["virtualSwitchReference"] = st["vs"]
+    if st.get("ext"):  # 2.5d: VPCs reach the outside through it; NAT is on by itself when nothing is said
+        doc |= {"isExternal": True, "isNatEnabled": bool(st.get("nat"))}
+    if st.get("adv"):  # 2.5d: the network controller, or VLAN basic networking; else what this Prism Central has by default
+        doc["isAdvancedNetworking"] = st["adv"] == "controller"
     return make(get, "subnet", doc)
 
 
@@ -493,20 +498,33 @@ def remove_plan(get, uuid_: str, name: str) -> dict:
 # ---------- read for the checks
 
 
-def switches(get) -> list[dict]:
-    """The virtual switches of a Prism Central: [{"id", "name", "default", "clusters"}]."""
-    st, ans, _ = get("GET", "/api/networking/v4.0/config/virtual-switches?$page=0&$limit=100")
+def switches(get, clusters=()) -> list[dict]:
+    """The virtual switches of a Prism Central: [{"id", "name", "default", "clusters"}].
+
+    clusters (2.5d): the extIds that must have one. A cluster the list leaves out is asked alone, with the header X-Cluster-Id, which Nutanix
+    keeps for this list only (ntnx-networking-py-client 4.4.2, list_virtual_switches).
+    """
+    path = "/api/networking/v4.0/config/virtual-switches?$page=0&$limit=100"
+    st, ans, _ = get("GET", path)
     if st != 200:
         raise Refused(why(st, ans, "list the virtual switches"))
-    return [
-        {
-            "id": str(x.get("extId") or ""),
-            "name": str(x.get("name") or ""),
-            "default": bool(x.get("isDefault")),
-            "clusters": {str(k.get("extId") or "") for k in x.get("clusters") or [] if isinstance(k, dict)},
-        }
-        for x in ans.get("data") or []
-    ]
+
+    def rows(data, alone: str = "") -> list[dict]:
+        return [{"id": str(x.get("extId") or ""), "name": str(x.get("name") or ""), "default": bool(x.get("isDefault")),
+                 "clusters": {str(k.get("extId") or "") for k in x.get("clusters") or [] if isinstance(k, dict)} - {""} or ({alone} if alone else set())} for x in data or []]
+
+    out = rows(ans.get("data"))
+    for ext in clusters:
+        if any(ext in x["clusters"] for x in out):
+            continue
+        st, ans, _ = get("GET", path, None, {"X-Cluster-Id": ext})
+        for x in rows(ans.get("data"), ext) if st == 200 else []:
+            hit = next((y for y in out if y["id"] == x["id"]), None)
+            if hit is not None:
+                hit["clusters"] |= x["clusters"]
+            else:
+                out.append(x)
+    return out
 
 
 def domain_manager(get) -> str:

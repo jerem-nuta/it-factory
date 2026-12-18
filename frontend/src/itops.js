@@ -75,14 +75,14 @@ function Finish({ call, toast, done, op, body, look, word, missing, red, side, d
     }
   };
   if (!body) return missing ? card('Next', 'soft', muted(missing)) : null;
-  if (!p) return h(React.Fragment, null, look.busy ? card('Checked', 'soft', wait('Asking Prism Central what it has now…')) : null, look.err ? bad(look.err) : null);
+  if (!p) return h(React.Fragment, null, look.busy ? card('Checked', 'soft', wait('Asking the clusters what they have now…')) : null, look.err ? bad(look.err) : null);
   const stop = p.errors.length > 0,
     who = p.others.length ? p.others[0] + (p.others.length > 1 ? ' or ' + n_of(p.others.length - 1, 'other') : '') : '';
   const left = p.steps.length
     ? card('What IT Factory will write', '', h2('What IT Factory will write'), h(Steps, { rows: p.steps }))
     : stop
       ? null
-      : card('Nothing to write', 'soft', muted('Nothing to write: Prism Central has it already.'));
+      : card('Nothing to write', 'soft', muted('Nothing to write: it is there already.'));
   const right = h(
     React.Fragment,
     null,
@@ -135,7 +135,7 @@ function Finish({ call, toast, done, op, body, look, word, missing, red, side, d
 // ---------- 1. IT operations
 const FLOWS = [
   ['names', 'names', 'Same name on every cluster', 'The same VLAN or container has another name on each cluster: give it one.', ''],
-  ['subnet', 'net', 'New subnet', 'On the clusters you tick, with an address pool for each.', ''],
+  ['subnet', 'net', 'New subnet', 'A VLAN on the AHV and VMware clusters you tick, or a way out for VPCs.', ''],
   ['container', 'disk', 'New storage container', 'The same name and settings on several clusters.', ''],
   ['policy', 'shield', 'New security policy', 'A category, the VMs you pick and the rules.', 'Runs at once, in Monitor'],
   ['protect', 'copies', 'New protection policy', 'Copies on another site, and the recovery plan.', 'plan'],
@@ -508,7 +508,7 @@ function Names({ call, toast, done, boxes }) {
               ? 'No line is left as it is.'
               : 'Nothing found.',
         ),
-    muted('A port group of an ESXi cluster lives in vCenter, which IT Factory only reads: rename it there.'),
+    muted('A port group of an ESXi cluster lives in vCenter: rename it there.'),
     h(Finish, { call, toast, done, op: 'names', body, look, word: 'Rename ' + n_of(picks.length, 'subnet'), missing: d.nSubnets ? 'Tick the VLANs to rename.' : '' }),
     body ? muted('The old names are kept for 30 days: one click puts them back.') : null,
   );
@@ -670,133 +670,292 @@ function useLists(call) {
 const place = (c) => [c.kind.replace(' cluster', ''), c.place ? c.place.split(' · ').pop() : '', c.pcName].filter(Boolean).join(' · ');
 
 // ---------- 4. New subnet
+// Written again in 2.5d after Jerem's test of 18 December (20:40 to 20:45): the limit of the VLAN, the virtual switches listed as soon as the
+// page opens, one switch on every cluster in one click ("I need to add them in vs1"), the switches of vCenter (standard vSwitch and dvSwitch),
+// no range without IPAM, and the options for VPCs, as the window Create Subnet of Prism Central.
 const num = (ip) => ip.split('.').reduce((a, b) => a * 256 + Number(b), 0);
 const ipOf = (n) => [24, 16, 8, 0].map((k) => Math.floor(n / 2 ** k) % 256).join('.');
 const isIp = (t) => /^(\d{1,3}\.){3}\d{1,3}$/.test(t) && t.split('.').every((x) => Number(x) < 256);
 const rangeOf = (t) => {
   const m = /^((?:\d{1,3}\.){3}\d{1,3})\/(\d{1,2})$/.exec((t || '').trim());
-  if (!m || !isIp(m[1]) || Number(m[2]) < 8 || Number(m[2]) > 30) return null;
+  if (!m || !isIp(m[1]) || Number(m[2]) < 16 || Number(m[2]) > 30) return null;
   const n = 2 ** (32 - Number(m[2])),
     lo = Math.floor(num(m[1]) / n) * n;
   return { lo, hi: lo + n - 1, n, text: ipOf(lo) + '/' + m[2] };
 };
+const red = (t) => h('span', { role: 'alert', style: { color: C.redInk, fontWeight: 600 } }, t);
+const swName = (x) =>
+  x.kind === 'ahv'
+    ? x.name + (x.default ? ' (default)' : '')
+    : x.name + (x.kind === 'standard' ? ', standard vSwitch' : ', dvSwitch') + (x.on < x.of ? ', on ' + x.on + ' of ' + n_of(x.of, 'host') : '');
 
 function NewSubnet({ call, toast, done, demand }) {
   const { d, err } = useLists(call);
-  const [f, setF] = useState({ name: '', vlan: '', cidr: '', gw: '', ns: '', who: 'admins', ipam: true, stretched: true }),
+  const [sw, setSw] = useState(null), // the virtual switches of every cluster, asked as soon as the page opens
+    [swErr, setSwErr] = useState('');
+  const [f, setF] = useState({ name: '', vlan: '', cidr: '', gw: '', ns: '', who: 'admins', ipam: true, stretched: true, ext: false, nat: true, adv: '' }),
     [on, setOn] = useState({}),
     [pool, setPool] = useState({}),
     [vs, setVs] = useState({});
+  useEffect(() => {
+    call('GET', '/api/itops/switches')
+      .then(setSw)
+      .catch((e) => setSwErr(e.message));
+  }, [call]);
   const put = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
-  const r = rangeOf(f.cidr);
-  const cls = d ? d.clusters : [],
-    picked = cls.filter((c) => on[c.id]);
-  // the pools proposed: the range from its tenth address, shared between the clusters ticked
+  const ipam = f.ipam || f.ext,
+    r = rangeOf(f.cidr),
+    vlan = f.vlan === '' ? -1 : Number(f.vlan),
+    gwIn = isIp(f.gw.trim()) && r && num(f.gw.trim()) > r.lo && num(f.gw.trim()) < r.hi;
+  const of = (c) => (sw && sw.clusters[c.id]) || { switches: [], err: '' };
+  const rows = [
+    ...(d ? d.clusters.filter((c) => c.ahv) : []).map((c) => ({ id: c.id, name: c.name, env: c.env, ahv: true, at: place(c) })),
+    ...((sw && sw.vmware) || []).map((c) => ({
+      id: c.id,
+      name: c.name,
+      env: c.env,
+      ahv: false,
+      vc: c.vc,
+      at: [c.kind === 'VMware cluster' ? 'VMware' : 'ESXi on Nutanix', c.vcName && 'vCenter ' + c.vcName, c.hosts ? n_of(c.hosts, 'host') : ''].filter(Boolean).join(' · '),
+    })),
+  ];
+  const can = (c) => c.ahv || (!f.ext && !!c.vc && of(c).switches.length > 0);
+  const choice = (c) => vs[c.id] || (of(c).switches.find((x) => x.default) || of(c).switches[0] || { id: '' }).id;
+  const picked = rows.filter((c) => on[c.id] && can(c)),
+    ahv = picked.filter((c) => c.ahv);
+  // each switch name, with the clusters that have it: one click ticks them all
+  const all = new Map();
+  rows.forEach((c) => can(c) && of(c).switches.forEach((x) => (c.ahv || x.on === x.of) && all.set(x.name, [...(all.get(x.name) || []), [c, x]])));
+  const isAll = (list) => list.every(([c, x]) => on[c.id] && choice(c) === x.id);
+  const takeAll = (list) => {
+    const off = isAll(list);
+    setOn({ ...on, ...Object.fromEntries(list.map(([c]) => [c.id, !off])) });
+    if (!off) setVs({ ...vs, ...Object.fromEntries(list.map(([c, x]) => [c.id, x.id])) });
+  };
+  // the pools proposed: the range from its tenth address, shared between the AHV clusters ticked
   const proposed = (c) => {
     if (!r || r.n < 8) return ['', ''];
-    const from = r.lo + (r.n >= 32 ? 10 : 2),
+    const shared = f.stretched || f.ext,
+      from = r.lo + (r.n >= 32 ? 10 : 2),
       last = r.hi - 1,
-      each = Math.max(1, Math.floor((last - from + 1) / Math.max(1, f.stretched ? picked.length : 1))),
-      i = f.stretched
+      each = Math.max(1, Math.floor((last - from + 1) / Math.max(1, shared ? ahv.length : 1))),
+      i = shared
         ? Math.max(
             0,
-            picked.findIndex((x) => x.id === c.id),
+            ahv.findIndex((x) => x.id === c.id),
           )
         : 0;
     return [ipOf(from + i * each), ipOf(Math.min(last, from + (i + 1) * each - 1))];
   };
   const poolOf = (c) => pool[c.id] || proposed(c);
   const ns = d && d.dns.find((x) => x.name === f.ns);
-  const ready = f.name.trim() && /^\d+$/.test(f.vlan.trim()) && r && picked.length && (!f.ipam || isIp(f.gw.trim()));
-  const body = ready
-    ? {
+  const missing = [
+    f.name.trim() ? '' : 'the name',
+    vlan >= 0 && vlan <= 4094 ? '' : 'the VLAN',
+    r || (!ipam && !f.cidr.trim()) ? '' : 'the range',
+    gwIn || (!ipam && !f.gw.trim()) ? '' : 'the gateway',
+    picked.length ? '' : 'at least one cluster',
+  ].filter(Boolean);
+  const body = missing.length
+    ? null
+    : {
         name: f.name.trim(),
-        vlan: f.vlan.trim(),
-        cidr: r.text,
+        vlan: String(vlan),
+        cidr: r ? r.text : '',
         gw: f.gw.trim(),
-        ipam: f.ipam,
-        stretched: f.stretched,
+        ipam,
+        ext: f.ext,
+        nat: f.nat,
+        adv: f.adv,
+        stretched: f.stretched || f.ext,
         who: f.who,
-        dns: ns ? ns.servers : [],
-        domain: ns ? ns.name : '',
-        clusters: picked.map((c) => ({ cl: c.id, vs: vs[c.id] || '', from: poolOf(c)[0], to: poolOf(c)[1] })),
-      }
-    : null;
+        dns: ns && ipam && !f.ext ? ns.servers : [],
+        domain: ns && ipam && !f.ext ? ns.name : '',
+        clusters: picked.map((c) => ({ cl: c.id, vs: choice(c), ...(c.ahv && ipam ? { from: poolOf(c)[0].trim(), to: poolOf(c)[1].trim() } : {}) })),
+      };
   const look = useLook(call, 'subnet', body);
-  const sw = (look.p && look.p.switches) || {};
+  const usual = (x) => rangeOf(x) && ipOf(rangeOf(x).lo + 1); // the first address: the gateway proposed
+  const wrap = (...kids) => h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' } }, ...kids);
   return h(
     React.Fragment,
     null,
     crumbs('New subnet'),
-    head('New subnet', 'A VLAN network, created on each cluster you tick through its own Prism Central.'),
+    head('New subnet', 'A VLAN network, created on each cluster you tick: in its Prism Central, or as a port group in its vCenter.'),
     err ? bad(err) : null,
     card(
       'The subnet',
       '',
       h2('The subnet'),
-      h(
-        'div',
-        { style: { display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' } },
-        label('Name', text(f.name, put('name'))),
-        label('VLAN', text(f.vlan, put('vlan'), { mono: true }), '', 110),
+      wrap(
+        label('Name', text(f.name, put('name')), '', 300),
         label(
-          'Range',
-          text(f.cidr, (v) => setF((x) => ({ ...x, cidr: v, gw: rangeOf(v) && (!x.gw || (rangeOf(x.cidr) && x.gw === ipOf(rangeOf(x.cidr).lo + 1))) ? ipOf(rangeOf(v).lo + 1) : x.gw })), {
-            mono: true,
-            ph: '10.68.45.0/25',
-          }),
+          'VLAN',
+          text(f.vlan, (v) => put('vlan')(v.replace(/\D/g, '').slice(0, 4)), { mono: true }),
+          vlan > 4094 ? red('4094 at most') : vlan === 0 ? 'No tag: the native VLAN' : '1 to 4094',
+          180,
         ),
-        label('Gateway', text(f.gw, put('gw'), { mono: true })),
+        h('span', { style: { flex: '3 1 200px' } }),
       ),
-      h(
-        'div',
-        { style: { display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' } },
-        label('DNS', pick(f.ns, put('ns'), [['', 'No DNS servers'], ...((d && d.dns) || []).map((x) => [x.name, x.name + ': ' + x.servers.join(', ')])]), 'From Administration, DNS', 300),
-        label('Who sees it in Network', pick(f.who, put('who'), [['admins', 'The admins only'], ['all', 'Everyone'], ...((d && d.teams) || []).map((t) => [t.id, 'The team ' + t.name])]), '', 300),
+      wrap(
+        radio('ip', 'The cluster gives the addresses (IPAM)', 'It needs a range and a gateway, with a pool on each cluster or none.', ipam, () => put('ipam')(true)),
+        f.ext ? null : radio('ip', 'No IPAM', 'A name and a VLAN are enough. The addresses are set in each VM, or come from your DHCP server.', !ipam, () => put('ipam')(false)),
       ),
-      h(
-        'div',
-        { style: { display: 'flex', flexWrap: 'wrap', gap: 12 } },
-        radio('ip', 'Each cluster gives the addresses', 'From its own pool, below.', f.ipam, () => put('ipam')(true)),
-        radio('ip', 'The addresses are set in each VM', 'A VLAN network with no pool.', !f.ipam, () => put('ipam')(false)),
+      wrap(
+        label(
+          ipam ? 'Range' : 'Range, if you want',
+          text(f.cidr, (v) => setF((x) => ({ ...x, cidr: v, gw: ipam && usual(v) && (!x.gw || x.gw === usual(x.cidr)) ? usual(v) : x.gw })), { mono: true, ph: 'Example: 10.68.45.0/25' }),
+          r
+            ? (f.cidr.trim() === r.text ? '' : 'This is ' + r.text + ': ') + ipOf(r.lo + 1) + ' to ' + ipOf(r.hi - 1)
+            : f.cidr.trim()
+              ? red('An address and its size, from /16 to /30')
+              : ipam
+                ? 'An address and its size, from /16 to /30'
+                : 'Network then follows its addresses',
+          260,
+        ),
+        label(ipam ? 'Gateway' : 'Gateway, if you want', text(f.gw, put('gw'), { mono: true }), f.gw.trim() && !gwIn ? red(r ? 'An address inside the range' : 'It needs the range') : '', 200),
+        ipam && !f.ext
+          ? label('DNS', pick(f.ns, put('ns'), [['', 'No DNS servers'], ...((d && d.dns) || []).map((x) => [x.name, x.name + ': ' + x.servers.join(', ')])]), 'From Administration, DNS', 260)
+          : null,
+        r && !f.ext
+          ? label('Who sees it in Network', pick(f.who, put('who'), [['admins', 'The admins only'], ['all', 'Everyone'], ...((d && d.teams) || []).map((x) => [x.id, 'The team ' + x.name])]), '', 220)
+          : null,
       ),
-      f.ipam ? tick('Stretched: the VLAN is the same network on every cluster ticked', f.stretched, put('stretched'), 'Their pools must then not overlap.') : null,
+      ipam && !f.ext ? tick('Stretched: the VLAN is the same network on every cluster ticked', f.stretched, put('stretched'), 'Their pools must then not overlap.') : null,
+    ),
+    card(
+      'VPCs and who manages the VLAN',
+      '',
+      h2('VPCs, and who manages the VLAN'),
+      tick(
+        'External connectivity for VPCs',
+        f.ext,
+        (v) => setF((x) => ({ ...x, ext: v, adv: v && x.adv === 'basic' ? '' : x.adv })),
+        'The VPCs of Flow Virtual Networking go out by this subnet. It needs a range, a gateway and a pool. AHV clusters only.',
+      ),
+      f.ext
+        ? wrap(
+            radio('nat', 'With NAT', 'The VMs go out with an address of this subnet. A floating IP lets others reach them.', f.nat, () => put('nat')(true)),
+            radio('nat', 'Without NAT (routed)', 'The VMs keep their own addresses: your network must have a route to them.', !f.nat, () => put('nat')(false)),
+          )
+        : null,
+      wrap(
+        label(
+          'The VLAN is managed by',
+          pick(f.adv, put('adv'), [['', 'What Prism Central does by default'], ...(f.ext ? [] : [['basic', 'AHV: VLAN basic networking']]), ['controller', 'The network controller']]),
+          'VLAN Basic Networking in the advanced settings of Prism Central',
+          360,
+        ),
+        h('span', { style: { flex: '1 1 200px' } }),
+      ),
     ),
     card(
       'Where',
       '',
       h2('Where'),
-      d
+      swErr ? bad('The virtual switches could not be read: ' + swErr) : null,
+      all.size
+        ? h(
+            'div',
+            { role: 'group', 'aria-label': 'One switch on every cluster that has it', style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
+            h('span', { style: { color: C.muted, marginRight: 4 } }, 'In one click:'),
+            [...all].map(([name, list]) =>
+              h(
+                'button',
+                {
+                  key: name,
+                  type: 'button',
+                  'aria-pressed': isAll(list),
+                  onClick: () => takeAll(list),
+                  style: {
+                    minHeight: 40,
+                    padding: '0 14px',
+                    borderRadius: 999,
+                    border: '1px solid ' + (isAll(list) ? C.btn : C.field),
+                    background: isAll(list) ? C.btn : '#fff',
+                    color: isAll(list) ? '#fff' : C.ink,
+                    font: 'inherit',
+                    fontSize: 15,
+                    cursor: 'pointer',
+                  },
+                },
+                h('b', { style: { fontWeight: 650 } }, name),
+                ' on ' + n_of(list.length, 'cluster'),
+              ),
+            ),
+          )
+        : null,
+      d && (rows.length || sw || swErr)
         ? table(
             'Clusters',
             [
               ['', 5],
-              ['Cluster', 24],
-              ['Virtual switch', 15],
-              ['Pool, from', 18],
-              ['to', 18],
-              ['Environment', 20],
+              ['Cluster', ipam ? 27 : 42],
+              ['Virtual switch', ipam ? 26 : 37],
+              ...(ipam
+                ? [
+                    ['Pool, from', 14],
+                    ['to', 14],
+                  ]
+                : []),
+              ['Environment', ipam ? 14 : 16],
             ],
-            cls.map((c) => ({
-              key: c.id,
-              name: 1,
-              cells: [
-                box(on[c.id], (v) => setOn({ ...on, [c.id]: v }), 'Create on ' + c.name, !c.ahv),
-                h(React.Fragment, null, c.name, sub(place(c))),
-                on[c.id]
-                  ? pick(vs[c.id] || '', (v) => setVs({ ...vs, [c.id]: v }), [['', 'Default'], ...(sw[c.id] || []).map((x) => [x.id, x.name])], {
-                      aria: 'Virtual switch on ' + c.name,
-                      small: true,
-                    })
-                  : '–',
-                on[c.id] && f.ipam ? text(poolOf(c)[0], (v) => setPool({ ...pool, [c.id]: [v, poolOf(c)[1]] }), { aria: 'First address on ' + c.name, small: true, mono: true }) : '–',
-                on[c.id] && f.ipam ? text(poolOf(c)[1], (v) => setPool({ ...pool, [c.id]: [poolOf(c)[0], v] }), { aria: 'Last address on ' + c.name, small: true, mono: true }) : '–',
-                c.ahv ? chip(c.env) : h('span', { style: { color: C.muted } }, 'Its port groups are made in vCenter'),
-              ],
-            })),
-            860,
+            rows.map((c) => {
+              const s = of(c),
+                tick1 = (v) => setOn({ ...on, [c.id]: v });
+              const why = c.ahv ? s.err : !c.vc ? 'Its vCenter was not read yet: Components, its vCenter, Read now.' : f.ext ? 'Not for VPCs' : s.err;
+              return {
+                key: c.id,
+                name: 1,
+                cells: [
+                  box(on[c.id] && can(c), tick1, 'Create on ' + c.name, !can(c)),
+                  h(React.Fragment, null, c.name, sub(c.at)),
+                  h(
+                    React.Fragment,
+                    null,
+                    s.switches.length && can(c)
+                      ? pick(
+                          choice(c),
+                          (v) => {
+                            setVs({ ...vs, [c.id]: v });
+                            tick1(true);
+                          },
+                          s.switches.map((x) => [x.id, swName(x)]),
+                          { aria: 'Virtual switch on ' + c.name, small: true },
+                        )
+                      : !sw && !swErr
+                        ? h('span', { style: { color: C.muted } }, 'Reading…')
+                        : null,
+                    why ? sub(why) : null,
+                  ),
+                  ...(ipam
+                    ? [0, 1].map((k) =>
+                        on[c.id] && c.ahv
+                          ? text(poolOf(c)[k], (v) => setPool({ ...pool, [c.id]: k ? [poolOf(c)[0], v] : [v, poolOf(c)[1]] }), {
+                              aria: (k ? 'Last address on ' : 'First address on ') + c.name,
+                              small: true,
+                              mono: true,
+                            })
+                          : h('span', { style: { color: C.muted } }, c.ahv || k ? '–' : 'vCenter gives no address'),
+                      )
+                    : []),
+                  chip(c.env),
+                ],
+              };
+            }),
+            ipam ? 920 : 680,
           )
         : wait(),
+      ipam && ahv.length && !f.ext ? muted('No pool: empty its two fields. An address is then given by hand, VM by VM.', 14) : null,
+      picked.some((c) => !c.ahv) && sw && !sw.accVc
+        ? h(
+            'p',
+            { role: 'status', style: { margin: 0, padding: '12px 14px', borderRadius: 12, background: C.amberBg, color: C.amber, fontSize: 15 } },
+            'Choose first the account that writes in vCenter: ',
+            h('a', { href: '#Operations/settings', style: { color: C.amber, fontWeight: 650 } }, 'Settings of IT operations'),
+            '.',
+          )
+        : null,
     ),
     h(Finish, {
       call,
@@ -807,9 +966,8 @@ function NewSubnet({ call, toast, done, demand }) {
       look,
       demand,
       word: 'Create on ' + n_of(picked.length, 'cluster'),
-      missing: 'Give the name, the VLAN, the range and the gateway, then tick the clusters.',
+      missing: 'Still missing: ' + words(missing) + '.',
     }),
-    body ? muted(f.name.trim() + ' is then added to Network.') : null,
   );
 }
 
@@ -1963,7 +2121,9 @@ function GoneNets({ call, toast, done, ids }) {
   }, [call, ids]);
   const rows = d ? d.rows : [];
   const net = rows.filter((r) => on['own|' + r.id] && (!r.nVms || any)).map((r) => r.id),
-    items = rows.flatMap((r) => r.places.filter((p) => !p.why && on[p.pc + '|' + p.id]).map((p) => ({ what: 'subnet', pc: p.pc, id: p.id })));
+    key = (p) => p.what + '|' + p.pc + '|' + p.id,
+    may = (p) => !p.why && (p.what === 'group' ? d.accVc : d.acc), // a port group goes with the account that writes in vCenter
+    items = rows.flatMap((r) => r.places.filter((p) => may(p) && on[key(p)]).map((p) => ({ what: p.what, pc: p.pc, id: p.id })));
   const body = net.length || items.length ? { items, net, anyway: any } : null;
   const look = useLook(call, 'clean', body);
   const title = rows.length === 1 ? 'Delete ' + rows[0].name : 'Delete ' + n_of(rows.length, 'subnet');
@@ -1975,22 +2135,24 @@ function GoneNets({ call, toast, done, ids }) {
     h('b', { 'aria-current': 'page', style: { fontWeight: 600 } }, d ? title : 'Delete'),
   );
   if (!d) return h(React.Fragment, null, back, err ? bad(err) : wait('Looking where they are…'));
-  const line = (key, t, hint, why, ok) =>
+  const has = (what) => rows.some((r) => r.places.some((p) => p.what === what)),
+    noAcc = [!d.acc && has('subnet') && 'Prism Central', !d.accVc && has('group') && 'vCenter'].filter(Boolean);
+  const line = (k, t, hint, why, ok) =>
     h(
       'label',
       {
-        key,
+        key: k,
         style: {
           display: 'flex',
           gap: 12,
           alignItems: 'flex-start',
           padding: '12px 14px',
-          border: '1px solid ' + (on[key] && ok ? C.blueLine : C.line),
+          border: '1px solid ' + (on[k] && ok ? C.blueLine : C.line),
           borderRadius: 12,
           background: ok ? '#fff' : C.tint,
         },
       },
-      box(on[key] && ok, (v) => setOn({ ...on, [key]: v }), t, !ok),
+      box(on[k] && ok, (v) => setOn({ ...on, [k]: v }), t, !ok),
       h('span', { style: { flex: 1, minWidth: 0 } }, h('b', null, t), sub(hint)),
       why ? chip(why, 'bad') : chip('Nothing uses it', 'ok'),
     );
@@ -1999,17 +2161,17 @@ function GoneNets({ call, toast, done, ids }) {
     null,
     back,
     head(title, 'Choose where. Nothing is deleted where a VM still uses it.'),
-    d.acc
-      ? null
-      : card(
+    noAcc.length
+      ? card(
           'The account that writes',
           'amber',
           row(
             16,
-            h('p', { style: { margin: 0, flex: '1 1 420px' } }, 'To delete in Prism Central too, choose the account that writes first. In IT Factory it works without it.'),
+            h('p', { style: { margin: 0, flex: '1 1 420px' } }, 'To delete in ' + noAcc.join(' and in ') + ' too, choose the account that writes there first. In IT Factory it works without it.'),
             btn('Open Settings', () => open('settings')),
           ),
-        ),
+        )
+      : null,
     rows.map((r) =>
       card(
         r.name,
@@ -2033,12 +2195,9 @@ function GoneNets({ call, toast, done, ids }) {
             r.nVms && !any ? n_of(r.nVms, 'VM') + (r.nVms === 1 ? ' uses it' : ' use it') : r.nVms ? 'Its VMs stay' : '',
             !r.nVms || any,
           ),
-          r.places.map((p) =>
-            line(p.pc + '|' + p.id, p.clName || 'A cluster not in Components', 'Prism Central ' + p.pcName + (p.name === r.name ? '' : ', under the name ' + p.name), p.why, !p.why && d.acc),
-          ),
+          r.places.map((p) => line(key(p), p.clName || 'A cluster not in Components', p.on + (p.what === 'group' || p.name === r.name ? '' : ', under the name ' + p.name), p.why, may(p))),
         ),
-        r.places.length ? null : muted('No Prism Central has it.', 14),
-        r.groups.length ? muted('In vCenter too: ' + words(r.groups.map((g) => g.name + ' on ' + g.vc)) + '. IT Factory only reads vCenter: delete it there.', 14) : null,
+        r.places.length ? null : muted('No Prism Central and no vCenter has it.', 14),
       ),
     ),
     rows.some((r) => r.nVms) ? tick('Take it off the list anyway', any, setAny, 'In IT Factory only: its VMs keep running, and IT Factory does not follow their addresses there any more.') : null,
@@ -2359,9 +2518,11 @@ const ASKS = [
 ];
 function Settings({ call, toast, done, d, accounts }) {
   const [acc, setAcc] = useState(d.acc),
+    [accVc, setAccVc] = useState(d.accVc),
     [ap, setAp] = useState(d.approve),
     [ask, setAsk] = useState(d.ask),
     [rows, setRows] = useState(null),
+    [vcRows, setVcRows] = useState(null),
     [busy, setBusy] = useState(''),
     [err, setErr] = useState('');
   const [cls, setCls] = useState([]);
@@ -2382,11 +2543,21 @@ function Settings({ call, toast, done, d, accounts }) {
     }
     setBusy('');
   };
+  const testVc = async () => {
+    setBusy('vc');
+    setVcRows(null);
+    try {
+      setVcRows((await call('POST', '/api/itops/settings/test', { acc: accVc, vc: true })).rows);
+    } catch (e) {
+      setErr(e.message);
+    }
+    setBusy('');
+  };
   const save = async () => {
     setBusy('save');
     setErr('');
     try {
-      const x = await call('PUT', '/api/itops/settings', { acc, approve: ap, ask });
+      const x = await call('PUT', '/api/itops/settings', { acc, accVc, approve: ap, ask });
       done(x);
       toast(x.change ? 'Saved. Turning the approval off waits for another admin' : 'Saved');
       open('');
@@ -2399,7 +2570,7 @@ function Settings({ call, toast, done, d, accounts }) {
     React.Fragment,
     null,
     crumbs('Settings'),
-    head('Settings of IT operations', 'Where another admin approves, and the account that writes in Prism Central.'),
+    head('Settings of IT operations', 'Where another admin approves, and the accounts that write in Prism Central and in vCenter.'),
     card(
       'Approval by another admin',
       '',
@@ -2506,6 +2677,28 @@ function Settings({ call, toast, done, d, accounts }) {
           })
         : null,
     ),
+    d.vcs
+      ? card(
+          'The account that writes in vCenter',
+          '',
+          h2('The account that writes in vCenter'),
+          h(
+            'div',
+            { style: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' } },
+            h('div', { style: { flex: '0 1 420px' } }, label('Vault account for vCenter', pick(accVc, setAccVc, [['', 'None: vCenter is only read'], ...accounts.map((a) => [a.id, a.name])]))),
+            btn(busy === 'vc' ? 'Trying…' : 'Test it', testVc, { off: !!busy || !accVc, aria: 'Test the account of vCenter' }),
+          ),
+          muted('For New subnet and Delete: the port groups. The readings keep their own read-only account. It needs three privileges, on the whole vCenter:'),
+          h(Checks, {
+            rows: [
+              ['info', 'Host, Configuration, Network configuration: a standard vSwitch'],
+              ['info', 'dvPort group, Create: a dvSwitch'],
+              ['info', 'dvPort group, Delete: a dvSwitch'],
+            ],
+          }),
+          vcRows ? h(Checks, { rows: vcRows.length ? vcRows.map((r) => [r.ok ? 'ok' : 'bad', r.pc + ': ' + r.said]) : [['warn', 'No vCenter has an address in Components.']] }) : null,
+        )
+      : null,
     card(
       'What people may ask for',
       '',
@@ -2630,12 +2823,12 @@ export function ItopsView({ call, toast, set, accounts }) {
   return wrap(
     head(
       'IT operations',
-      'Create, rename and delete in your Prism Centrals. Each change is checked first, written step by step, and kept in Activity.',
+      'Create, rename and delete in your Prism Centrals, and port groups in your vCenters. Each change is checked first, written step by step, and kept in Activity.',
       h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 } },
         btn('Settings', () => open('settings')),
-        d.accName ? muted('Writes with ' + d.accName + ', from the vault', 14) : null,
+        d.accName ? muted('Writes with ' + d.accName + (d.accVcName ? ', and ' + d.accVcName + ' in vCenter' : ''), 14) : null,
       ),
     ),
     tabs(

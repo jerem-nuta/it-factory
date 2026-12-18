@@ -228,6 +228,17 @@ class Plan:
             self.bad(f"{pc.name} does not answer. {web.why(e)}")
         return None
 
+    def ask_vc(self, vc: Element, fn):
+        """The same of a vCenter, with the account that writes in it (2.5d)."""
+        from . import itopsvc
+
+        try:
+            with itopsvc.session(self.lab.s, vc.id) as v:
+                return fn(v)
+        except (Refused, web.Refused) as e:
+            self.bad(str(e))
+        return None
+
     def end(self) -> "Plan":
         """Once every step is there: does its environment need another admin?"""
         need = approval.needs(self.lab.s, self.envs)
@@ -613,129 +624,7 @@ def ctrmove(c: Ctx, body: dict) -> Plan:
 # ---------- 3. New subnet
 
 
-def subnet(c: Ctx, body: dict) -> Plan:
-    """A VLAN network on the clusters ticked, each with its own pool, then in Network."""
-    lab = Lab(c)
-    p = Plan(lab, "subnet")
-    name, vlan, cidr, gw = (str(body.get(k) or "").strip() for k in ("name", "vlan", "cidr", "gw"))
-    if not NET_NAME.match(name) or len(name) > 40:
-        raise Stop(400, "A name of 1 to 40 letters, digits, spaces, dots, dashes or underscores.")
-    if not vlan.isdigit() or not 1 <= int(vlan) <= 4094:
-        raise Stop(400, "A VLAN from 1 to 4094.")
-    try:
-        n = ipaddress.ip_network(cidr)
-        if n.version != 4 or not 16 <= n.prefixlen <= 30:  # the sizes Network takes
-            raise ValueError
-    except ValueError:
-        raise Stop(400, "A range such as 10.68.45.0/25 (its first address, and its size from /16 to /30).") from None
-    inside = lambda a: ipaddress.ip_address(a) in n and int(n.network_address) < int(ipaddress.ip_address(a)) < int(n.broadcast_address)  # noqa: E731
-
-    def addr(text, what):
-        try:
-            if not inside(str(text).strip()):
-                raise ValueError
-            return str(ipaddress.ip_address(str(text).strip()))
-        except ValueError:
-            raise Stop(400, f"{what} must be an address of {cidr}.") from None
-
-    if gw:
-        gw = addr(gw, "The gateway")
-    ipam = bool(body.get("ipam", True))
-    if ipam and not gw:
-        raise Stop(400, "Give the gateway: the clusters give it to the VMs with their address.")
-    picked = body.get("clusters") or []
-    if not picked:
-        raise Stop(400, "Tick at least one cluster.")
-    dns = [d for d in (str(x).strip() for x in body.get("dns") or []) if d][:4]
-    for d in dns:
-        try:
-            ipaddress.IPv4Address(d)
-        except ValueError:
-            raise Stop(400, f"{d} is not the address of a DNS server.") from None
-    over = next((x for x in lab.subnets if x.cidr != cidr and x.lo <= int(n.broadcast_address) and x.hi >= int(n.network_address)), None)
-    if over is not None:
-        p.bad(f"{cidr} overlaps {over.name} ({over.cidr}) in Network.")
-    same = next((x for x in lab.subnets if x.cidr == cidr), None)
-    if same is not None and same.vlan and same.vlan != vlan:
-        p.bad(f"Network has {cidr} ({same.name}) on VLAN {same.vlan}, not {vlan}.")
-    pools, done = [], []
-    for x in picked[:20]:
-        e = lab.cluster(str(x.get("cl") or ""))
-        pc = lab.pc_of(e)
-        pool = None
-        if ipam:
-            a, b = addr(x.get("from"), f"The first address of the pool of {e.name}"), addr(x.get("to"), f"The last address of the pool of {e.name}")
-            lo, hi = int(ipaddress.ip_address(a)), int(ipaddress.ip_address(b))
-            if lo > hi:
-                raise Stop(400, f"The pool of {e.name} ends before it begins.")
-            if gw and lo <= int(ipaddress.ip_address(gw)) <= hi:
-                raise Stop(400, f"The gateway is inside the pool of {e.name}.")
-            clash = next((m for q, r, m in pools if lo <= r and hi >= q), "")
-            if clash and body.get("stretched", True):
-                raise Stop(400, f"The pools of {clash} and {e.name} overlap: on the same VLAN, two VMs would get the same address.")
-            pools.append((lo, hi, e.name))
-            pool = [a, b]
-        p.envs.add(lab.env(e))
-        p.pcs.append(pc.id)
-        vs = str(x.get("vs") or "")
-        p.step(
-            f"Create {name} on {e.name}",
-            f"VLAN {vlan}, {cidr}" + (f", gateway {gw}" if gw else "") + (f", pool {pool[0]} to {pool[1]}" if pool else ", no pool: the addresses are set in each VM"),
-            "subnet",
-            pc=pc.id,
-            clExt=e.meta["ext"],
-            clName=e.name,
-            name=name,
-            vlan=vlan,
-            cidr=cidr,
-            gw=gw,
-            pool=pool,
-            dns=dns if ipam else [],
-            domain=str(body.get("domain") or "").strip()[:120] if ipam else "",
-            vs=vs,
-        )
-        done.append({"cl": e.id, "name": e.name, "pool": pool})
-
-        def look(get, e=e, vs=vs):
-            hit = [h for h in prismwrite.find(get, "subnet", f"networkId eq {int(vlan)}", clusterReference=e.meta["ext"]) if str(h.get("subnetType") or "VLAN").upper() == "VLAN"]
-            if hit:
-                p.bad(f"VLAN {vlan} is already on {e.name}, as {hit[0].get('name')}. Same name on every cluster can rename it.")
-            sw = [h for h in prismwrite.switches(get) if e.meta["ext"] in h["clusters"]]
-            p.more.setdefault("switches", {})[e.id] = [{"id": h["id"], "name": h["name"], "default": h["default"]} for h in sw]
-            if vs and vs not in {h["id"] for h in sw}:
-                p.bad(f"The virtual switch chosen is not on {e.name}.")
-            return not hit
-
-        if p.ask(pc, look):
-            p.ok(f"VLAN {vlan} is free on {e.name}")
-    who = str(body.get("who") or "admins")
-    if who not in ("all", "admins") and who not in lab.w.teams:
-        raise Stop(400, "Choose who sees it in Network.")
-    groups = []
-    if who in lab.w.teams:
-        from .tables import Team
-
-        groups = list(lab.s.get(Team, who).groups or [])
-    p.step(
-        "Add it to Network" if same is None else f"Complete {same.name} in Network",
-        f"{name}, {cidr}, with the clusters above" if same is None else "The clusters above, their name and their pool",
-        "network",
-        pc=p.pcs[0],
-        name=name,
-        vlan=vlan,
-        cidr=cidr,
-        gw=gw,
-        who="all" if who == "all" else "group",
-        groups=groups,
-        clusters=done,
-    )
-    if same is None and over is None:
-        p.ok(f"{cidr} overlaps no subnet of Network")
-    if len(pools) > 1 and body.get("stretched", True):
-        p.ok("The pools do not overlap")
-    p.warn(f"VLAN {vlan} must also be allowed on the switch ports of {words(x['name'] for x in done)}: IT Factory does not change the switches.")
-    p.title, p.place = f"Create the subnet {name}", words(x["name"] for x in done)
-    return p.end()
+# New subnet is in itopsnet.py (2.5d)
 
 
 # ---------- 4. New storage container
@@ -1677,6 +1566,11 @@ def again(c: Ctx, body: dict) -> Plan:
         if k["what"] == "net":  # 2.5d: a subnet of IT Factory's own Network, with its addresses
             p.step(f"Put {k['name']} back in IT Factory", "With its settings and the addresses taken in it.", "again", pc="", what="net", doc=k["doc"], name=k["name"])
             continue
+        if k["what"] == "group":  # 2.5d: a port group of a vCenter
+            if lab.w.els.get(k["pc"]) is None:
+                raise Stop(409, "Its vCenter is not in Components any more.")
+            p.step(f"Create {k['name']} again in {k['where']}", f"On {k['doc']['sw']}, with its VLAN.", "again", pc="", vc=k["pc"], what="group", doc=k["doc"], name=k["name"])
+            continue
         pc = lab.pcs.get(k["pc"])
         if pc is None:
             raise Stop(409, "Its Prism Central is not in Components any more.")
@@ -1710,7 +1604,6 @@ def off(c: Ctx, envs: list[str]) -> Plan:
 OPS = {
     "names": names,
     "ctrmove": ctrmove,
-    "subnet": subnet,
     "container": container,
     "policy": policy,
     "protect": protect,
@@ -1724,14 +1617,13 @@ OPS = {
 
 def plan(c: Ctx, op: str, body: dict) -> Plan:
     """The plan of an operation."""
-    from . import itopsclean
+    from . import itopsclean, itopsnet  # they plan with this file
 
-    if op == "clean":
-        OPS["clean"] = itopsclean.clean
-    if op not in OPS:
+    ops = OPS | {"clean": itopsclean.clean, "subnet": itopsnet.subnet}
+    if op not in ops:
         raise Stop(404, "This operation does not exist.")
     try:
-        return OPS[op](c, body)
+        return ops[op](c, body)
     except (TypeError, ValueError, AttributeError) as e:
         raise Stop(400, "IT Factory does not understand what was sent.") from e
 

@@ -200,7 +200,7 @@ SUB = {"name": "shop", "vlan": "146", "cidr": "10.68.46.0/24", "gw": "10.68.46.1
 def test_a_new_subnet_on_two_clusters_then_in_network(admin, ops):
     cls = [{"cl": ops.ids["anna"], "from": "10.68.46.10", "to": "10.68.46.59", "vs": u("vs1 anna")}, {"cl": ops.ids["vortirgen"], "from": "10.68.46.60", "to": "10.68.46.109"}]
     p = look(admin, "subnet", **SUB, clusters=cls)
-    assert p["errors"] == [] and len(p["steps"]) == 3 and [s["name"] for s in p["switches"][ops.ids["anna"]]] == ["vs0", "vs1"]
+    assert p["errors"] == [] and len(p["steps"]) == 3 and [s["name"] for s in admin.get("/api/itops/switches").json()["clusters"][ops.ids["anna"]]["switches"]] == ["vs0", "vs1"]
     x = go(admin, "subnet", **SUB, clusters=cls)
     assert x["st"] == "done", x["steps"]
     made = ops.a.named("subnets", "shop")
@@ -213,11 +213,11 @@ def test_a_new_subnet_on_two_clusters_then_in_network(admin, ops):
 def test_a_subnet_that_cannot_be_is_refused(admin, ops):
     one = [{"cl": ops.ids["anna"], "from": "10.68.46.10", "to": "10.68.46.59"}]
     bad = lambda **k: admin.post("/api/itops/look", json={"op": "subnet", **SUB, "clusters": one, **k}).json()  # noqa: E731
-    assert "VLAN 141 is already on anna, as prod-web" in bad(vlan="141")["errors"][0]
+    assert "VLAN 141 is already on anna (vs0), as prod-web" in bad(vlan="141")["errors"][0]
     assert "from 1 to 4094" in bad(vlan="5000")["error"]
     assert "gateway is inside the pool" in bad(gw="10.68.46.20")["error"]
     assert "two VMs would get the same address" in bad(clusters=one + [{"cl": ops.ids["vortirgen"], "from": "10.68.46.50", "to": "10.68.46.70"}])["error"]
-    assert "not an AHV cluster" in bad(clusters=[{"cl": ops.ids["angharad"]}])["error"]
+    assert "is in no vCenter that was read" in bad(clusters=[{"cl": ops.ids["angharad"]}])["error"]
     assert not ops.calls
 
 

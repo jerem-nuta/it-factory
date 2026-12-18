@@ -53,13 +53,14 @@ def default_pool(cidr: str, gw: str) -> tuple[str, str]:
     return str(ipaddress.ip_address(start)), str(ipaddress.ip_address(last))
 
 
-def body(name: str, cluster_ext: str, vlan: int, cidr: str, gw: str, pool: tuple[str, str] | None, dns: list[str], domain: str, descr: str) -> dict:
-    """The v4 subnet to create (networking.v4.config.Subnet)."""
+def body(name: str, cluster_ext: str, vlan: int, cidr: str, gw: str, pool: tuple[str, str] | None, dns: list[str], domain: str, descr: str, ipam: bool = False) -> dict:
+    """The v4 subnet to create (networking.v4.config.Subnet). With a pool, or ipam (2.5d: a range with no pool), the cluster manages its addresses."""
     out = {"name": name, "description": descr[:1000], "subnetType": "VLAN", "networkId": vlan, "clusterReference": cluster_ext}
-    if pool:
+    if pool or ipam:
         n = ipaddress.ip_network(cidr)
-        ipv4 = {"ipSubnet": {"ip": {"value": str(n.network_address)}, "prefixLength": n.prefixlen},
-                "poolList": [{"startIp": {"value": pool[0]}, "endIp": {"value": pool[1]}}]}
+        ipv4 = {"ipSubnet": {"ip": {"value": str(n.network_address)}, "prefixLength": n.prefixlen}}
+        if pool:
+            ipv4["poolList"] = [{"startIp": {"value": pool[0]}, "endIp": {"value": pool[1]}}]
         if gw:
             ipv4["defaultGatewayIp"] = {"value": gw}
         out["ipConfig"] = [{"ipv4": ipv4}]

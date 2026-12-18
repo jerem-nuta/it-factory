@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from .. import itops, itopsask, itopsclean, itopsplan, prism, tasks
+from .. import itops, itopsask, itopsclean, itopsnet, itopsplan, itopsvc, prism, tasks
 from ..core import Ctx, Stop, admin
 from ..tables import Element, PrismChange
 
@@ -29,13 +29,15 @@ class AnswerIn(BaseModel):
 class SettingsIn(BaseModel):
     """The account that writes, the environments where another admin approves, and what people may ask for."""
     acc: str = Field("", max_length=32)
+    accVc: str | None = Field(None, max_length=32)  # 2.5d: the account that writes in vCenter; None: unchanged
     approve: dict[str, bool] = Field(default_factory=dict)
     ask: dict | None = None  # {"policy", "container", "copies": offered in IT demands; "time"}; None: unchanged
 
 
 class TestIn(BaseModel):
-    """The account to try."""
+    """The account to try; vc: on the vCenters (2.5d)."""
     acc: str = Field("", max_length=32)
+    vc: bool = False
 
 
 def _body(x: OpIn) -> dict:
@@ -91,6 +93,12 @@ def unused(c: Ctx = Depends(admin)):
 def places(ids: str = Query("", max_length=2000), c: Ctx = Depends(admin)):
     """2.5d, where subnets of Network are, to choose where to delete them: GET /api/itops/places?ids=a,b. Admins only."""
     return itopsclean.places(c, [x for x in ids.split(",") if x])
+
+
+@router.get("/switches")
+def switches(c: Ctx = Depends(admin)):
+    """2.5d, New subnet: the virtual switches of every cluster, and the clusters of vCenter: GET /api/itops/switches. Admins only."""
+    return itopsnet.switches(c)
 
 
 @router.get("/lists")
@@ -200,14 +208,17 @@ def settings(body: SettingsIn, c: Ctx = Depends(admin)):
 
     Turning an approval off waits for another admin: it becomes a change to approve. Activity: "IT operations settings changed".
     """
-    x = itops.save_settings(c, body.acc, body.approve, body.ask)
+    x = itops.save_settings(c, body.acc, body.approve, body.ask, body.accVc)
     return _all(c, change=x.id if x is not None else "")
 
 
 @router.post("/settings/test")
 def test(body: TestIn, c: Ctx = Depends(admin)):
-    """Sign in on each Prism Central with the account that writes, and ask its versions: POST /api/itops/settings/test. It writes nothing."""
-    return {"rows": itops.try_account(c, body.acc)}
+    """Sign in on each Prism Central with the account that writes, and ask its versions: POST /api/itops/settings/test. It writes nothing.
+
+    vc: on each vCenter, with the rights the account has there (2.5d).
+    """
+    return {"rows": itopsvc.try_account(c.s, body.acc) if body.vc else itops.try_account(c, body.acc)}
 
 
 @router.post("/read")

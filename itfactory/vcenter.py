@@ -15,9 +15,11 @@ and propagated), HTTPS checked with the published CAs, every reading in Activity
 Kept on the vCenter component (meta.vc) and in the setting vcinv:<vCenter id>; the VMs of each cluster that is in Components in
 vms:<cluster id>, the shape Prism Central's VMs have, so a cluster's page, a VM's page and the maps show them as they show AHV VMs.
 Clusters and hosts are looked at, then ticked into Components (clusters.create, platform vmware), or added by the reading itself
-(2.5a, adds.py), with the subnets whose range vCenter knows. Nothing is ever written to vCenter.
+(2.5a, adds.py), with the subnets whose range vCenter knows. A reading never writes to vCenter; the port groups of IT operations are written
+by itopsvc.py, with an account of their own (2.5d).
 """
 
+import contextlib
 import ipaddress
 import re
 import threading
@@ -164,12 +166,9 @@ def span(a: str, prefix) -> str:
 
 # ---------- the Web Services API (pyVmomi)
 
-def ws_read(url: str, login: str, password: str, cas: str) -> dict:
-    """What REST does not give, from the vSphere Web Services API with pyVmomi, read only. The tests replace this function.
-
-    Gives {"hosts": {moid: {...}}, "dvs": [...], "clusters": {moid: {...}}}; a vCenter IT Factory cannot read this way gives
-    Refused, and the reading keeps what REST gave.
-    """
+@contextlib.contextmanager
+def connected(url: str, login: str, password: str, cas: str):
+    """A session on the Web Services API of a vCenter: (its content, the types of pyVmomi). The tests replace it with tests/fakevc.py."""
     try:
         from pyVim.connect import Disconnect, SmartConnect  # noqa: PLC0415  only where vCenter is read
         from pyVmomi import vim  # noqa: PLC0415
@@ -183,10 +182,19 @@ def ws_read(url: str, login: str, password: str, cas: str) -> dict:
     except Exception as e:  # noqa: BLE001  pyVmomi gives many kinds of errors
         raise Refused(f"The Web Services API of vCenter cannot be reached. {web.why(e)}") from None
     try:
-        content = si.RetrieveContent()
-        return _walk(content, vim) | {"about": {"version": getattr(content.about, "version", "") or "", "build": getattr(content.about, "build", "") or ""}}
+        yield si.RetrieveContent(), vim
     finally:
         Disconnect(si)
+
+
+def ws_read(url: str, login: str, password: str, cas: str) -> dict:
+    """What REST does not give, from the vSphere Web Services API with pyVmomi, read only. The tests replace this function.
+
+    Gives {"hosts": {moid: {...}}, "dvs": [...], "clusters": {moid: {...}}}; a vCenter IT Factory cannot read this way gives
+    Refused, and the reading keeps what REST gave.
+    """
+    with connected(url, login, password, cas) as (content, vim):
+        return _walk(content, vim) | {"about": {"version": getattr(content.about, "version", "") or "", "build": getattr(content.about, "build", "") or ""}}
 
 
 def _view(content, vim, kind) -> list:
@@ -197,7 +205,8 @@ def _view(content, vim, kind) -> list:
         v.Destroy()
 
 
-def _walk(content, vim) -> dict:  # pragma: no cover  run against a real vCenter only; its answer is what the tests' stand-in gives
+def _walk(content, vim) -> dict:
+    """What a vCenter has, in the shape that is kept. Run in the tests on a stand-in that answers with the types of pyVmomi (tests/fakevc.py)."""
     out = {"hosts": {}, "dvs": [], "clusters": {}}
     for cl in _view(content, vim, vim.ClusterComputeResource):
         dss = []
@@ -504,14 +513,47 @@ def tie(s) -> None:
     for vc in vcs.values():
         inv = get_setting(s, inv_key(vc), {}) or {}
         for cl in inv.get("clusters") or []:
-            hosts = [h for h in inv.get("hosts") or [] if h["cluster"] == cl["id"]]
-            at = {h["mgmt"] for h in hosts if h.get("mgmt")} | {h["name"] for h in hosts if _ipish(h["name"])}
-            called = {n for h in hosts if not _ipish(h["name"]) for n in (h["name"].lower(), short(h["name"].split(".")[0]))}
-            e = (next((e for e in todo if any(set(x.ips or []) & at or {x.name.lower(), *(f.lower() for f in x.fqdns or [])} & called for x in nodes[e.id])), None)
-                 or next((e for e in todo if cl["storage"] == "Nutanix (AOS)" and e.name.lower() in (cl["name"].lower(), short(cl["name"]))), None))
+            e = next((e for e in todo if _same_hosts(inv, cl, nodes[e.id])), None) or next((e for e in todo if _same_name(cl, e)), None)
             if e is not None:
                 e.meta = {**(e.meta or {}), "vc": vc.id}
                 todo.remove(e)
+
+
+def _same_hosts(inv: dict, cl: dict, nodes: list[Element]) -> bool:
+    """One of these nodes is a host of this cluster of the vCenter: by its management address, or by its name."""
+    hosts = [h for h in inv.get("hosts") or [] if h["cluster"] == cl["id"]]
+    at = {h["mgmt"] for h in hosts if h.get("mgmt")} | {h["name"] for h in hosts if _ipish(h["name"])}
+    called = {n for h in hosts if not _ipish(h["name"]) for n in (h["name"].lower(), short(h["name"].split(".")[0]))}
+    return any(set(x.ips or []) & at or {x.name.lower(), *(f.lower() for f in x.fqdns or [])} & called for x in nodes)
+
+
+def _same_name(cl: dict, e: Element) -> bool:
+    return cl["storage"] == "Nutanix (AOS)" and e.name.lower() in (cl["name"].lower(), short(cl["name"]))
+
+
+def cluster_in(s, e: Element) -> tuple[Element, dict, dict] | None:
+    """2.5d: where a cluster on ESXi is: (its vCenter, what its last reading gave, this cluster in it)."""
+    ref = (e.meta or {}).get("vc")
+    vc = s.get(Element, ref) if isinstance(ref, str) and ref else None
+    inv = (get_setting(s, inv_key(vc), {}) or {}) if vc is not None else {}
+    cls, src = inv.get("clusters") or [], (e.meta or {}).get("vcsrc") or {}
+    cl = next((x for x in cls if src.get("vc") == ref and x["id"] == src.get("id")), None)
+    if cl is None and cls:
+        nodes = list(s.scalars(select(Element).where(Element.part == e.id)))
+        cl = next((x for x in cls if _same_hosts(inv, x, nodes)), None) or next((x for x in cls if _same_name(x, e)), None)
+    return (vc, inv, cl) if cl is not None else None
+
+
+def switches(inv: dict, cl: dict) -> list[dict]:
+    """2.5d: the switches of a cluster of a vCenter: the standard ones (one on each host) and the distributed ones, with how many of its hosts have each."""
+    hosts = [h for h in inv.get("hosts") or [] if h["cluster"] == cl["id"]]
+    out: dict[str, dict] = {}
+    for h in hosts:
+        for kind, vs in (("distributed", h.get("dvsn") or []), ("standard", h.get("vss") or [])):
+            for v in vs:
+                row = out.setdefault(f"{kind}|{v['name']}", {"id": f"{kind}|{v['name']}", "name": v["name"], "kind": kind, "on": 0, "of": len(hosts)})
+                row["on"] += 1
+    return sorted(out.values(), key=lambda x: (x["kind"], x["name"].lower()))
 
 
 def run_one(s, vc: Element, who: str, ip: str = "", auto: bool = False) -> list[str]:

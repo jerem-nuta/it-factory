@@ -23,14 +23,14 @@ import threading
 import httpx
 from sqlalchemy import func, select
 
-from . import db, dr, ntnxapi, prism, prismdr, prismnet, prismwrite, tasks, web
+from . import db, dr, ntnxapi, prism, prismdr, prismnet, prismwrite, tasks, vcenter, web
 from .approval import ENVS, approvers
 from .core import EMERGENCY, Ctx, Stop, get_setting, put_setting, record
 from .dr import n_of
 from .net import Refused
 from .tables import Account, Demand, Element, PrismChange, Subnet, now
 
-SETTING = {"acc": "", "approve": {}}  # and "ask": what people may ask for in IT demands (itopsask.py)
+SETTING = {"acc": "", "approve": {}}  # "accVc": the account that writes in vCenter (2.5d); "ask": what people may ask for in IT demands (itopsask.py)
 KEEP = dt.timedelta(days=30)  # the old names
 INLINE = False  # tests: the change runs in the request
 RETRY = (10, 30, 60)  # seconds to wait when a Prism Central does not answer, before saying so
@@ -51,6 +51,11 @@ def account(s) -> str:
 def own_step(st: dict) -> bool:
     """2.5d: a step on IT Factory's own Network: nothing is written in Prism Central."""
     return st["do"] == "netgone" or (st["do"] == "again" and st.get("what") == "net")
+
+
+def in_vcenter(st: dict) -> bool:
+    """2.5d: a step in a vCenter (itopsvc.py)."""
+    return bool(st.get("vc")) and (st["do"] in ("portgroup", "groupgone") or (st["do"] == "again" and st.get("what") == "group"))
 
 
 def label(x: PrismChange) -> str:
@@ -160,7 +165,7 @@ def _delete(s, x: PrismChange, st: dict) -> dict:
                 return {"state": "failed", "detail": f"Nothing was deleted: {n} VM card{'s are' if n > 1 else ' is'} on it now."}
         r = prismwrite.remove(get, st["what"], st["id"], st["name"], f"delete {st['name']}")
     if st["what"] == "subnet" and r["state"] in ("done", "exists"):
-        _follow(s, st, st.get("where") or "", st["name"])
+        _follow(s, x, st, st.get("where") or "", st["name"])
     if st.get("soft") and r["state"] == "failed":
         return {"state": "later", "detail": f"{r['detail']} It is not empty yet (a recovery point or an image can be in it): use Delete when it is."}
     return r
@@ -171,11 +176,13 @@ def same_net(n: dict, row: Subnet) -> bool:
     return n.get("cidr") == row.cidr if n.get("cidr") else bool(row.vlan) and n.get("vlan") == row.vlan
 
 
-def _follow(s, st: dict, on: str, old: str, new: str = "") -> None:
+def _follow(s, x: PrismChange, st: dict, on: str, old: str, new: str = "") -> None:
     """2.5d: Network follows what was just written: the name a subnet has on this cluster, or a cluster where it is no more.
 
-    Without this the old name stayed there, beside the new one: a reading adds what it finds, and takes nothing away.
+    Without this the old name stayed there, beside the new one: a reading adds what it finds, and takes nothing away. A subnet of Network
+    that this change deletes too stays whole until its own step: Create it again puts it back with its clusters.
     """
+    going = {o["id"] for o in x.steps if o["do"] == "netgone"}
     e = s.scalars(select(Element).where(func.lower(Element.name) == on.lower())).first()
     here = lambda a: a.get("name") == old and ((e is not None and a.get("cl") == e.id) or (a.get("clname") or "").lower() == on.lower())  # noqa: E731
 
@@ -187,8 +194,14 @@ def _follow(s, st: dict, on: str, old: str, new: str = "") -> None:
                 out.append(a)
         return out
 
-    left = [n for n in get_setting(s, prism.nets_key(s.get(Element, st["pc"])), {}).get("nets") or [] if n.get("id") != st["id"] and (n.get("clname") or "").lower() == on.lower()]
+    if st.get("vc"):  # 2.5d: the other port groups of this vCenter
+        pgs = (get_setting(s, vcenter.inv_key(st["vc"]), {}) or {}).get("pgs") or []
+        left = [{"vlan": str(g.get("vlan") or "")} for g in pgs if (g["kind"], g["sw"], g["name"]) != (st["kind"], st["sw"], st["name"])]
+    else:
+        left = [n for n in get_setting(s, prism.nets_key(st["pc"]), {}).get("nets") or [] if n.get("id") != st["id"] and (n.get("clname") or "").lower() == on.lower()]
     for row in s.scalars(select(Subnet)):
+        if row.id in going:
+            continue
         named = any(here(a) for a in row.aliases or [])
         if named:
             row.aliases = names(row.aliases)
@@ -201,11 +214,27 @@ def _follow(s, st: dict, on: str, old: str, new: str = "") -> None:
     s.commit()
 
 
+def _joins(s, e: Element | None, name: str, n: dict) -> None:
+    """2.5d: a subnet or a port group created again: Network says once more that it is on this cluster, and its name there."""
+    for row in s.scalars(select(Subnet)) if e is not None else []:
+        if same_net(n, row):
+            row.els = list(dict.fromkeys([*(row.els or []), e.id]))
+            if name != row.name and not any(a.get("cl") == e.id and a.get("name") == name for a in row.aliases or []):
+                row.aliases = [*(row.aliases or []), {"name": name, "clname": e.name, "cl": e.id}]
+    s.commit()
+
+
 def _network(s, st: dict) -> dict:
     """The new subnet in IT Factory's own Network, with the clusters where it was created."""
     import ipaddress
 
+    from . import itopsnet
     from .tables import new_id
+
+    if st.get("ext"):  # 2.5d: an external network of VPCs goes to VPCs and overlay
+        return itopsnet.keep_external(s, st)
+    if not st["cidr"]:  # 2.5d: without IPAM and without a range: the name of a VLAN
+        return itopsnet.keep_vlan(s, st)
 
     n = ipaddress.ip_network(st["cidr"])
     row = s.scalars(select(Subnet).where(Subnet.cidr == str(n))).first()
@@ -260,6 +289,19 @@ def _do(s, x: PrismChange, st: dict, work, i: int) -> dict:
         return _network(s, st)
     if do == "delete":
         return _delete(s, x, st)
+    if in_vcenter(st):  # 2.5d: a port group
+        from . import itopsvc
+
+        r = itopsvc.do(s, st, work)
+        doc = st["doc"] if do == "again" else st
+        for e in s.scalars(select(Element).where(Element.kind.in_(("VMware cluster", prism.NX["ESXi"][0])))) if do != "portgroup" and r["state"] in ("done", "exists") else []:
+            at = vcenter.cluster_in(s, e)
+            if at is not None and at[0].id == st["vc"] and at[2]["id"] in doc["cls"]:
+                if do == "again":
+                    _joins(s, e, doc["name"], {"vlan": doc["vlan"]})
+                else:
+                    _follow(s, x, st, e.name, st["name"])
+        return r
     if do == "netgone" or (do == "again" and st["what"] == "net"):  # 2.5d: IT Factory's own Network
         from . import itopsclean
 
@@ -273,7 +315,7 @@ def _do(s, x: PrismChange, st: dict, work, i: int) -> dict:
         if do == "rename":
             r = prismwrite.rename_subnet(get, st["id"], st["old"], st["new"])
             if r["state"] in ("done", "exists"):
-                _follow(s, st, st.get("cl") or "", st["old"], st["new"])
+                _follow(s, x, st, st.get("cl") or "", st["old"], st["new"])
             return r
         if do == "planmap":
             return prismdr.plan_change(get, st["plan"], lambda spec: prismwrite.plan_subnet(spec, st["az"], st["old"], st["new"]))
@@ -298,7 +340,12 @@ def _do(s, x: PrismChange, st: dict, work, i: int) -> dict:
         if do == "again":
             if st["what"] == "plan":
                 return prismdr.plan_create(get, st["doc"])
-            return prismwrite.again(get, st["what"], st["doc"])
+            r, doc = prismwrite.again(get, st["what"], st["doc"]), st["doc"]
+            if st["what"] == "subnet" and r["state"] in ("done", "exists"):
+                e = next((e for e in s.scalars(select(Element).where(Element.kind == prism.NX["AHV"][0])) if (e.meta or {}).get("ext") == doc.get("clusterReference")), None)
+                v4 = (((doc.get("ipConfig") or [{}])[0] or {}).get("ipv4") or {}).get("ipSubnet") or {}
+                _joins(s, e, str(doc.get("name") or ""), {"vlan": str(doc.get("networkId") or ""), "cidr": f"{v4['ip']['value']}/{v4['prefixLength']}" if v4.get("ip") else ""})
+            return r
     return {"state": "failed", "detail": "A step IT Factory does not know."}
 
 
@@ -379,12 +426,13 @@ def run(change_id: str, by: str, ip: str, tid: str) -> None:
                 x.steps = [dict(st) if k == i else dict(o) for k, o in enumerate(x.steps)]
                 x.changed = now()
                 if res.get("kept"):
-                    x.kept = [*x.kept, {"what": st["what"], "name": st["name"], "pc": st["pc"], "where": st.get("where", ""), "doc": res["kept"]}]
+                    x.kept = [*x.kept, {"what": st["what"], "name": st["name"], "pc": st.get("vc") or st["pc"], "where": st.get("where", ""), "doc": res["kept"]}]
                 if res["state"] != "stop":
-                    words = {"failed": "Prism Central change stopped", "exists": "Prism Central step not needed", "later": "Prism Central step left for later"}
+                    at = "vCenter" if in_vcenter(st) else "Prism Central"
+                    words = {"done": f"{at} step written", "failed": f"{at} change stopped", "exists": f"{at} step not needed", "later": f"{at} step left for later"}
                     if own_step(st) and res["state"] == "done":  # 2.5d: a step in IT Factory only, under the name it always had
                         words["done"] = "Subnet deleted" if st["do"] == "netgone" else "Subnet created"
-                    record(s, by, ip, words.get(res["state"], "Prism Central step written"), f"{name}, step {n}: {st['title']}"[:400], "; ".join(t for t in (st.get("detail", ""), st["note"]) if t))
+                    record(s, by, ip, words[res["state"]], f"{name}, step {n}: {st['title']}"[:400], "; ".join(t for t in (st.get("detail", ""), st["note"]) if t))
                 s.commit()
             if res["state"] in ("failed", "stop"):
                 st_, why = "stopped", st["note"]
@@ -398,7 +446,7 @@ def run(change_id: str, by: str, ip: str, tid: str) -> None:
                 if x.demand:
                     _answer(s, x)
             s.commit()
-        work.end("done" if st_ == "done" else "stopped" if work.stop else "failed", ("Done in IT Factory." if own else "Written in Prism Central.") if st_ == "done" else why)
+        work.end("done" if st_ == "done" else "stopped" if work.stop else "failed", ("Done in IT Factory." if own else "Written.") if st_ == "done" else why)
         _finish(change_id, by, ip, st_)
     finally:
         _SECRETS.reset(token)
@@ -419,15 +467,23 @@ def _finish(change_id: str, by: str, ip: str, st: str) -> None:
         x = s.get(PrismChange, change_id)
         pcs = [s.get(Element, p) for p in (x.pcs if x is not None else []) if any(o.get("state") == "done" for o in x.steps)]
         pcs = [e for e in pcs if e is not None and ((e.meta or {}).get("prism") or {}).get("acc")]
+        vcs = [s.get(Element, i) for i in dict.fromkeys(o["vc"] for o in (x.steps if x is not None else []) if in_vcenter(o) and o.get("state") == "done")]  # 2.5d
+        vcs = [e for e in vcs if e is not None and ((e.meta or {}).get("vc") or {}).get("acc")]
         if INLINE:
             for e in pcs:
                 with contextlib.suppress(prism.Refused):
                     prism.run_one(s, e, by, ip)
                 s.commit()
+            for e in vcs:
+                with contextlib.suppress(Refused):
+                    vcenter.run_one(s, e, by, ip)
+                s.commit()
             return
         todo = [(prism.reading(s, e, by, ""), e.id) for e in pcs if tasks.live(s, "prism", e.id) is None]
+        more = [(vcenter.reading(s, e, by, ""), e.id) for e in vcs if tasks.live(s, "vcenter", e.id) is None]
         s.commit()
     prism.launch(todo)
+    vcenter.launch(more)
 
 
 def start(c: Ctx, x: PrismChange) -> None:
@@ -599,7 +655,7 @@ def recreate(c: Ctx, cid: str) -> PrismChange:
     return y
 
 
-def save_settings(c: Ctx, acc: str, approve_: dict, ask: dict | None = None) -> PrismChange | None:
+def save_settings(c: Ctx, acc: str, approve_: dict, ask: dict | None = None, acc_vc: str | None = None) -> PrismChange | None:
     """The account that writes, the approval of each environment, and what people may ask for. Turning an approval off again waits for another admin."""
     from . import itopsask
 
@@ -609,16 +665,29 @@ def save_settings(c: Ctx, acc: str, approve_: dict, ask: dict | None = None) -> 
     off = [e for e in ENVS if not new[e] and old.get(e)]
     if (on or off) and not approvers(c.s, c.me):
         raise Stop(409, "No other admin has signed in yet: nobody could approve. Ask another admin to sign in once, then turn it on.")
-    if acc:
-        dr._account(c.s, {"acc": acc, "env": "", "name": "IT operations"})  # refused when it needs an approval to open
+    vc = cfg.get("accVc", "") if acc_vc is None else acc_vc  # 2.5d: the account that writes in vCenter; None: unchanged
+    for a in filter(None, (acc, vc)):
+        dr._account(c.s, {"acc": a, "env": "", "name": "IT operations"})  # refused when it needs an approval to open
     asks = itopsask.save_setting(c, ask) if ask is not None else cfg.get("ask") or {}
     if ask is not None and asks != itopsask.setting(c.s):
         c.audit("IT operations settings changed", "IT demands", itopsask.said(asks))
     put_setting(
-        c.s, "itops", {**cfg, "ask": asks, "acc": acc, "approve": {**old, **dict.fromkeys(on, True)}, "by": {**(cfg.get("by") or {}), **{e: [c.name, now().isoformat(timespec="minutes")] for e in on}}}
+        c.s,
+        "itops",
+        {
+            **cfg,
+            "ask": asks,
+            "acc": acc,
+            "accVc": vc,
+            "approve": {**old, **dict.fromkeys(on, True)},
+            "by": {**(cfg.get("by") or {}), **{e: [c.name, now().isoformat(timespec="minutes")] for e in on}},
+        },
     )
     if acc != cfg.get("acc", "") or on:
         c.audit("IT operations settings changed", ", ".join(on) if on else "the account that writes", f"another admin approves in {', '.join(on)}" if on else "")
+    if vc != cfg.get("accVc", ""):
+        a = c.s.get(Account, vc) if vc else None
+        c.audit("IT operations settings changed", "the account that writes in vCenter", a.name if a else "none")
     if not off:
         return None
     from . import itopsplan
@@ -698,6 +767,9 @@ def everything(c: Ctx) -> dict:
         "acc": cfg.get("acc") or "",
         "accUsed": acc,
         "accName": a.name if a else "",
+        "accVc": cfg.get("accVc") or "",
+        "accVcName": v.name if (v := c.s.get(Account, cfg.get("accVc") or "")) is not None else "",
+        "vcs": sum(1 for e in c.s.scalars(select(Element).where(Element.kind == "vCenter")) if ((e.meta or {}).get("vc") or {}).get("url")),
         "approve": {e: bool((cfg.get("approve") or {}).get(e)) for e in ENVS},
         "setBy": cfg.get("by") or {},
         "envs": ENVS,
