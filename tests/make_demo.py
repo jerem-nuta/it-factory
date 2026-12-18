@@ -11,6 +11,7 @@ that opens with no server. Only sample data goes in: no real name, address or se
 import datetime as dt
 import json
 import pathlib
+import urllib.parse
 
 from conftest import DIR, Browser, sql
 import test_2_2_cluster_deploy as cd
@@ -580,6 +581,18 @@ def two_four_d(admin, monkeypatch) -> dict:
                      f"/api/map/site?id={dc1}&view=logical"]}
 
 
+def map_pages(b: Browser) -> list[str]:
+    """2.5c: every region, site, rack, component and VM of the map, so that each one opens on its own data in the demo (Alien world too)."""
+    st, q = b.state(), urllib.parse.quote
+    out = []
+    for r in ok(b.get("/api/map/world"))["regions"]:
+        out += [f"/api/map/region?id={r['id']}", *(f"/api/map/site?id={x['id']}&view={v}" for x in r["sites"] for v in ("logical", "physical"))]
+    out += [f"/api/map/rack?id={x['id']}" for x in (st.get("places") or {}).get("places") or [] if x["kind"] == "rack"]
+    refs = [f"c:{e['id']}" for e in st["elements"]] + [f"v:{v['cl']}:{v['id']}" for v in ok(b.get("/api/vms/find?q=10.68"))["vms"]]
+    out += [f"/api/map/focus?ref={q(x, safe='')}&depth=1" for x in refs]
+    return [x for x in out if b.get(x).status_code == 200]  # what is not this person's is not on their map
+
+
 def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "me", lambda: "it-factory-1")  # the server of the sample lab, whatever the name of this machine
     monkeypatch.setattr(prismnet, "INLINE", True)
@@ -606,8 +619,9 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     c24c = two_four_c(admin, user, monkeypatch)
     c24d = two_four_d(admin, monkeypatch)
     adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"] + c24["admin"] + c24c["admin"] + c24d["admin"]
+    adm += map_pages(admin)
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
-            "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"]) | c24c["kube"],
+            "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + map_pages(user)) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")

@@ -27,7 +27,7 @@ def test_region_prism_central_and_vcenter(admin, user, inv):  # noqa: F811
     assert r.status_code == 400 and "Choose a Prism Central" in r.json()["error"]
     assert put(admin, comp(admin, "angharad"), vc="").status_code == 200 and "vc" not in comp(admin, "angharad")["meta"]
     assert put(admin, comp(admin, "angharad")).status_code == 200 and comp(admin, "angharad")["meta"]["pc"] == pc  # not sent: kept
-    assert put(admin, comp(admin, "vcenter-fra"), region="x", pc=pc).status_code == 200 and not comp(admin, "vcenter-fra")["meta"]  # not for a vCenter
+    assert put(admin, comp(admin, "vcenter-fra"), region="x", pc=pc).status_code == 200 and not {"region", "pc"} & set(comp(admin, "vcenter-fra")["meta"])  # not for a vCenter
     assert put(user, comp(admin, "pc-fra"), region="y").status_code == 403
     assert cl
 

@@ -58,7 +58,17 @@ function read(rec, path, query) {
     const found = dir.body.groups.filter((g) => at(g) >= 0).sort((a, b) => (at(a) > 0) - (at(b) > 0) || a.n.localeCompare(b.n));
     return answer(200, { groups: found.slice(0, 20).map((g) => ({ n: g.n, ou: g.ou })) });
   }
-  const hit = rec['GET ' + path + query] || rec[Object.keys(rec).find((k) => k.split('?')[0] === 'GET ' + path)];
+  const asked = new URLSearchParams(query),
+    of = (q) => q.get('id') || q.get('ref'),
+    same = /^\/api\/map\/(region|site|rack|focus)$/.test(path); // 2.5c: a place or a component of the map opens on its own data, never on that of another one
+  const hit =
+    rec['GET ' + path + query] ||
+    rec[
+      Object.keys(rec).find((k) => {
+        const [at, q] = k.split('?');
+        return at === 'GET ' + path && (!same || of(new URLSearchParams(q || '')) === of(asked));
+      })
+    ];
   if (hit) return answer(hit.status, hit.body, hit.type || 'application/json');
   return answer(404, { error: 'Not in the demo: this page reads live data from your lab.' });
 }
@@ -151,6 +161,8 @@ window.fetch = async (input, o = {}) => {
     return answer(200, { rules: rec.SEEN.body.rules.filter((x) => [x.from, x.to].some((e) => on.has(e.t))) });
   }
   note('Demo: this change is not saved. Nothing leaves this window.');
+  if (path === '/api/dns' && method === 'PUT' && rec['GET /api/dns']) return answer(200, { ...rec['GET /api/dns'].body, ...JSON.parse(o.body || '{}'), added: [] });
+  if (path === '/api/dr/requests') return answer(200, { ok: true, num: 'DR-0001', st: 'wait', steps: [], envs: [], on: [], others: [], now: false });
   if (path === '/api/itops/changes' && rec.CHANGE) {
     const c = rec.CHANGE.body; // a change of the same kind, as it was recorded
     return answer(200, { ok: true, change: c[JSON.parse(o.body || '{}').op] || c[''] });

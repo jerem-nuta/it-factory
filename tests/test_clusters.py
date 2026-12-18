@@ -51,7 +51,7 @@ def test_a_nutanix_cluster_with_its_nodes_and_cvms(admin, user, lab):
     p = parts(admin)
     cl = p["ahv-dr"]
     assert cl["kind"] == "AHV cluster" and cl["fqdns"] == ["ahv-dr.lab.test"] and cl["ips"] == ["10.1.0.110", "10.40.0.90"] and cl["env"] == "Production"
-    assert cl["roles"] == {"10.1.0.110": "Cluster virtual IP", "10.40.0.90": "Data services IP"} and cl["meta"] == {"platform": "nutanix"}
+    assert cl["roles"] == {"10.1.0.110": "Cluster virtual IP", "10.40.0.90": "Data services IP"} and cl["meta"] == {"platform": "nutanix", "tags": ["Nutanix", "AHV"], "tagged": ["Nutanix", "AHV"]}
     cvms = [p[f"ahv-dr-cvm{i}"]["id"] for i in (1, 2, 3)]
     assert {"ids": cvms, "need": 2, "k": "stop"} in cl["deps"] and {"id": lab["dns"], "k": "stop"} in cl["deps"]
     n2, c2 = p["ahv-dr-n2"], p["ahv-dr-cvm2"]
@@ -63,7 +63,7 @@ def test_a_nutanix_cluster_with_its_nodes_and_cvms(admin, user, lab):
     assert srv["10.1.0.110"]["fn"] == "Cluster virtual IP, ahv-dr" and srv["10.1.0.115"]["host"] == "ahv-dr-cvm2" and srv["10.1.0.115"]["fqdn"] == "ahv-dr-cvm2.lab.test"
     assert d["id"] in s["Servers"]["els"] and d["id"] in s["Storage"]["els"]
     servers = {x["f"]: x for x in admin.state()["servers"]}
-    assert servers["ahv-dr.lab.test"]["ip"] == "10.1.0.110" and servers["ahv-dr-n1.lab.test"]["cats"] == ["Virtualization"] and len(servers) == 7
+    assert servers["ahv-dr.lab.test"]["ip"] == "10.1.0.110" and servers["ahv-dr-n1.lab.test"]["cats"] == ["Virtualization", "Nutanix", "AHV"] and len(servers) == 7
     names = admin.state()["names"]["type"]
     assert names["map"]["AHV cluster"] == "Clusters" and names["map"]["CVM"] == "Compute"
     assert parts(user)["ahv-dr"]["roles"]["10.1.0.110"] == "Cluster virtual IP"
@@ -192,7 +192,7 @@ def test_an_existing_server_is_kept(admin, lab):
     d = made(admin, nutanix(lab))
     assert d["servers"] == 6
     old = next(x for x in admin.state()["servers"] if x["f"] == "ahv-dr-n1.lab.test")
-    assert old["ip"] == "10.1.0.99" and old["env"] == "Lab" and old["cats"] == ["Old"]
+    assert old["ip"] == "10.1.0.99" and old["env"] == "Lab" and old["cats"] == ["Old", "Nutanix", "AHV"]  # 2.5c: the categories of the node are added
 
 
 def test_version_1_0f_is_upgraded(admin):
