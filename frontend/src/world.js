@@ -6,6 +6,7 @@
 import React from 'react';
 import { CloudsOnSite } from './clouds.js';
 import { K8sLevel, K8sOnSite } from './k8smap.js';
+import { dbFacts, dbNames } from './ndb.js';
 
 const h = React.createElement;
 const MONO = "'JetBrains Mono', Consolas, monospace";
@@ -55,7 +56,7 @@ const iconOf = (b) => {
   if (/firewall|gateway|router/.test(k)) return 'fw';
   if (/load balancer/.test(k)) return 'lb';
   if (/switch|network/.test(k)) return 'switch';
-  if (/storage|backup|array|nas|object/.test(k)) return 'disk';
+  if (/storage|backup|array|nas|object|^database$|^clone$|^db server$/.test(k)) return 'disk';
   if (/prism central|nutanix central|vcenter/.test(k)) return 'mgmt';
   if (/cluster|kubernetes|node|host|server|cvm/.test(k)) return 'server';
   if (k === 'region') return 'globe';
@@ -954,6 +955,21 @@ function FocusLevel({ d, go, by, onlyMe }) {
                     ),
                   ),
                 ),
+                (c.details.databases || []).length // 2.5d: what NDB runs on it
+                  ? h(
+                      'div',
+                      { className: 'wm-row', style: { gap: 8, flexWrap: 'nowrap', alignItems: 'flex-start' } },
+                      h('span', { style: { color: 'var(--m-sel)', display: 'flex', paddingTop: 2 } }, icon('disk', 16)),
+                      h(
+                        'span',
+                        { style: { minWidth: 0, overflowWrap: 'anywhere', fontSize: 14, lineHeight: 1.35 } },
+                        c.details.databases
+                          .slice(0, 3)
+                          .map((x, i) => h('span', { key: i, style: { display: 'block' } }, h('b', { style: { fontWeight: 600 } }, x.name), h('span', { className: 'wm-muted' }, ' · ' + x.engine))),
+                        c.details.databases.length > 3 ? h('span', { className: 'wm-bs' }, '+' + (c.details.databases.length - 3) + ' more') : null,
+                      ),
+                    )
+                  : null,
                 (c.details.cats || []).length || (c.details.ost || []).length
                   ? h(
                       'div',
@@ -1246,9 +1262,11 @@ function VmPanel({ c, openVm, go }) {
           x.databases.map((d) =>
             h(
               'div',
-              { key: d.ndb + d.name, style: { marginBottom: 6 } },
+              { key: d.ndb + d.server + d.name, style: { marginBottom: 6 } },
               h('strong', null, d.name),
-              h('div', { className: 'wm-bs' }, [d.engine.replace(/_database$/, ''), d.status, d.tm && 'time machine ' + d.tm, d.sla && 'SLA ' + d.sla, 'on ' + d.ndb].filter(Boolean).join(' · ')),
+              dbNames(d) ? h('div', { className: 'wm-bs' }, dbNames(d)) : null, // 2.5d: every name
+              h('div', { className: 'wm-bs' }, dbFacts(d)),
+              h('div', { className: 'wm-bs' }, 'DB server ' + d.server + ' in ' + d.ndb),
             ),
           ),
         )
@@ -1528,6 +1546,24 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
                 )
               : null,
             c.details.vms !== undefined ? h('p', { style: { margin: 0 } }, nOf(c.details.vms, 'VM', 'VMs') + (admin ? '' : ' of yours')) : null,
+            (c.details.ndb || []).length // 2.5d: the databases of an NDB server, with every name and their VM
+              ? h(
+                  'div',
+                  { role: 'list', 'aria-label': 'Databases', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+                  h('strong', null, nOf(c.details.ndb.length, 'database', 'databases')),
+                  c.details.ndb
+                    .slice(0, 40)
+                    .map((x) =>
+                      h(
+                        'div',
+                        { key: x.name + x.on.join(), role: 'listitem' },
+                        h('strong', { style: { fontWeight: 600 } }, x.name),
+                        dbNames(x) ? h('div', { className: 'wm-bs' }, dbNames(x)) : null,
+                        h('div', { className: 'wm-bs' }, [x.engine, x.status, 'on ' + x.on.join(', ')].filter(Boolean).join(' · ')),
+                      ),
+                    ),
+                )
+              : null,
           )
         : null;
   return h(

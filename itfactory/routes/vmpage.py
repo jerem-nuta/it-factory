@@ -15,7 +15,7 @@ from sqlalchemy import select, text
 from .. import flows as flowlogs, prism
 from ..core import Ctx, Stop, admin, get_setting, signed_in
 from ..state import hidden
-from ..tables import Dependency, Element, Setting, Subnet
+from ..tables import Dependency, Element, Setting, Subnet, Team
 
 router = APIRouter(prefix="/api")
 HOURS = 24
@@ -142,10 +142,26 @@ def vm(cluster_id: str, vm_id: str, c: Ctx = Depends(signed_in)):
     known = {g["name"]: g for g in ((e.meta or {}).get("sto") or {}).get("vgs") or []}
     vgs = [{"name": n, "size": known.get(n, {}).get("size", 0), "disks": known.get(n, {}).get("disks", 0)}
            for n in dict.fromkeys(x[3] for x in v.get("d") or [] if len(x) > 3 and x[3])]
-    return {"vm": v, "cluster": {"id": e.id, "name": e.name, "kind": e.kind}, "vgs": vgs,
+    # 2.5d: what NDB runs on it, with every name, for the admins and for those whose VM it is (as on the Dependency map)
+    dbs: dict = {"databases": [], "dbservers": []}
+    if c.is_admin or _own(c, v):
+        from .. import ndb
+
+        every, ref = ndb.Index(c.s, [(f"v:{x.id}:{y.get('id') or y['n']}", x, y) for x, y in _vms(c, cls)]), f"v:{e.id}:{v.get('id') or v['n']}"
+        dbs = {"databases": every.databases(ref), "dbservers": every.servers(ref)}
+    return {"vm": v, "cluster": {"id": e.id, "name": e.name, "kind": e.kind}, "vgs": vgs, **dbs,
             "pc": {"id": pc.id, "name": pc.name} if pc is not None and pc.id in {x.id for x in _visible(c, [pc])} else None,
             "at": kept.get("at", ""), "subnets": subs, "prot": prot, "protRead": bool(pr.get("pdsAt") or pr.get("ppsAt")), "flows": flows[:500], "hours": HOURS,
             "flowsOn": bool(flowlogs.statuses(c.s))}
+
+
+def _own(c: Ctx, v: dict) -> bool:
+    """The VM is this person's: its owner in Prism Central, or its project has the name of one of their teams (companymap.World.vm_own)."""
+    from ..access import my_team_ids
+    from ..companymap import login_of
+
+    me, mine = login_of(c.me), my_team_ids(c)
+    return (bool(me) and login_of(v.get("o", "")) == me) or str(v.get("pj") or "").lower() in {t.name.lower() for t in c.s.scalars(select(Team)) if t.id in mine}
 
 
 def _prot(e: Element, v: dict) -> list[dict]:

@@ -16,7 +16,7 @@ import { DrView } from './dr.js';
 import { StorageView, BackupsView } from './stores.js';
 import { SecurityView } from './security.js';
 import { VcenterSetup, PortGroupsView } from './vcenter.js';
-import { NdbSetup } from './ndb.js';
+import { NdbServers, NdbSetup } from './ndb.js';
 import { BusinessView } from './business.js';
 import { BreakGlassView } from './breakglass.js';
 import { KeysView, ReadonlyAsks, ReadonlyServers, LockedPage, roBanner } from './keys.js';
@@ -6651,6 +6651,8 @@ class CompPage extends Base {
       ...wayVals,
       has: true,
       tagsView: h(CompTags, { key: c.id, c }), // 2.5c
+      ndbOn: S.role === 'Admin' && !!(c.meta || {}).ndb, // 2.5d: its DB servers, the VM of each, its databases with every name
+      ndbView: S.role === 'Admin' && (c.meta || {}).ndb ? h(NdbServers, { key: 'ndb' + c.id, comp: c, call, openVm: (cl, id) => set({ over: { k: 'vm', cl, id } }) }) : null,
       backHref: '#' + (kept('comp.from', '') || 'DepMap'),
       backText: kept('comp.from', '') ? 'Back to Components' : 'Dependency map',
       name: c.name,

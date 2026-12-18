@@ -34,9 +34,8 @@ def view(c: Ctx) -> dict:
     for _pc, p in lab.plans():
         for e, v, _i in dr.members(lab, p, []):
             plan_of[(e.id, v.get("id") or v["n"])] = p["name"]
-    from . import ndb
     apps: dict[str, dict] = {}
-    for e, v in w.vms.values():
+    for ref, (e, v) in w.vms.items():
         app = next((x.split(": ", 1)[1] for x in v.get("cats") or [] if x.startswith("AppType: ")), "")
         if not app:
             continue
@@ -55,8 +54,8 @@ def view(c: Ctx) -> dict:
         env = next((x.split(": ", 1)[1] for x in v.get("cats") or [] if x.startswith("Environment: ")), "")
         if env:
             a["env"].add(env)
-        for d in ndb.on_vm(c.s, v["n"], v.get("ips") or []):
-            a["dbs"].add(f"{d['name']} ({d['engine'].replace('_database', '')})")
+        for d in w.dbs().databases(ref):
+            a["dbs"].add(f"{d['name']} ({d['engine']})")
     for e in w.els.values():
         if e.kind == "Application" and not e.restricted:
             a = apps.setdefault(e.name.lower(), {"name": e.name, "what": "", "owner": set(), "where": set(), "vms": 0, "inPlan": 0, "plans": set(), "protected": 0, "dbs": set(), "env": set()})

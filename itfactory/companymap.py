@@ -163,6 +163,14 @@ class World:
         self._mine_sites: set[str] | None = None
         self._lost: bool | None = None
         self._pcs = {}
+        self._dbs = None
+
+    def dbs(self):
+        """2.5d: what NDB runs on the VMs, with every name (ndb.Index), made once."""
+        if self._dbs is None:
+            from . import ndb
+            self._dbs = ndb.Index(self.c.s, [(ref, e, v) for ref, (e, v) in self.vms.items()])
+        return self._dbs
 
     # ---------- who sees what
 
@@ -934,15 +942,15 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
         ins += [w.el_box(x, "manages it") for x in over if x.id not in said]
         if e.kind in MANAGERS:
             outs += [w.el_box(x, "managed by it") for x in sorted(w.els.values(), key=lambda x: x.name.lower()) if x.id not in said and e in w.managers(x)]
-        if (e.meta or {}).get("ndb"):  # 2.3c: an NDB server runs its databases on these VMs
-            from . import ndb
-            kept = get_setting(c.s, ndb.key(e), {})
-            by_ip = {a: ref for ref, (cl, v) in w.vms.items() for a in v.get("ips") or []}
-            for x in kept.get("dbservers") or []:
-                ref = next((by_ip[a] for a in x.get("ips") or [] if a in by_ip), "")
-                outs.append((w.vm_box(*w.vms[ref], "DB server") if ref else {"ref": "", "name": x["name"], "kind": "DB server", "health": "ok", "port": x.get("engine", "")}))
-            center["details"]["ndb"] = [{"name": d["name"], "engine": d.get("engine", ""), "status": d.get("status", ""), "servers": len(d.get("servers") or [])}
-                                        for d in kept.get("databases") or []][:200] if w.admin else []
+        if (e.meta or {}).get("ndb"):  # 2.3c: an NDB server runs its databases on these VMs; 2.5d: found by their UUID, their address or their name
+            rows = w.dbs().table(e)
+            for x in rows:
+                outs.append(w.vm_box(*w.vms[x["ref"]], "DB server") if x["ref"] else {"ref": "", "name": x["name"], "kind": "DB server", "health": "ok", "port": x["engine"], "notes": ["no VM found"]})
+            seen: dict[str, dict] = {}
+            for x in rows if w.admin else []:
+                for d in x["dbs"]:
+                    seen.setdefault(d["id"] or d["name"], d | {"on": []})["on"].append(x["vm"]["n"] if x["vm"] else x["name"])
+            center["details"]["ndb"] = [{k: d[k] for k in ("name", "db", "inside", "engine", "status", "clone", "on")} for d in sorted(seen.values(), key=lambda d: d["name"].lower())][:200]
     else:
         return {"missing": True}
     # the flows of the last 24 hours, both ways, named by what has each address
@@ -1123,10 +1131,10 @@ def vm_details(w: World, e: Element, v: dict) -> dict:
             if k in cats:
                 uses.setdefault(k, []).append("recovery plan " + p["name"])
     comp = next((x for x in w.els.values() if x.kind == "VM" and ((x.meta or {}).get("vm") or {}).get("id") == v.get("id")), None)
-    from . import ndb
+    ref = f"v:{e.id}:{v.get('id') or v['n']}"
     out = {"os": v.get("os", ""), "osby": v.get("osby", ""), "ost": v.get("ost") or [],  # 2.5d: its system, as its guest tools say it
            "cpu": v.get("cpu"), "mem": v.get("mem"), "power": v.get("p", ""), "cluster": e.name, "pc": pc.name if pc else "", "disks": disks,
-           "databases": ndb.on_vm(w.c.s, v["n"], v.get("ips") or []),  # 2.3c: what NDB runs on it
+           "databases": w.dbs().databases(ref), "dbservers": w.dbs().servers(ref),  # 2.3c: what NDB runs on it; 2.5d: with every name
            "cats": [{"cat": k, "uses": uses.get(k, [])} for k in cats], "tags": {"env": comp.env, "desc": comp.descr} if comp is not None else None,
            "security": sec, "secRead": bool(pols), "protection": prot, "last": {"at": last["at"], "kind": last.get("kind", ""), "n": last.get("n", 1)} if last else None,
            "rpoMet": met, "dr": dr, "drRead": bool(w.pc_part(pc, "plans")), "ips": v.get("ips") or [], "owner": v.get("o", ""), "project": v.get("pj", ""), "net": vm_net(w, e, v)}
@@ -1138,7 +1146,7 @@ def vm_details(w: World, e: Element, v: dict) -> dict:
 # ---------- Go to
 
 def find(c: Ctx, q: str) -> dict:
-    """Go to: places, components, VMs by name or address, VMs on a VLAN, and groups by AppType, owner, project or system (2.5d)."""
+    """Go to: places, components, VMs by name or address, VMs on a VLAN, databases of NDB, and groups by AppType, owner, project or system (2.5d)."""
     w = World(c)
     q = q.strip().lower()[:80]
     if not q:
@@ -1168,6 +1176,7 @@ def find(c: Ctx, q: str) -> dict:
         for key, val in (("Owner", v.get("o", "")), ("Project", v.get("pj", "")), *(("System", t) for t in v.get("ost") or [])):  # 2.5d: "windows 2012"
             if val and q in val.lower():
                 groups[(key, val)] = groups.get((key, val), 0) + 1
+    hits += [x | {"level": "focus"} for x in w.dbs().find(q, w.vm_mine, w.admin)]  # 2.5d: a database, by any of its names, finds its VM
     for (key, val), n in sorted(groups.items()):
         hits.append({"ref": f"g:{key}:{val}", "level": "group", "name": val, "kind": key, "where": f"{n} VM{'s' if n > 1 else ''}", "n": n})
     from .tables import SecSource

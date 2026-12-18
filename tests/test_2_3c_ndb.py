@@ -28,6 +28,7 @@ def ndbs(admin, monkeypatch):
 
     def fetch(c, base, path, auth):
         seen.append((base, path))
+        path = path.partition("?")[0]  # 2.5d: the lists are asked in full
         return (200, ANSWERS[path]) if path in ANSWERS else (404, {})
     monkeypatch.setattr(ndb, "fetch", fetch)
     acc = admin.post("/api/accounts", json={"name": "itf-ndb-read", "desc": "NDB", "passwords": {"": "Ndb-Passw0rd-1"}}).json()["id"]
@@ -48,7 +49,7 @@ def test_an_ndb_server_is_read_with_a_read_only_account(ndbs, admin, user):
     r = admin.put(f"/api/components/{ids['ndb-1']}/ndb", json={"url": "https://10.0.0.70", "acc": acc, "on": True})
     assert r.status_code == 200 and r.json()["ok"] is True, r.text
     assert r.json()["lines"] == ["1 database(s)", "1 DB server(s)", "1 time machine(s)", "1 network(s)"]
-    assert {p for b, p in seen} == set(ndb.PATHS.values())  # GET only, these five
+    assert set(ndb.PATHS.values()) <= {p for b, p in seen} <= set(ndb.PATHS.values()) | {"/era/v0.9/clones"}  # GET only, these six; the clones are not given here
     assert any(" NDB read ndb-1 1 database(s)" in x for x in audit()) and not any("Ndb-Passw0rd-1" in x for x in audit())
 
 
@@ -57,8 +58,9 @@ def test_ndb_shows_on_the_map_and_on_the_subnets(ndbs, admin, carol):
     assert admin.put(f"/api/components/{ids['ndb-1']}/ndb", json={"url": "https://10.0.0.70", "acc": acc}).status_code == 200
     # app-01 is a VM of carol's team (its project is Network): its database shows in its panel
     f = carol.get("/api/map/focus", params={"ref": f"v:{ids['anna']}:v2"}).json()
-    assert f["center"]["details"]["databases"] == [{"name": "orders", "engine": "postgres_database", "status": "READY", "tm": "orders_TM", "sla": "Gold", "ndb": "ndb-1",
-                                                    "ndbId": ids["ndb-1"]}]
+    got = f["center"]["details"]["databases"]
+    assert [{k: x[k] for k in ("name", "engine", "status", "tm", "sla", "ndb", "ndbId")} for x in got] == [
+        {"name": "orders", "engine": "PostgreSQL", "status": "READY", "tm": "orders_TM", "sla": "Gold", "ndb": "ndb-1", "ndbId": ids["ndb-1"]}]
     f = admin.get("/api/map/focus", params={"ref": f"c:{ids['ndb-1']}"}).json()
     assert [(x["name"], x["kind"]) for x in f["out"]] == [("app-01", "VM")] and f["center"]["details"]["ndb"][0]["name"] == "orders"
     sub = next(x for x in admin.state()["subnets"] if x["name"] == "db-140")

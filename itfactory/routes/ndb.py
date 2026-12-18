@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field
 
 from .. import ndb, tasks
 from ..automation import _account
-from ..core import Ctx, Stop, admin, client_ip
+from ..companymap import World
+from ..core import Ctx, Stop, admin, client_ip, get_setting
 from ..net import Refused
 from ..tables import Element
 
@@ -59,6 +60,19 @@ def set_ndb(component_id: str, body: NdbIn, c: Ctx = Depends(admin)):
     x.meta = {**(x.meta or {}), "ndb": {**((x.meta or {}).get("ndb") or {}), "url": url, "acc": body.acc, "env": body.env, "on": body.on}}
     c.audit("NDB reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}")
     return _read(c, x)
+
+
+@router.get("/components/{component_id}/ndb")
+def names(component_id: str, c: Ctx = Depends(admin)):
+    """2.5d: each DB server of an NDB server with its VM, or none found, and its databases with every name: GET /api/components/{id}/ndb. Admins."""
+    x = _comp(c, component_id)
+    cfg = (x.meta or {}).get("ndb") or {}
+    kept = get_setting(c.s, ndb.key(x), {})
+    rows = World(c).dbs().table(x)
+    run = {d["id"] for r in rows for d in r["dbs"]}
+    loose = [{"name": d["name"], "engine": ndb.engine(d.get("engine", ""))} for d in ndb.Index.databases_of(kept) if d["id"] not in run]
+    return {"at": kept.get("at", ""), "err": cfg.get("err", ""), "servers": [{k: v for k, v in r.items() if k != "ref"} for r in rows], "loose": loose[:200],
+            "noVm": sum(1 for r in rows if r["vm"] is None)}
 
 
 @router.post("/components/{component_id}/ndb/read")

@@ -4,6 +4,7 @@
 import React from 'react';
 import { model } from './levels.js';
 import { linksOf, impact } from './map.js';
+import { dbFacts, dbNames } from './ndb.js';
 
 const h = React.createElement;
 const C = {
@@ -1266,6 +1267,29 @@ export function VmPage({ cl, id, close, back, backLabel, load, go }) {
         : hint('No network card read.'),
     ),
     ctrs.length ? h('span', { style: { fontSize: 15 } }, 'Disks in ' + ctrs.join(', ')) : null,
+    (d.dbservers || []).length // 2.5d: what NDB runs on it, with every name
+      ? h(
+          'div',
+          { role: 'group', 'aria-label': 'Databases of ' + v.n, style: { display: 'flex', flexDirection: 'column', gap: 6, fontSize: 15 } },
+          d.dbservers.map((x) =>
+            h(
+              'span',
+              { key: x.ndbId + x.name },
+              h('span', { style: { color: C.grey } }, 'NDB '),
+              h('b', { style: { fontWeight: 600 } }, x.ndb),
+              ': DB server ' + x.name + (x.status ? ', ' + x.status : ''),
+              h('span', { style: { color: C.grey } }, ' (found by ' + x.how + ')'),
+            ),
+          ),
+          d.databases.length
+            ? mini(
+                'Databases of ' + v.n,
+                ['Database', 'Other names', 'State'],
+                d.databases.map((x) => [h('b', { style: { fontWeight: 600 } }, x.name), dbNames(x) || '–', dbFacts(x)]),
+              )
+            : hint('No database on it yet.'),
+        )
+      : null,
     (d.vgs || []).length
       ? h(
           'span',

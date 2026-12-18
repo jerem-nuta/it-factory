@@ -1,6 +1,7 @@
 // 2.3c: NDB read into the map and the subnets. The form of an NDB server in the component's page (Edit): its address, a vault
 // account that may read it (read only, no approval), read again at each automatic scan or not; Save and read now, Read now.
 import React from 'react';
+import { USER, kit, n_of, when } from './kit.js';
 
 const h = React.createElement;
 const C = { navy: '#101a3a', blue: '#2346e8', grey: '#55607f', red: '#9b1219', soft: '#eef1f8', line: '#dce1ee' };
@@ -53,7 +54,7 @@ export function NdbSetup({ comp, accounts, act, draft }) {
     h(
       'p',
       { style: { margin: 0, color: C.grey, maxWidth: '80ch' } },
-      'IT Factory reads its databases, DB servers, time machines and networks with a read-only account (GET only). They show on the map, on the pages of the DB server VMs and of the subnets, and its IP pools count as used.',
+      'IT Factory reads its databases, DB servers, time machines and networks with a read-only account (GET only). They show on the map, on the pages of the DB server VMs and of the subnets, and its IP pools count as used. Each DB server is tied to its VM by its UUID, its address or its name.',
     ),
     h(
       'div',
@@ -100,5 +101,94 @@ export function NdbSetup({ comp, accounts, act, draft }) {
     busy ? h('p', { role: 'status', style: { margin: 0, color: C.grey } }, 'Reading NDB…') : null,
     res && res.error ? h('p', { role: 'alert', style: { margin: 0, color: C.red } }, res.error) : null,
     cfg.at ? h('p', { style: { margin: 0, color: cfg.err ? C.red : C.grey } }, cfg.err ? 'Last try: ' + cfg.err : 'Last read: ' + (cfg.seen || 'nothing')) : null,
+  );
+}
+
+// ---------- 2.5d: every name (Jerem, 18 December 20:35: "vmname can be see on ndb as well as database name, database name in ndb and so on")
+// the other names of a database: its own, when NDB calls it another way, those inside, and what it was cloned from
+export const dbNames = (d) =>
+  [
+    d.db && 'database ' + d.db,
+    d.inside.length && 'inside: ' + d.inside.slice(0, 8).join(', ') + (d.inside.length > 8 ? ' and ' + (d.inside.length - 8) + ' more' : ''),
+    d.clone && 'clone of ' + d.clone,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+export const dbFacts = (d) => [d.engine, d.status, d.role, d.tm && 'time machine ' + d.tm, d.sla && 'SLA ' + d.sla].filter(Boolean).join(' · ');
+
+const U = kit(USER);
+// The page of an NDB server: each DB server with the VM it is, or none found, and its databases
+export function NdbServers({ comp, call, openVm }) {
+  const [d, setD] = React.useState(null),
+    [q, setQ] = React.useState('');
+  const at = ((comp.meta || {}).ndb || {}).at;
+  React.useEffect(() => {
+    call('GET', '/api/components/' + comp.id + '/ndb').then(setD, (e) => setD({ error: e.message }));
+  }, [comp.id, at]);
+  if (!d) return U.wait();
+  if (d.error) return U.bad(d.error);
+  const word = q.trim().toLowerCase(),
+    all = (r) =>
+      [r.name, r.vmName, r.cluster, r.engine, ...r.ips, r.vm && r.vm.n, r.vm && r.vm.clName, ...r.dbs.flatMap((x) => [x.name, x.db, x.clone, ...x.inside])].filter(Boolean).join(' ').toLowerCase(),
+    rows = d.servers.filter((r) => !word || all(r).includes(word));
+  return h(
+    'section',
+    { 'aria-label': 'DB servers and databases', style: { display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 } },
+    U.row(
+      12,
+      U.h2('DB servers and databases'),
+      d.noVm ? U.chip(n_of(d.noVm, 'DB server') + ' with no VM found', 'warn') : d.servers.length ? U.chip('Every DB server has its VM', 'ok') : null,
+      d.at ? U.muted('Read ' + when(d.at, true), 14) : null,
+    ),
+    d.servers.length > 5 ? h('div', { style: { maxWidth: 380 } }, U.text(q, setQ, { aria: 'Find a DB server or a database', ph: 'A name of a database, a VM, an address' })) : null,
+    d.servers.length
+      ? U.table(
+          'DB servers of ' + comp.name,
+          [
+            ['In NDB', 24],
+            ['Its VM', 28],
+            ['Databases', 36],
+            ['State', 12],
+          ],
+          rows.slice(0, 300).map((r) => ({
+            key: r.id,
+            cells: [
+              h(React.Fragment, null, r.name, U.sub([r.engine, r.ips.join(', ')].filter(Boolean).join(' · '))),
+              r.vm
+                ? h(
+                    React.Fragment,
+                    null,
+                    h(
+                      'button',
+                      { type: 'button', onClick: () => openVm(r.vm.cl, r.vm.id), style: { all: 'unset', cursor: 'pointer', color: USER.link, textDecoration: 'underline', fontWeight: 600 } },
+                      r.vm.n,
+                    ),
+                    U.sub(r.vm.clName + ' · found by ' + r.vm.how),
+                  )
+                : h(
+                    React.Fragment,
+                    null,
+                    U.chip('No VM found', 'warn'),
+                    U.sub('VM ' + (r.vmName || r.name) + (r.cluster ? ' on ' + r.cluster : '') + ': its cluster was not read yet, or the VM is gone'),
+                  ),
+              r.dbs.length
+                ? r.dbs.map((x) =>
+                    h(
+                      'span',
+                      { key: x.id + x.name, style: { display: 'block', marginBottom: 6 } },
+                      h('b', { style: { fontWeight: 600 } }, x.name),
+                      x.role ? ' (' + x.role + ')' : '',
+                      U.sub(dbNames(x) || x.engine),
+                    ),
+                  )
+                : h('span', { style: { color: USER.muted } }, 'none'),
+              r.status || '–',
+            ],
+          })),
+          760,
+        )
+      : U.muted('NDB gave no DB server.'),
+    rows.length > 300 ? U.muted('The first 300 of ' + rows.length + ': type a name.', 14) : null,
+    d.loose.length ? U.muted('On no DB server: ' + d.loose.map((x) => x.name + ' (' + x.engine + ')').join(', ') + '.', 14) : null,
   );
 }
