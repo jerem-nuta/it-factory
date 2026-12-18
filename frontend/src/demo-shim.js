@@ -78,6 +78,7 @@ function read(rec, path, query) {
 const sorted = (xs) => xs.slice().sort().join(',');
 const lookKey = (b) =>
   ({
+    subnet: () => (b.ext ? 'ext' : b.ipam ? '' : 'plain'), // 2.5d: for VPCs, without IPAM, with IPAM
     names: () => sorted(b.pick.map((x) => x.id)),
     ctrmove: () => [!!b.only, !!b.leave, !!b.del].join(','),
     policy: () => (b.peek ? 'peek' : ''),
@@ -96,7 +97,20 @@ const EXAMPLE = {
   policy: { name: 'app-payroll', value: 'Payroll' },
   protect: { name: 'pp-payroll' },
 };
+// 2.5d, Clean up and the Delete of Subnets and VLANs: each thing was recorded alone; several are put together here
+function cleaned(rec, b) {
+  const boxes = ((rec.LOOK || {}).body || {}).clean || {},
+    nets = (rec.LOOKNET || {}).body || {},
+    parts = [...(b.items || []).map((x) => boxes[x.id]), ...(b.net || []).map((i) => nets[i + (b.anyway ? '!' : '')] || nets[i])];
+  if (!parts.length || parts.some((x) => !x)) return answer(409, { error: 'Not in the demo: choose another one.' });
+  const one = parts[0],
+    n = parts.length,
+    all = (k) => parts.flatMap((x) => x[k] || []);
+  const many = n > 1 ? { title: 'Delete ' + n + ' things', typed: 'delete ' + n, steps: all('steps'), checks: all('checks'), errors: all('errors'), info: { ...one.info, many: true } } : {};
+  return answer(200, { ...one, ...many, at: new Date().toISOString() });
+}
 function look(rec, b) {
+  if (b.op === 'clean') return cleaned(rec, b);
   const all = ((rec.LOOK || {}).body || {})[b.op];
   if (!all) return answer(409, { error: 'Not in the demo: this operation reads live data from your lab.' });
   const hit = all[lookKey(b)()];
@@ -155,7 +169,11 @@ window.fetch = async (input, o = {}) => {
     return answer(200, hit ? hit.body : { text: '# Demo: no kubeconfig here', name: 'demo-kubeconfig.yaml' });
   }
   if (path === '/api/itops/look') return look(rec, JSON.parse(o.body || '{}'));
-  if (path === '/api/itops/settings/test' && rec.TESTED) return answer(200, rec.TESTED.body);
+  if (path === '/api/itops/settings/test' && rec.TESTED) return answer(200, (JSON.parse(o.body || '{}').vc && rec.TRIED ? rec.TRIED : rec.TESTED).body);
+  if (path === '/api/itops/names/lock' && rec['GET /api/itops/names']) {
+    note('Demo: this change is not saved. Nothing leaves this window.'); // 2.5d: the page shows the names again, as they were
+    return answer(200, rec['GET /api/itops/names'].body);
+  }
   if (path === '/api/ops-ask/policy/seen' && rec.SEEN) {
     const on = new Set((JSON.parse(o.body || '{}').vms || []).map((v) => v.tier));
     return answer(200, { rules: rec.SEEN.body.rules.filter((x) => [x.from, x.to].some((e) => on.has(e.t))) });

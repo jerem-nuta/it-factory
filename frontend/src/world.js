@@ -98,8 +98,10 @@ const theme0 = () => {
 // what a box says under its name
 function sub(b) {
   if (b.locked) return [b.team === 'shared service' ? 'Shared service' : 'Team: ' + b.team, (b.ports || [b.port]).filter(Boolean).join(', ')].filter(Boolean).join(' · ');
-  if (b.group) return nOf(b.members.length, 'item', 'items') + (b.worst !== 'ok' ? ' · needs a look' : '');
-  if (b.kind === 'VM') return ['VM', b.app && 'AppType ' + b.app, b.on && 'on ' + b.on, (b.ports || []).join(', ')].filter(Boolean).join(' · ');
+  if (b.group) return (b.members.every((x) => x.kind === 'VM') ? nOf(b.members.length, 'VM', 'VMs') : nOf(b.members.length, 'item', 'items')) + (b.worst !== 'ok' ? ' · needs a look' : '');
+  if (b.kind === 'VM')
+    // 2.5d: on the right of its cluster, its system in place of the name of the cluster; a VM that is off says it
+    return ['VM', b.app && 'AppType ' + b.app, b.on ? 'on ' + b.on : (b.os || []).slice(-1)[0], b.power === 'OFF' && 'off', (b.ports || []).join(', ')].filter(Boolean).join(' · ');
   if (b.kind === 'Address') return ['Not known to IT Factory', (b.ports || []).join(', ')].filter(Boolean).join(' · ');
   const bits = [b.kind];
   if (b.clusters !== undefined && b.kind !== 'site') bits.push(b.clusters ? nOf(b.clusters, 'cluster', 'clusters') : 'no cluster here'); // 2.5d: what it manages
@@ -851,7 +853,8 @@ const keyOf = (b, by) =>
                 : by === 'os'
                   ? 'System: ' + ((b.os || []).slice(-1)[0] || 'not read')
                   : 'Environment: ' + (b.env || 'none');
-function fold(boxes, by, open) {
+// vms: the VMs of a cluster (2.5d): one group alone is not folded, the largest come first, those with no keyword last
+function fold(boxes, by, open, vms) {
   if (boxes.length <= 8) return boxes;
   const groups = new Map();
   boxes.forEach((b) => groups.set(keyOf(b, by), (groups.get(keyOf(b, by)) || []).concat(b)));
@@ -860,10 +863,13 @@ function fold(boxes, by, open) {
     if (m.length < 2 || open.includes(k)) out.push(...m);
     else out.push({ group: true, name: k, key: k, members: m, worst: m.some((x) => x.health === 'bad') ? 'bad' : m.some((x) => x.health === 'warn') ? 'warn' : 'ok', ref: 'grp:' + k });
   });
-  return out;
+  if (!vms) return out;
+  if (groups.size === 1) return boxes;
+  const rank = (b) => (!b.group ? 1 : /: (none|not read)$/.test(b.name) ? 2 : 0);
+  return out.sort((a, b) => rank(a) - rank(b) || (b.members || []).length - (a.members || []).length);
 }
 
-function Side({ title, boxes, by, go, onlyMe, sel, setSel, prefix }) {
+function Side({ title, boxes, by, go, onlyMe, sel, setSel, prefix, vms, foot }) {
   const [open, setOpen] = React.useState([]);
   const [all, setAll] = React.useState(false);
   const [q, setQ] = React.useState('');
@@ -871,6 +877,7 @@ function Side({ title, boxes, by, go, onlyMe, sel, setSel, prefix }) {
     boxes.filter((b) => !onlyMe || (b.health && b.health !== 'ok') || b.blocked),
     by,
     open,
+    vms,
   );
   const first = all ? shown : shown.slice(0, 8),
     rest = shown.length - first.length;
@@ -878,7 +885,7 @@ function Side({ title, boxes, by, go, onlyMe, sel, setSel, prefix }) {
   return h(
     'section',
     { 'aria-label': title, style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 } },
-    h('h3', { className: 'wm-h' }, title + ' (' + boxes.length + ')'),
+    h('h3', { className: 'wm-h' }, title + ' (' + (vms ? boxes.reduce((a, b) => a + (b.count || 1), 0) : boxes.length) + ')'),
     all
       ? h('input', { type: 'search', 'aria-label': 'Find in ' + title, value: q, onChange: (e) => setQ(e.target.value), placeholder: 'Find…', className: 'wm-btn', style: { fontWeight: 400 } })
       : null,
@@ -890,7 +897,7 @@ function Side({ title, boxes, by, go, onlyMe, sel, setSel, prefix }) {
           b,
           wire: prefix + i,
           wireColor: b.blocked && b.blocked >= (b.n || 0) ? 'var(--m-bad)' : undefined,
-          wireDash: b.flow || b.group ? undefined : '5 4',
+          wireDash: !vms && (b.flow || b.group) ? undefined : '5 4',
           sel: sel && sel === b.ref,
           open: () => (b.group ? setOpen(open.concat(b.key)) : b.ref && (b.ref.startsWith('c:') || b.ref.startsWith('v:')) ? (setSel(b.ref), go({ lv: 'focus', ref: b.ref })) : null),
         }),
@@ -899,21 +906,24 @@ function Side({ title, boxes, by, go, onlyMe, sel, setSel, prefix }) {
     ),
     rest > 0 ? h('button', { type: 'button', className: 'wm-btn', onClick: () => setAll(true) }, '+' + rest + ' more') : null,
     open.length ? h('button', { type: 'button', className: 'wm-btn', onClick: () => setOpen([]) }, 'Fold the groups again') : null,
-    !boxes.length ? h('p', { className: 'wm-muted', style: { margin: 0 } }, 'Nothing.') : null,
+    !boxes.length ? h('p', { className: 'wm-muted', style: { margin: 0 } }, vms ? 'No VM in its last reading.' : 'Nothing.') : null,
+    foot || null,
   );
 }
 
-function FocusLevel({ d, go, by, onlyMe }) {
+function FocusLevel({ d, go, by, onlyMe, openCl }) {
   const root = React.useRef(null);
   const [sel, setSel] = React.useState('');
   const c = d.center;
   const ins = d.in || [],
-    outs = d.out || [];
+    outs = d.out || [],
+    on = d.on; // 2.5d: the VMs of a cluster or of a node; undefined for anything else
   // one line to each box shown on a side; its colour and dash come from the box (Side): red when all its traffic is blocked,
   // dashed for a dependency declared in IT Factory
   const edges = [...Array(40).keys()].flatMap((i) => [
     { a: 'in' + i, b: 'center', mode: 'h' },
     { a: 'center', b: 'out' + i, mode: 'h' },
+    { a: 'center', b: 'on' + i, mode: 'h' },
   ]);
   return h(
     'div',
@@ -921,7 +931,7 @@ function FocusLevel({ d, go, by, onlyMe }) {
     h(
       'div',
       { ref: root, style: { position: 'relative' } },
-      h(Wires, { root, edges, dep: JSON.stringify([c.ref, ins.length, outs.length, by, onlyMe]), moving: true }),
+      h(Wires, { root, edges, dep: JSON.stringify([c.ref, ins.length, outs.length, (on || []).length, by, onlyMe]), moving: true }),
       h(
         'div',
         { className: 'wm-layer', style: { display: 'grid', gridTemplateColumns: 'minmax(200px, 1fr) minmax(220px, 300px) minmax(200px, 1fr)', gap: 64, alignItems: 'center' } },
@@ -1009,7 +1019,25 @@ function FocusLevel({ d, go, by, onlyMe }) {
             : null,
           (c.notes || []).length && c.kind !== 'VM' ? h('span', { className: 'wm-bs', style: { color: HEALTH[c.health] } }, c.notes.join(', ')) : null,
         ),
-        h(Side, { title: 'Goes out', boxes: outs, by, go, onlyMe, sel, setSel, prefix: 'out' }),
+        h(
+          'div',
+          { style: { display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 } },
+          outs.length || !on ? h(Side, { title: 'Goes out', boxes: outs, by, go, onlyMe, sel, setSel, prefix: 'out' }) : null,
+          on
+            ? h(Side, {
+                title: 'Runs on it',
+                boxes: on,
+                by,
+                go,
+                onlyMe,
+                sel,
+                setSel,
+                prefix: 'on',
+                vms: true,
+                foot: openCl && on.length && /cluster/i.test(c.kind) ? h('button', { type: 'button', className: 'wm-btn', onClick: () => openCl(c.ref.slice(2)) }, 'Its VMs in a table') : null,
+              })
+            : null,
+        ),
       ),
     ),
     d.below && d.below.length
@@ -1049,7 +1077,11 @@ function FocusLevel({ d, go, by, onlyMe }) {
     h(
       'p',
       { className: 'wm-muted', style: { margin: 0 } },
-      'Solid lines: traffic of the last ' + (d.hours || 24) + ' hours (Flow logs). Dashed: dependencies, and what manages a cluster. Locked boxes belong to other teams.',
+      'Solid lines: traffic of the last ' +
+        (d.hours || 24) +
+        ' hours (Flow logs). Dashed: dependencies, ' +
+        (on ? 'what manages it, and the VMs that run on it' : 'and what manages a cluster') +
+        '. Locked boxes belong to other teams.',
     ),
   );
 }
@@ -1382,7 +1414,7 @@ const LEVELS = [
   ['k8s', 'Cluster'], // 2.4d: inside a Kubernetes cluster
 ];
 
-export function WorldMap({ call, admin, nav, setNav, openVm }) {
+export function WorldMap({ call, admin, nav, setNav, openVm, openCl }) {
   const n = nav && nav.at ? nav : { at: { lv: 'world' }, back: [], fwd: [], ctx: {} };
   const at = n.at;
   const [got, setGot] = React.useState({ key: '', d: null, err: '' });
@@ -1520,7 +1552,7 @@ export function WorldMap({ call, admin, nav, setNav, openVm }) {
   else if (at.lv === 'group') body = h(GroupLevel, { d: data, go });
   else if (at.lv === 'k8s')
     body = null; // 2.4d: K8sLevel draws its canvas and its panel (below)
-  else body = h(FocusLevel, { key: data.center.ref, d: data, go, by, onlyMe });
+  else body = h(FocusLevel, { key: data.center.ref, d: data, go, by, onlyMe, openCl });
   const c = data && data.center;
   const side =
     c && c.kind === 'VM' && c.details

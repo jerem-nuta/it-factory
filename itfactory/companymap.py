@@ -44,6 +44,7 @@ HOST_KINDS = ("Node", "Nodes", *prism.HOST_ROLES)  # always physical, whatever h
 ALWAYS_VM = ("Prism Central", "Nutanix Central", "vCenter", "Database service")
 NO_DEVICE = ("Application", "Switch fabric")  # like a cluster: made of other components
 SIDE = 200  # boxes sent on each side of Focus
+ON = 3000  # VMs sent for a cluster in Focus (2.5d)
 FIND = 30
 SOME = 10  # names on the card of Alien world
 HOURS = 24
@@ -985,7 +986,29 @@ def focus(c: Ctx, ref: str, depth: int = 1) -> dict:
                 if x.get("ref", "").startswith("c:"):
                     eid = x["ref"][2:]
                     x["more"] = merge_locked([w.el_box(w.els[b]) for a, b, k in w.deps if a == eid][:8] + [w.el_box(w.els[a]) for a, b, k in w.deps if b == eid][:8])
-    return {"center": center, "in": ins, "out": outs, "above": above, "below": below, "admin": w.admin, "hours": HOURS}
+    return {"center": center, "in": ins, "out": outs, "above": above, "below": below, "admin": w.admin, "hours": HOURS} | ({"on": runs_on(w, e)} if kind == "c" and runs_vms(e) else {})
+
+
+def runs_vms(e: Element) -> bool:
+    """A cluster with VMs, or one of its nodes."""
+    return (e.kind in CLUSTERS and e.kind != "Kubernetes") or e.kind in HOST_KINDS
+
+
+def runs_on(w: World, e: Element) -> list[dict]:
+    """2.5d, the VMs of a cluster or of a node, on its right in Focus.
+
+    Jerem, 18 December 21:25, on angharad and its 53 VMs: "No vms here  ?". A user gets their own in full, those of others as locked boxes
+    with their number. Without the long list of categories: there may be thousands of VMs.
+    """
+    node = e.kind in HOST_KINDS
+    called = {str(x).lower() for x in (e.name, *(e.fqdns or []))}
+
+    def here(cl: Element, v: dict) -> bool:
+        at = str(v.get("host") or "").lower()
+        return cl.id == e.part and bool(at) and bool({at, at.partition(".")[0]} & called) if node else cl.id == e.id
+
+    mine = sorted(((cl, v) for cl, v in w.vms.values() if here(cl, v)), key=lambda x: x[1]["n"].lower())
+    return merge_locked([{k: y for k, y in w.vm_box(cl, v).items() if k not in ("cats", "on")} for cl, v in mine[:ON]])
 
 
 def merge_locked(rows: list[dict]) -> list[dict]:

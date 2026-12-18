@@ -17,7 +17,7 @@ from conftest import DIR, Browser, sql
 import test_2_2_cluster_deploy as cd
 from test_2_2_free_subnets import FakePrism
 
-from itfactory import config, db, deploycl, flows, prismnet, tasks, web, ztf
+from itfactory import config, db, deploycl, flows, osname, prismnet, tasks, web, ztf
 from itfactory.tables import Task, new_id
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "itfactory" / "demo"
@@ -61,6 +61,7 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
                   "approval": {"by": "", "max": 4}})
     prism_ro = acc({"name": "svc-prism-ro", "desc": "Viewer in Prism Central", "passwords": {"": "Demo-Viewer-Passw0rd-4"}})
     prism_net = acc({"name": "svc-prism-net", "desc": "Creates the subnets in Prism Central (Network Infra Admin)", "passwords": {"": "Demo-Net-Passw0rd-5"}})
+    acc({"name": "svc-vcenter-net", "desc": "Creates the port groups in vCenter (IT operations)", "passwords": {"": "Demo-Net-Passw0rd-6"}})  # 2.5d
 
     def cluster(name, base, env):
         return a("POST", "/api/clusters", {
@@ -186,6 +187,8 @@ def inventory(admin) -> list[str]:
         "id": f"vm-{n}", "n": n, "p": "ON" if on else "OFF", "h": "AHV", "cpu": cpu, "mem": mem * GiB, "ips": [ip], "o": owner, "pj": "Default",
         "subs": [{"name": "lab-vms", "vlan": "50", "cidr": "10.68.50.0/24", "type": "VLAN"}], "cats": [f"AppType: {app}", "Environment: Production"],
         "host": "", "nics": [{"name": "lab-vms", "vlan": "50", "cidr": "10.68.50.0/24", "type": "VLAN", "ips": [ip]}],
+        **osname.kept({"Web": "linux:64:Rocky Linux-9.4", "Database": "linux:64:Red Hat Enterprise Linux-8.10", "Kafka": "linux:64:Ubuntu-24.04"}.get(app, "windows:64:Windows Server 2022 Datacenter"),
+                      "Nutanix Guest Tools", ""),  # 2.5d
         "d": [[f"scsi.{i}", d * GiB, "default-container", ""] for i, d in enumerate(disks)] + ([["scsi.9", 0, "", "orders-db-logs"]] if n == "orders-db-01" else [])}
     vms = {"anna": [vm(f"web-0{i}", f"10.68.50.{10 + i}", "Web", owner="claire.martin@emeagso2026.local") for i in range(1, 5)]
            + [vm("orders-db-01", "10.68.50.21", "Database", 8, 64, (80, 500)), vm("orders-db-02", "10.68.50.22", "Database", 8, 64, (80, 500))],
@@ -212,6 +215,7 @@ def inventory(admin) -> list[str]:
     for pc_, rps in (("pc-workload1", points), ("pc-workload2", {})):
         sql("INSERT INTO setting (key, value) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             k=f"pcrp:{els[pc_]['id']}", v=json.dumps({"at": now, "pc": pc_, "rps": rps}))
+    ndb_prod(now)
     comp = lambda body: ok(admin.post("/api/components", json=body))  # noqa: E731
     need = lambda *xs: [{"id": els[n]["id"] if n in els else admin.state()["elements"][[e["name"] for e in admin.state()["elements"]].index(n)]["id"], "k": k} for n, k in xs]  # noqa: E731
     comp({"name": "orders-db", "kind": "Database", "desc": "PostgreSQL of the orders, two VMs", "env": "Production", "needs": need(("anna", "stop"), ("DNS", "stop"))})
@@ -232,6 +236,44 @@ def inventory(admin) -> list[str]:
     sql("INSERT INTO setting (key, value) VALUES (:k, CAST(:v AS jsonb)) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         k=f"pcvpcs:{els['pc-workload1']['id']}", v=json.dumps({"at": now, "pc": "pc-workload1", "vpcs": pcvpcs}))
     return [f"/api/clusters/{els[c]['id']}/vms/{v['id']}" for c, xs in vms.items() for v in xs]
+
+
+def ndb_prod(at: str) -> None:
+    """2.5d: an NDB server: the orders on two DB servers, the copy of the reports, and a DB server whose VM no reading has."""
+    from itfactory import ndb
+    from itfactory.core import put_setting
+    from itfactory.tables import Element
+    inside = lambda *names: [{"name": n, "databaseName": n, "info": {"info": {"created_by": "user"}}} for n in names]  # noqa: E731
+    server = lambda i, name, vm, ip, cl, kind="postgres_database", state="UP": {"id": i, "name": name, "vmClusterName": vm, "ipAddresses": [ip], "nxClusterId": cl, "status": state, "databaseType": kind}  # noqa: E731
+    got = ndb.parse({
+        "clusters": [{"id": "n1", "name": "anna"}, {"id": "n2", "name": "vortigern"}],
+        "dbservers": [server("s1", "pg-orders-1", "orders-db-01", "10.68.50.21", "n1"), server("s2", "pg-orders-2", "orders-db-02", "10.68.50.22", "n1"),
+                      server("s3", "pg-reports", "reports-01", "10.68.50.41", "n2"), server("s4", "ora-hr-old", "ora-hr-old", "10.68.61.9", "n2", "oracle_database", "DOWN")],
+        "databases": [{"id": "d1", "name": "orders-prod", "databaseName": "orders", "type": "postgres_database", "status": "READY", "timeMachineId": "t1", "clustered": True,
+                       "databaseNodes": [{"dbserverId": "s1", "primary": True}, {"dbserverId": "s2", "primary": False}], "linkedDatabases": inside("orders", "invoices", "stock")},
+                      {"id": "d2", "name": "HRPRD", "databaseName": "HRPRD", "type": "oracle_database", "status": "READY", "databaseNodes": [{"dbserverId": "s4"}]}],
+        "clones": [{"id": "c1", "name": "orders-reports", "databaseName": "orders", "type": "postgres_database", "status": "READY", "clone": True, "parentDatabaseId": "d1",
+                    "databaseNodes": [{"dbserverId": "s3", "primary": True}], "linkedDatabases": inside("orders", "invoices")}],
+        "tms": [{"id": "t1", "name": "orders-prod_TM", "databaseId": "d1", "sla": {"name": "Gold"}}]})
+    with db.session() as s:
+        e = Element(name="ndb-prod", kind="Database service", env="Production", ips=["10.68.40.60"], fqdns=["ndb.emeagso2026.local"], descr="Nutanix Database Service",
+                    meta={"pc": "", "ndb": {"url": "https://ndb.emeagso2026.local", "err": "", "at": at, "on": True, "seen": "2 database(s), 1 clone(s), 4 DB server(s), 1 time machine(s)"}})
+        s.add(e)
+        s.flush()
+        put_setting(s, ndb.key(e), {k: v for k, v in got.items() if v is not None} | {"at": at, "networks": []})
+        s.commit()
+
+
+def gone_nets(admin) -> tuple[list[str], dict]:
+    """2.5d, the Delete of Subnets and VLANs: where each subnet is, and what taking it off the list would write, its VMs or not."""
+    pages, looks = [], {}
+    for x in admin.state()["subnets"]:
+        pages.append(f"/api/itops/places?ids={x['id']}")
+        for anyway in (False, True):
+            r = admin.post("/api/itops/look", json={"op": "clean", "items": [], "net": [x["id"]], "anyway": anyway})
+            if r.status_code == 200:
+                looks[x["id"] + ("!" if anyway else "")] = r.json()
+    return pages, looks
 
 
 def addons(admin, box: pathlib.Path, monkeypatch) -> None:
@@ -620,11 +662,15 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     c24d = two_four_d(admin, monkeypatch)
     adm = GETS_ADMIN + more + [f"/api/demands/{ids['ask']}/subnets"] + c23["admin"] + c24["admin"] + c24c["admin"] + c24d["admin"]
     adm += map_pages(admin)
+    places, nets = gone_nets(admin)  # 2.5d
+    adm += places + [f"/api/components/{e['id']}/ndb" for e in admin.state()["elements"] if e["name"] == "ndb-prod"] + ["/api/map/find?q=orders", "/api/map/find?q=invoices"]
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
             "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + map_pages(user)) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}
     OUT.mkdir(exist_ok=True)
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    for role in ("admin", "maint"):
+        data[role]["LOOKNET"] = {"status": 200, "body": nets}
     for role, rec in data.items():
         body = rec.get("GET /api/state", {}).get("body") or {}
         if body.get("db"):  # the database of the tests, whatever its name here: the demo shows the built-in one of a server
@@ -665,7 +711,13 @@ def _looks(admin, ids: dict) -> tuple[dict, list]:
                       for only, leave, del_ in ((False, False, True), (False, False, False), (False, True, False), (False, True, True), (True, False, True), (True, False, False))}
     two = [ids["anna"], ids["vortirgen"]]
     net = {"name": "shop", "vlan": "146", "cidr": "10.68.46.0/24", "gw": "10.68.46.1", "ipam": True, "stretched": True, "who": "admins", "dns": [], "domain": ""}
-    out["subnet"] = {"": look("subnet", {**net, "clusters": [{"cl": two[0], "vs": "", "from": "10.68.46.10", "to": "10.68.46.131"}, {"cl": two[1], "vs": "", "from": "10.68.46.132", "to": "10.68.46.253"}]})}
+    vs1 = [{"cl": two[0], "vs": u("vs1 anna"), "from": "10.68.46.10", "to": "10.68.46.131"}, {"cl": two[1], "vs": u("vs1 vortirgen"), "from": "10.68.46.132", "to": "10.68.46.253"}]
+    out["subnet"] = {"": look("subnet", {**net, "clusters": vs1}),  # 2.5d: with IPAM; without, on vCenter too; for VPCs
+                     "plain": look("subnet", {**net, "ipam": False, "cidr": "", "gw": "", "clusters": [{k: x[k] for k in ("cl", "vs")} for x in vs1] +
+                                              [{"cl": ids["angharad"], "vs": "distributed|dvs-prod"}, {"cl": ids["vsphere-dmz"], "vs": "standard|vSwitch0"}]}),
+                     "ext": look("subnet", {**net, "ext": True, "nat": True, "clusters": vs1[:1]})}
+    idle = ok(admin.get("/api/itops/unused"))["rows"]
+    out["clean"] = {r["id"]: look("clean", {"items": [{k: r[k] for k in ("what", "pc", "id")}], "net": []}) for r in idle}  # 2.5d: several are put together in the browser
     out["container"] = {"": look("container", {"name": "shop-data", "clusters": two, "set": {"rf": 2, "comp": True, "delay": 0, "dedup": "OFF", "ec": "OFF", "adv": 5 * TIB, "res": 0}})}
     vms = [{"ref": ref(n), "tier": t} for n, t in (("pay-web-01", "Web"), ("pay-web-02", "Web"), ("pay-app-01", "App"), ("pay-db-01", "DB"))]
     peek = look("policy", {"peek": True, "pc": ids["pc-anna"], "vms": vms})
@@ -694,10 +746,24 @@ def _looks(admin, ids: dict) -> tuple[dict, list]:
     return out, items
 
 
+def two_five_d(w, u) -> None:
+    """2.5d: vs1 on every AHV cluster, and what nothing uses any more (Clean up), as checks/2.5d/serve_25d.py."""
+    import copy
+
+    from fakepc import P1, P2
+    a, b = w.pcs[P1], w.pcs[P2]
+    for cl in ("vortirgen", "blanchefleur"):
+        b.put("vss", {"extId": u(f"vs1 {cl}"), "name": "vs1", "isDefault": False, "bondMode": "BALANCE_TCP", "mtu": 9000, "clusters": [{"extId": u(cl), "hosts": []}]})
+    old = a.cat("AppType: Old")
+    a.put("pols", copy.deepcopy(a.named("pols", "app-crm")) | {"extId": u("app-saved"), "name": "app-saved", "state": "SAVE"})
+    a.put("pps", copy.deepcopy(a.named("pps", "pp-web")) | {"extId": u("pp-old"), "name": "pp-old", "categoryIds": [old]})
+
+
 def test_make_demo_operations(admin, monkeypatch):
     """2.5a: IT operations and what people ask, as serve_25a.py shows them, put in the three recordings of test_make_demo (run after it)."""
     import conftest
     import fakepc
+    import fakevc
     from conftest import _as
     from fakepc import u
 
@@ -708,11 +774,15 @@ def test_make_demo_operations(admin, monkeypatch):
     w = fakepc.Prisms().install(monkeypatch)
     monkeypatch.setattr(itops, "INLINE", True)
     monkeypatch.setattr(dr, "INLINE", True)
+    two_five_d(w, u)
+    fakevc.lab_vcenter().install(monkeypatch)  # 2.5d: a vCenter with its standard vSwitches and its dvSwitch
     ids = fakepc.lab(admin)
+    ids |= fakevc.components(admin, ids["read"])
+    vcw = ok(admin.post("/api/accounts", json={"name": "svc-itf-vcenter", "desc": "Writes the port groups in vCenter", "passwords": {"": "Demo-Vcenter-Passw0rd"}}))["id"]
     ok(admin.put("/api/rights", json={"map": RIGHTS}))
     adam, carol, marie = _as("adam"), _as("carol"), _as("marie")
     asks = {"policy": True, "container": True, "copies": True, "time": "2 working days"}
-    ok(admin.put("/api/itops/settings", json={"acc": ids["write"], "approve": {}, "ask": asks}))
+    ok(admin.put("/api/itops/settings", json={"acc": ids["write"], "accVc": vcw, "approve": {}, "ask": asks}))
     for src, dst, port, proto, n in (("10.68.41.20", "10.68.45.11", 443, "TCP", 254800), ("10.68.45.11", "10.68.45.21", 8080, "TCP", 250600), ("10.68.45.21", "10.68.45.31", 5432, "TCP", 617400),
                                      ("10.68.40.61", "10.68.45.11", 9100, "TCP", 80640), ("10.68.52.17", "10.68.45.31", 22, "TCP", 42), ("10.68.40.61", "10.68.43.31", 9100, "TCP", 312400),
                                      ("10.68.52.17", "10.68.43.31", 22, "TCP", 42), ("10.68.43.21", "10.68.40.90", 25, "TCP", 3360)):
@@ -743,14 +813,15 @@ def test_make_demo_operations(admin, monkeypatch):
                                                     "why": "The salaries are paid from it on the 25th, and the auditors ask who can reach it."}))["id"]
     ok(marie.post(f"/api/demands/{did}/approve"))
     demand = next(x for x in admin.state()["dem"]["list"] if x["id"] == did)
-    read = record(admin, ["/api/itops", "/api/itops/names", "/api/itops/lists", "/api/itops/vms?q=", f"/api/itops/asked/{did}"] +
+    read = record(admin, ["/api/itops", "/api/itops/names", "/api/itops/lists", "/api/itops/switches", "/api/itops/unused", "/api/itops/vms?q=", f"/api/itops/asked/{did}"] +
                   [f"/api/itops/changes/{x['id']}" for x in ok(admin.get("/api/itops"))["changes"]])
     back = change(admin, "names", pick=picks)  # written after the recording of the lists: they still show names that differ
     read |= record(admin, [f"/api/itops/changes/{back}"])
     tested = ok(admin.post("/api/itops/settings/test", json={"acc": ids["write"]}))
+    tried = ok(admin.post("/api/itops/settings/test", json={"acc": vcw, "vc": True}))
     forms = record(carol, ["/api/ops-ask/policy", "/api/ops-ask/container", "/api/ops-ask/copies"])
-    both = {"LOOK": {"status": 200, "body": out}, "CHANGE": {"status": 200, "body": {"": back, "container": done, "delete": waits, "enforce": waits, "out": waits, "protect": waits}}, "TESTED": {"status": 200, "body": tested},
-            "SEEN": {"status": 200, "body": seen}}
+    both = {"LOOK": {"status": 200, "body": out}, "CHANGE": {"status": 200, "body": {"": back, "container": done, "delete": waits, "enforce": waits, "out": waits, "protect": waits, "clean": waits}}, "TESTED": {"status": 200, "body": tested},
+            "TRIED": {"status": 200, "body": tried}, "SEEN": {"status": 200, "body": seen}}
     for role in ("admin", "maint", "user"):
         path = OUT / f"{role}.json"
         rec = json.loads(path.read_text())
@@ -761,9 +832,10 @@ def test_make_demo_operations(admin, monkeypatch):
             acc = next(a["id"] for a in st["accounts"] if a["name"] == "svc-prism-net")  # the account that writes, in the vault of the sample lab
             st["opsN"] = 1
             st["dem"]["list"] = [demand | {"num": f"DEM-{max([int(x['num'][4:]) for x in st['dem']['list']] + [0]) + 1:04d}"}, *[x for x in st["dem"]["list"] if x["id"] != did]]
-            text = json.dumps(read | both, ensure_ascii=False).replace(ids["write"], acc).replace("svc-itf-write", "svc-prism-net").replace('"num": "DEM-0001"', f'"num": "{st["dem"]["list"][0]["num"]}"')
+            vca = next(a["id"] for a in st["accounts"] if a["name"] == "svc-vcenter-net")  # 2.5d: the one of vCenter
+            text = json.dumps(read | both, ensure_ascii=False).replace(vcw, vca).replace("svc-itf-vcenter", "svc-vcenter-net").replace(ids["write"], acc).replace("svc-itf-write", "svc-prism-net").replace('"num": "DEM-0001"', f'"num": "{st["dem"]["list"][0]["num"]}"')
             rec |= json.loads(text)
         text = json.dumps(rec, ensure_ascii=False, sort_keys=True, indent=0)
-        for secret in (fakepc.WRITE_PW if hasattr(fakepc, "WRITE_PW") else "Write-Passw0rd", "Read-Passw0rd"):
+        for secret in (fakepc.WRITE_PW if hasattr(fakepc, "WRITE_PW") else "Write-Passw0rd", "Read-Passw0rd", "Demo-Vcenter-Passw0rd"):
             assert secret not in text, f"a password of the stand-in is in the {role} recording"
         path.write_text(text + "\n", encoding="utf-8")

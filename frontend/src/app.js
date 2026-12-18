@@ -5966,6 +5966,7 @@ class DepMap extends Base {
                 const [, cl, ...id] = ref.split(':');
                 openVm(cl, id.join(':'));
               },
+              openCl: (id) => set({ over: { k: 'cl', id, tab: 'vm' } }), // 2.5d: the VMs of a cluster, in a table
             })
           : view === 'run'
             ? h(RunView, { list, subnets: S.subnets, openCl, openVm, findVm: (q) => call('GET', '/api/vms/find?q=' + encodeURIComponent(q)).catch(() => ({ vms: [], more: 0 })) })
@@ -6111,7 +6112,7 @@ class DepMap extends Base {
                       sub: c.meta.cap.vms + (c.meta.cap.vms === 1 ? ' VM' : ' VMs') + (c.meta.cap.vmsOn != null ? ', ' + c.meta.cap.vmsOn + ' on at the last reading' : ''),
                       open: (e) => {
                         if (e && e.preventDefault) e.preventDefault();
-                        set({ over: { k: 'cl', id: c.id, tab: 'vms' } });
+                        set({ over: { k: 'cl', id: c.id, tab: 'ov' } }); // 2.5d: it opened empty, on a tab with no such name (Jerem, 18 December 21:27)
                       },
                       href: compHref(c.id),
                     })),

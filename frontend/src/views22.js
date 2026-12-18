@@ -803,7 +803,8 @@ function Dialog({ title, sub, onClose, children, label }) {
   );
 }
 
-export function ClusterPage({ c, list, subnets, tab, setTab, close, openVm, loadVms, go, admin, makeComps }) {
+export function ClusterPage({ c, list, subnets, tab: asked, setTab, close, openVm, loadVms, go, admin, makeComps }) {
+  const tab = TABS.some(([k]) => k === asked) ? asked : 'ov'; // 2.5d: Overview, unless a tab was asked; never an empty page
   const [vms, setVms] = React.useState(null);
   const [tick, setTick] = React.useState([]);
   const [busy, setBusy] = React.useState(false);

@@ -2,5 +2,5 @@ apiVersion: v2
 name: it-factory
 description: Service accounts, passwords, SSH keys, certificates and network addresses
 type: application
-version: 2.5.2
-appVersion: "2.5c"  # the image tag by default: CI tags images with the version, without the "v" of the git tag
+version: 2.5.3
+appVersion: "2.5d"  # the image tag by default: CI tags images with the version, without the "v" of the git tag
