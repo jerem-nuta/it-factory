@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 2.3b: Restore to any minute (Maintenance, Restore to any minute). pgBackRest keeps a full backup each week, a
+# 2.5f: Restore to any minute (Maintenance, Restore to any minute). pgBackRest keeps a full backup each week, a
 # differential each night, and every change (WAL) as it happens, in one bucket of Nutanix Objects, encrypted (AES-256).
 # The database that comes with IT Factory only (one, two or three servers); with your own PostgreSQL, back it up there.
 #
@@ -9,10 +9,12 @@
 #   off                archiving off on every server; what is in the bucket stays
 #   backup full|diff   now
 #   restore WHEN       WHEN in UTC (2026-12-16T09:41:00Z): into a new database beside the one in use, never over it
-#   keep | switch | drop   that restored database: a backup file in backups/, everyone on it, or gone
+#   keep | switch | drop   that restored database: a backup file in backups/ (and for the page), everyone on it, or gone
 # The timer it-factory-pitr runs "scheduled" each night on every server: the one whose PostgreSQL takes changes backs up.
 # "status" writes /etc/it-factory/pitr.json, which the updater gives to the page.
 #   sudo bash scripts/pitr.sh status
+# The server is lost: scripts/rebuild.sh on a new VM, then "minute" in place of "export". It runs:
+#   sudo bash scripts/pitr.sh recover   the last second of the bucket into this IT Factory (its keys are in the break-glass file)
 set -euo pipefail
 # shellcheck disable=SC2034  # read by ha.sh, sourced here for its functions only (never exported: backup.sh and
 HA_LIB=1                     # restore.sh run ha.sh as a script)
@@ -24,8 +26,11 @@ STATUS=${PITR_STATUS:-/etc/it-factory/pitr.json}  # what the page shows (the upd
 UNITS=${PITR_UNITS:-/etc/systemd/system}
 STANZA=it-factory SCOPE=it-factory   # the stanza of pgBackRest; the cluster of Patroni (three servers)
 ARCHIVE_CMD="pgbackrest --stanza=$STANZA archive-push %p"
+ARCHIVE_WAIT=60s     # a change is in the bucket within a minute, also when little is written (PostgreSQL gives a WAL file when it is full)
 PG_UID=${PITR_PG_UID:-999}   # postgres, in the images of PostgreSQL (Debian)
 RVOL=it-factory_pitr RNAME=it-factory-pitr   # the restored database: its volume and its container
+MINUTES=${PITR_MINUTES:-/var/lib/it-factory-updates/minutes}   # the backup files of a minute that the page gives, one day
+APP_GID=10001                # the group IT Factory runs as: it reads those files, nobody else does
 SKIP=(--exclude-table-data=session --exclude-table-data=login_attempt --exclude-table-data=sso_state)   # as backup.sh
 
 rv() { grep -E "^$1=" "$REPO" 2> /dev/null | tail -1 | cut -d= -f2- || true; }   # one value of the bucket's file
@@ -171,8 +176,8 @@ setup_here() {  # the settings, the image (builtin), the timer; with a builtin s
     if [ "$(db_sql 'select pg_is_in_recovery()' 2> /dev/null)" = t ]; then
       # A standby cannot run ALTER SYSTEM: the same two lines, in the file ALTER SYSTEM writes, read when it starts
       # (and kept when it is promoted). Archiving begins only if it becomes the primary.
-      docker compose exec -T -u postgres db sh -c 'f=$PGDATA/postgresql.auto.conf; sed -i "/^archive_mode\|^archive_command/d" "$f"
-        printf "archive_mode = '"'on'"'\narchive_command = '"'%s'"'\n" "$1" >> "$f"' sh "$ARCHIVE_CMD"
+      docker compose exec -T -u postgres db sh -c 'f=$PGDATA/postgresql.auto.conf; sed -i "/^archive_mode\|^archive_command\|^archive_timeout/d" "$f"
+        printf "archive_mode = '"'on'"'\narchive_command = '"'%s'"'\narchive_timeout = '"'%s'"'\n" "$1" "$2" >> "$f"' sh "$ARCHIVE_CMD" "$ARCHIVE_WAIT"
     fi
     docker compose up -d --force-recreate db > /dev/null   # the image with pgBackRest, the settings read again
   fi
@@ -200,12 +205,13 @@ open(sys.argv[2] + ".new", "w").write(d["ca"])
 
 archive_on() {  # from the server that runs the op: every PostgreSQL archives (it restarts once)
   if ha3; then
-    pg_exec patronictl edit-config "$SCOPE" --force -s "postgresql.parameters.archive_mode='on'" \
+    pg_exec patronictl edit-config "$SCOPE" --force -s "postgresql.parameters.archive_mode='on'" -s "postgresql.parameters.archive_timeout=$ARCHIVE_WAIT" \
       -s "postgresql.parameters.archive_command=$ARCHIVE_CMD" > /dev/null || die "Patroni did not take the settings of archiving."
     pg_exec patronictl restart "$SCOPE" --force --pending > /dev/null || die "Patroni did not restart PostgreSQL."
   else
     db_sql "ALTER SYSTEM SET archive_mode = 'on'" > /dev/null
     db_sql "ALTER SYSTEM SET archive_command = '$ARCHIVE_CMD'" > /dev/null
+    db_sql "ALTER SYSTEM SET archive_timeout = '$ARCHIVE_WAIT'" > /dev/null
     docker compose up -d --force-recreate db > /dev/null   # the image with pgBackRest; archive_mode is read at the start
   fi
   wait_pg 120 || die "PostgreSQL did not come back after its restart: sudo docker compose ps, and Maintenance, Logs."
@@ -241,6 +247,8 @@ do_backup() {  # full|diff, here (where PostgreSQL takes changes); full when non
   echo "The $kind backup is in the bucket $(rv BUCKET)."
 }
 
+do_flush() { pgbr check > /dev/null 2>&1 || true; }   # the changes of this very moment go to the bucket (it closes the WAL file in use)
+
 last_full() {  # the unix time of the last full backup, or nothing
   pgbr info --output=json 2> /dev/null | python3 -c '
 import json, sys
@@ -262,7 +270,25 @@ on_leader() {  # OP ARG...: a pitr op where PostgreSQL takes changes (here, or t
   on "$ip" "remote-pitr-$op" "$@"
 }
 
-status_write() {  # pgbackrest info, made short, for the page ($STATUS); "checked" is kept from the last verify
+status_set() {  # KEY JSON|"": one part of what the page shows ($STATUS); "" takes it out
+  python3 -c '
+import json, os, sys
+path, key, value = sys.argv[1:4]
+try:
+    d = json.load(open(path))
+except (OSError, ValueError):
+    d = {}
+d.pop(key, None)
+if value:
+    d[key] = json.loads(value)
+with open(path + ".new", "w") as f:
+    json.dump(d, f, indent=1)
+os.chmod(path + ".new", 0o644)
+os.replace(path + ".new", path)
+' "$STATUS" "$1" "${2:-}"
+}
+
+status_write() {  # pgbackrest info, made short, for the page ($STATUS); "checked" is kept from the last verify, "copy" and "switched" too
   local info
   info=$(pgbr info --output=json 2> /dev/null) || info='[]'
   python3 -c '
@@ -283,6 +309,7 @@ out = {"on": True, "bucket": bucket, "endpoint": endpoint, "at": iso(dt.datetime
        "state": (s.get("status") or {}).get("message", "no answer from the bucket"), "backups": backups[-60:],
        "from": backups[0]["stop"] if backups else "", "stored": sum(b["stored"] for b in backups),
        "checked": json.loads(checked) if checked else old.get("checked", {})}
+out |= {k: old[k] for k in ("copy", "switched") if old.get(k)}
 tmp = path + ".new"
 with open(tmp, "w") as f:
     json.dump(out, f, indent=1)
@@ -338,11 +365,13 @@ undo_on() {  # Turn it on stopped: archiving off again, nothing kept (the reason
 
 archive_reset() {  # archiving off where PostgreSQL takes changes (it restarts once)
   if ha3; then
-    pg_exec patronictl edit-config "$SCOPE" --force -s postgresql.parameters.archive_mode=null -s postgresql.parameters.archive_command=null > /dev/null
+    pg_exec patronictl edit-config "$SCOPE" --force -s postgresql.parameters.archive_mode=null -s postgresql.parameters.archive_command=null \
+      -s postgresql.parameters.archive_timeout=null > /dev/null
     pg_exec patronictl restart "$SCOPE" --force --pending > /dev/null || true
   elif [ "$(pg_mode)" = builtin ]; then
     db_sql "ALTER SYSTEM RESET archive_mode" > /dev/null
     db_sql "ALTER SYSTEM RESET archive_command" > /dev/null
+    db_sql "ALTER SYSTEM RESET archive_timeout" > /dev/null
     docker compose restart db > /dev/null
   fi
   wait_pg 120 || true
@@ -370,7 +399,7 @@ op_off() {
 off_here() {  # the timer, the keys of the bucket, and (builtin standby) the two lines of archiving
   timer_off
   if [ "$(pg_mode)" = builtin ] && [ "$(db_sql 'select pg_is_in_recovery()' 2> /dev/null)" = t ]; then
-    docker compose exec -T -u postgres db sh -c 'sed -i "/^archive_mode\|^archive_command/d" "$PGDATA/postgresql.auto.conf"'
+    docker compose exec -T -u postgres db sh -c 'sed -i "/^archive_mode\|^archive_command\|^archive_timeout/d" "$PGDATA/postgresql.auto.conf"'
   fi
   rm -f "$REPO" "$PBDIR/pgbackrest.conf"
   printf '{"on": false}\n' > "$STATUS"
@@ -412,13 +441,38 @@ copy_up() {  # the restored database answers (its container started again if the
   die "The restored database did not end its replay in 30 minutes: sudo docker logs $RNAME"
 }
 
+restored_into() {  # WHEN|last: pgBackRest puts the files of that second in $RVOL, beside the database in use, then they open there
+  local when=$1 img until
+  img=$(pg_image)
+  until=(--type=default)   # every change of the bucket: the last second
+  [ "$when" = last ] || until=(--type=time "--target=${when:0:10} ${when:11:8}+00" --target-action=promote)
+  docker volume create "$RVOL" > /dev/null
+  restore_dir "chown postgres:postgres /restore && install -d -o postgres -g postgres -m 700 /restore/pgdata
+printf '%s\n' \"listen_addresses = ''\" \"unix_socket_directories = '/restore'\" \"hba_file = '/restore/hba.conf'\" \"ident_file = '/restore/ident.conf'\" \\
+  \"hot_standby = off\" \"archive_mode = off\" \"ssl = off\" \"shared_buffers = 256MB\" \"max_connections = 20\" > /restore/pitr.conf
+echo 'local all all trust' > /restore/hba.conf
+: > /restore/ident.conf
+echo '$when' > /restore/when
+chown postgres:postgres /restore/pitr.conf /restore/hba.conf /restore/ident.conf /restore/when"
+  docker run --rm -u "$PG_UID" -v "$RVOL:/restore" -v "$PBDIR:/etc/pgbackrest:ro,z" --entrypoint pgbackrest "$img" \
+    --stanza="$STANZA" --pg1-path=/restore/pgdata "${until[@]}" --archive-mode=off restore > /dev/null ||
+    { drop_copy; die "pgBackRest could not restore $when: Maintenance, Logs."; }
+}
+
+opens() {  # the files of $RVOL replay the changes and open, on a socket of their own
+  # Its own settings on the command line, which win over the ones copied with the files (port, archiving, TLS, memory).
+  docker run -d --name "$RNAME" -u "$PG_UID" -v "$RVOL:/restore" -v "$PBDIR:/etc/pgbackrest:ro,z" --shm-size 256m \
+    --label it-factory=pitr --entrypoint postgres "$(pg_image)" -D /restore/pgdata -c config_file=/restore/pitr.conf -c listen_addresses= \
+    -c unix_socket_directories=/restore -c archive_mode=off -c hot_standby=off -c ssl=off -c shared_buffers=256MB \
+    -c shared_preload_libraries= > /dev/null
+  copy_up
+}
+
 op_restore() {
   need_root
-  local when=${1:-} target img range n
+  local when=${1:-} range n
   [[ "$when" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "Give the minute in UTC, such as 2026-12-16T09:41:00Z."
   pitr_on || die "Restore to any minute is not on."
-  target="${when:0:10} ${when:11:8}+00"
-  img=$(pg_image)
   steps "Reads the backup before that minute" "Restores it into a new database, beside the one in use" "Replays the changes until that minute" \
         "Opens it and counts" "Ready to compare"
   step 1 "Reads the backup before that minute"
@@ -434,28 +488,15 @@ elif when < first:
 elif when > dt.datetime.now(dt.timezone.utc).timestamp():
     print("That minute is still to come.")' "$when" 2>&1) || range="The bucket could not be read."
   [ -z "$range" ] || die "$range"
+  on_leader flush
   drop_copy
   step 2 "Restores it into a new database, beside the one in use"
-  docker volume create "$RVOL" > /dev/null
-  restore_dir "chown postgres:postgres /restore && install -d -o postgres -g postgres -m 700 /restore/pgdata
-printf '%s\n' \"listen_addresses = ''\" \"unix_socket_directories = '/restore'\" \"hba_file = '/restore/hba.conf'\" \"ident_file = '/restore/ident.conf'\" \\
-  \"hot_standby = off\" \"archive_mode = off\" \"ssl = off\" \"shared_buffers = 256MB\" \"max_connections = 20\" > /restore/pitr.conf
-echo 'local all all trust' > /restore/hba.conf
-: > /restore/ident.conf
-echo '$when' > /restore/when
-chown postgres:postgres /restore/pitr.conf /restore/hba.conf /restore/ident.conf /restore/when"
-  docker run --rm -u "$PG_UID" -v "$RVOL:/restore" -v "$PBDIR:/etc/pgbackrest:ro,z" --entrypoint pgbackrest "$img" \
-    --stanza="$STANZA" --pg1-path=/restore/pgdata --type=time "--target=$target" --target-action=promote --archive-mode=off restore > /dev/null ||
-    { drop_copy; die "pgBackRest could not restore $when: Maintenance, Logs."; }
+  restored_into "$when"
   step 3 "Replays the changes until that minute"
-  # Its own settings on the command line, which win over the ones copied with the files (port, archiving, TLS, memory).
-  docker run -d --name "$RNAME" -u "$PG_UID" -v "$RVOL:/restore" -v "$PBDIR:/etc/pgbackrest:ro,z" --shm-size 256m \
-    --label it-factory=pitr --entrypoint postgres "$img" -D /restore/pgdata -c config_file=/restore/pitr.conf -c listen_addresses= \
-    -c unix_socket_directories=/restore -c archive_mode=off -c hot_standby=off -c ssl=off -c shared_buffers=256MB \
-    -c shared_preload_libraries= > /dev/null
-  copy_up
+  opens
   step 4 "Opens it and counts"
   n=$(counts) || die "The restored database cannot be read: Maintenance, Logs."
+  status_set copy "{\"when\": \"$when\", \"counts\": $n, \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
   echo "RESULT {\"restored\": \"$when\", \"counts\": $n}"
   step 5 "Ready to compare"
   echo "$when is restored beside the database in use: compare, then keep it as a backup file, switch to it, or drop it."
@@ -482,10 +523,15 @@ keep_file() {  # the restored database as a file of backups/ (as backup.sh makes
 op_keep() {
   need_root
   local file
-  steps "Writes the restored database into backups/" "Checks the file"
+  steps "Writes the restored database into backups/" "Gives it to the page"
   step 1 "Writes the restored database into backups/"
   file=$(keep_file)
-  step 2 "Checks the file"
+  step 2 "Gives it to the page"
+  if [ -d "$(dirname "$MINUTES")" ]; then
+    install -d -m 750 -g "$APP_GID" "$MINUTES"
+    old_minutes
+    install -m 640 -g "$APP_GID" "$file" "$MINUTES/$(basename "$file")"
+  fi
   echo "Saved: $PWD/$file ($(stat -c %s "$file") bytes). sudo bash scripts/restore.sh $file puts it back."
   echo "RESULT {\"file\": \"$file\"}"
 }
@@ -506,11 +552,18 @@ op_switch() {
   drop_copy
   step 5 "Checks it"
   up_ok 180 || die "IT Factory does not answer after the switch: Maintenance, Logs. The database before is in $before"
+  status_set switched "{\"when\": \"$(sed -E 's#.*minute-([0-9-]{10})-([0-9]{2})([0-9]{2})([0-9]{2})\.dump#\1T\2:\3:\4Z#' <<< "$file")\", \"before\": \"${before#"$PWD"/}\", \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
   echo "Everyone works on the restored minute now. The database before is in $before (restore.sh puts it back)."
   echo "RESULT {\"file\": \"$file\", \"before\": \"${before#"$PWD"/}\"}"
 }
 
-drop_copy() { docker rm -f "$RNAME" > /dev/null 2>&1 || true; docker volume rm -f "$RVOL" > /dev/null 2>&1 || true; }
+drop_copy() {
+  docker rm -f "$RNAME" > /dev/null 2>&1 || true
+  docker volume rm -f "$RVOL" > /dev/null 2>&1 || true
+  [ ! -s "$STATUS" ] || status_set copy ""
+}
+
+old_minutes() { [ ! -d "$MINUTES" ] || find "$MINUTES" -maxdepth 1 -name 'it-factory-minute-*.dump' -mmin +1440 -delete; }   # the page gives them one day
 
 op_drop() {
   need_root
@@ -541,6 +594,7 @@ scheduled() {
     sleep "${PITR_WAIT:-1800}"   # the backup ends on the server that makes it; this one reads the bucket after
     status_write
   fi
+  old_minutes
   # A restored database left for more than two days goes.
   if docker volume inspect "$RVOL" > /dev/null 2>&1; then
     local made
@@ -560,13 +614,74 @@ after_move() {  # a new database here (Add two servers, a rebuild): the settings
     bundle | on "$ip" remote-pitr-setup > /dev/null || echo "$(hajson whois "$ip") ($ip) did not take pgBackRest: Maintenance, Restore to any minute, Turn it on again."
   done
   if ha3; then
-    pg_exec patronictl edit-config "$SCOPE" --force -s "postgresql.parameters.archive_mode='on'" \
+    pg_exec patronictl edit-config "$SCOPE" --force -s "postgresql.parameters.archive_mode='on'" -s "postgresql.parameters.archive_timeout=$ARCHIVE_WAIT" \
       -s "postgresql.parameters.archive_command=$ARCHIVE_CMD" > /dev/null 2>&1 || true
     pg_exec patronictl restart "$SCOPE" --force --pending > /dev/null 2>&1 || true
     wait_pg 120 || true
   fi
   on_leader backup full > /dev/null || echo "The first full backup of the new database did not end: Maintenance, Restore to any minute, Back up now."
   status_write
+}
+
+# ---------- the server is lost: a new one, from the bucket alone
+
+ask() {  # VARIABLE QUESTION [DEFAULT]: the variable already set (unattended), or the answer typed
+  local v=${!1:-}
+  if [ -z "$v" ]; then read -rp "$2${3:+ [$3]}: " v; v=${v:-${3:-}}; fi
+  printf '%s' "$v"
+}
+hidden() { local v; read -rsp "$1: " v; echo >&2; printf '%s' "$v"; }   # never shown, never kept
+
+recover() {  # [WHEN]: the last second of the bucket, or WHEN, into this IT Factory; everything in it now is replaced
+  need_root
+  local when=${1:-last} url host port bucket region access ca secret pass n file
+  [ "$when" = last ] || [[ "$when" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "Give the minute in UTC, such as 2026-12-16T09:41:00Z, or nothing for the last second."
+  [ "$(pg_mode)" = builtin ] || die "It is for one server with the database that comes with IT Factory: scripts/rebuild.sh makes it. Add the other servers after."
+  ! pitr_on || die "Restore to any minute is on here already: use its page in Maintenance."
+  echo "The bucket of Restore to any minute, as the break-glass file says it."
+  url=$(ask PITR_ENDPOINT "Its address, such as https://objects.emeagso2026.local")
+  [[ "$url" =~ ^https://([A-Za-z0-9.-]+)(:([0-9]{1,5}))?/?$ ]] || die "Give the address as https://name (HTTPS only)."
+  host=${BASH_REMATCH[1]} port=${BASH_REMATCH[3]:-443}
+  bucket=$(ask PITR_BUCKET "The bucket" "it-factory-pitr")
+  region=$(ask PITR_REGION "Its region" "us-east-1")
+  access=$(ask PITR_ACCESS "The access key")
+  ca=$(ask PITR_CA "The CA certificate of Objects, a PEM file on this server (Enter: Objects has a public certificate)" "/etc/pki/tls/certs/ca-bundle.crt")
+  [ -s "$ca" ] || die "$ca does not exist or is empty."
+  secret=$(hidden "The secret key of that access key")
+  pass=$(hidden "The key of the encryption of the bucket (64 letters a to f and digits)")
+  trap '[ "$?" = 0 ] || { drop_copy; off_here; } > /dev/null 2>&1' EXIT   # nothing half done is kept
+  H=$host P=$port B=$bucket R=$region A=$access C=$ca python3 -c '
+import json, os, sys
+e, (secret, lock) = os.environ, sys.stdin.read().split("\n")[:2]
+print(json.dumps({"endpoint": e["H"], "port": e["P"], "region": e["R"], "bucket": e["B"], "access": e["A"], "secret": secret, "pass": lock, "ca": open(e["C"]).read()}))' \
+    <<< "$secret
+$pass" | repo_save
+  secret="" pass=""
+  conf_write
+  echo "PostgreSQL with pgBackRest is being built (a few minutes the first time)."
+  image_build
+  docker compose up -d --force-recreate db > /dev/null
+  wait_pg 120 || die "PostgreSQL did not come back: sudo docker compose ps"
+  grep -q 'full backup' <<< "$(pgbr info 2>&1)" || die "The bucket did not give its backups: its address, its keys, its CA or the key of its encryption is not right."
+  drop_copy
+  echo "pgBackRest restores $([ "$when" = last ] && echo "the last second of the bucket" || echo "$when")."
+  restored_into "$when"
+  opens
+  if [ "$when" = last ]; then   # the second of the last change that came back
+    when=$(docker exec -u postgres "$RNAME" psql -X -q -At -h /restore -U itfactory -d itfactory -c \
+      "select to_char(coalesce(pg_last_xact_replay_timestamp(), now()) at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+    docker exec "$RNAME" sh -c "echo '$when' > /restore/when"
+  fi
+  n=$(counts) || die "The restored database cannot be read."
+  echo "Restored until $when (UTC): $(python3 -c 'import json, sys; d = json.loads(sys.argv[1]); print(", ".join(f"{d[k]} {w}" for k, w in (("account", "vault accounts"), ("element", "components"), ("demand", "IT demands"), ("audit", "lines of Activity"))))' "$n")."
+  [ "$(ask PITR_YES "Replace everything in this IT Factory with it? Type yes")" = yes ] || die "Nothing was replaced."
+  file=$(keep_file)
+  bash scripts/restore.sh "$file" --yes > /dev/null || die "restore.sh did not put $file back."
+  drop_copy
+  off_here
+  trap - EXIT
+  echo "This IT Factory is the one of $when (UTC). Its file is $PWD/$file."
+  echo "Restore to any minute is off here: turn it on again in Maintenance, with the same bucket. Its older backups stay 30 days."
 }
 
 case "${1:-}" in
@@ -583,6 +698,8 @@ case "${1:-}" in
   join) shift; need_root; pitr_on || exit 0; is_v4 "${1:-}" || die "Not an address."; bundle | on "$1" remote-pitr-setup ;;
   remote-pitr-setup) r_setup ;;
   remote-pitr-backup) shift; need_root; do_backup "$@" ;;
+  remote-pitr-flush) need_root; do_flush ;;
+  recover) shift; recover "$@" ;;
   remote-pitr-off) need_root; off_here ;;
-  *) echo "Usage: sudo bash scripts/pitr.sh status | on | off | backup full|diff | restore WHEN | keep | switch | drop | scheduled" >&2; exit 2 ;;
+  *) echo "Usage: sudo bash scripts/pitr.sh status | backup full|diff | restore WHEN | keep | switch | drop | off | recover [WHEN] (the rest is for the page)" >&2; exit 2 ;;
 esac

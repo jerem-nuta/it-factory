@@ -36,7 +36,12 @@ WORDS = {"key-install": ("Servers' key installed", "Servers' key not installed")
          "to-external": ("Every server moved to your PostgreSQL", "Every server not moved to your PostgreSQL"),
          "remove": ("Server removed", "Server not removed"), "primary": ("Primary changed", "Primary not changed"),
          "check-key": ("Servers' key checked", "Servers' key checked"),
-         "readonly-add": ("Read-only server added", "Read-only server not added"), "readonly-remove": ("Read-only server removed", "Read-only server not removed")}
+         "readonly-add": ("Read-only server added", "Read-only server not added"), "readonly-remove": ("Read-only server removed", "Read-only server not removed"),
+         # 2.5f: Restore to any minute (routes/pitr.py)
+         "pitr-on": ("Restore to any minute turned on", "Restore to any minute not turned on"), "pitr-off": ("Restore to any minute turned off", "Restore to any minute not turned off"),
+         "pitr-backup": ("Backup made in the bucket", "Backup not made in the bucket"), "pitr-restore": ("Minute restored, beside the database", "Minute not restored"),
+         "pitr-keep": ("Restored minute kept as a backup file", "Restored minute not kept"), "pitr-switch": ("Everyone on a restored minute", "No switch to the restored minute"),
+         "pitr-drop": ("Restored minute dropped", "Restored minute not dropped")}
 DNS = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
 
 

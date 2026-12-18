@@ -229,7 +229,7 @@ on_key() {
   ssh -i "$k" "${SSHO[@]}" -o BatchMode=yes "$HUSER@$ip" "sudo -n $REMOTE $(printf '%q ' "$@")"
 }
 on() { on_key "$KEY" "$@"; }
-PITR_REPO=${PITR_REPO:-/etc/it-factory/pitr-repo.env}   # 2.3b: Restore to any minute is on (scripts/pitr.sh)
+PITR_REPO=${PITR_REPO:-/etc/it-factory/pitr-repo.env}   # 2.5f: Restore to any minute is on (scripts/pitr.sh)
 pitr_join() {  # IP: a server that joins takes pgBackRest's settings, if Restore to any minute is on
   [ -s "$PITR_REPO" ] || return 0
   bash scripts/pitr.sh join "$1" || echo "$1 did not take the settings of Restore to any minute: Maintenance, Restore to any minute, Turn it on again."
@@ -1999,9 +1999,9 @@ case "${1:-}" in
   apps) apps "${2:-}";;
   others) list_others;;
   to-external) to_external;;
-  # 2.3b: Restore to any minute (scripts/pitr.sh), from the page, and on the other servers
+  # 2.5f: Restore to any minute (scripts/pitr.sh), from the page, and on the other servers
   pitr-on | pitr-off | pitr-backup | pitr-restore | pitr-keep | pitr-switch | pitr-drop) op=$1; shift; exec bash scripts/pitr.sh "${op#pitr-}" "$@";;
-  remote-pitr-setup | remote-pitr-backup | remote-pitr-off) exec bash scripts/pitr.sh "$@";;
+  remote-pitr-setup | remote-pitr-backup | remote-pitr-flush | remote-pitr-off) exec bash scripts/pitr.sh "$@";;
   remote-external-check) r_external_check;;
   remote-external-use) r_external_use;;
   remote-external-start) shift; r_external_start "$@";;

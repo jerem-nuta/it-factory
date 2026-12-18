@@ -32,7 +32,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sqlalchemy import select
 
 from . import __version__, crypto, totp
-from .core import Ctx, Stop, general, get_setting, put_setting
+from .core import general, get_setting, put_setting, secret_setting, Ctx, Stop
 from .tables import Account, AccountPassword, AccountServer, PersonCode, Server, now
 
 KEY = "breakglass"  # {"ids": [...], "master": bool, "last": {"at", "by", "n", "ids", "names", "marks", "keyId", "master", "emergency"}}
@@ -80,8 +80,26 @@ def _mark(a: Account, pws: list[AccountPassword]) -> str:
     return h.hexdigest()[:20]
 
 
+def _bucket(s) -> tuple[dict | None, str]:
+    """2.5f: the bucket of Restore to any minute, with its keys and the key of its encryption, and a mark of it; None when it was never on.
+
+    Without the key of its encryption nobody reads the bucket, and the server that had it is the one that is lost.
+    """
+    cfg, raw = get_setting(s, "pitr"), secret_setting(s, "pitr")
+    sec = json.loads(raw) if raw else {}
+    if not sec.get("pass"):
+        return None, ""
+    d = {k: cfg.get(k, "") for k in ("endpoint", "bucket", "region", "access")} | {"secret": sec.get("secret", ""), "pass": sec["pass"]}
+    return d, hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()[:20]
+
+
+def _stale(s, last: dict) -> bool:
+    """The last file has the master key, and not this bucket, or not its keys of now."""
+    return bool(last.get("master")) and _bucket(s)[1] not in ("", last.get("bucket", ""))
+
+
 def changed(c: Ctx) -> int:
-    """How many things changed since the last file: accounts in it, accounts gone, the master key. For the Maintenance menu."""
+    """How many things changed since the last file: accounts in it, accounts gone, the master key, the bucket of 2.5f. For the Maintenance menu."""
     kept = get_setting(c.s, KEY, {})
     last = kept.get("last")
     if not last:
@@ -90,7 +108,7 @@ def changed(c: Ctx) -> int:
     accounts = {a.id: a for a in c.s.scalars(select(Account).where(Account.id.in_(ids)))}
     pws = _passwords(c, ids)
     n = sum(1 for i, m in last["marks"].items() if i not in accounts or _mark(accounts[i], pws.get(i, [])) != m)
-    return n + (1 if last.get("master") and last.get("keyId") != crypto.box().key_id.hex() else 0)
+    return n + (1 if last.get("master") and last.get("keyId") != crypto.box().key_id.hex() else 0) + _stale(c.s, last)
 
 
 def view(c: Ctx) -> dict:
@@ -117,6 +135,7 @@ def view(c: Ctx) -> dict:
     return {"accounts": rows, "master": kept.get("master", True), "keyId": key_id, "keyFile": "/etc/it-factory/master.key",
             "last": {k: last[k] for k in ("at", "by", "n", "names", "master", "emergency")} if last else None,
             "changed": [r["name"] for r in rows if r["since"]], "gone": gone, "keyChanged": bool(last) and bool(last.get("master")) and last.get("keyId") != key_id,
+            "bucket": _bucket(c.s)[0] is not None, "bucketChanged": bool(last) and _stale(c.s, last),
             "code": bool(mine and mine.on), "emergencyOn": bool(get_setting(c.s, "emergency", {}).get("on")), "least": LEAST, "most": MOST}
 
 
@@ -204,16 +223,18 @@ def make(c: Ctx, body: dict) -> tuple[str, str]:
                      "key": box.unseal(a.secret, f"account key:{a.id}") if a.secret is not None else "", "public": a.public_key})
     key_text, key_id = _key_text()
     vault_raw = crypto.load_vault() if master and get_setting(c.s, "vault", {}).get("on") else None  # 2.4b: both keys, once the vault has its own
+    bucket, mark = _bucket(c.s) if master else (None, "")  # 2.5f: what opens the bucket of Restore to any minute
     data = {"made": t.isoformat(timespec="seconds"), "madeText": _when(t), "by": c.name, "app": general(c.s)["name"], "server": str(c.request.base_url).rstrip("/"),
             "version": __version__, "accounts": rows, "master": {"key": key_text, "id": key_id, "file": "/etc/it-factory/master.key"} if master else None,
             "vault": {"key": _b64(vault_raw), "id": crypto.vault_id(vault_raw).hex(), "file": "/etc/it-factory/vault/vault.key"} if vault_raw else None,
-            "emergency": emergency or None}
+            "bucket": bucket, "emergency": emergency or None}
     names = [accounts[i].name for i in ids]
     put_setting(c.s, KEY, {"ids": ids, "master": master, "last": {"at": t.isoformat(timespec="seconds"), "by": c.name, "n": len(ids), "ids": ids, "names": names, "master": master,
-                                                                 "vault": bool(vault_raw),
+                                                                 "vault": bool(vault_raw), "bucket": mark,
                                                                  "emergency": bool(emergency), "keyId": key_id, "marks": {i: _mark(accounts[i], pws.get(i, [])) for i in ids}}})
+    also = ("; vault key: yes" if vault_raw else "") + ("; bucket of Restore to any minute: yes" if bucket else "")
     c.audit("Break-glass file made", f"{len(ids)} account{'s' if len(ids) != 1 else ''}",
-            f"{', '.join(names) or 'no account'}; master key: {'yes' if master else 'no'}{'; vault key: yes' if vault_raw else ''}; emergency password: {'yes' if emergency else 'no'}")
+            f"{', '.join(names) or 'no account'}; master key: {'yes' if master else 'no'}{also}; emergency password: {'yes' if emergency else 'no'}")
     c.s.commit()
     head = {"madeText": _when(t), "by": c.name, "n": len(ids), "master": master, "emergency": bool(emergency), "app": data["app"]}
     return f"it-factory-break-glass-{t:%Y-%m-%d}.html", page(head, seal(data, password))
@@ -392,6 +413,21 @@ SCRIPT = r"""
       pair(dl, 'Goes in', el('code', '', d.vault.file));
       s.append(dl);
       s.append(el('p', 'meta', 'On a new server, after the master key: sudo mkdir -p /etc/it-factory/vault, then sudo sh -c \'cat > ' + d.vault.file + '\', paste it, press Enter, then Ctrl+D.'));
+      v.append(s);
+    }
+    if (d.bucket) {
+      const s = el('section', 'sheet');
+      s.append(el('h2', '', 'The bucket of Restore to any minute'));
+      s.append(el('p', '', 'Every change of ' + d.app + ' of the last 30 days, encrypted. With the master key it gives everything: keep this sheet apart from that one.'));
+      const dl = el('dl');
+      pair(dl, 'Address', el('code', '', d.bucket.endpoint));
+      pair(dl, 'Bucket', el('code', '', d.bucket.bucket));
+      pair(dl, 'Region', el('code', '', d.bucket.region));
+      pair(dl, 'Access key', el('code', 'pw', d.bucket.access));
+      pair(dl, 'Secret key', el('code', 'pw', d.bucket.secret));
+      pair(dl, 'Key of its encryption', el('code', 'pw', d.bucket.pass));
+      s.append(dl);
+      s.append(el('p', 'meta', 'The server is lost: on a new one, sudo bash scripts/rebuild.sh, then type minute. It asks for these lines, and brings back the last second.'));
       v.append(s);
     }
     $('lock').hidden = true;

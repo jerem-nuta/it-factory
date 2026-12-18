@@ -74,7 +74,7 @@ export function BreakGlassView({ call, toast, download, onMade }) {
     }
     setBusy(false);
   };
-  const late = v.changed.length || v.gone.length || v.keyChanged;
+  const late = v.changed.length || v.gone.length || v.keyChanged || v.bucketChanged;
   return h(
     'div',
     { style: { display: 'flex', flexDirection: 'column', gap: 22, maxWidth: 1000, color: C.ink } },
@@ -101,6 +101,7 @@ export function BreakGlassView({ call, toast, download, onMade }) {
           v.changed.length ? h('p', { style: { margin: 0 } }, 'Changed since: ' + v.changed.join(', ') + '.') : null,
           v.gone.length ? h('p', { style: { margin: 0 } }, 'No longer in the vault: ' + v.gone.join(', ') + '.') : null,
           v.keyChanged ? h('p', { style: { margin: 0 } }, 'The master key changed since.') : null,
+          v.bucketChanged ? h('p', { style: { margin: 0 } }, 'It has not the keys that the bucket of Restore to any minute has now: without them, nobody opens it.') : null,
           late ? h('p', { style: { margin: 0, fontWeight: 600 } }, 'Make a new file, and destroy the old copies.') : null,
         )
       : h(
@@ -148,7 +149,7 @@ export function BreakGlassView({ call, toast, download, onMade }) {
             'label',
             { style: { display: 'flex', alignItems: 'center', gap: 10, minHeight: 30, flex: '1 1 260px', fontWeight: 600 } },
             h('input', { type: 'checkbox', checked: master, onChange: (e) => setMaster(e.target.checked), style: { width: 20, height: 20 } }),
-            'IT Factory master key',
+            v.bucket ? 'IT Factory master key, and the keys of the bucket of Restore to any minute' : 'IT Factory master key',
           ),
           h('span', { style: { color: C.grey, fontSize: 14, flex: '2 1 280px' } }, 'On a sheet of its own, to keep apart from the database backups · key id ' + v.keyId),
         ),

@@ -9,6 +9,7 @@
 # never on a command line.
 # Unattended answers (the tests): REBUILD_NAME, REBUILD_VIP, REBUILD_S3_ENDPOINT, REBUILD_S3_BUCKET, REBUILD_S3_PREFIX,
 # REBUILD_S3_ACCESS, REBUILD_S3_CA (a file), REBUILD_EXPORT, REBUILD_DOCKER, REBUILD_REPLACE; the secrets are always asked.
+# 2.5f: with Restore to any minute on, "minute" in place of "export" brings back the last second (scripts/pitr.sh recover; REBUILD_FROM).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ETC=${ITFACTORY_ETC:-/etc/it-factory}
@@ -77,6 +78,24 @@ say "3. IT Factory, empty, with this key"
 bash scripts/setup.sh "$NAME" ${VIP:+"$VIP"}
 docker compose up -d --build
 ready
+
+FROM=$(ask REBUILD_FROM "From the last export, or from Restore to any minute (the last second, when it was on)? Type export or minute" "export")
+[[ "$FROM" =~ ^(export|minute)$ ]] || die "Type export or minute."
+if [ "$FROM" = minute ]; then
+  say "4. The last second kept by Restore to any minute"
+  bash scripts/pitr.sh recover
+  say "5. Checks"
+  for _ in $(seq 1 60); do [ "$(docker compose ps --format '{{.Health}}' app 2> /dev/null)" = healthy ] && break; sleep 3; done
+  bash scripts/check.sh || true
+  cat << TEXT
+
+IT Factory runs again here, as it was at that second.
+- The name $NAME must point to ${VIP:-the address of this server} (A and PTR records); if the moving address is the one of before, nothing changes.
+- Turn the add-ons you had back on: Maintenance, Add-ons (Flow logs, ZTF). Tune it as before: sudo bash scripts/tune-rocky.sh apply
+- Updates from the browser, then Restore to any minute again: sudo bash scripts/install-updater.sh, then Maintenance, Restore to any minute.
+TEXT
+  exit 0
+fi
 
 say "4. The bucket in Nutanix Objects where the exports are"
 S3_ENDPOINT=$(ask REBUILD_S3_ENDPOINT "Its address, such as https://objects.emeagso2026.local")
