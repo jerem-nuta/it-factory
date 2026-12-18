@@ -129,6 +129,9 @@ def is_root(cert: x509.Certificate) -> bool:
 
 def title(cert: x509.Certificate) -> str:
     cn, dns, ips = names_of(cert)
+    if cn.strip().lower() == "ca":  # 2.5c: every vCenter calls its own CA "CA"; its organisation is the name of the vCenter
+        o = cert.subject.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)
+        cn = f"CA of {o[0].value}" if o and str(o[0].value).strip() else cn
     return (cn or (dns + ips + [cert.subject.rfc4514_string() or "Certificate"])[0])[:253]
 
 

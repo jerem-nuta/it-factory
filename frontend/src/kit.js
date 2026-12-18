@@ -77,6 +77,12 @@ export const when = (iso, long) => {
   return t.getDate() + ' ' + MONTHS[t.getMonth()] + (long ? ' ' + hm(t) : '');
 };
 
+// 2.5c: a server whose certificate authority is not trusted yet: a link to the page that reads it there and trusts it
+export const certLink = (err, url) =>
+  /trusted CA/i.test(err || '') && url
+    ? h('a', { href: '#CertAdmin/' + encodeURIComponent(url.trim().replace(/^https:\/\//, '')), style: { marginLeft: 8, color: 'inherit', fontWeight: 650 } }, 'Look at its certificates')
+    : null;
+
 const hms = (iso) => {
   const t = new Date(iso);
   return isNaN(t) ? '' : hm(t) + ':' + String(t.getSeconds()).padStart(2, '0');

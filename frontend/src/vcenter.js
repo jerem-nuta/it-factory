@@ -3,6 +3,7 @@
 // read now, Read now, Stop reading; then Look for clusters, and Add the ticked clusters with their ESXi hosts. In Network, Port groups:
 // every port group of every vCenter read, matched to Network by its VLAN. Admins only. Nothing is ever written to vCenter.
 import React from 'react';
+import { certLink } from './kit.js';
 
 const h = React.createElement;
 const C = { navy: '#101a3a', blue: '#2346e8', grey: '#55607f', red: '#9b1219', redBg: '#fde8e6', soft: '#eef1f8', line: '#dce1ee', amber: '#5c3b00', amberBg: '#fff1d6' };
@@ -297,7 +298,7 @@ export function VcenterSetup({ comp, accounts, act, call, draft }) {
           cfg.url ? btn('Stop reading', () => run('DELETE', '/api/components/' + comp.id + '/vcenter'), { disabled: busy }) : null,
         ),
     busy ? h('p', { role: 'status', style: { margin: 0, color: C.grey } }, 'Reading vCenter…') : null,
-    res && res.ok === false ? h('p', { role: 'alert', style: { margin: 0, padding: '10px 12px', borderRadius: 10, background: C.redBg, color: C.red } }, res.error) : null,
+    res && res.ok === false ? h('p', { role: 'alert', style: { margin: 0, padding: '10px 12px', borderRadius: 10, background: C.redBg, color: C.red } }, res.error, certLink(res.error, f.url)) : null,
     res && res.ok
       ? h(
           'ul',
@@ -308,7 +309,7 @@ export function VcenterSetup({ comp, accounts, act, call, draft }) {
     !res && cfg.at
       ? h('p', { role: 'status', style: { margin: 0 } }, 'Last read ' + cfg.at.replace('T', ' ') + ': ' + (cfg.seen || '') + (cfg.took ? ' (' + cfg.took + ' s, ' + cfg.calls + ' calls)' : '') + '.')
       : null,
-    !res && cfg.err ? h('p', { role: 'alert', style: { margin: 0, color: C.red } }, 'Last try: ' + cfg.err) : null,
+    !res && cfg.err ? h('p', { role: 'alert', style: { margin: 0, color: C.red } }, 'Last try: ' + cfg.err, certLink(cfg.err, cfg.url)) : null,
     cfg.url ? h(Clusters, { comp, call, act }) : null,
   );
 }

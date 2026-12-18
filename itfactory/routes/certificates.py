@@ -1,10 +1,15 @@
 """Certificates: people ask for them, admins have them signed and publish them."""
 
+import io
 import socket
 import ssl
+import zipfile
+import zlib
 from urllib.parse import urlsplit
 
+import httpx
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel, Field
@@ -290,6 +295,51 @@ def _fingerprint(cert) -> str:
     return cert.fingerprint(hashes.SHA256()).hex(":").upper()
 
 
+VMCA = "/certs/download.zip"  # where a vCenter gives its own CA (Broadcom KB 330833)
+ZIP_MAX, ENTRY_MAX, ENTRIES_MAX = 2 * 1024 * 1024, 64 * 1024, 200
+
+
+def _own_ca(host: str, port: int, ctx: ssl.SSLContext, last: x509.Certificate) -> x509.Certificate | None:
+    """2.5c: the CA that signed this certificate, when the server gives it itself: a vCenter signs with its own CA and does not send it.
+
+    Read without trust, as the certificates above it: only a CA whose key really signed the certificate is kept, and it is trusted only when
+    an admin presses Trust it, its fingerprint shown.
+    """
+    data = b""
+    try:
+        with httpx.Client(verify=ctx, timeout=10, follow_redirects=False, trust_env=False) as w, w.stream("GET", f"https://{f'[{host}]' if ':' in host else host}:{port}{VMCA}") as r:
+            if r.status_code != 200:
+                return None
+            for part in r.iter_bytes():
+                data += part
+                if len(data) > ZIP_MAX:
+                    return None
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for i in z.infolist()[:ENTRIES_MAX]:
+                if i.is_dir() or i.file_size > ENTRY_MAX:
+                    continue
+                with z.open(i) as f:
+                    text = f.read(ENTRY_MAX + 1)
+                try:
+                    found = pki.read_certificates(text)
+                except net.Refused:  # a revocation list
+                    continue
+                for x in found:
+                    if pki.is_ca(x) and x.subject == last.issuer and _signed(last, x):
+                        return x
+    except (httpx.HTTPError, httpx.InvalidURL, OSError, zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error):
+        pass
+    return None
+
+
+def _signed(cert: x509.Certificate, ca: x509.Certificate) -> bool:
+    try:
+        cert.verify_directly_issued_by(ca)
+        return True
+    except (ValueError, TypeError, InvalidSignature):
+        return False
+
+
 @router.post("/certificates/inspect")
 def inspect(body: InspectIn, c: Ctx = Depends(admin)):
     """Look at the certificates a server sends, and say whether IT Factory trusts it now. Admins only.
@@ -318,17 +368,19 @@ def inspect(body: InspectIn, c: Ctx = Depends(admin)):
         trusted, why = False, web.why(e)
     published = set(c.s.scalars(select(Certificate.pem).where(Certificate.kind == "CA")))  # kept as pki.pem() writes them
     subjects = {x509.load_pem_x509_certificate(p.encode()).subject for p in published}
-    rows = []
-    for x in chain:
+
+    def row(x: x509.Certificate) -> dict:
         _, dns, ips = pki.names_of(x)
-        ca, self_signed = pki.is_ca(x), x.subject == x.issuer
-        rows.append({"name": pki.title(x), "issuer": x.issuer.rfc4514_string(), "until": x.not_valid_after_utc.date().isoformat(), "ca": ca, "selfSigned": self_signed,
-                     "names": dns + ips, "fp": _fingerprint(x), "published": pki.pem(x) in published, "pem": pki.pem(x) if ca else ""})
+        ca = pki.is_ca(x)
+        return {"name": pki.title(x), "issuer": x.issuer.rfc4514_string(), "until": x.not_valid_after_utc.date().isoformat(), "ca": ca, "selfSigned": x.subject == x.issuer,
+                "names": dns + ips, "fp": _fingerprint(x), "published": pki.pem(x) in published, "pem": pki.pem(x) if ca else ""}
+    rows = [row(x) for x in chain]
     last = chain[-1]
     missing = "" if trusted or last.subject == last.issuer or last.issuer in subjects else last.issuer.rfc4514_string()
+    own = _own_ca(host, port, look, last) if missing else None  # 2.5c: a vCenter gives its CA on its own page
     leaf = chain[0]
     c.audit("Certificates of a server read", f"{host}:{port}", "trusted" if trusted else why)
-    return c.done(host=host, port=port, trusted=trusted, why=why, certs=rows, missing=missing,
+    return c.done(host=host, port=port, trusted=trusted, why=why, certs=rows, missing=missing, found=row(own) | {"at": f"https://{host}:{port}{VMCA}"} if own else None,
                   ownSigned=leaf.subject == leaf.issuer and not pki.is_ca(leaf))
 
 

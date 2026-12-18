@@ -27,6 +27,7 @@ import { ItopsView } from './itops.js';
 import { OpsAskView } from './opsask.js';
 import { Values, COMMAS, LINES } from './values.js';
 import { ReadAll } from './readall.js';
+import { certLink } from './kit.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
 const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'BreakGlass', 'Keys', 'Maintenance', 'Logs']; // 2.4b: Keys
@@ -2365,8 +2366,18 @@ class CertAdmin extends Base {
       tSummary: !t ? '' : t.trusted ? 'IT Factory trusts ' + at + '. Calls to it will work.' : 'IT Factory does not trust ' + at + ' yet. ' + t.why,
       tBg: t && t.trusted ? '#e3f4ec' : '#fde8e6',
       tFg: t && t.trusted ? '#07452f' : '#7a1712',
+      // 2.5c: a vCenter signs with a CA of its own that it does not send: IT Factory read it on the vCenter, an admin trusts it here
+      tFound: t && t.found ? { ...t.found, title: t.found.name + ', valid until ' + t.found.until } : null,
+      tFoundAt: at,
+      tTrust: async () => {
+        const d = await act('POST', '/api/certificates/trust', { pem: t.found.pem, source: t.found.at });
+        if (d) {
+          toast(at + ' is trusted: its certificate authority is published');
+          this.trustLook();
+        }
+      },
       tMissing:
-        t && t.missing
+        t && t.missing && !t.found
           ? 'The server does not send the certificate authority that signed the last certificate below (' +
             t.missing +
             '). Publish it from your PKI with "Publish a certificate", for "Certificate authority", then look again.'
@@ -14181,7 +14192,11 @@ class FirstStart extends Base {
         try {
           const r = await call('POST', '/api/first-start/' + (pc ? 'prism' : 'vcenter'), { ...f, env: f.env || d.envs[0] || '' }),
             came = (r.lines || []).filter((x) => /^(Added|To check|Good to know|Not added)/.test(x));
-          const said = !r.ok ? 'Added, but the reading failed: ' + r.error : came.length ? 'Added and read. This came with it:' : 'Added and read. ' + (r.lines || []).slice(0, 3).join('. ');
+          const said = !r.ok
+            ? h('span', null, 'Added, but the reading failed: ' + r.error, certLink(r.error, f.fqdn + (pc ? ':9440' : '')))
+            : came.length
+              ? 'Added and read. This came with it:'
+              : 'Added and read. ' + (r.lines || []).slice(0, 3).join('. ');
           this.setState({ d: r, [k]: { ...f, fqdn: '', ip: '', password: '' }, [k + 'Note']: said, [k + 'Lines']: came });
           load();
         } catch (e) {
