@@ -2492,7 +2492,7 @@ cd /opt/it-factory
 sudo bash scripts/standby.sh failover
 ```
 
-Make sure first that server A is stopped or cut off for good: IT Factory must never run on both. The command promotes the database of B (streaming), starts IT Factory, runs `check.sh`, and tells you to move the DNS name (A and PTR records) or the VIP to B. Everyone signs in again. Later, protect server B in turn: reinstall the old A as its standby, with 5.2 or 5.3 in the other direction.
+Make sure first that server A is stopped or cut off for good: IT Factory must never run on both. The command promotes the database of B (streaming), starts IT Factory and runs `check.sh`. With the moving address, nothing else is to do: it comes to B within seconds. Without it, move the DNS name (A and PTR records) to B. Everyone signs in again. Later, protect server B in turn: reinstall the old A as its standby, with 5.2 or 5.3 in the other direction.
 
 **Test it once**, before you need it: on a copy of server B (a clone of the VM, on a network that cannot reach server A), run the failover, sign in with the emergency account, and open one password. Then delete the clone. Write down how long it took.
 

@@ -198,7 +198,11 @@ failover() {
   sleep 30
   bash scripts/check.sh || true
   echo
-  echo "Now move the name $(get ITFACTORY_HOST) (DNS record, or the VIP) to this server: $(hostname -I | awk '{print $1}')."
+  if [ -n "$(get ITFACTORY_VIP)" ]; then   # 2.5e: the name points to the moving address already, which Keepalived brings here
+    echo "The moving address $(get ITFACTORY_VIP) comes to this server within seconds: nothing to change in the DNS."
+  else
+    echo "Now move the name $(get ITFACTORY_HOST) (DNS record, or the VIP) to this server: $(hostname -I | awk '{print $1}')."
+  fi
   echo "Everyone signs in again. Later, to protect this server in turn, make the old server A its standby (DEPLOYMENT.md, Part 5)."
 }
 
