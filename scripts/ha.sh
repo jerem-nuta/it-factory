@@ -1794,6 +1794,7 @@ r_standby() {  # A: three lines on standard input: the certificate of A (base64)
   IFS= read -r dbpw
   install -d -m 755 "$REPL"
   base64 -d <<< "$crt" > "$REPL/primary.crt"
+  rm -f "$REPL/role"   # 2.5e: an old primary too, added again after a failover: the other server has the work, and asked for this
   cd /opt/it-factory
   REPLICA_A=$a REPLICA_PW=$pw REPLICA_DBPW=$dbpw REPLICA_YES=yes bash scripts/replica.sh standby
 }

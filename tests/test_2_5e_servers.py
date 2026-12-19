@@ -285,3 +285,12 @@ def test_with_two_servers_the_one_that_waits_is_no_problem(maint, tmp_path, monk
     assert "every IT Factory server is heard of" not in c and c["the connections of every server fit in PostgreSQL"][0] == "ok"
     c, waits = said({**two, "mode": "patroni"})  # three servers: IT Factory runs on each one
     assert not any(waits.values()) and c["every IT Factory server is heard of"] == ("no", "not heard of for 3 minutes: itf-1")
+
+
+def test_an_old_primary_is_added_again_after_a_failover(tmp_path):
+    """replica.sh refuses to run on a server that says it is the primary: the other one has the work now, and asks for it."""
+    (tmp_path / "repl").mkdir()
+    (tmp_path / "repl" / "role").write_text("primary\n")
+    r = sh(f'REPL={tmp_path}/repl; cd() {{ :; }}; bash() {{ echo "$* with $REPLICA_A" >> {tmp_path}/calls; }}; printf "QQ==\\npw\\ndbpw\\n" | r_standby 10.0.0.12', tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert not (tmp_path / "repl" / "role").exists() and (tmp_path / "calls").read_text() == "scripts/replica.sh standby with 10.0.0.12\n"
