@@ -51,6 +51,9 @@ th:hover>.colgrip::after,.colgrip:hover::after{background:#a0827f}
 .wm[data-map="day"]{--m-bg:#f6faf9;--m-card:#ffffff;--m-line:#b8cdc9;--m-ink:#10201f;--m-muted:#4d5d5b;--m-wire:#5f8a84;--m-ok:#1f9d68;--m-warn:#b7791f;--m-bad:#d64545;--m-sel:#0f766e;--m-glow:rgba(15, 118, 110, 0.14);--m-group:#eef5f3;--m-locked:#f3f6f5;--m-locked-line:#9fb3b0;--m-band:rgba(15, 118, 110, 0.05);--m-band-line:#8fb8b1;--m-warn-bg:#fff4dc;--m-warn-ink:#7a4d00;--m-rack:#f0f5f4;--m-track:rgba(16, 32, 31, 0.1);--m-copy:#6d28d9}
 .wm{background:var(--m-bg);color:var(--m-ink);border-radius:18px;display:flex;flex-direction:column;min-height:640px;overflow:hidden;font-size:15px;line-height:1.45}
 .wm *{box-sizing:border-box}
+.wm{color-scheme:dark}
+.wm[data-map="day"]{color-scheme:light}
+.wm select option{background:var(--m-card);color:var(--m-ink)}
 .wm button{font:inherit;color:inherit;cursor:pointer}
 .wm button:disabled{cursor:default;opacity:.45}
 .wm :focus-visible{outline:2px solid var(--m-sel);outline-offset:2px}
@@ -86,11 +89,6 @@ to{opacity:1;transform:none}
 .wm-bs{display:block;font-size:13px;color:var(--m-muted);overflow-wrap:anywhere}
 .wm-dotk{width:9px;height:9px;border-radius:50%;flex:none;margin-left:auto}
 .wm-card{border:1px solid var(--m-line);background:var(--m-card);border-radius:14px;padding:12px 14px}
-.wm-four{display:grid;grid-template-columns:minmax(170px,1fr) minmax(180px,1fr) minmax(200px,270px) minmax(170px,1fr);gap:46px;align-items:center}
-.wm-over{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border:1px dashed var(--m-sel);border-radius:14px}
-.wm-over .wm-box{border-style:dashed;border-color:var(--m-sel)}
-@media (max-width:1100px){.wm-four{grid-template-columns:1fr;gap:18px}.wm-fours .wm-wires,.ndb-arrow{display:none}}
-@media (max-width:700px){.wm-seg{flex-wrap:wrap}}
 .wm-band{border:1px dashed var(--m-band-line);background:var(--m-band);border-radius:16px;padding:12px}
 .wm-alien{border:1.5px dashed var(--m-sel);background-image:radial-gradient(circle at 23px 31px,var(--m-line) 1.2px,transparent 1.7px),radial-gradient(circle at 97px 148px,var(--m-line) 1px,transparent 1.5px),radial-gradient(circle at 171px 12px,var(--m-line) 0.9px,transparent 1.4px),radial-gradient(circle at 214px 203px,var(--m-line) 1.4px,transparent 1.9px),radial-gradient(circle at 289px 87px,var(--m-line) 1.1px,transparent 1.6px),radial-gradient(circle at 331px 241px,var(--m-line) 0.9px,transparent 1.4px),radial-gradient(circle at 58px 262px,var(--m-line) 1.3px,transparent 1.8px),radial-gradient(circle at 262px 166px,var(--m-line) 0.8px,transparent 1.3px),radial-gradient(circle at 141px 226px,var(--m-line) 1px,transparent 1.5px);background-size:347px 283px}
 .wm-tree{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
