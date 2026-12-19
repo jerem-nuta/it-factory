@@ -337,7 +337,11 @@ rejoin() {  # NAME
   got=$(hajson get "$name")
   [ -n "$got" ] || die "There is no server called $name."
   read -r ip role <<< "$got"
-  [ "$role" = down ] || die "$name does not wait to come back ($role)."
+  case "$role" in
+    down) ;;
+    replica) if streams "$ip"; then die "$name follows this server already: there is nothing to bring back."; fi;;   # away too long, or the other one before take-work
+    *) die "$name does not wait to come back ($role).";;
+  esac
   vip=$(get ITFACTORY_VIP)
   held "$vip" || die "Run it on the server that holds $vip."
   mine=$(where "$vip" | awk '{print $2}')

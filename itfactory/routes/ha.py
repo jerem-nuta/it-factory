@@ -198,8 +198,8 @@ def view(c: Ctx) -> dict:
     for x in servers:
         if x.get("ip") in lag:
             x["lag"] = lag[x["ip"]]
-        if x["role"] == "down" and not _mode():
-            x["back"] = _back(x["ip"])
+        if not _mode() and (x["role"] == "down" or (x["role"] == "replica" and x["ip"] not in lag)):
+            x["away"], x["back"] = True, _back(x["ip"])
     holder = (aside.seen(vip["address"]) or {}).get("server", "") if vip.get("address") and len(servers) > 1 else ""  # 2.5f: who answers on the moving address
     n = len([x for x in servers if not x.get("alone")])
     running = _busy(c)
@@ -486,13 +486,13 @@ def bring_back(name: str, c: Ctx = Depends(maint)):
     """2.5f: Bring it back, after a failover: POST /api/ha/servers/{name}/rejoin. Maintenance admins only.
 
     The old primary follows this server from now on (scripts/ha.sh rejoin): its IT Factory stops, its own database of before is kept in a file there,
-    then it gets a live copy of this one and waits behind it for the moving address. Activity: "Server asked back", then "Server back" or "Server not
-    back" with the reason.
+    then it gets a live copy of this one and waits behind it for the moving address. The same for a replica that was away for too long to catch up.
+    Activity: "Server asked back", then "Server back" or "Server not back" with the reason.
     """
     x = _known(name, c)
     if _mode():
         raise Stop(409, f"{name} works again by itself as soon as it is back." if _mode() == "external" else f"With three servers, {name} follows the others by itself as soon as it is back.")
-    if x["role"] != "down":
+    if x["role"] != "down" and (x["role"] != "replica" or x["ip"] in _lag(c)):
         raise Stop(409, f"{name} did not leave: there is nothing to bring back.")
     job = _ask(c, "rejoin", [name], f"Bring {name} back")
     c.audit("Server asked back", name, x.get("ip", ""))

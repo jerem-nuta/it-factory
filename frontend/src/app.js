@@ -14752,7 +14752,12 @@ class Deployment extends Base {
             : [v.servers.length + ' servers on your own PostgreSQL', '#e6f6ee', '#07452f'];
     const lagText = (x) => (x.lag ? (x.lag.bytes ? Math.round(x.lag.bytes / 1024) + ' KB behind' : 'Not behind') : x.role === 'replica' ? 'Not seen now' : '');
     // 2.5f: with two servers, the old primary after a failover: what it says now, then Bring it back
-    const roleOf = (x) => (x.back ? HA_BACK[x.back] : sc === 3 && x.role === 'replica' ? ['Patroni replica', '#e8f0fb', '#123a6b'] : HA_ROLE[x.role] || [x.role, '#f1ecea', '#4a3633']);
+    const roleOf = (x) =>
+      x.back && (x.role === 'down' || x.back === 'aside')
+        ? HA_BACK[x.back]
+        : sc === 3 && x.role === 'replica'
+          ? ['Patroni replica', '#e8f0fb', '#123a6b']
+          : HA_ROLE[x.role] || [x.role, '#f1ecea', '#4a3633'];
     return {
       title: 'Deployment and recovery',
       subtitle: 'The servers of IT Factory, the address everyone uses, and what happens if one is lost. Maintenance admins only.',
@@ -14930,7 +14935,7 @@ class Deployment extends Base {
           canPrimary: sc === 3 ? x.role === 'sync' : x.role === 'replica',
           primaryLabel: 'Make ' + x.name + ' the primary',
           primary: () => this.setState({ dlg: 'primary', name: x.name }),
-          canBack: sc === 2 && x.role === 'down',
+          canBack: sc === 2 && !!x.away,
           backLabel: 'Bring ' + x.name + ' back',
           back: () => this.setState({ dlg: 'back', name: x.name }),
           canRemove: !x.alone && x.role !== 'primary' && !(sc === 4 && x.name === v.here), // 2.5e: also one that did not finish joining

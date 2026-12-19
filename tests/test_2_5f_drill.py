@@ -11,6 +11,7 @@ from test_2_3b_ha3 import sh
 from test_2_3b_ha_page import TWO, box, finish, make_key, request  # noqa: F401  box is a fixture
 
 from itfactory import aside, db, drill
+from itfactory.routes import ha
 
 AFTER = {"servers": [{**TWO["servers"][0], "role": "down"}, {**TWO["servers"][1], "role": "primary"}]}  # after a failover: the page of itf-2
 
@@ -75,7 +76,7 @@ def test_the_page_says_how_the_old_primary_is_and_who_holds_the_address(maint, b
     v = maint.get("/api/ha").json()
     assert v["holder"] == "itf-2" and v["scenario"] == 2
     old, new = v["servers"]
-    assert old["role"] == "down" and old["back"] == back and "back" not in new
+    assert old["role"] == "down" and old["away"] and old["back"] == back and "back" not in new
 
 
 def test_a_server_that_is_lost_is_asked_once_in_five_seconds(monkeypatch):
@@ -85,14 +86,20 @@ def test_a_server_that_is_lost_is_asked_once_in_five_seconds(monkeypatch):
     assert [aside.seen("10.0.0.11") for _ in range(3)] == [None] * 3 and asked == [("10.0.0.11", 1)]
 
 
-def test_bring_it_back(maint, admin, box):  # noqa: F811
+def test_bring_it_back(maint, admin, box, monkeypatch):  # noqa: F811
     make_key(maint, box)
     box.hello(ha=TWO)
+    monkeypatch.setattr(aside, "seen", lambda ip: {})
+    monkeypatch.setattr(ha, "_lag", lambda c: {"10.68.40.72": {"state": "streaming", "bytes": 0}})
+    assert "away" not in maint.get("/api/ha").json()["servers"][1]
     assert admin.post("/api/ha/servers/itf-1/rejoin").status_code == 403
     assert maint.post("/api/ha/servers/itf-9/rejoin").status_code == 404
     assert "nothing to bring back" in maint.post("/api/ha/servers/itf-2/rejoin").json()["error"]
     box.hello(ha={**AFTER, "mode": "patroni"})
     assert "by itself" in maint.post("/api/ha/servers/itf-1/rejoin").json()["error"]
+    monkeypatch.setattr(ha, "_lag", lambda c: {})  # a replica that is away: for a minute, or for too long to catch up
+    box.hello(ha=TWO)
+    assert maint.get("/api/ha").json()["servers"][1]["away"]
     box.hello(ha=AFTER)
     r = maint.post("/api/ha/servers/itf-1/rejoin")
     assert r.status_code == 200, r.text
@@ -105,7 +112,7 @@ def test_bring_it_back(maint, admin, box):  # noqa: F811
 
 # ---------- the script
 
-SERVERS = 'hajson init itf-2 10.0.0.12 B; hajson add itf-1 10.0.0.11 A down;'
+SERVERS = '[ -s "$HAJSON" ] || { hajson init itf-2 10.0.0.12 B; hajson add itf-1 10.0.0.11 A down; };'
 PLAY = ('need_root() { :; }; held() { true; }; where() { echo "eth0 10.0.0.12 24"; }; git() { echo abc; }; sleep() { :; }; send_secrets() { echo "secrets $1" >> calls; };'
         ' send_code() { echo "code $1" >> calls; }; replicate() { echo "replicate $1" >> calls; }; streams() { true; }; sync_list() { echo list >> calls; };'
         ' pitr_join() { echo "pitr $1" >> calls; }; vip() { echo "vip $HA_PEERS $*" >> calls; }; me_open() { :; };')
@@ -137,6 +144,14 @@ def test_a_server_that_does_not_answer_changes_nothing(tmp_path):
     assert r.returncode == 1 and "start its VM, wait a minute, then try again. Nothing was changed." in r.stderr
     assert calls == ["on 10.0.0.11 remote-ping"]
     assert "itf-1        10.0.0.11       down" in sh("hajson list", tmp_path).stdout
+
+
+def test_a_replica_that_was_away_too_long_is_copied_again(tmp_path):
+    sh("hajson init itf-2 10.0.0.12 B; hajson add itf-1 10.0.0.11 A replica", tmp_path)
+    r, calls = _rejoin(tmp_path)  # it follows
+    assert r.returncode == 1 and "follows this server already" in r.stderr and calls == []
+    r, calls = _rejoin(tmp_path, more='streams() { [ -e calls ] && grep -q "remote-vip" calls; };')
+    assert r.returncode == 0 and "replicate 10.0.0.11" in calls, r.stderr
 
 
 def test_one_that_never_left_is_not_brought_back(tmp_path):
