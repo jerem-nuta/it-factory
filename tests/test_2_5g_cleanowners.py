@@ -97,3 +97,12 @@ def test_each_owner_confirms_before_anything_is_deleted(lab, admin, user, w):  #
     assert any("Bob User did not answer CLN-0001" in t for _k, t in p["checks"]), p["checks"]
     assert admin.post(f"/api/itops/unused/asks/{ask_id}/remind").json()["reminded"]
     assert any("Clean up reminded Bob User CLN-0001" in x for x in audit())
+
+
+def test_a_login_of_the_directory_is_an_owner_before_their_first_sign_in(lab, admin, w):  # noqa: F811
+    v = w.pcs[fakepc.P2]
+    v.put("users", {"extId": u("zoe"), "username": "zoe@lab.test"})
+    v.put("ctrs", v.named("ctrs", "old-ctr") | {"ownerExtId": u("zoe")})
+    reads(admin, lab)
+    o = owners(admin)[("container", "old-ctr")]
+    assert o["key"] == "p:zoe@lab.test" and o["name"] == "zoe@lab.test", o

@@ -2255,22 +2255,127 @@ function Clean({ call, toast, done, first, reads }: { call: any; toast: any; don
     [err, setErr] = useState(''),
     [what, setWhat] = useState(first ? first.split(':')[0] : 'all'),
     [q, setQ] = useState(''),
-    [on, setOn] = useState(Object.fromEntries(first ? first.split(',').map((k: any) => [k, true]) : []));
+    [on, setOn] = useState(Object.fromEntries(first ? first.split(',').map((k: any) => [k, true]) : [])),
+    [by, setBy] = useState('kind'), // 2.5g: By kind or By owner (Jerem, 19 December 10:04)
+    [again, setAgain] = useState(0);
   useEffect(() => {
     call('GET', '/api/itops/unused')
       .then(setD)
       .catch((e: any) => setErr(e.message));
-  }, [call]);
+  }, [call, again]);
   const key = (r: any) => r.what + ':' + r.pc + ':' + r.id,
     rows = d ? d.rows : [],
     w = q.trim().toLowerCase();
   const shown = rows.filter((r: any) => (what === 'all' || r.what === what) && (!w || [r.name, r.on, r.pcName, r.more, r.why].join(' ').toLowerCase().includes(w)));
-  const picks = rows.filter((r: any) => on[key(r)]);
+  const picks = rows.filter((r: any) => on[key(r)] && !r.mayNot);
   const body = picks.length && picks.length <= (d ? d.most : 60) ? { items: picks.map((r: any) => ({ what: r.what, pc: r.pc, id: r.id })) } : null;
   const look = useLook(call, 'clean', body);
-  const first60 = shown.slice(0, d ? d.most : 0),
-    every = first60.length > 0 && first60.every((r: any) => on[key(r)]);
+
   const cap = (t: any) => t.charAt(0).toUpperCase() + t.slice(1);
+  // 2.5g: what each owner says, and the questions to the owners
+  const said = (r: any) => {
+    const a = r.ask;
+    if (!(r.owner && r.owner.key)) return chip('No owner');
+    if (!a) return chip('Not asked');
+    if (a.st === 'go') return chip('Delete it', 'ok');
+    if (a.st === 'kept')
+      return (
+        <>
+          {chip('Keep it', 'info')}
+          {sub('“' + a.note + '”' + (a.by ? ', ' + a.by : '') + '. Not asked again before ' + a.until + '.')}
+        </>
+      );
+    if (a.st === 'late')
+      return (
+        <>
+          {chip('No answer', 'bad')}
+          {sub('Asked in ' + a.num + ', by ' + a.due + '. It goes only with the reason of your change.')}
+        </>
+      );
+    return (
+      <>
+        {chip('Waiting', 'warn')}
+        {sub(a.num + ', by ' + a.due)}
+      </>
+    );
+  };
+  const toAsk = rows.filter((r: any) => r.owner && r.owner.key && !r.ask),
+    owners = [...new Set(toAsk.map((r: any) => r.owner.key))];
+  const askOwners = async () => {
+    try {
+      const x: any = await call('POST', '/api/itops/unused/ask', { keys: toAsk.map((r: any) => r.what + '|' + r.pc + '|' + r.id) });
+      toast(x.asked.length === 1 ? x.asked[0] + ' sent to its owner.' : x.asked.length + ' questions sent: ' + x.asked.join(', ') + '.');
+      setAgain(again + 1);
+    } catch (e: any) {
+      toast(errorText(e));
+    }
+  };
+  const remind = async (id: string) => {
+    try {
+      await call('POST', `/api/itops/unused/asks/${id}/remind`);
+      toast('Reminded.');
+    } catch (e: any) {
+      toast(errorText(e));
+    }
+  };
+  const cleanTable = (list: any[]) =>
+    table(
+      'What nothing uses',
+      [
+        [
+          box(
+            list.some((r: any) => !r.mayNot) && list.filter((r: any) => !r.mayNot).every((r: any) => on[key(r)]),
+            (v) =>
+              setOn({
+                ...on,
+                ...Object.fromEntries(
+                  list
+                    .filter((r: any) => !r.mayNot)
+                    .slice(0, d ? d.most : 0)
+                    .map((r: any) => [key(r), v]),
+                ),
+              }),
+            'Tick those that can go',
+          ),
+          4,
+        ],
+        ['Name', 21],
+        ['What', 12],
+        ['Where', 15],
+        ['Why', 22],
+        ['Its owner says', 15],
+        ['Its delete', 11],
+      ],
+      list.map((r: any) => ({
+        key: key(r),
+        name: 1,
+        cells: [
+          r.mayNot ? (
+            <span title={'Not now: ' + r.mayNot} aria-label={'Not now: ' + r.mayNot}>
+              –
+            </span>
+          ) : (
+            box(on[key(r)], (v) => setOn({ ...on, [key(r)]: v }), 'Delete ' + r.name + ' on ' + r.on)
+          ),
+          <>
+            <span style={{ overflowWrap: 'anywhere' }}>{r.name}</span>
+            {r.more ? sub(r.more) : null}
+          </>,
+          UNUSED.find(([k]) => k === r.what)![2],
+          <>
+            {r.on}
+            {r.on !== r.pcName ? sub(r.pcName) : null}
+          </>,
+          cap(r.why),
+          <>
+            {said(r)}
+            {by !== 'owner' && r.owner && r.owner.key ? sub(r.owner.name) : null}
+          </>,
+          r.gate ? two('Needs an approval') : chip('Runs at once'),
+        ],
+      })),
+      960,
+    );
   if (!d)
     return (
       <>
@@ -2283,7 +2388,9 @@ function Clean({ call, toast, done, first, reads }: { call: any; toast: any; don
       {crumbs('Clean up')}
       {head(
         'Clean up',
-        'What nothing uses any more, on every Prism Central. Tick what can go: each one is looked at again just before its delete.',
+        by === 'owner'
+          ? 'What nothing uses any more, on every Prism Central, by owner. Each owner says what can go before it is offered to delete; what has no owner is yours to decide.'
+          : 'What nothing uses any more, on every Prism Central. Tick what can go: each one is looked at again just before its delete.',
         muted(d.read.map((r: any) => r.pc + (r.at ? ' read ' + when(r.at) : ' never read')).join(', '), 14),
       )}
       {rows.length ? (
@@ -2300,48 +2407,48 @@ function Clean({ call, toast, done, first, reads }: { call: any; toast: any; don
                 style={{ ...BOX, background: C.soft, borderColor: 'transparent' } as any}
               />
             </div>,
+            twoWay(
+              'Show them',
+              [
+                ['kind', 'By kind'],
+                ['owner', 'By owner'],
+              ],
+              by,
+              setBy,
+            ),
             twoWay('What to show', [['all', 'All (' + rows.length + ')'], ...UNUSED.filter(([k]) => d.n[k]).map(([k, t]) => [k, t + ' (' + d.n[k] + ')'])], what, setWhat),
             picks.length > 0 && shown.length > 8 ? btn(picks.length + ' ticked: go on', () => document.getElementById('clean-end')!.scrollIntoView({ behavior: 'smooth' }), { small: true }) : null,
           )}
-          {shown.length
-            ? table(
-                'What nothing uses',
-                [
-                  [
-                    box(
-                      every,
-                      (v) => setOn({ ...on, ...Object.fromEntries((v ? first60 : shown).map((r: any) => [key(r), v])) }),
-                      'Tick ' + (shown.length > first60.length ? 'the first ' + first60.length : 'all those shown'),
-                    ),
-                    4,
-                  ],
-                  ['Name', 25],
-                  ['What', 14],
-                  ['Where', 17],
-                  ['Why', 27],
-                  ['Its delete', 13],
-                ],
-                shown.map((r: any) => ({
-                  key: key(r),
-                  name: 1,
-                  cells: [
-                    box(on[key(r)], (v) => setOn({ ...on, [key(r)]: v }), 'Delete ' + r.name + ' on ' + r.on),
-                    <>
-                      <span style={{ overflowWrap: 'anywhere' }}>{r.name}</span>
-                      {r.more ? sub(r.more) : null}
-                    </>,
-                    UNUSED.find(([k]) => k === r.what)![2],
-                    <>
-                      {r.on}
-                      {r.on !== r.pcName ? sub(r.pcName) : null}
-                    </>,
-                    cap(r.why),
-                    r.gate ? two('Needs an approval') : chip('Runs at once'),
-                  ],
-                })),
-                860,
+          {by === 'owner' && toAsk.length
+            ? card(
+                'Ask the owners',
+                'soft',
+                <b>{'Ask the ' + n_of(owners.length, 'owner') + ' (' + n_of(toAsk.length, 'item') + ')'}</b>,
+                muted('One question in IT demands to each owner, with only their own items. They answer Delete it or Keep it within 14 days. Nothing is deleted when they answer.'),
+                btn('Ask the ' + n_of(owners.length, 'owner'), askOwners),
               )
-            : muted('Nothing found.')}
+            : null}
+          {by === 'owner'
+            ? [...new Set(shown.map((r: any) => (r.owner && r.owner.key) || ''))]
+                .sort((a: any, b: any) => (a === '' ? -1 : b === '' ? 1 : 0))
+                .map((k: any) => {
+                  const mine = shown.filter((r: any) => ((r.owner && r.owner.key) || '') === k),
+                    o = mine[0].owner || { name: 'No owner known', src: '' },
+                    a = mine.map((r: any) => r.ask).find((x: any) => x && (x.st === 'waiting' || x.st === 'late'));
+                  return (
+                    <Fragment key={k || 'none'}>
+                      {row(
+                        10,
+                        <b style={{ fontSize: 17 }}>{o.name}</b>,
+                        muted(mine.length + ' · ' + (o.src || '') + (o.said ? ' (' + o.said + ')' : '')),
+                        !k ? chip('You decide') : a ? btn('Remind', () => remind(a.ask), { small: true }) : null,
+                      )}
+                      {cleanTable(mine)}
+                    </Fragment>
+                  );
+                })
+            : null}
+          {by !== 'owner' && shown.length ? cleanTable(shown) : by !== 'owner' ? muted('Nothing found.') : null}
           <span id="clean-end" aria-hidden />
           {picks.length > d.most ? bad(n_of(picks.length, 'line') + ' ticked: ' + d.most + ' at a time.') : null}
           <Finish

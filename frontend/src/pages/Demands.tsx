@@ -1,5 +1,6 @@
 import { errorText } from '../core/words';
 import { Shell } from '../app/Shell';
+import { CleanAsks } from '../cleanasks';
 import type { Shown } from '../core/shown';
 import { Icon } from '../core/icons';
 import { Fragment } from 'react';
@@ -620,6 +621,7 @@ function View(v: Vals) {
       <div className="body">
         {v.tLists ? (
           <>
+            <CleanAsks />
             <div className="row wrap top gap-16">
               <div style={{ flex: '1 1 360px' }}>
                 <h1 className="h1">IT demands</h1>

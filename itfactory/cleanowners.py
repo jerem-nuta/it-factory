@@ -13,7 +13,7 @@ import re
 from sqlalchemy import select
 
 from .companymap import login_of
-from .tables import Demand, Person, PrismChange, Team
+from .tables import Demand, Directory, Person, PrismChange, Team
 
 MADE = {"subnet": ("subnet",), "container": ("container",), "policy": ("policy",), "protect": ("protect",), "plan": ("protect",), "category": ("policy", "protect")}
 
@@ -27,6 +27,7 @@ class Owners:
         for p in s.scalars(select(Person)):
             self.people.setdefault(login_of(p.id), (p.id, p.name or p.id))
         self.teams = {t.id: t.name for t in s.scalars(select(Team))}
+        self.dirs = [d.name.lower() for d in s.scalars(select(Directory))]
         self.changes = list(s.scalars(select(PrismChange).where(PrismChange.st == "done").order_by(PrismChange.num.desc()).limit(2000)))
         self.subnets = {x.vlan: x for x in lab.subnets if x.vlan and x.given}
 
@@ -51,6 +52,23 @@ class Owners:
             ref = ""
         return users.get(ref, ref) if ref else ""
 
+    def person(self, name: str) -> tuple[str, str] | None:
+        """(person id, name) for a name Prism gives: a person seen here, or a login of a directory of IT Factory, signed in or not yet.
+
+        A person's id is login@directory (sign_in.py). A bare local account of Prism, such as admin, is nobody here.
+        """
+        p = self.people.get(login_of(name))
+        if p:
+            return p
+        n = str(name or "").strip().lower()
+        if "@" in n:
+            dom = n.rpartition("@")[2]
+            if dom in self.dirs:
+                return f"{login_of(n)}@{dom}", name
+        elif "\\" in n and len(self.dirs) == 1:
+            return f"{login_of(n)}@{self.dirs[0]}", name
+        return None
+
     def _made(self, row: dict) -> tuple[str, str] | None:
         """Who asked for the change of IT operations that made it: (person id, name)."""
         word = re.compile(rf"(?<![\w-]){re.escape(row['name'])}(?![\w-])")
@@ -65,7 +83,7 @@ class Owners:
         said = ""
         name = self._prism(row, pc) if pc is not None else ""
         if name:
-            p = self.people.get(login_of(name))
+            p = self.person(name)
             if p:
                 return {"key": "p:" + p[0], "name": p[1], "src": f"made it, or owns it, in Prism Central ({pc.name})", "said": ""}
             said = f"made by {name} in Prism, who is no person of IT Factory"

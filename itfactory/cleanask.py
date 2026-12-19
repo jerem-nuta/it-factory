@@ -92,7 +92,7 @@ def _mine(c: Ctx, a: CleanupAsk) -> bool:
 
 def show(a: CleanupAsk) -> dict:
     """What the page of a question shows."""
-    return {"id": a.id, "num": label(a), "owner": a.owner_name, "who": a.who_name, "st": a.st, "at": a.at.date().isoformat(), "due": a.due.date().isoformat(),
+    return {"id": a.id, "num": label(a), "owner": a.owner_name, "team": a.owner.startswith("t:"), "who": a.who_name, "st": a.st, "at": a.at.date().isoformat(), "due": a.due.date().isoformat(),
             "late": a.st == "open" and now() > a.due, "reminded": a.reminded.date().isoformat() if a.reminded else "",
             "items": [{k: it.get(k, "") for k in ("key", "what", "name", "on", "why", "answer", "note", "byName")} for it in a.items]}
 
