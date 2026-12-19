@@ -417,6 +417,18 @@ def prism_check(_):
     prismcheck.main()
 
 
+def drill_marks(_):
+    """2.5f: marks in the database until it is lost; then the number of the last one committed. For scripts/ha.sh drill."""
+    from . import drill
+    print(f"LAST {drill.write(db.connect(), say=lambda: print('MARKS', flush=True))}", flush=True)
+
+
+def drill_mark(a):
+    """2.5f: the mark found where changes are taken now. For scripts/ha.sh drill."""
+    from . import drill
+    print(f"MARK {drill.read(db.connect(), a.wait)}", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(prog="itfactory", description=f"IT Factory {__version__}")
     sub = p.add_subparsers(required=True, metavar="command")
@@ -458,6 +470,9 @@ def main():
     add("copies", copies, "list the copies of IT Factory that use this database")
     add("ha-status", ha_status, "used by scripts/check.sh: the checks of several servers on one database")
     add("version-check", version_check, "check that this version can open the database (exit 3 when the database is newer)")
+    add("drill-marks", drill_marks, "2.5f: used by scripts/ha.sh drill: marks in the database until it is lost")
+    x = add("drill-mark", drill_mark, "2.5f: used by scripts/ha.sh drill: the mark found where changes are taken now")
+    x.add_argument("--wait", type=float, default=0, help="seconds to try again while the database does not answer")
     add("flows", flows_run, "receive the hit logs of Flow Network Security (the container it-factory-flows)")
     add("https-cert", https_cert, "2.4b: print the certificate of this server's page (public), for a new read-only server")
     x = add("readonly-identity", readonly_identity, "2.4b: make the identity key of a new read-only server, print its public part")

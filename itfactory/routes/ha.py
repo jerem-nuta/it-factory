@@ -25,7 +25,7 @@ from ..tables import ReadonlyAsk, ReadonlyServer, Setting, Task, now
 from . import settings, updates
 
 router = APIRouter()
-KEY, NEW_KEY, JOBS = "ha_key", "ha_key_new", "ha_jobs"
+KEY, NEW_KEY, JOBS, DRILL = "ha_key", "ha_key_new", "ha_jobs", "ha_drill"
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 SITE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .,()'-]{0,59}$")
 FP = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
@@ -37,6 +37,7 @@ WORDS = {"key-install": ("Servers' key installed", "Servers' key not installed")
          "remove": ("Server removed", "Server not removed"), "primary": ("Primary changed", "Primary not changed"),
          "check-key": ("Servers' key checked", "Servers' key checked"),
          "readonly-add": ("Read-only server added", "Read-only server not added"), "readonly-remove": ("Read-only server removed", "Read-only server not removed"),
+         "drill": ("Failover drill done", "Failover drill not done"),  # 2.5f
          # 2.5f: Restore to any minute (routes/pitr.py)
          "pitr-on": ("Restore to any minute turned on", "Restore to any minute not turned on"), "pitr-off": ("Restore to any minute turned off", "Restore to any minute not turned off"),
          "pitr-backup": ("Backup made in the bucket", "Backup not made in the bucket"), "pitr-restore": ("Minute restored, beside the database", "Minute not restored"),
@@ -137,12 +138,23 @@ def _ends(c: Ctx) -> None:
             args = j.get("args") or []
             target = args[1] if j["op"] == "add" and len(args) > 1 else f"{args[1]}, {args[5]}" if j["op"] == "add-two" and len(args) > 5 else args[0] if args else ""
             said = ", ".join(args[0:1] + args[2:3]) if j["op"] == "add" else f"{args[0]}, {args[2]}; {args[4]}, {args[6]}" if j["op"] == "add-two" and len(args) > 6 else ""
+            if j["op"] == "drill" and ok and isinstance(d := (st.get("result") or {}).get("drill"), dict):  # 2.5f: the last one stays on the page
+                put_setting(c.s, DRILL, d)
+                target, said = str(d.get("next", "")), drill_words(d)
             detail = said + ("" if ok else (" " if said else "") + str(st.get("error", ""))[:300])
             c.audit(WORDS[j["op"]][0 if ok else 1], target, detail.strip())
         j["logged"], changed = True, True
     if changed:
         put_setting(c.s, JOBS, jobs)
         c.s.commit()
+
+
+def drill_words(d: dict) -> str:
+    """itf-2 took over from itf-1 in 27 seconds. Nothing was lost."""
+    gone = int(d.get("gone", -1))
+    return (f"{d.get('next')} took over from {d.get('lost')} in {d.get('seconds')} seconds. "
+            + ("Nothing was lost." if gone == 0 else f"The last {gone / 5:.1f} seconds of changes were lost." if gone > 0 else "What was lost could not be read.")
+            + (f" {d['note']}" if d.get("note") else ""))
 
 
 def _busy(c: Ctx) -> Task | None:
@@ -182,7 +194,8 @@ def view(c: Ctx) -> dict:
     return {"ready": not can_ask(), "why": can_ask(), "here": tasks.me(), "vip": h.get("vip") or {}, "servers": servers, "readonly": _readonly(c),
             "scenario": 4 if _mode() == "external" else 3 if _mode() == "patroni" else 1 if n < 2 else 2, "user": "sysadmin", "origin": str(h.get("origin") or "")[:300],
             "key": {x: k.get(x) for x in ("pub", "fp", "at", "by")} if k.get("pub") else None, "newKey": bool(new.get("pub")),
-            "running": {"id": running.id, "title": running.title} if running else None, "jobs": last}
+            "running": {"id": running.id, "title": running.title} if running else None, "jobs": last,
+            "drill": (d := get_setting(c.s, DRILL)) and {**d, "words": drill_words(d)}}
 
 
 def _readonly(c: Ctx) -> dict:
@@ -450,6 +463,32 @@ def make_primary(name: str, c: Ctx = Depends(maint)):
         raise Stop(409, f"{name} is not a replica now.")
     job = _ask(c, "primary", [name], f"Make {name} the primary")
     c.audit("Primary change asked", name)
+    c.s.commit()
+    return {"id": job, **view(c)}
+
+
+class DrillIn(BaseModel):
+    """What the browser sends to POST /api/ha/drill: the word, typed to confirm."""
+    confirm: str = Field("", max_length=20)
+
+
+@router.post("/api/ha/drill")
+def drill(body: DrillIn, c: Ctx = Depends(maint)):
+    """2.5f: the failover drill: POST /api/ha/drill. Maintenance admins only.
+
+    The server whose database takes changes is stopped at once, as if its VM were lost; the other one takes over; the time and what was lost
+    are measured (itfactory/drill.py); the stopped one comes back as a replica. Activity: "Failover drill asked", then "Failover drill done"
+    with the time and what was lost, or "Failover drill not done" with the reason.
+    """
+    servers = [x for x in _servers(c) if not x.get("alone")]
+    if _mode() == "external":
+        raise Stop(409, "The servers use your PostgreSQL: its failover is yours to try.")
+    if len([x for x in servers if x["role"] in ("primary", "replica", "sync")]) < 2:
+        raise Stop(409, "The drill needs a second server that follows.")
+    if body.confirm.strip().lower() != "drill":
+        raise Stop(400, "Type drill to confirm.")
+    job = _ask(c, "drill", [], "Failover drill")
+    c.audit("Failover drill asked", ", ".join(x["name"] for x in servers))
     c.s.commit()
     return {"id": job, **view(c)}
 

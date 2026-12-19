@@ -111,7 +111,7 @@ def tick() -> None:
             x.beat = now()
             if st is not None:
                 _say(x, st)
-        # 2.5e: a job of a server that is not the primary any more (Make it the primary): it left the end here
+        # 2.5e: a job of a server that is not the primary any more (Make it the primary; 2.5f: the failover drill): it left the end here
         for x in s.scalars(select(Task).where(Task.kind.in_(KINDS), Task.server != me, Task.state.in_(("queued", "running", "lost")), Task.started > now() - dt.timedelta(days=1))):
             st = _read(os.path.join("status", x.id + ".json"))
             if st is not None and st.get("state") in END:

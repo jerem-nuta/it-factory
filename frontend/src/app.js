@@ -25,6 +25,8 @@ import { ReadLists, VolumeGroups } from './volumes.js';
 import { BusinessView } from './business.js';
 import { BreakGlassView } from './breakglass.js';
 import { KeysView, ReadonlyAsks, ReadonlyServers, LockedPage, roBanner } from './keys.js';
+import { PitrView } from './pitr.js';
+import { DrillCard } from './drill.js';
 import { CloudsView, MyCloudsView, KubeconfigsView, kubeBanner } from './clouds.js';
 import { LintNote, lintFirst, filled, CheckView } from './lint.js';
 import { FormFromSample } from './formsample.js';
@@ -36,7 +38,7 @@ import { StateChip, TwoViews, viewOf, VIEWS } from './twoviews.js';
 import { certLink } from './kit.js';
 const h = React.createElement;
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
-const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'BreakGlass', 'Keys', 'Maintenance', 'Logs']; // 2.4b: Keys
+const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Minute', 'BreakGlass', 'Keys', 'Maintenance', 'Logs']; // 2.4b: Keys; 2.5f: Minute
 const RED = [
   'FirstStart',
   'Operations', // 2.5a
@@ -78,6 +80,7 @@ const TITLES = {
   CheckFile: 'Check a file',
   BreakGlass: 'Break-glass export',
   Keys: 'Keys',
+  Minute: 'Restore to any minute',
   Business: 'Business view',
   Storage: 'Storage',
   Backups: 'Backup and replication',
@@ -14051,6 +14054,16 @@ class Keys extends Base {
     };
   }
 }
+// 2.5f: Maintenance, Restore to any minute
+class Minute extends Base {
+  renderVals() {
+    return {
+      title: 'Restore to any minute',
+      subtitle: 'A full backup each week, the differences each night and every change as it happens, encrypted, in a bucket of Nutanix Objects.',
+      minuteView: h(PitrView, { key: 'minute', call, toast, take: (name) => saveFrom('GET', '/api/pitr/file/' + name) }),
+    };
+  }
+}
 // 2.3c: the Business view, for the members of a group with the Business right
 class Business extends Base {
   renderVals() {
@@ -14647,7 +14660,7 @@ class Deployment extends Base {
       this.setState({ v, job });
       if (job) this.follow(job);
     } catch (e) {
-      toast(e.message);
+      if (!this.state.v || !this.state.v.running) toast(e.message); // 2.5f: a server stops for the drill, the other one answers soon
     }
   }
   async follow(job) {
@@ -14957,6 +14970,16 @@ class Deployment extends Base {
           : sc === 2
             ? 'It checks first that its IT Factory can open the database (the same version), then promotes it; the moving address follows.'
             : '',
+      drillView: h(DrillCard, {
+        key: 'drill',
+        v,
+        busy,
+        start: (confirm, after) =>
+          this.ask('POST', '/api/ha/drill', { confirm }, (r) => {
+            this.setState({ v: r, job: r.id, st: null });
+            after();
+          }),
+      }),
     };
   }
 }
@@ -19784,6 +19807,7 @@ const PAGES = {
   CheckFile,
   BreakGlass,
   Keys,
+  Minute,
   Business,
   Storage,
   Backups,

@@ -270,6 +270,8 @@ elif op == "drop":
     save()
 elif op == "get":
     print(" ".join(next(([x["ip"], x["role"]] for x in sv if x["name"] == a[0]), [])))
+elif op == "replicas":
+    print(" ".join(x["name"] for x in sv if x["role"] == "replica"))
 elif op == "others":
     print(" ".join(x["ip"] for x in sv if x["ip"] != a[0]))
 elif op == "count":
@@ -1443,6 +1445,106 @@ primary_ha3() {  # NAME: PostgreSQL leads from NAME now; Patroni hands over with
   echo "RESULT {\"primary\": \"$name\", \"mode\": \"patroni\"}"
 }
 
+# ---------- 2.5f: the failover drill: this IT Factory loses the server whose database takes changes, on purpose, at a quiet time.
+# How long until it answers again, and is anything lost? The database gets a mark five times a second until the loss (itfactory/drill.py).
+
+answers() { curl -sf --noproxy '*' -m 2 -o /dev/null "http://$1:$2/health"; }   # ADDRESS PORT: IT Factory answers, and its database takes changes
+app_once() { docker compose run --rm -T --no-deps app python -m itfactory "$@"; }   # in a container of its own: it stays when the others are stopped
+ms() { date +%s%3N; }
+
+lose() {  # everything of IT Factory here stops at once, as when its VM is lost (nothing is closed properly)
+  if ha3; then dc kill app flows ztf pg etcd > /dev/null 2>&1 || true; else docker compose kill app flows ztf db > /dev/null 2>&1 || true; fi
+}
+
+drill() {
+  need_root
+  local vip port mine lost next ip there here lag marks t0 took acked found gone back="" _
+  vip=$(get ITFACTORY_VIP)
+  port=$(get HTTP_PORT)
+  port=${port:-80}
+  [ "$(ha_mode)" != external ] || die "The servers use your PostgreSQL: its failover is yours to try."
+  held "$vip" || die "Run it on the server that holds $vip."
+  mine=$(where "$vip" | awk '{print $2}')
+  if ha3; then
+    lost=$(pl_who Leader) next=$(pl_who "Sync Standby")
+    if [ -z "$lost" ] || [ -z "$next" ]; then die "Patroni has no leader or no synchronous standby now: see sudo docker compose exec pg patronictl list."; fi
+  else
+    lost=$(hajson whois "$mine") next=$(hajson replicas)
+    [ -n "$next" ] || die "The drill needs a second server."
+  fi
+  ip=$(hajson get "$next" | awk '{print $1}')
+  steps "Checks $next" "Writes a mark in the database, five times a second" "Stops $lost at once, as if it were lost" "$next takes over" "Looks for the last mark on $next" \
+        "Brings $lost back, as a replica" "Checks every server"
+  step 1 "Checks $next"
+  if ! ha3; then
+    here=$(git -c safe.directory='*' rev-parse HEAD)
+    there=$(on "$ip" remote-commit)
+    [ "$here" = "$there" ] || die "$next runs another version of IT Factory ($there): update it first. Nothing was stopped."
+    lag=$(docker compose exec -T db psql -U itfactory -d itfactory -Atc "SELECT coalesce(max(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)),-1)::bigint FROM pg_stat_replication" 2>/dev/null || echo -1)
+    if [ "${lag:--1}" -lt 0 ] || [ "$lag" -gt 1048576 ]; then die "$next does not follow closely now (lag $lag bytes): wait, then try again. Nothing was stopped."; fi
+  fi
+  answers "$vip" "$port" || die "IT Factory does not answer on $vip now. Nothing was stopped."
+  step 2 "Writes a mark in the database, five times a second"
+  marks=$(mktemp)
+  app_once drill-marks > "$marks" 2> /dev/null &
+  for _ in $(seq 1 30); do grep -q '^MARKS' "$marks" && break; sleep 1; done
+  if ! grep -q '^MARKS' "$marks"; then rm -f "$marks"; die "The marks could not be written: Maintenance, Logs. Nothing was stopped."; fi
+  sleep 3
+  step 3 "Stops $lost at once, as if it were lost"
+  t0=$(ms)
+  if ! ha3 || [ "$(hajson get "$lost" | awk '{print $1}')" = "$mine" ]; then lose; else on "$(hajson get "$lost" | awk '{print $1}')" remote-drill-lose; fi
+  step 4 "$next takes over"
+  ha3 || on "$ip" remote-promote > /dev/null &   # with two servers someone gives this command: sudo bash scripts/standby.sh failover
+  for _ in $(seq 1 20); do answers "$vip" "$port" || break; sleep 0.5; done      # it is noticed
+  took=""
+  for _ in $(seq 1 600); do if answers "$vip" "$port"; then took=$(( ($(ms) - t0 + 500) / 1000 )); break; fi; sleep 0.5; done
+  if [ -z "$took" ]; then
+    drill_back "$lost" "$next" "$ip" "$mine" "$vip" || true
+    rm -f "$marks"
+    die "$next did not take over within 5 minutes. $lost was started again: look at Maintenance, Logs on both."
+  fi
+  echo "IT Factory answers again after $took seconds."
+  step 5 "Looks for the last mark on $next"
+  wait_for_last "$marks"
+  acked=$(sed -n 's/^LAST //p' "$marks" | tail -1)
+  rm -f "$marks"
+  if ha3; then found=$(app_once drill-mark --wait 60 2> /dev/null | sed -n 's/^MARK //p' | tail -1); else found=$(on "$ip" remote-drill-mark | sed -n 's/^MARK //p' | tail -1); fi
+  if ! [[ "${acked:-}" =~ ^[0-9]+$ ]] || ! [[ "${found:-}" =~ ^-?[0-9]+$ ]]; then gone=-1; else gone=$(( acked > found ? acked - found : 0 )); fi
+  if [ "$gone" = 0 ]; then echo "Nothing was lost: the last change $lost accepted is on $next (mark $acked)."
+  elif [ "$gone" -gt 0 ]; then echo "The last $gone marks of $acked were lost: what $lost accepted in its last $(awk -v n="$gone" 'BEGIN { printf "%.1f", n / 5 }') seconds."
+  else echo "The marks could not be compared."; fi
+  step 6 "Brings $lost back, as a replica"
+  drill_back "$lost" "$next" "$ip" "$mine" "$vip" || back="$lost is not back as a replica yet: look at it in Deployment and recovery."
+  step 7 "Checks every server"
+  if ha3; then up_ok 90 || back="IT Factory does not answer on $(hajson whois "$mine") yet."; else on "$ip" remote-check || true; fi
+  [ -z "$back" ] || echo "$back"
+  echo "RESULT {\"drill\": {\"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"lost\": \"$lost\", \"next\": \"$next\", \"seconds\": $took, \"marks\": ${acked:-0}, \"gone\": $gone, \"servers\": $(hajson count), \"note\": \"$back\"}}"
+}
+
+wait_for_last() {  # FILE: the marks end by themselves once the database is gone
+  local _
+  for _ in $(seq 1 60); do grep -q '^LAST' "$1" && return 0; sleep 1; done
+  return 0
+}
+
+drill_back() {  # LOST NEXT IP MINE VIP: the server that was stopped comes back behind the one that took over
+  local lost=$1 next=$2 ip=$3 mine=$4 vip=$5 there
+  if ha3; then
+    there=$(hajson get "$lost" | awk '{print $1}')
+    if [ "$there" = "$mine" ]; then docker compose up -d > /dev/null; else on "$there" remote-drill-back > /dev/null; fi
+    wait_streaming "$(( $(hajson count) - 1 ))" 300
+    return
+  fi
+  # two servers: never two that take changes. Where NEXT did not take over, this one goes on as it was.
+  if [ "$(on "$ip" remote-in-recovery 2> /dev/null | tail -1)" = t ]; then
+    docker compose up -d > /dev/null
+    return 1
+  fi
+  for _ in $(seq 1 30); do held "$vip" || break; sleep 2; done
+  docker compose up -d db > /dev/null 2>&1 || true   # its files are there; the copy of NEXT takes their place
+  follow "$next" "$ip" "$mine" "$vip"
+}
+
 # ---------- three servers, on the other servers (it-factory-ha, through sudo)
 r_ha_files() {  # IP: the files of this server, one base64 tar on standard input, from the server that adds it
   local ip=$1 t f
@@ -1843,6 +1945,14 @@ r_promote() {  # the planned switchover, on the replica: its database takes chan
 
 r_in_recovery() { cd /opt/it-factory; docker compose exec -T db psql -U itfactory -d itfactory -Atc 'SELECT pg_is_in_recovery()'; }   # t: it follows, f: it takes changes
 
+r_drill_lose() { cd /opt/it-factory; lose; echo "$(hostname -s) is stopped, as if it were lost."; }
+r_drill_back() { cd /opt/it-factory; docker compose up -d > /dev/null; echo "$(hostname -s) starts again."; }
+r_drill_mark() {  # the mark found here, once IT Factory runs here
+  cd /opt/it-factory
+  up_ok 120 || true
+  app_once drill-mark --wait 60
+}
+
 r_job_end() {  # JOB: what the server that was the primary did, on standard input, for the page of this one (2.5e)
   local d=${ITFACTORY_UPDATES:-/var/lib/it-factory-updates}/status
   [[ "${1:-}" =~ ^[a-f0-9]{16}$ ]] || die "Not a job."
@@ -1975,6 +2085,10 @@ case "${1:-}" in
   remote-promote) r_promote;;
   remote-in-recovery) r_in_recovery;;
   promoted) promoted;;
+  drill) drill;;
+  remote-drill-lose) r_drill_lose;;
+  remote-drill-back) r_drill_back;;
+  remote-drill-mark) r_drill_mark;;
   job-end) job_end "${2:-}";;
   remote-job-end) r_job_end "${2:-}";;
   remote-primary-for) r_primary_for "${2:-}";;

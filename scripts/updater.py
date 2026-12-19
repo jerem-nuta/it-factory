@@ -284,7 +284,7 @@ def ha(job: str, by: str, op: str, args: list[str]) -> None:
         st["error"] += f" (It stopped on {st['at']}.)" if rc > 0 and st.get("at") else ""
     hello()  # before the end is said: a page that sees the end reads what changed
     write(path, st)
-    if op == "primary":  # 2.5e: IT Factory runs on the other server now: the end of the job goes there, for its page
+    if op in ("primary", "drill"):  # 2.5e: IT Factory may run on the other server now: the end of the job goes there, for its page
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             subprocess.run(["bash", "scripts/ha.sh", "job-end", job], cwd=APP, stdin=subprocess.DEVNULL, capture_output=True, timeout=90)  # noqa: S603, S607
 
