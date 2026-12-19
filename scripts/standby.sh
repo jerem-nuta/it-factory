@@ -180,7 +180,7 @@ failover() {
   [ -n "$OK" ] || read -rp "Is server A stopped, or cut off from the network for good? IT Factory must never run on both. Type yes: " OK
   [ "$OK" = yes ] || { echo "Nothing was changed."; exit 1; }
   # 2.3: this server's IT Factory must be able to open the database it takes over (not one upgraded by a newer version)
-  if ! docker compose run --rm --no-deps -T app python -m itfactory version-check; then
+  if ! docker compose run --rm --no-deps -T app version-check; then
     die "Install on this server the same version of IT Factory as server A had, then run the failover again. Nothing was changed."
   fi
   if [ "$(streaming_role)" = standby ]; then

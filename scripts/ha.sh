@@ -733,7 +733,14 @@ primary() {  # NAME: a planned switchover; this server stops taking changes, NAM
   done
   if [ "$lag" != 0 ]; then docker compose up -d > /dev/null; die "$name did not catch up (lag $lag bytes): IT Factory started again here. Nothing was changed."; fi
   step 3 "Promotes $name"
-  on "$ip" remote-promote
+  if ! on "$ip" remote-promote; then
+    # 2.5e: never two databases that take changes, so IT Factory starts again here only when the one of NAME still follows
+    if [ "$(on "$ip" remote-in-recovery 2> /dev/null | tail -1)" = t ]; then
+      docker compose up -d > /dev/null
+      die "$name did not take over: IT Factory started again here, and $name still follows. What it said is above."
+    fi
+    die "$name did not finish, and its database may take changes now: IT Factory stays stopped here. Look on $name: cd /opt/it-factory && sudo docker compose ps, then sudo bash scripts/check.sh"
+  fi
   step 4 "Moves the moving address"
   for _ in $(seq 1 30); do held "$vip" || break; sleep 2; done
   held "$vip" && die "$vip is still here: see sudo bash scripts/ha.sh status, and on $name."
@@ -1410,7 +1417,7 @@ to_external() {
         "Stops the databases of the servers, starts IT Factory" "Checks it"
   step 1 "Checks that every server reaches the new database"
   # Before anything stops: the page checked it from this server only, and pg_hba.conf often lets in one address.
-  printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps app python -m itfactory use-database --check > /dev/null ||
+  printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps app use-database --check > /dev/null ||
     die "$(hostname -s) does not reach the new database. Nothing was changed."
   for ip in "${ips[@]}"; do
     [ "$ip" = "$mine" ] && continue
@@ -1421,7 +1428,7 @@ to_external() {
   apps stop
   step 3 "Copies everything into the new database, and compares"
   # shellcheck disable=SC2016  # for the shell in the container: the address goes on standard input, never on a command line
-  if ! printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps app sh -c 'IFS= read -r TARGET_DATABASE_URL; export TARGET_DATABASE_URL; exec python -m itfactory copy-database'; then
+  if ! printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps --entrypoint sh app -c 'IFS= read -r TARGET_DATABASE_URL; export TARGET_DATABASE_URL; exec python -m itfactory copy-database'; then
     docker compose up -d > /dev/null 2>&1 || true
     apps start
     die "The copy did not end well: every server goes on with its database, as before. Nothing was changed."
@@ -1454,7 +1461,7 @@ to_external() {
 
 use_external() {  # DSN: IT Factory here uses that database from its next start (sealed in its data folder, and in .env)
   local dsn=$1 p out=""
-  printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps app python -m itfactory use-database > /dev/null || return 1
+  printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps app use-database > /dev/null || return 1
   set_env DATABASE_URL "$dsn"
   for p in $(get COMPOSE_PROFILES | tr ',' ' '); do case "$p" in builtin-db | ha3 | promoted) ;; *) out="${out:+$out,}$p" ;; esac; done
   set_env COMPOSE_PROFILES "$out"
@@ -1472,7 +1479,7 @@ external_start() {  # IP...: the databases that came with this server stop (volu
   docker compose up -d > /dev/null
 }
 
-r_external_check() { local dsn; IFS= read -r dsn; cd /opt/it-factory; printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps app python -m itfactory use-database --check > /dev/null; }
+r_external_check() { local dsn; IFS= read -r dsn; cd /opt/it-factory; printf '%s\n' "$dsn" | docker compose run --rm -T --no-deps app use-database --check > /dev/null; }
 
 r_external_use() { local dsn; IFS= read -r dsn; cd /opt/it-factory; use_external "$dsn" || die "IT Factory on $(hostname -s) could not take the new database."; echo "IT Factory on $(hostname -s) takes the new database at its next start."; }
 
@@ -1724,6 +1731,8 @@ r_promote() {  # the planned switchover, on the replica: its database takes chan
   echo "$(hostname -s) is the primary."
 }
 
+r_in_recovery() { cd /opt/it-factory; docker compose exec -T db psql -U itfactory -d itfactory -Atc 'SELECT pg_is_in_recovery()'; }   # t: it follows, f: it takes changes
+
 r_primary_for() {  # B: after a switchover, this server sends its changes to B (the old primary); gives the replication password
   local b=$1 me pwf
   is_v4 "$b" || die "Not an address."
@@ -1826,6 +1835,7 @@ case "${1:-}" in
   remote-check) r_check;;
   remote-commit) git -C /opt/it-factory -c safe.directory='*' rev-parse HEAD;;
   remote-promote) r_promote;;
+  remote-in-recovery) r_in_recovery;;
   remote-primary-for) r_primary_for "${2:-}";;
   remote-leave) r_leave;;
   remote-unkey) r_unkey;;

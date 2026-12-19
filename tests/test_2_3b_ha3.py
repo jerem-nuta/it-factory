@@ -239,6 +239,7 @@ def external(tmp_path, fail="", away=""):
     (tmp_path / "j.dsn").write_text(DSN)
     (tmp_path / "bin").mkdir(exist_ok=True)
     (tmp_path / "bin" / "docker").write_text(f'#!/bin/sh\necho "$*" >> "{tmp_path}/docker.log"\n'
+                                             'case "$*" in "compose run "*" app python "*|"compose run "*" app sh "*) echo "itfactory: invalid choice" >&2; exit 2;; esac\n'
                                              f'case "$*" in *copy-database*|*use-database*) echo "stdin: $(cat)" >> "{tmp_path}/docker.log";; esac\n'
                                              f'case "$*" in *"{fail or "no such call"}"*) exit 1;; esac\n')
     (tmp_path / "bin" / "docker").chmod(0o755)
@@ -254,8 +255,8 @@ def test_every_server_moves_to_your_postgresql_and_their_databases_stop(tmp_path
     assert "its timer is off: back up your PostgreSQL server" in r.stdout
     d = (tmp_path / "docker.log").read_text()
     assert "Pg-Secret-9" not in "".join(x for x in d.splitlines() if not x.startswith("stdin:"))  # never on a command line
-    assert (d.index("app python -m itfactory use-database --check") < d.index("compose stop app flows ztf")
-            < d.index("compose run --rm -T --no-deps app sh -c") < d.index("app python -m itfactory use-database\n"))
+    assert (d.index("app use-database --check") < d.index("compose stop app flows ztf")
+            < d.index("compose run --rm -T --no-deps --entrypoint sh app -c") < d.index("app use-database\n"))
     assert f"stdin: {DSN}" in d and "compose --profile ha3 stop pg etcd" in d and "compose --profile builtin-db stop db" in d
     calls = [x for x in (tmp_path / "calls").read_text().splitlines() if not x.startswith("stdin:")]
     assert calls[:4] == ["on 10.0.0.12 remote-external-check", "on 10.0.0.13 remote-external-check", "on 10.0.0.12 remote-app stop", "on 10.0.0.13 remote-app stop"]
