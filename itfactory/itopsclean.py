@@ -21,7 +21,7 @@ import ipaddress
 
 from sqlalchemy import select
 
-from . import approval, dr, itops, itopsplan, itopsvc, prism, security, vcenter
+from . import approval, cleanowners, dr, itops, itopsplan, itopsvc, prism, security, vcenter
 from .core import Ctx, Stop, get_setting
 from .dr import n_of
 from .itopsplan import WHAT, Lab, Plan, finds, some, words
@@ -153,6 +153,9 @@ def unused(c: Ctx) -> dict:
     idle = [x.id for x in lab.subnets if read and not x.free and x.id not in taken and x.vlan not in busy_vlans and bisect.bisect_left(ips, x.lo) == bisect.bisect_right(ips, x.hi)]
     order = ["subnet", "container", "vg", *[k for k in WHAT if k not in ("subnet", "container")]]
     rows.sort(key=lambda r: (order.index(r["what"]), r["name"].lower(), r["on"].lower()))
+    own = cleanowners.Owners(lab)  # 2.5g: Clean up by owner
+    for r in rows:
+        r["owner"] = own.of(r)
     return {"rows": rows, "n": {k: sum(1 for r in rows if r["what"] == k) for k in order}, "most": MOST, "nets": idle, "unsure": unsure,
             "read": [{"pc": pc.name, "at": ((pc.meta or {}).get("prism") or {}).get("at", "")} for pc in sorted(lab.pcs.values(), key=lambda x: x.name)]}
 
