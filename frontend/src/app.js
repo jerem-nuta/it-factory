@@ -14746,12 +14746,15 @@ class Deployment extends Base {
       sc === 1
         ? ['One server: recovery from the last export', '#fff1d6', '#5c3b00']
         : sc === 2
-          ? ['Two servers: a quick restart on the other', '#e6f6ee', '#07452f']
+          ? v.servers.some((x) => x.away)
+            ? ['Two servers, and only one has the data now', '#fff1d6', '#5c3b00'] // 2.5f
+            : ['Two servers: a quick restart on the other', '#e6f6ee', '#07452f']
           : sc === 3
             ? ['Three servers: a site can be lost', '#e6f6ee', '#07452f']
             : [v.servers.length + ' servers on your own PostgreSQL', '#e6f6ee', '#07452f'];
     const lagText = (x) => (x.lag ? (x.lag.bytes ? Math.round(x.lag.bytes / 1024) + ' KB behind' : 'Not behind') : x.role === 'replica' ? 'Not seen now' : '');
     // 2.5f: with two servers, the old primary after a failover: what it says now, then Bring it back
+    const old = v.servers.find((x) => x.role === 'down'); // with two servers: nobody follows until it is back
     const roleOf = (x) =>
       x.back && (x.role === 'down' || x.back === 'aside')
         ? HA_BACK[x.back]
@@ -14772,7 +14775,7 @@ class Deployment extends Base {
         ip: x.ip || 'this server',
         site: x.site || '',
         role: roleOf(x)[0],
-        border: x.role === 'primary' ? '#0f5c56' : x.role === 'down' ? '#9b1219' : '#9cc9c3',
+        border: x.role === 'primary' ? '#0f5c56' : x.role !== 'down' ? '#9cc9c3' : x.back === 'aside' ? '#b7791f' : '#9b1219',
         holds: v.holder ? x.name === v.holder : sc === 3 ? x.name === v.here && !!(v.vip && v.vip.here) : x.role === 'primary' && !!(v.vip && v.vip.address), // 2.5f: the one that answers there
       })),
       hasRun: !!st,
@@ -14973,23 +14976,35 @@ class Deployment extends Base {
       lostText:
         sc === 1
           ? 'Make a VM like it (Rocky Linux 10, 4 vCPU, 16 GB, a second disk for /data) with the same address' + (pri.ip ? ' ' + pri.ip : '') + ', then on it:'
-          : sc === 2
-            ? 'Make the other server the primary: here (Make it the primary), or on it:'
-            : sc === 3
-              ? 'Nothing to do: Patroni promotes the next one within 30 seconds, Keepalived moves the address, and the tasks of the lost server are taken over. Then remove it here, and add one on another site.'
-              : 'Nothing to do here: IT Factory goes on on the other servers, Keepalived moves the address, and the tasks of the lost server are taken over. Your PostgreSQL has its own protection (its replicas, its backups). Then remove the lost server here.',
+          : sc === 2 && old
+            ? 'No other server follows now: bring ' +
+              old.name +
+              ' back first. If ' +
+              pri.name +
+              ' is lost before that, give the work back to ' +
+              old.name +
+              ', with its own data, the one of before the failover. On it:'
+            : sc === 2
+              ? 'Make the other server the primary: here (Make it the primary), or on it:'
+              : sc === 3
+                ? 'Nothing to do: Patroni promotes the next one within 30 seconds, Keepalived moves the address, and the tasks of the lost server are taken over. Then remove it here, and add one on another site.'
+                : 'Nothing to do here: IT Factory goes on on the other servers, Keepalived moves the address, and the tasks of the lost server are taken over. Your PostgreSQL has its own protection (its replicas, its backups). Then remove the lost server here.',
       lostCmd:
         sc === 1
           ? 'sudo dnf -y install git\nsudo git clone ' + (v.origin || 'git@gitlab.myhomelab.local:jerem/it-factory.git') + ' /opt/it-factory\ncd /opt/it-factory\nsudo bash scripts/rebuild.sh'
-          : sc === 2
-            ? 'cd /opt/it-factory\nsudo bash scripts/standby.sh failover'
-            : '',
+          : sc === 2 && old
+            ? 'cd /opt/it-factory\nsudo docker compose exec app python -m itfactory take-work'
+            : sc === 2
+              ? 'cd /opt/it-factory\nsudo bash scripts/standby.sh failover'
+              : '',
       lostAfter:
         sc === 1
           ? 'rebuild.sh installs Docker on the second disk if it is not there, asks for the master key, the bucket in Objects and the export password, restores the last export and takes the moving address. Then turn the add-ons back on in Maintenance, Add-ons.'
-          : sc === 2
-            ? 'It checks first that its IT Factory can open the database (the same version), then promotes it; the moving address follows.'
-            : '',
+          : sc === 2 && old
+            ? 'Only when ' + pri.name + ' is lost for good: what was changed there since the failover is not on ' + old.name + '.'
+            : sc === 2
+              ? 'It checks first that its IT Factory can open the database (the same version), then promotes it; the moving address follows.'
+              : '',
       drillView: h(DrillCard, {
         key: 'drill',
         v,
