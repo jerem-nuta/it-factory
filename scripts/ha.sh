@@ -229,6 +229,7 @@ on_key() {
   ssh -i "$k" "${SSHO[@]}" -o BatchMode=yes "$HUSER@$ip" "sudo -n $REMOTE $(printf '%q ' "$@")"
 }
 on() { on_key "$KEY" "$@"; }
+pg_base() { get POSTGRES_BASE | grep . || echo postgres:18; }   # 2.5f: the image of PostgreSQL that every server can get (it-factory-pg:local is built on each one)
 PITR_REPO=${PITR_REPO:-/etc/it-factory/pitr-repo.env}   # 2.5f: Restore to any minute is on (scripts/pitr.sh)
 pitr_join() {  # IP: a server that joins takes pgBackRest's settings, if Restore to any minute is on
   [ -s "$PITR_REPO" ] || return 0
@@ -661,7 +662,8 @@ readonly_add() {  # IP NAME SITE FINGERPRINT DNS yes|no: a full IT Factory on it
     docker compose exec -T app python -m itfactory readonly-remove "$name" --by "${by:-scripts/ha.sh}" > /dev/null 2>&1 || true
     die "The database could not stream to $name."
   fi
-  { cat "$pwf"; printf '%s\n' "$url"; grep -E '^(TZ|HTTP_PORT|HTTPS_PORT|POSTGRES_IMAGE|BASE_IMAGE|PIP_INDEX_URL|ITFACTORY_IMAGE|PATRONI_IMAGE)=' .env || true; } | on "$ip" remote-ro-settings "$name" "$dns"
+  { cat "$pwf"; printf '%s\n' "$url"; grep -E '^(TZ|HTTP_PORT|HTTPS_PORT|POSTGRES_IMAGE|BASE_IMAGE|PIP_INDEX_URL|ITFACTORY_IMAGE|PATRONI_IMAGE)=' .env |
+    sed "s#^POSTGRES_IMAGE=it-factory-pg:local\$#POSTGRES_IMAGE=$(pg_base)#" || true; } | on "$ip" remote-ro-settings "$name" "$dns"
   { base64 -w0 < "$REPL/server.crt"; echo; cat "$pwf"; } | on "$ip" remote-ro-standby "$mine" "$name"
   rm -f "$pwf"
   step 8 "Starts locked, and asks the primary for its keys"
@@ -1935,7 +1937,7 @@ r_code() {  # COMMIT [ORIGIN]: the code from the bundle on standard input, at th
 }
 
 r_secrets() {  # the files sent by the primary, as one tar on standard input, each put in its place, root only
-  local t
+  local t f kept
   t=$(mktemp -d)
   base64 -d | tar -x -C "$t" --no-same-owner
   install -d -m 700 /etc/it-factory "$SSHDIR"
@@ -1951,6 +1953,12 @@ r_secrets() {  # the files sent by the primary, as one tar on standard input, ea
   rm -rf "$t"
   cd /opt/it-factory
   set_env ITFACTORY_COPY_NAME "$(hostname -s)"   # its own name among the copies of IT Factory
+  # 2.5f: what only the server that sent them has: files of Compose (replica.sh and pitr.sh write those of this server, then list them),
+  # and the image of PostgreSQL with pgBackRest (pitr.sh builds it here once this server has joined)
+  kept=""
+  while IFS= read -r f; do [ -f "$f" ] && kept="$kept${kept:+:}$f"; done < <(get COMPOSE_FILE | tr ':' '\n')
+  [ -z "$(get COMPOSE_FILE)" ] || set_env COMPOSE_FILE "${kept:-docker-compose.yml}"
+  if [ "$(get POSTGRES_IMAGE)" = it-factory-pg:local ] && ! docker image inspect it-factory-pg:local > /dev/null 2>&1; then set_env POSTGRES_IMAGE "$(pg_base)"; fi
   echo "The master key and the settings of IT Factory are on $(hostname -s), root only."
 }
 

@@ -15,6 +15,7 @@ import urllib.parse
 import uuid
 
 from conftest import DIR, Browser, sql
+from sqlalchemy import text as sql_text
 import test_2_2_cluster_deploy as cd
 from test_2_2_free_subnets import FakePrism
 
@@ -174,7 +175,7 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
 GETS_ADMIN = ["/api/public", "/api/state", "/api/monitor?period=day", "/api/monitor?period=week", "/api/monitor/dashboard.json", "/api/scans", "/api/prism-subnets",
               "/api/audit?q=", "/api/free-subnets/suggest", "/api/vpcs/prism", "/api/tasks", "/api/dns", "/api/monitor/servers", "/api/first-start"]  # 2.3b
 # 2.3: the pages of the Maintenance view, read by a maintenance admin only
-GETS_MAINT = ["/api/updates", "/api/replication", "/api/db/job", "/api/addons", "/api/maint-admins", "/api/ha", "/api/logs"]  # 2.3b: ha, logs
+GETS_MAINT = ["/api/updates", "/api/replication", "/api/db/job", "/api/addons", "/api/maint-admins", "/api/ha", "/api/logs", "/api/pitr"]  # 2.3b: ha, logs; 2.5f: pitr
 
 
 TiB, GiB = 1024 ** 4, 1024 ** 3
@@ -554,6 +555,42 @@ def two_four_b(monkeypatch, tmp_path) -> dict:
     return {"maint": ["/api/keys"]}
 
 
+def two_five_f(monkeypatch, box: pathlib.Path) -> None:
+    """2.5f: two servers with their last drill, and Restore to any minute on for a month, with a restored minute to compare."""
+    from itfactory import aside, config
+    from itfactory.core import put_setting
+    from itfactory.routes import ha, pitr
+    now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    iso = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    sec = box / "secrets"
+    sec.mkdir(exist_ok=True)
+    monkeypatch.setattr(config, "SECRETS_DIR", str(sec))
+    rows = []
+    for d in range(29, -1, -1):  # in full each week, the differences each night
+        t = now - dt.timedelta(days=d, hours=7, minutes=20 + d % 5)
+        full = d % 7 == 1 or not rows
+        rows.append({"label": t.strftime("%Y%m%d-%H%M%S") + ("F" if full else "D"), "type": "full" if full else "diff", "start": iso(t - dt.timedelta(minutes=1)), "stop": iso(t),
+                     "size": 212_000_000 + (29 - d) * 600_000, "stored": 48_000_000 if full else 2_100_000 + (29 - d) * 40_000, "db": 1})
+    when = iso(now - dt.timedelta(days=2, hours=3, minutes=12))
+    with db.session() as s:
+        counts = {k: s.execute(sql_text(f"SELECT count(*) FROM {k}")).scalar() for k, _ in pitr.COUNTS}
+        counts["audit"] -= 41  # what was done since that minute
+        put_setting(s, ha.KEY, {"pub": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL0G9p4uJ0q3H4m8Kk1m3mZ2cQ2m1m5cZcVJmQpQw3aD it-factory-servers", "fp": "SHA256:Vn2sQ0bWmX4uRk8cTz6JpL1aYh3eDf9GiN7oKq5rBtE",
+                                "at": iso(now - dt.timedelta(days=31)), "by": "Jérémie Moreau"})
+        put_setting(s, ha.DRILL, {"at": iso(now - dt.timedelta(days=9, hours=2)), "lost": "it-factory-1", "next": "it-factory-2", "seconds": 11, "marks": 20, "gone": 0, "servers": 2, "note": ""})
+        s.commit()
+    hello = json.loads((box / "updater.json").read_text())
+    hello |= {"updater": "3", "secrets": True, "vip": {"address": "10.68.40.70", "here": True},
+              "ha": {"servers": [{"name": "it-factory-1", "ip": "10.68.40.71", "site": "Paris DC1", "role": "primary", "added": iso(now - dt.timedelta(days=31))},
+                                 {"name": "it-factory-2", "ip": "10.68.40.72", "site": "Lyon DC2", "role": "replica", "added": iso(now - dt.timedelta(days=31))}]},
+              "pitr": {"on": True, "bucket": "it-factory-pitr", "endpoint": "objects.emeagso2026.local", "at": iso(now), "state": "ok", "backups": rows, "from": rows[0]["stop"],
+                       "stored": sum(x["stored"] for x in rows) + 640_000_000, "checked": {"at": rows[-2]["stop"], "ok": True}, "copy": {"when": when, "counts": counts}}}
+    (box / "updater.json").write_text(json.dumps(hello))
+    monkeypatch.setattr(ha, "_lag", lambda c: {"10.68.40.72": {"state": "streaming", "bytes": 0}})
+    monkeypatch.setattr(aside, "seen", lambda ip: {"status": "ok", "server": "it-factory-1"})
+    monkeypatch.setattr(pitr, "_archived", lambda c: {"at": iso(dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=23)), "bad": ""})
+
+
 def two_four_c(admin, user, monkeypatch) -> dict:
     """2.4c: Kubernetes in Security (nkp-prod: the stand-in cluster of tests/test_2_4c.py, read through its own read-only account), Administration
     Clouds with a cloud site on the map, the user's own clouds, and the user's kubeconfigs in My secrets (edge-lab ends in 20 days: the reminder).
@@ -725,6 +762,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     adm += map_pages(admin)
     places, nets = gone_nets(admin)  # 2.5d
     adm += places + [f"/api/components/{e['id']}/ndb" for e in admin.state()["elements"] if e["name"] == "ndb-prod"] + ["/api/map/find?q=orders", "/api/map/find?q=invoices"]
+    two_five_f(monkeypatch, tmp_path)
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
             "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + ["/api/map/apps"] + map_pages(user)) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}

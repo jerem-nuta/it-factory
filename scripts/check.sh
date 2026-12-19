@@ -94,11 +94,11 @@ fi
 if [ -n "$DBC" ] && [ "$REPL" != promoted ]; then
   # The database must be only on internal networks, with IT Factory alone (2.2: and its flow receiver, the same image), and unable to connect to anything, even this server.
   NETS=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$DBC" 2>/dev/null)
-  APPC=$(docker compose ps -q app 2>/dev/null); FLC=$(docker compose ps -q flows 2>/dev/null); R=""; OTHERS=""; TARGETS=$(hostname -I 2>/dev/null | awk '{print $1}')
+  APPC=$(docker compose ps -q app 2>/dev/null); FLC=$(docker compose ps -q flows 2>/dev/null); BKC=$(docker compose ps -q bucket 2>/dev/null); R=""; OTHERS=""; TARGETS=$(hostname -I 2>/dev/null | awk '{print $1}')
   for N in $NETS; do
     [ "$(docker network inspect -f '{{.Internal}}' "$N" 2>/dev/null)" = true ] || R="$R $N"
     for C in $(docker network inspect -f '{{range $id, $c := .Containers}}{{$id}} {{end}}' "$N" 2>/dev/null); do
-      [[ "$DBC" == "$C"* || "$C" == "$DBC"* || ( -n "$APPC" && ( "$APPC" == "$C"* || "$C" == "$APPC"* ) ) || ( -n "$FLC" && ( "$FLC" == "$C"* || "$C" == "$FLC"* ) ) ]] || OTHERS="$OTHERS $(docker inspect -f '{{.Name}}' "$C" 2>/dev/null)"
+      [[ "$DBC" == "$C"* || "$C" == "$DBC"* || ( -n "$APPC" && ( "$APPC" == "$C"* || "$C" == "$APPC"* ) ) || ( -n "$FLC" && ( "$FLC" == "$C"* || "$C" == "$FLC"* ) ) || ( -n "$BKC" && ( "$BKC" == "$C"* || "$C" == "$BKC"* ) ) ]] || OTHERS="$OTHERS $(docker inspect -f '{{.Name}}' "$C" 2>/dev/null)"
     done
     TARGETS="$TARGETS $(docker network inspect -f '{{range .IPAM.Config}}{{.Gateway}} {{end}}' "$N" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}')"
   done
@@ -108,6 +108,7 @@ if [ -n "$DBC" ] && [ "$REPL" != promoted ]; then
   for T in $TARGETS; do for P in 22 "$HTTPS"; do  # SSH and HTTPS listen on every address of the server
     docker compose exec -T db timeout 3 bash -c "</dev/tcp/$T/$P" >/dev/null 2>&1 && REACHED="$REACHED $T:$P"
   done; done
+  [ -z "$BKC" ] || echo "INFO    the database has one way out, through a relay: to the bucket of Restore to any minute ($(sed -n 's/^ENDPOINT=//p' /etc/it-factory/pitr-repo.env 2>/dev/null))"
   [ -z "$REACHED" ] && say "the database cannot connect out, not even to this server" ok || say "the database cannot connect out, not even to this server" no "it reached$REACHED. Update Docker, then: sudo docker compose down && sudo docker compose up -d"
 fi
 R=$(docker compose exec -T app id -u 2>/dev/null); [ "$R" = 10001 ] && say "IT Factory does not run as root" ok || say "IT Factory does not run as root" no "user ${R:-unknown}"

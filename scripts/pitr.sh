@@ -32,6 +32,9 @@ RVOL=it-factory_pitr RNAME=it-factory-pitr   # the restored database: its volume
 MINUTES=${PITR_MINUTES:-/var/lib/it-factory-updates/minutes}   # the backup files of a minute that the page gives, one day
 APP_GID=10001                # the group IT Factory runs as: it reads those files, nobody else does
 SKIP=(--exclude-table-data=session --exclude-table-data=login_attempt --exclude-table-data=sso_state)   # as backup.sh
+# One or two servers: the database has no way out (docker-compose.yml), and keeps none, except to the bucket, through a relay of IT Factory.
+WAY=${PITR_WAY:-/etc/it-factory/compose-pitr.yml}
+WAY_NET=198.18.76.0/28 WAY_REST=198.18.76.8/29 WAY_IP=198.18.76.2   # no LAN has these addresses (RFC 2544), and they stay inside this server
 
 rv() { grep -E "^$1=" "$REPO" 2> /dev/null | tail -1 | cut -d= -f2- || true; }   # one value of the bucket's file
 pitr_on() { [ -s "$REPO" ]; }
@@ -51,6 +54,80 @@ db_sql() {  # SQL: as the superuser of the PostgreSQL here, through its socket
 primary_here() { [ "$(db_sql 'select pg_is_in_recovery()' 2> /dev/null)" = f ]; }
 pg_image() { if ha3; then get PATRONI_IMAGE | grep . || echo it-factory-patroni:local; else get POSTGRES_IMAGE | grep . || echo postgres:18; fi; }
 
+# ---------- the way out of the database: to the bucket, and to nothing else (one or two servers; with three, PostgreSQL is on the network of its server)
+
+way_out() {  # the relay (itfactory/bucketway.py), and the name of Objects that leads to it from the database; taken by the next "docker compose up -d db"
+  local host port cur
+  host=$(rv ENDPOINT) port=$(rv PORT)
+  (umask 022; cat > "$WAY.new" << EOF
+# Written by scripts/pitr.sh (Maintenance, Restore to any minute). The database has no way out, except to its bucket, through this relay.
+# Listed in COMPOSE_FILE in .env. Turn it off takes it out.
+services:
+  bucket:
+    image: \${ITFACTORY_IMAGE:-it-factory:local}
+    profiles: [builtin-db]
+    restart: unless-stopped
+    init: true
+    entrypoint: ["python", "-m", "itfactory.bucketway"]
+    command: []
+    environment:
+      BUCKET_HOST: "$host"
+      BUCKET_PORT: "${port:-443}"
+    networks:
+      default: {}      # to Nutanix Objects
+      bucket:          # the database
+        ipv4_address: $WAY_IP
+    read_only: true
+    cap_drop: [ALL]
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "itfactory.bucketway", "alive"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 3s
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "2" }
+  db:
+    depends_on: [bucket]
+    networks: [database, bucket]
+    extra_hosts: ["$host:$WAY_IP"]
+networks:
+  bucket:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"   # the server itself has no address there either
+    ipam:
+      config:
+        - subnet: $WAY_NET
+          ip_range: $WAY_REST
+EOF
+  )
+  mv -f "$WAY.new" "$WAY"
+  cur=$(get COMPOSE_FILE)
+  cur=${cur:-docker-compose.yml}
+  [[ ":$cur:" == *":$WAY:"* ]] || set_env COMPOSE_FILE "$cur:$WAY"
+}
+
+way_off() {  # [--force-recreate]: the relay goes, and the database starts again without it
+  if [[ ":$(get COMPOSE_FILE):" == *":$WAY:"* ]]; then
+    docker compose --profile builtin-db rm -sf bucket > /dev/null 2>&1 || true
+    set_env COMPOSE_FILE "$(tr ':' '\n' <<< "$(get COMPOSE_FILE)" | grep -vxF "$WAY" | paste -sd: -)"
+  fi
+  rm -f "$WAY"
+  [ "$(pg_mode)" != builtin ] || docker compose up -d "$@" db > /dev/null
+  docker network rm it-factory_bucket > /dev/null 2>&1 || true
+}
+
+way_args() {  # the restored minute has the same way: to the bucket only
+  WAY_ARGS=()
+  if [ -f "$WAY" ] && docker network inspect it-factory_bucket > /dev/null 2>&1; then WAY_ARGS=(--network it-factory_bucket --add-host "$(rv ENDPOINT):$WAY_IP"); fi
+}
+
 # ---------- the settings of pgBackRest on one server
 
 repo_save() {  # the JSON of the page on standard input: checked, then kept root only ($REPO) with the CAs ($PBDIR/ca.crt)
@@ -65,6 +142,8 @@ vals = {k: str(d.get(k.lower(), "")) for k in pat}
 bad = [k for k, p in pat.items() if not re.fullmatch(p, vals[k])]
 if bad:
     sys.exit("The page gave a value that is not right: " + ", ".join(b.lower() for b in bad) + ".")
+if re.fullmatch(r"[0-9.]+", vals["ENDPOINT"]):
+    sys.exit("Give the name of Nutanix Objects, as in its certificate, not its address.")
 ca = str(d.get("ca", ""))
 if "-----BEGIN CERTIFICATE-----" not in ca:
     sys.exit("The page gave no CA to check Nutanix Objects with.")
@@ -118,6 +197,7 @@ conf_write() {  # pgbackrest.conf from the bucket ($REPO) and the PostgreSQL of 
   } > "$PBDIR/pgbackrest.conf.new")
   chown "$PG_UID:$PG_UID" "$PBDIR/pgbackrest.conf.new"
   mv -f "$PBDIR/pgbackrest.conf.new" "$PBDIR/pgbackrest.conf"
+  if [ "$(pg_mode)" = builtin ]; then way_out; elif [ -e "$WAY" ]; then way_off; fi   # Add two servers: PostgreSQL has another network now
 }
 
 image_build() {  # builtin: it-factory-pg:local, PostgreSQL of IT Factory with pgBackRest, from the image in use
@@ -372,7 +452,7 @@ archive_reset() {  # archiving off where PostgreSQL takes changes (it restarts o
     db_sql "ALTER SYSTEM RESET archive_mode" > /dev/null
     db_sql "ALTER SYSTEM RESET archive_command" > /dev/null
     db_sql "ALTER SYSTEM RESET archive_timeout" > /dev/null
-    docker compose restart db > /dev/null
+    way_off --force-recreate
   fi
   wait_pg 120 || true
 }
@@ -401,6 +481,7 @@ off_here() {  # the timer, the keys of the bucket, and (builtin standby) the two
   if [ "$(pg_mode)" = builtin ] && [ "$(db_sql 'select pg_is_in_recovery()' 2> /dev/null)" = t ]; then
     docker compose exec -T -u postgres db sh -c 'sed -i "/^archive_mode\|^archive_command\|^archive_timeout/d" "$PGDATA/postgresql.auto.conf"'
   fi
+  [ ! -e "$WAY" ] || way_off
   rm -f "$REPO" "$PBDIR/pgbackrest.conf"
   printf '{"on": false}\n' > "$STATUS"
   chmod 644 "$STATUS"
@@ -454,14 +535,16 @@ echo 'local all all trust' > /restore/hba.conf
 : > /restore/ident.conf
 echo '$when' > /restore/when
 chown postgres:postgres /restore/pitr.conf /restore/hba.conf /restore/ident.conf /restore/when"
-  docker run --rm -u "$PG_UID" -v "$RVOL:/restore" -v "$PBDIR:/etc/pgbackrest:ro,z" --entrypoint pgbackrest "$img" \
+  way_args
+  docker run --rm -u "$PG_UID" "${WAY_ARGS[@]}" -v "$RVOL:/restore" -v "$PBDIR:/etc/pgbackrest:ro,z" --entrypoint pgbackrest "$img" \
     --stanza="$STANZA" --pg1-path=/restore/pgdata "${until[@]}" --archive-mode=off restore > /dev/null ||
     { drop_copy; die "pgBackRest could not restore $when: Maintenance, Logs."; }
 }
 
 opens() {  # the files of $RVOL replay the changes and open, on a socket of their own
   # Its own settings on the command line, which win over the ones copied with the files (port, archiving, TLS, memory).
-  docker run -d --name "$RNAME" -u "$PG_UID" -v "$RVOL:/restore" -v "$PBDIR:/etc/pgbackrest:ro,z" --shm-size 256m \
+  way_args
+  docker run -d --name "$RNAME" -u "$PG_UID" "${WAY_ARGS[@]}" -v "$RVOL:/restore" -v "$PBDIR:/etc/pgbackrest:ro,z" --shm-size 256m \
     --label it-factory=pitr --entrypoint postgres "$(pg_image)" -D /restore/pgdata -c config_file=/restore/pitr.conf -c listen_addresses= \
     -c unix_socket_directories=/restore -c archive_mode=off -c hot_standby=off -c ssl=off -c shared_buffers=256MB \
     -c shared_preload_libraries= > /dev/null

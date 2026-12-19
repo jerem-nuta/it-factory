@@ -164,6 +164,8 @@ def turn_on(body: OnIn, c: Ctx = Depends(maint)):
         endpoint, region, access = body.endpoint.strip().rstrip("/"), body.region.strip() or "us-east-1", body.access.strip()
         secret = body.secret.strip() or sec.get("secret", "")
     bucket = body.bucket.strip()
+    if re.fullmatch(r"[\d.]+", urlsplit(endpoint).hostname or ""):  # the database reaches it by its name (scripts/pitr.sh, way_out)
+        raise Stop(400, "Give the name of Nutanix Objects, as in its certificate, not its address.")
     try:
         b = s3.Bucket(endpoint, bucket, access, secret, region, web.published_cas(c.s))
         key = f"it-factory-test-{secrets.token_hex(4)}.txt"
