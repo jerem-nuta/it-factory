@@ -14782,7 +14782,7 @@ class Deployment extends Base {
           title: '1. A new VM from the last export',
           now: sc === 1,
           border: sc === 1 ? '#0f5c56' : '#d5e4e2',
-          text: 'One server. If it is lost: a new VM with the same version, then rebuild.sh restores the last export from Nutanix Objects.',
+          text: 'One server. If it is lost: a new VM with this version or a newer one, then rebuild.sh restores the last export from Nutanix Objects.',
           cost: 'Data lost: back to the last export. Back in: about 30 minutes.',
           hasButton: false,
         },
