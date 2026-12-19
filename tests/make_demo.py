@@ -19,7 +19,7 @@ from sqlalchemy import text as sql_text
 import test_2_2_cluster_deploy as cd
 from test_2_2_free_subnets import FakePrism
 
-from itfactory import config, db, deploycl, flows, osname, prismnet, tasks, web, ztf
+from itfactory import cleanask, config, db, deploycl, flows, osname, prismnet, tasks, web, ztf
 from itfactory.tables import Task, new_id
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "itfactory" / "demo"
@@ -817,6 +817,9 @@ def _looks(admin, ids: dict) -> tuple[dict, list]:
                      "ext": look("subnet", {**net, "ext": True, "nat": True, "clusters": vs1[:1]})}
     idle = ok(admin.get("/api/itops/unused"))["rows"]
     out["clean"] = {r["id"]: look("clean", {"items": [{k: r[k] for k in ("what", "pc", "id")}], "net": []}) for r in idle}  # 2.5d: several are put together in the browser
+    owned = [r for r in idle if r["owner"]["key"]]  # 2.5g: Clean up asks the owners first; the demo shows their answers waiting
+    if owned:
+        ok(admin.post("/api/itops/unused/ask", json={"keys": [cleanask.key(r) for r in owned]}))
     out["container"] = {"": look("container", {"name": "shop-data", "clusters": two, "set": {"rf": 2, "comp": True, "delay": 0, "dedup": "OFF", "ec": "OFF", "adv": 5 * TIB, "res": 0}})}
     vms = [{"ref": ref(n), "tier": t} for n, t in (("pay-web-01", "Web"), ("pay-web-02", "Web"), ("pay-app-01", "App"), ("pay-db-01", "DB"))]
     peek = look("policy", {"peek": True, "pc": ids["pc-anna"], "vms": vms})
@@ -925,6 +928,12 @@ def test_make_demo_operations(admin, monkeypatch):
     tested = ok(admin.post("/api/itops/settings/test", json={"acc": ids["write"]}))
     tried = ok(admin.post("/api/itops/settings/test", json={"acc": vcw, "vc": True}))
     forms = record(carol, ["/api/ops-ask/policy", "/api/ops-ask/container", "/api/ops-ask/copies"])
+    idle = ok(admin.get("/api/itops/unused"))["rows"]
+    owned = [r for r in idle if r["owner"]["key"]]
+    who, owner = next(((n, b) for b, n in ((admin, "alice"), (adam, "adam"), (carol, "carol"), (marie, "marie")) if any(r["owner"]["name"].lower().startswith(n) for r in owned)), ("", None))
+    mine = ok(owner.get("/api/cleanup/asks")) if owner else {"asks": []}
+    asks = record(owner, ["/api/cleanup/asks"] + [f"/api/cleanup/asks/{a['id']}" for a in mine.get("asks", [])]) if owner else {}
+    print("demo clean up:", len(owned), "owned of", len(idle), "; the owner who answers:", who, "; asks:", len(mine.get("asks", [])))
     both = {"LOOK": {"status": 200, "body": out}, "CHANGE": {"status": 200, "body": {"": back, "container": done, "delete": waits, "enforce": waits, "out": waits, "protect": waits, "clean": waits}}, "TESTED": {"status": 200, "body": tested},
             "TRIED": {"status": 200, "body": tried}, "SEEN": {"status": 200, "body": seen}}
     for role in ("admin", "maint", "user"):
@@ -932,7 +941,7 @@ def test_make_demo_operations(admin, monkeypatch):
         rec = json.loads(path.read_text())
         st = rec["GET /api/state"]["body"]
         st["dem"]["opsAsk"] = admin.state()["dem"]["opsAsk"]
-        rec |= forms | {"SEEN": both["SEEN"]}
+        rec |= forms | {"SEEN": both["SEEN"]} | (asks if role == ("admin" if who == "alice" else "user") else {})  # 2.5g: the page of demands of the owner shows what is asked
         if role != "user":
             acc = next(a["id"] for a in st["accounts"] if a["name"] == "svc-prism-net")  # the account that writes, in the vault of the sample lab
             st["opsN"] = 1
