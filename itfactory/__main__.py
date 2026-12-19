@@ -234,8 +234,11 @@ def ha_checks(s) -> list[tuple[str, str, str]]:
     from . import replication, tasks
     from .tables import Task, now
     out = []
-    cs = replication.copies(s)
+    every = replication.copies(s)
+    cs = [x for x in every if not x["waits"]]  # 2.5e: with two servers, the one that follows is stopped until a failover
     alive = [x for x in cs if x["alive"]]
+    if wait := [x["name"] for x in every if x["waits"]]:
+        out.append(("info", f"{', '.join(wait)} follows: IT Factory is stopped there until a failover", ""))
     if len(cs) <= 1:
         out.append(("info", "one IT Factory server uses this database", ""))
     else:

@@ -58,14 +58,21 @@ def heartbeat(s, t: dt.datetime | None = None) -> None:
     put_setting(s, "copies", seen)
 
 
+def waiting() -> set[str]:
+    """2.5e: with two servers, the names of those that follow: IT Factory is stopped there until a failover, so nobody hears of them."""
+    from .routes import updates
+    ha = updates._read("updater.json", {}).get("ha") or {}  # the list of servers, as the updater of this one gives it
+    return set() if ha.get("mode") else {str(x.get("name", "")).lower() for x in ha.get("servers") or [] if x.get("role") == "replica"}
+
+
 def copies(s, t: dt.datetime | None = None) -> list[dict]:
-    """Every copy seen in the last day: name, version, last seen, alive, this one."""
+    """Every copy seen in the last day: name, version, last seen, alive, this one; waits: it follows, its IT Factory starts at a failover (2.5e)."""
     t = t or now()
-    out = []
+    out, wait = [], waiting()
     for name, x in sorted(get_setting(s, "copies").items()):
         seen = dt.datetime.fromisoformat(x["seen"])
         out.append({"name": name, "v": x.get("v", ""), "seen": x["seen"], "since": x.get("since", ""), "alive": t - seen < ALIVE, "me": name == me(),
-                    "vault": x.get("vault", "")})
+                    "vault": x.get("vault", ""), "waits": name.lower() in wait and name != me()})
     return out
 
 

@@ -12731,7 +12731,7 @@ class Updates extends Base {
                 : st.state === 'rolledback'
                   ? st.error + ' ' + (st.from || '') + ' is in use again, with the data of just before.'
                   : st.error || 'It did not work.';
-    const alive = (S.copies || []).filter((x) => x.alive);
+    const alive = (S.copies || []).filter((x) => x.alive && !x.waits);
     return {
       copiesWarn: info.others
         ? 'This server takes the new version first (a backup, the new tables, its checks), then each of the ' +
@@ -19728,7 +19728,7 @@ class Replication extends Base {
       objs: (s.objs || []).map((o) => ({ key: o.key, size: bytesText(o.size), at: isoWhen(o.at) })),
     };
     if (!v) return { ...out, copies: [], mixed: '', stText: 'Reading…', stFg: '#6b5552', reps: [], sbText: '', s3Text: '', noTest: true, skPh: '', pwPh: '' };
-    const vers = uniq(v.copies.filter((x) => x.alive).map((x) => x.v));
+    const vers = uniq(v.copies.filter((x) => x.alive && !x.waits).map((x) => x.v));
     const st = v.streaming;
     const sb = v.standby || {},
       x3 = v.s3;
@@ -19737,8 +19737,8 @@ class Replication extends Base {
       copies: v.copies.map((x) => ({
         name: x.name + (x.me ? ' (this one)' : ''),
         v: x.v,
-        st: x.alive ? 'Running' : 'Stopped',
-        fg: x.alive ? '#0b6b4a' : '#8a4b00',
+        st: x.waits ? 'Waits for a failover' : x.alive ? 'Running' : 'Stopped', // 2.5e: with two servers, the one that follows
+        fg: x.waits ? '#4f6563' : x.alive ? '#0b6b4a' : '#8a4b00',
         seen: isoWhen(x.seen),
       })),
       mixed: vers.length > 1 ? 'Copies of different versions run on the same database (' + vers.join(', ') + '): update the others now, with their Updates page or git pull.' : '',

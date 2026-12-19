@@ -33,6 +33,8 @@ where() {
   local dev src pfx
   dev=$(ip -4 route get "$1" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p')
   src=$(ip -4 route get "$1" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+  # 2.5e: a server reaches the address that it holds through "lo", which Keepalived refuses: its interface is the one that has the address
+  if [ "$dev" = lo ]; then dev=$(ip -o -4 addr show | awk -v a="$1" 'index($4, a "/") == 1 {print $2; exit}'); fi
   [ -n "$dev" ] && [ -n "$src" ] || return 1
   pfx=$(ip -o -4 addr show dev "$dev" | awk -v s="$src" '$4 ~ "^"s"/" {split($4, a, "/"); print a[2]}' | head -1)
   echo "$dev $src ${pfx:-24}"
@@ -127,11 +129,13 @@ vip() {
   port=$(get HTTP_PORT); port=${port:-80}
   prio=${want_prio:-${VIP_PRIORITY:-150}}
   if [ "$want_peers" = unset ]; then peers=${VIP_PEERS:-}; else peers=$want_peers; fi
-  (umask 077; printf 'VIP=%s\nVIP_PASS=%s\nVIP_PRIORITY=%s\nVIP_PEERS="%s"\nVIP_VRID=%s\n' "$vip" "$pass" "$prio" "$peers" "${VIP_VRID:-}" > "$SECRET")
   check_script
   # shellcheck disable=SC2086
-  (umask 077; conf "$vip" "$pfx" "$dev" "$src" "$prio" "$pass" "$port" $peers > "$CONF")
-  keepalived -t -f "$CONF" >/dev/null 2>&1 || die "Keepalived refused $CONF: keepalived -t -f $CONF"
+  (umask 077; conf "$vip" "$pfx" "$dev" "$src" "$prio" "$pass" "$port" $peers > "$CONF.new")
+  # 2.5e: checked before it takes the place of the one in use, which a refusal must leave as it is
+  keepalived -t -f "$CONF.new" >/dev/null 2>&1 || die "Keepalived refused $CONF.new, and goes on with its settings of before: sudo keepalived -t -f $CONF.new"
+  mv -f "$CONF.new" "$CONF"
+  (umask 077; printf 'VIP=%s\nVIP_PASS=%s\nVIP_PRIORITY=%s\nVIP_PEERS="%s"\nVIP_VRID=%s\n' "$vip" "$pass" "$prio" "$peers" "${VIP_VRID:-}" > "$SECRET")
   # Flow logs and the web ports may be published on the moving address by each server, held or not
   echo 'net.ipv4.ip_nonlocal_bind = 1' > /etc/sysctl.d/91-it-factory-vip.conf
   sysctl -q -p /etc/sysctl.d/91-it-factory-vip.conf
@@ -228,6 +232,7 @@ on() { on_key "$KEY" "$@"; }
 
 # The servers: init NAME IP SITE | add NAME IP SITE ROLE | role NAME ROLE | drop NAME | get NAME | others | count | list
 #   2.3b, three servers: whois IP | ips | members (name=ip ...) | mode patroni
+#   2.5e: primary (the address of the one that takes changes) | promoted IP ... (after a failover: this server, by one of its addresses)
 hajson() {
   python3 - "$HAJSON" "$@" <<'PY'
 import datetime, json, os, sys
@@ -269,6 +274,15 @@ elif op == "list":
         print(f'{x["name"]:12} {x["ip"]:15} {x["role"]:9} {x.get("site", "")}')
     if d.get("mode") == "patroni":
         print("PostgreSQL with Patroni and etcd on each server: roles change by themselves; see sudo docker compose exec pg patronictl list")
+elif op == "primary":
+    print(next((x["ip"] for x in sv if x["role"] == "primary"), ""))
+elif op == "promoted":
+    mine = next((x for x in sv if x["ip"] in a), None)
+    if mine and mine["role"] != "primary":
+        for x in sv:
+            x["role"] = "down" if x["role"] == "primary" else x["role"]
+        mine["role"] = "primary"
+        save()
 elif op == "whois":
     print(next((x["name"] for x in sv if x["ip"] == a[0]), ""))
 elif op == "ips":
@@ -302,14 +316,55 @@ me_init() {
   name=$(hostname -s | tr '[:upper:]' '[:lower:]')
   is_name "$name" || name=itf-1
   hajson init "$name" "$src" "${HA_SITE:-}"
+  me_open "$src"
 }
 
-# The list goes to every other server too, so that whichever server is the primary later has it.
+# 2.5e: the other servers reach this one as it reaches them, for the day one of them is the primary: the servers' key opens the same account, its sudo
+# rule allows this script only, and the host key of this server is in the list that they get. Its own password sign-in stays as it is.
+me_open() {  # THE ADDRESS OF THIS SERVER
+  local ip=$1 home host=${HA_HOSTKEY:-/etc/ssh/ssh_host_ed25519_key.pub}
+  [ -s "$KEY.pub" ] || return 0
+  if ! getent passwd "$HUSER" > /dev/null; then
+    useradd -m -s /bin/bash -c "IT Factory: its other servers, with their key only" "$HUSER"
+    echo "The account $HUSER is made on $(hostname -s), with no password: the other servers of IT Factory use it, with their key."
+  fi
+  home=$(getent passwd "$HUSER" | cut -d: -f6)
+  install -d -m 700 -o "$HUSER" -g "$(id -gn "$HUSER")" "$home/.ssh"
+  touch "$home/.ssh/authorized_keys"
+  grep -v ' it-factory-servers$' "$home/.ssh/authorized_keys" > "$home/.ssh/authorized_keys.new" || true
+  cat "$KEY.pub" >> "$home/.ssh/authorized_keys.new"
+  chown "$HUSER:" "$home/.ssh/authorized_keys.new"
+  chmod 600 "$home/.ssh/authorized_keys.new"
+  mv -f "$home/.ssh/authorized_keys.new" "$home/.ssh/authorized_keys"
+  if command -v restorecon > /dev/null; then restorecon -R "$home/.ssh" || true; fi
+  install -m 755 -o root -g root scripts/ha.sh "$REMOTE.new"
+  mv -f "$REMOTE.new" "$REMOTE"
+  printf '%s ALL=(root) NOPASSWD: %s\n' "$HUSER" "$REMOTE" > /etc/sudoers.d/it-factory.new
+  chmod 440 /etc/sudoers.d/it-factory.new
+  visudo -cf /etc/sudoers.d/it-factory.new > /dev/null || die "The sudo rule could not be written."
+  mv -f /etc/sudoers.d/it-factory.new /etc/sudoers.d/it-factory
+  [ -s "$host" ] || die "This server has no ed25519 host key: sudo ssh-keygen -A"
+  touch "$KNOWN"
+  chmod 644 "$KNOWN"
+  ssh-keygen -R "$ip" -f "$KNOWN" > /dev/null 2>&1 || true
+  rm -f "$KNOWN.old"
+  printf '%s %s\n' "$ip" "$(awk '{print $1, $2; exit}' "$host")" >> "$KNOWN"
+}
+
+me_close() {  # the last other server left: the door that me_open made goes too
+  local home
+  home=$(getent passwd "$HUSER" | cut -d: -f6)
+  if [ -n "$home" ] && [ -f "$home/.ssh/authorized_keys" ]; then sed -i '/ it-factory-servers$/d' "$home/.ssh/authorized_keys"; fi
+  rm -f /etc/sudoers.d/it-factory "$REMOTE"
+}
+
+# The list goes to every other server too, with the host keys (2.5e), so that whichever server is the primary later has them.
 sync_list() {
   local ip mine
   mine=$(where "$(get ITFACTORY_VIP)" | awk '{print $2}')
-  for ip in $(hajson others "$mine"); do on "$ip" remote-list < "$HAJSON" >/dev/null 2>&1 || echo "Could not give the list of servers to $ip (not reachable now)."; done
+  for ip in $(hajson others "$mine"); do give_list "$ip" || echo "Could not give the list of servers to $ip (not reachable now)."; done
 }
+give_list() { on "$1" remote-known < "$KNOWN" > /dev/null 2>&1 && on "$1" remote-list < "$HAJSON" > /dev/null 2>&1; }
 
 hostkey() {  # IP: the fingerprint of its ed25519 host key, for the person to compare with the console of the VM
   local ip=$1 line
@@ -358,6 +413,8 @@ key_install() {  # the servers' key made by IT Factory: root only here; with ser
   chmod 600 "$KEY"
   chmod 644 "$KEY.pub"
   if [ -s "$HAJSON" ]; then
+    mine=$(where "$(get ITFACTORY_VIP)" | awk '{print $2}')
+    if [ "$(hajson count)" -gt 1 ]; then me_open "$mine"; fi
     for ip in $(hajson others "$mine"); do on "$ip" remote-key < "$KEY" > /dev/null || echo "Could not keep the new key on $ip."; done
   fi
   echo "FINGERPRINT $(ssh-keygen -lf "$KEY.pub" | awk '{print $2}')"
@@ -392,7 +449,7 @@ bootstrap() {  # IP [PASSWORD]: without a password, the one-shot file of the pag
       -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 "$HUSER@$ip" \
       'umask 077; mkdir -p ~/.ssh; k=$(cat); touch ~/.ssh/authorized_keys; grep -qxF "$k" ~/.ssh/authorized_keys || printf "%s\n" "$k" >> ~/.ssh/authorized_keys' < "$KEY.pub"; then
     rm -f "$ask"
-    die "$ip refused $HUSER with this password, or does not allow password sign-in. Nothing was changed there."
+    die "$ip refused $HUSER with this password, or does not allow password sign-in. Nothing was changed there. If it was a server of IT Factory before, password sign-in is off: on its console, sudo rm -f /etc/ssh/sshd_config.d/00-it-factory.conf && sudo systemctl reload sshd"
   fi
   rm -f "$ask"
   b64=$(base64 -w0 < "$0")
@@ -419,7 +476,8 @@ send_code() {  # IP [COMMIT]: the code of this server, from a bundle (at its com
   b=$(mktemp --suffix=.bundle)
   git -c safe.directory='*' bundle create "$b" --all 2> /dev/null
   origin=$(git -c safe.directory='*' config --get remote.origin.url || true)
-  on "$ip" remote-code "${commit:-$(git -c safe.directory='*' rev-parse HEAD)}" "$origin" < "$b"
+  [[ "$origin" =~ ^(git@|https://|ssh://)[A-Za-z0-9@:/._~-]+$ ]] || origin=""   # 2.5e: installed from the file of the full package: no address to give
+  on "$ip" remote-code "${commit:-$(git -c safe.directory='*' rev-parse HEAD)}" ${origin:+"$origin"} < "$b"
   rm -f "$b"
 }
 
@@ -447,9 +505,13 @@ replicate() {  # IP: this database sends its changes to the new server, which is
   rm -f "$pwf"
 }
 
+streams() {  # IP: that server receives the changes of this database now (two servers)
+  [ "$(docker compose exec -T db psql -U itfactory -d itfactory -Atc "SELECT count(*) > 0 FROM pg_stat_replication WHERE client_addr = '$1' AND state = 'streaming'" 2> /dev/null)" = t ]
+}
+
 add() {  # IP NAME SITE FINGERPRINT: a second server, a streaming replica with its add-ons ready (scenario 2)
   need_root
-  local ip=$1 name=$2 site=$3 fp=$4 vip mine
+  local ip=$1 name=$2 site=$3 fp=$4 vip mine _
   if ! { is_v4 "$ip" && is_name "$name" && is_site "$site" && is_fp "$fp"; }; then die "Give an address, a name, a site and the fingerprint read in the page."; fi
   [ -s "$KEY" ] || die "Make the servers' key first: Deployment and recovery, The servers' SSH key."
   if ha3; then add_ha3 "$@"; return; fi   # 2.3b: with Patroni, a server joins the others
@@ -484,9 +546,11 @@ add() {  # IP NAME SITE FINGERPRINT: a second server, a streaming replica with i
   HA_PEERS="$ip" vip "$vip" > /dev/null
   on "$ip" remote-vip "$vip" 100 "$mine"
   step 10 "Checks it"
-  on "$ip" remote-check
+  for _ in $(seq 1 30); do streams "$ip" && break; sleep 2; done
+  streams "$ip" || die "$name does not receive the changes of this database: on $name, cd /opt/it-factory && sudo docker compose logs --tail 50 db"
   hajson role "$name" replica
   sync_list
+  on "$ip" remote-check || echo "$name follows this server. Look at the lines PROBLEM above when you have the time."   # 2.5e: they do not undo it
   echo "$name ($ip) is a streaming replica. Failover: Make it the primary, or on it: sudo bash scripts/standby.sh failover"
   echo "RESULT {\"added\": \"$name\"}"
 }
@@ -703,13 +767,14 @@ remove() {  # NAME: a replica leaves; it keeps its files, its VM is not deleted
   rm -f "$KNOWN.old"
   step 4 "Checks this server"
   hajson drop "$name"
+  if [ "$(hajson count)" -le 1 ]; then me_close; fi
   bash scripts/check.sh > /dev/null 2>&1 && echo "This server is fine." || echo "Look at: sudo bash scripts/check.sh"
   echo "RESULT {\"removed\": \"$name\"}"
 }
 
 primary() {  # NAME: a planned switchover; this server stops taking changes, NAME takes over, then follows it
   need_root
-  local name=$1 got ip role vip mine here there lag
+  local name=$1 got ip role vip mine here there lag port _
   is_name "$name" || die "Not a name."
   if ha3; then primary_ha3 "$name"; return; fi
   got=$(hajson get "$name")
@@ -724,6 +789,8 @@ primary() {  # NAME: a planned switchover; this server stops taking changes, NAM
   here=$(git -c safe.directory='*' rev-parse HEAD)
   there=$(on "$ip" remote-commit)
   [ "$here" = "$there" ] || die "$name runs another version of IT Factory ($there): update it first. Nothing was changed."
+  me_open "$mine"
+  give_list "$ip" || die "$name did not take the list of servers. Nothing was changed."
   step 2 "Stops IT Factory here"
   docker compose stop app flows ztf > /dev/null 2>&1 || true
   for _ in $(seq 1 60); do
@@ -745,28 +812,45 @@ primary() {  # NAME: a planned switchover; this server stops taking changes, NAM
   for _ in $(seq 1 30); do held "$vip" || break; sleep 2; done
   held "$vip" && die "$vip is still here: see sudo bash scripts/ha.sh status, and on $name."
   step 5 "Makes this server its replica"
-  rm -f "$REPL/role"
-  pw=$(on "$ip" remote-primary-for "$mine")
-  REPLICA_A=$ip REPLICA_PW=$pw REPLICA_DBPW=$(get DB_PASSWORD) REPLICA_YES=yes bash scripts/replica.sh standby > /dev/null
-  pw=""
-  HA_JOIN=1 HA_PRIORITY=100 HA_PEERS="$ip" vip "$vip" > /dev/null
-  on "$ip" remote-vip "$vip" 150 "$mine" > /dev/null
+  follow "$name" "$ip" "$mine" "$vip"
   step 6 "Checks with /health"
-  on "$ip" remote-check
-  hajson role "$name" primary
-  hajson role "$(hostname -s | tr '[:upper:]' '[:lower:]')" replica
-  python3 - "$HAJSON" "$mine" <<'PY'
-import json, sys
-path, mine = sys.argv[1:]
-d = json.load(open(path))
-for x in d.get("servers", []):
-    if x["ip"] == mine:
-        x["role"] = "replica"
-json.dump(d, open(path, "w"), indent=1)
-PY
-  on "$ip" remote-list < "$HAJSON" > /dev/null || true
+  port=$(get HTTP_PORT)
+  for _ in $(seq 1 45); do curl -sf --noproxy '*' -m 3 -o /dev/null "http://$vip:${port:-80}/health" && break; sleep 2; done
+  curl -sf --noproxy '*' -m 3 -o /dev/null "http://$vip:${port:-80}/health" || die "$name is the primary, and IT Factory does not answer on $vip: on $name, cd /opt/it-factory && sudo bash scripts/check.sh"
+  on "$ip" remote-check || echo "$name has the work. Look at the lines PROBLEM above when you have the time."   # 2.5e: a DNS name or a certificate to see to does not undo it
   echo "$name is the primary and holds $vip. This server follows it."
   echo "RESULT {\"primary\": \"$name\"}"
+}
+
+follow() {  # NAME IP MINE VIP: NAME takes changes now; this server copies its database and waits behind it for the moving address
+  local name=$1 ip=$2 mine=$3 vip=$4
+  rm -f "$REPL/role"
+  { on "$ip" remote-primary-for "$mine"; get DB_PASSWORD; } | r_standby "$ip" > /dev/null   # 2.5e: its certificate too, which this server checks
+  HA_JOIN=1 HA_PRIORITY=100 HA_PEERS="$ip" vip "$vip" > /dev/null
+  on "$ip" remote-vip "$vip" 150 "$mine" > /dev/null
+  hajson role "$name" primary
+  hajson role "$(hajson whois "$mine")" replica
+  give_list "$ip" || true
+}
+
+# 2.5e: the page of a server reads what its updater last said: the servers, who holds the moving address. Said again when another server changed it
+tell_page() { python3 /opt/it-factory/scripts/updater.py --hello > /dev/null 2>&1 || true; }
+
+promoted() {  # 2.5e: standby.sh failover ends with it: the list says that this server takes changes, and that the one of before is not seen
+  [ -s "$HAJSON" ] || return 0
+  # shellcheck disable=SC2046  # one word for each address
+  hajson promoted $(hostname -I)
+  tell_page
+}
+
+job_end() {  # JOB: this server is not the primary any more: what it did goes to the one that is, whose page says it (2.5e)
+  local job=${1:-} f ip mine
+  f=${ITFACTORY_UPDATES:-/var/lib/it-factory-updates}/status/$job.json
+  if ! [[ "$job" =~ ^[a-f0-9]{16}$ ]] || [ ! -s "$f" ] || ha3; then return 0; fi   # three servers: IT Factory runs here too, and tells it
+  ip=$(hajson primary)
+  mine=$(where "$(get ITFACTORY_VIP)" | awk '{print $2}' || true)
+  if [ -z "$ip" ] || [ "$ip" = "$mine" ]; then return 0; fi
+  on "$ip" remote-job-end "$job" < "$f"
 }
 
 # ---------- 2.3b: three servers, each with PostgreSQL 18 under Patroni and a member of etcd (scenario 3)
@@ -1667,8 +1751,15 @@ r_code() {  # COMMIT [ORIGIN]: the code from the bundle on standard input, at th
     git -c safe.directory='*' clone -q --no-checkout "$b" /opt/it-factory
   fi
   git -C /opt/it-factory -c safe.directory='*' checkout -q -f -B main "$commit"
-  if [ -n "$origin" ]; then git -C /opt/it-factory remote set-url origin "$origin" 2> /dev/null || git -C /opt/it-factory remote add origin "$origin"; fi
+  if [ -n "$origin" ]; then
+    git -C /opt/it-factory remote set-url origin "$origin" 2> /dev/null || git -C /opt/it-factory remote add origin "$origin"
+  elif [[ "$(git -C /opt/it-factory config --get remote.origin.url)" == *.bundle ]]; then
+    git -C /opt/it-factory remote remove origin   # the file it was cloned from just above
+  fi
   rm -f "$b"
+  # 2.5e: the copy of this script that the sudo rule names goes with the code: after an update, the servers speak the same words
+  install -m 755 -o root -g root /opt/it-factory/scripts/ha.sh "$REMOTE.new"
+  mv -f "$REMOTE.new" "$REMOTE"
   echo "IT Factory is in /opt/it-factory on $(hostname -s), at ${commit:0:7}."
 }
 
@@ -1706,7 +1797,9 @@ r_standby() {  # A: three lines on standard input: the certificate of A (base64)
 
 r_build() {  # the images, so that a failover starts at once; the updater, so that this server can run the next ops
   cd /opt/it-factory
-  docker compose build -q > /dev/null
+  # 2.5e: on a standby IT Factory waits in the profile "promoted" (replica.sh), which is off until a failover: named here, or nothing is built
+  docker compose --profile promoted build -q > /dev/null
+  docker image inspect "$(x=$(get ITFACTORY_IMAGE); echo "${x:-it-factory:local}")" > /dev/null 2>&1 || die "The image of IT Factory was not built on $(hostname -s): cd /opt/it-factory && sudo docker compose --profile promoted build"
   bash scripts/install-updater.sh > /dev/null || echo "The updater is installed, but no key may sign updates yet."
   echo "The images of IT Factory and of its add-ons are built on $(hostname -s); they start at a failover."
 }
@@ -1733,13 +1826,24 @@ r_promote() {  # the planned switchover, on the replica: its database takes chan
 
 r_in_recovery() { cd /opt/it-factory; docker compose exec -T db psql -U itfactory -d itfactory -Atc 'SELECT pg_is_in_recovery()'; }   # t: it follows, f: it takes changes
 
-r_primary_for() {  # B: after a switchover, this server sends its changes to B (the old primary); gives the replication password
+r_job_end() {  # JOB: what the server that was the primary did, on standard input, for the page of this one (2.5e)
+  local d=${ITFACTORY_UPDATES:-/var/lib/it-factory-updates}/status
+  [[ "${1:-}" =~ ^[a-f0-9]{16}$ ]] || die "Not a job."
+  [ -d "$d" ] || return 0
+  head -c 1000000 | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["id"] == sys.argv[1]; json.dump(d, sys.stdout)' "$1" > "$d/.$1.part"
+  chmod 644 "$d/.$1.part"
+  mv -f "$d/.$1.part" "$d/$1.json"
+}
+
+r_primary_for() {  # B: after a switchover, this server sends its changes to B (the old primary); gives its certificate and the replication password
   local b=$1 me pwf
   is_v4 "$b" || die "Not an address."
   cd /opt/it-factory
   me=$(where "$b" | awk '{print $2}')
   pwf=$(mktemp)
   REPLICA_B=$b REPLICA_A=$me REPLICA_PWFILE=$pwf bash scripts/replica.sh primary > /dev/null
+  base64 -w0 < "$REPL/server.crt"
+  echo
   cat "$pwf"
   rm -f "$pwf"
 }
@@ -1755,7 +1859,7 @@ r_unkey() {  # last: the key and the sudo rule go; after this, IT Factory cannot
   home=$(getent passwd "$HUSER" | cut -d: -f6)
   [ -n "$home" ] && [ -f "$home/.ssh/authorized_keys" ] && sed -i '/ it-factory-servers$/d' "$home/.ssh/authorized_keys"
   rm -f /etc/sudoers.d/it-factory "$KEY" "$KEY.pub" "$REMOTE"
-  echo "The servers' key is off $(hostname -s)."
+  echo "The servers' key is off $(hostname -s). Password sign-in stays off there. To add it again: on its console, sudo rm -f /etc/ssh/sshd_config.d/00-it-factory.conf && sudo systemctl reload sshd"
 }
 
 r_addkey() {  # PUBLIC KEY: a new servers' key next to the old one (Make a new key)
@@ -1778,8 +1882,21 @@ r_dropkey() {  # PUBLIC KEY: the old servers' key goes, once the new one works
 r_key() {  # the private servers' key on standard input, root only, so that this server reaches the others after a failover
   install -d -m 700 "$SSHDIR"
   (umask 077; cat > "$KEY.new")
-  ssh-keygen -y -f "$KEY.new" > /dev/null 2>&1 || { rm -f "$KEY.new"; die "Not an SSH private key."; }
+  ssh-keygen -y -f "$KEY.new" > "$KEY.new.pub" 2> /dev/null || { rm -f "$KEY.new" "$KEY.new.pub"; die "Not an SSH private key."; }
+  sed -i 's/$/ it-factory-servers/' "$KEY.new.pub"
+  chmod 644 "$KEY.new.pub"
   mv -f "$KEY.new" "$KEY"
+  mv -f "$KEY.new.pub" "$KEY.pub"   # 2.5e: its public part too, that this server gives to a new one when it is the primary
+}
+
+r_known() {  # the host keys of the servers, on standard input, as the primary trusts them (2.5e)
+  local t
+  install -d -m 700 "$SSHDIR"
+  t=$(mktemp "$SSHDIR/known.XXXXXX")
+  head -c 100000 > "$t"
+  if grep -qvE '^[0-9.]+ ssh-ed25519 [A-Za-z0-9+/=]+$' "$t"; then rm -f "$t"; die "Not a list of host keys."; fi
+  chmod 644 "$t"
+  mv -f "$t" "$KNOWN"
 }
 
 # 2.3b: Maintenance, Logs, every server (scripts/logs.py --all): the zip of another server, made there, on standard output.
@@ -1799,9 +1916,13 @@ r_logs() {  # SINCE: the zip of the logs of this server, on standard output; sec
 r_list() {  # the list of servers, on standard input, kept here
   install -d -m 700 /etc/it-factory
   python3 -c 'import json, sys; json.dump(json.load(sys.stdin), sys.stdout)' > "$HAJSON.new" && chmod 644 "$HAJSON.new" && mv -f "$HAJSON.new" "$HAJSON"
+  tell_page
 }
 
 [ "${HA_LIB:-}" = 1 ] && return 0  # sourced by the tests: the functions only
+# 2.5e: where it stopped, when a command fails (set -e): some say nothing. The updater puts it after the reason it shows
+set -E
+trap '[ "$BASH_SUBSHELL" -gt 0 ] || echo "STOPPED $(hostname -s), scripts/ha.sh, line $LINENO" >&2' ERR
 case "${1:-}" in
   vip) vip "${2:-}";;
   conf) shift; conf "$@";;
@@ -1836,6 +1957,9 @@ case "${1:-}" in
   remote-commit) git -C /opt/it-factory -c safe.directory='*' rev-parse HEAD;;
   remote-promote) r_promote;;
   remote-in-recovery) r_in_recovery;;
+  promoted) promoted;;
+  job-end) job_end "${2:-}";;
+  remote-job-end) r_job_end "${2:-}";;
   remote-primary-for) r_primary_for "${2:-}";;
   remote-leave) r_leave;;
   remote-unkey) r_unkey;;
@@ -1843,6 +1967,7 @@ case "${1:-}" in
   remote-dropkey) r_dropkey "${2:-}";;
   remote-key) r_key;;
   remote-list) r_list;;
+  remote-known) r_known;;
   logs-of) logs_of "${2:-}" "${3:-}";;
   remote-ha-files) r_ha_files "${2:-}";;
   remote-ha-conf) r_ha_conf;;

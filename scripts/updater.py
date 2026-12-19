@@ -14,6 +14,7 @@ signed by a key listed in /etc/it-factory/update-signers, and that continues fro
 Installed by scripts/install-updater.sh as /usr/local/sbin/it-factory-updater. Only the Python standard library is used.
 """
 
+import contextlib
 import datetime as dt
 import json
 import os
@@ -234,6 +235,8 @@ def follow(p: subprocess.Popen, st: dict, path: str) -> None:
                 s["state"] = "done" if i < n else "run" if i == n else s["state"] if s["state"] == "failed" else ""
         elif line.startswith("FINGERPRINT "):
             st["fingerprint"] = line[12:80]
+        elif line.startswith("STOPPED "):  # 2.5e: where the script stopped; the first one is the closest to the cause
+            st.setdefault("at", line[8:200])
         elif line.startswith("RESULT "):
             try:
                 st["result"] = json.loads(line[7:])
@@ -273,9 +276,13 @@ def ha(job: str, by: str, op: str, args: list[str]) -> None:
             s["state"] = "done" if rc == 0 else "failed"
     st |= {"state": "done" if rc == 0 else "failed", "rc": rc, "ended": now(), "endedAt": utc()}
     if rc:
-        st["error"] = next((x for x in reversed(st["lines"]) if x.strip()), "It stopped.")[:300] if rc > 0 else f"Stopped after {HA_MAX // 60} minutes."
+        st["error"] = next((x for x in reversed(st["lines"]) if x.strip()), "It stopped.")[:400] if rc > 0 else f"Stopped after {HA_MAX // 60} minutes."
+        st["error"] += f" (It stopped on {st['at']}.)" if rc > 0 and st.get("at") else ""
+    hello()  # before the end is said: a page that sees the end reads what changed
     write(path, st)
-    hello()
+    if op == "primary":  # 2.5e: IT Factory runs on the other server now: the end of the job goes there, for its page
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(["bash", "scripts/ha.sh", "job-end", job], cwd=APP, stdin=subprocess.DEVNULL, capture_output=True, timeout=90)  # noqa: S603, S607
 
 
 def logs(job: str, by: str, since: str, which: str) -> None:
@@ -595,6 +602,10 @@ def back(job: str, by: str) -> None:
 def main() -> int:
     if sys.argv[1:] == ["--logs"]:
         return main_logs()
+    if sys.argv[1:] == ["--hello"]:  # 2.5e: another server changed the list of servers or took the moving address (scripts/ha.sh, tell_page)
+        if os.path.isdir(U):
+            hello()
+        return 0
     for d in ("inbox", "requests", "status"):
         os.makedirs(f"{U}/{d}", exist_ok=True)
     hello()

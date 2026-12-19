@@ -11,6 +11,7 @@ file waits in the table relay_file until its server has taken it. Each server al
 The app never runs anything itself: the updater accepts only its fixed list of actions, as before.
 """
 
+import datetime as dt
 import json
 import logging
 import os
@@ -80,6 +81,19 @@ def status(s, job: str) -> dict | None:
     return (x.args or {}).get("status") or {"id": job, "state": "waiting", "server": x.server}
 
 
+def _say(x: Task, st: dict) -> None:
+    """What the updater wrote of a job, in its task."""
+    x.args = {**(x.args or {}), "status": {**st, "lines": (st.get("lines") or [])[-80:]}}
+    steps = st.get("steps") or []
+    if steps:
+        x.steps = len(steps)
+        x.step = 1 + max([i for i, y in enumerate(steps) if y.get("state")] or [0])
+        x.step_name = str(next((y["label"] for y in steps if y.get("state") == "run"), x.step_name))[:200]
+    if st.get("state") in END:
+        x.state, x.ended = END[st["state"]], now()
+        x.detail = (st.get("error") or st.get("version") or st.get("state", ""))[:600]
+
+
 def tick() -> None:
     """Take the requests addressed to this server; copy back what its updater says; say what the updater is."""
     me = tasks.me()
@@ -95,18 +109,13 @@ def tick() -> None:
         for x in s.scalars(select(Task).where(Task.kind.in_(KINDS), Task.server == me, Task.state == "running")):
             st = _read(os.path.join("status", x.id + ".json"))
             x.beat = now()
-            if st is None:
-                continue
-            kept = {**st, "lines": (st.get("lines") or [])[-80:]}
-            x.args = {**(x.args or {}), "status": kept}
-            steps = st.get("steps") or []
-            if steps:
-                x.steps = len(steps)
-                x.step = 1 + max([i for i, y in enumerate(steps) if y.get("state")] or [0])
-                x.step_name = str(next((y["label"] for y in steps if y.get("state") == "run"), x.step_name))[:200]
-            if st.get("state") in END:
-                x.state, x.ended = END[st["state"]], now()
-                x.detail = (st.get("error") or st.get("version") or st.get("state", ""))[:600]
+            if st is not None:
+                _say(x, st)
+        # 2.5e: a job of a server that is not the primary any more (Make it the primary): it left the end here
+        for x in s.scalars(select(Task).where(Task.kind.in_(KINDS), Task.server != me, Task.state.in_(("queued", "running", "lost")), Task.started > now() - dt.timedelta(days=1))):
+            st = _read(os.path.join("status", x.id + ".json"))
+            if st is not None and st.get("state") in END:
+                _say(x, st)
         hello = _read("updater.json")
         said = {k: hello.get(k) for k in ("updater", "signers", "app", "profiles", "ha", "vip", "secrets")} if hello else {}  # 2.3b: ha, vip, secrets
         put_setting(s, f"updater:{me}"[:64], {"ready": ready(), "at": now().isoformat(timespec="seconds"), **said})

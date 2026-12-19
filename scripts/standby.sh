@@ -18,10 +18,10 @@ OVR=/etc/it-factory/compose-standby.yml
 die() { echo "$*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || die "Run it with sudo."
 [ -f .env ] || die "Run scripts/setup.sh first."
-get() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2-; }
+get() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 set_env() { if grep -qE "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi; }
 add_file() { local cur; cur=$(get COMPOSE_FILE); cur=${cur:-docker-compose.yml}; [[ ":$cur:" == *":$1:"* ]] || set_env COMPOSE_FILE "$cur:$1"; }
-conf() { grep -E "^$1=" "$CONF" 2>/dev/null | tail -1 | cut -d= -f2-; }
+conf() { grep -E "^$1=" "$CONF" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 streaming_role() { cat /etc/it-factory/replication/role 2>/dev/null || true; }
 
 receiver() {
@@ -194,6 +194,7 @@ failover() {
   [ "$(conf ROLE)" = receiver ] && printf 'ROLE=promoted\nMODE=%s\n' "$(conf MODE)" > "$CONF"
   rm -f /etc/sudoers.d/it-factory-standby "$HOME_B/.ssh/authorized_keys"   # server A may not send copies any more
   docker compose up -d
+  bash scripts/ha.sh promoted || true   # 2.5e: the servers of the page
   sleep 30
   bash scripts/check.sh || true
   echo
