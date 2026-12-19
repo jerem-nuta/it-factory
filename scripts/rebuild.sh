@@ -85,7 +85,7 @@ if [ "$FROM" = minute ]; then
   say "4. The last second kept by Restore to any minute"
   bash scripts/pitr.sh recover
   say "5. Checks"
-  for _ in $(seq 1 60); do [ "$(docker compose ps --format '{{.Health}}' app 2> /dev/null)" = healthy ] && break; sleep 3; done
+  ready
   bash scripts/check.sh || true
   cat << TEXT
 

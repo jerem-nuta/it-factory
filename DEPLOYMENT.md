@@ -62,6 +62,8 @@ Version 2.5e, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on Git
 | Prometheus and Grafana | Off. When on: `/metrics` answers only with a token, shown once. Prometheus and Grafana are optional containers next to IT Factory, Grafana over HTTPS only, with no call home. | Numbers and sign-ins in Grafana, without opening the database. | [Step 17](#step-17-logs-and-monitoring-optional) |
 | Sign-in page | The usual characters (1.3). An admin can put a picture (PNG, JPEG or WebP, up to 2 MB), a logo (up to 300 KB), a welcome text and a notice that people must accept before signing in. | Your own look, and the system use notice that banks and the military ask for (NIST 800-53 AC-8). The pictures are kept in the database and served by IT Factory itself: the page still loads nothing from outside. IT Factory reads them from their bytes, refuses SVG, and removes the photo details (EXIF, XMP). | **General settings, Sign-in page** |
 | The two views (2.5e) | Each component type is in one view: **Management** runs the platform, **Application** runs for people. IT Factory adds the databases of NDB, the applications of the category AppType and the Kubernetes clusters. A user sees those of their teams. | You asked for it (18 December, 13:50), and validated the pictures (21:52). | **Component types** moves a type; [step 51](#step-51-the-management-view-and-the-application-view-25e) |
+| Restore to any minute (2.5f) | Off. When on: every change of the database in a bucket of Nutanix Objects within a minute, encrypted, for 30 days. The key of the encryption is in the vault and in the break-glass file, never in the bucket. | A mistake made at 14:07 is undone at 14:06, not at last night's backup. It needs a bucket, and PostgreSQL restarts once. | [Step 52](#step-52-restore-to-any-minute-optional-25f) |
+| Two servers: a lost primary that comes back (2.5f) | It steps aside by itself: it shows where IT Factory is, and changes nothing, until you press **Bring it back**. | Nutanix starts a lost VM again by itself: two servers would take changes. | [6.3](#63-add-one-server-way-2) |
 | VPCs and overlay | Admins only (1.3). Each VPC (Nutanix Flow) or Tier-1 gateway (NSX) is an address space of its own; the subnets of **Network** are the physical network. IT Factory refuses a routed range announced twice, a routed range on top of the physical network, and a floating IP outside its network or used twice. | The same range may live in two VPCs behind NAT, as in real overlays. | **Administration, VPCs and overlay** |
 | Licences | Admins only (1.4). Seven usual products are there: Windows Server 2022 and 2025, Standard and Datacenter (each attached to every server of its category, such as `w2k22ServerStd`), VMware vCenter Server, VMware vSphere ESXi (clusters of a vCenter), Nutanix Cloud Infrastructure (a licence file linked to a Prism Central). | The serial number, the file, the renewal contact and the note are encrypted; the serial is never in the page data, and each **Show**, **Copy** and download is in **Activity**. | **Administration, Licences** |
 | Cluster booking | Everyone (1.5). No cluster can be booked until an admin opens it in **Cluster booking, Clusters**. Longest booking: 30 days. Deployment choices: NKP (Kubernetes), NDB (databases), Objects, Files, Flow Virtual Networking, AOS or AHV upgrade tests, Customer demo, Other. A booking that crosses another waits for an admin who did not ask. | Lend the lab clusters without double bookings; admins only answer the conflicts. | **Cluster booking, Clusters** |
@@ -1737,6 +1739,34 @@ On a management cluster, the last line must answer `yes`. On a cluster without C
 | `This does not answer like NSX Manager (Policy API)` | The address is not an NSX Manager, or a proxy answers in its place |
 | `Not added: ... overlaps ... of the physical network` | A segment that its gateway announces has a range that **Network** has already: change one of the two |
 
+## Step 52. Restore to any minute (optional, 2.5f)
+
+**Where:** **Maintenance, Restore to any minute**, as a maintenance admin. It is off until you turn it on.
+
+The nightly backup and the export to S3 go back to the last copy. This goes back to **any second of the last 30 days**: PostgreSQL sends each change to a bucket of Nutanix Objects within a minute, encrypted (AES-256), with pgBackRest. It is for the database that comes with IT Factory, on one, two or three servers. With your own PostgreSQL, back it up there.
+
+**52.1 Turn it on.**
+
+1. In Nutanix Objects, make an **empty bucket** for it, such as `it-factory-pitr`: another one than the bucket of the exports. Give its access key the right to read, write, list and delete there. Publish the CA of Objects in **Certificates** if it is not done.
+2. Fill in the address, the bucket and the keys, or tick **The address and the keys of the export to S3**. Then **Turn it on**.
+3. The bucket is tried first, with a small file. Then IT Factory builds the image `it-factory-pg` on each server (PostgreSQL 18 with pgBackRest, from the Debian packages of PostgreSQL), PostgreSQL restarts once, and the first full backup goes to the bucket. IT Factory does not answer for about 20 seconds.
+4. **Make a new break-glass file** ([step 40](#step-40-the-break-glass-file-23c)): it carries the bucket, its keys and the **key of its encryption**. Without that key, nobody opens the bucket, you neither.
+
+Each week a full backup, each night the differences, and the changes as they happen. What is older than 30 days goes by itself. Each week, every file of the bucket is read back and checked. The page says the oldest minute it can go back to, the last change in the bucket, and the size.
+
+**52.2 Go back to a minute.**
+
+1. **Restore a minute**: the day and the time, to the second, in your time. **Restore it beside the database**: it goes into a new database, never over the one in use.
+2. Compare: accounts of the vault, components, demands and lines of Activity, then and now.
+3. Choose:
+   - **Keep it as a backup file**: the file of `scripts/backup.sh` of that minute, in `backups/` on the server, and one day on the page, **Download**. Take one account out of it on a test server, for instance.
+   - **Switch everyone to it**, after typing `switch`: what was done since that minute is lost. The database in use is saved first in `backups/`. IT Factory stops for about a minute, then everyone signs in again.
+   - **Drop it**. A restored minute that nobody uses is dropped by itself after two days.
+
+**52.3 The only server is lost.** On a new VM, `scripts/rebuild.sh` asks where from: type `minute`. It needs the master key, and the bucket, its keys and the key of its encryption, from the break-glass file. It gives back the last second that reached the bucket: a minute lost at most, not a day ([6.7](#67-one-server-a-new-vm-from-the-last-export)).
+
+**52.4 In the shell:** `sudo bash scripts/pitr.sh status`. With two or three servers, the one whose PostgreSQL takes changes makes the backups, and the others have the same settings, ready to go on. A server added later takes them too.
+
 ## Step 34. The Dependency map in three views
 
 From 2.2. Nothing to install: the map is built from Components and from what each Prism Central says ([Step 24](#step-24-versions-from-prism-optional)); VM traffic comes from Flow logs ([Step 28](#step-28-flow-logs-optional)).
@@ -2542,9 +2572,20 @@ The page asks the updater of the server that holds the moving address. Each acti
 
 The steps: the key; Docker; IT Factory with its master key and settings; the database streamed over TLS (a replica); the add-ons built and stopped, ready for a failover; the moving address joined as backup; the checks. Most of the time goes to Docker and the images.
 
-**When the primary is lost:** on the replica, `cd /opt/it-factory && sudo bash scripts/standby.sh failover` ([5.6](#56-failover-and-the-test-you-do-once)). While both answer, **Make it the primary** does a planned switch: IT Factory stops on the primary, the last change reaches the replica, it is promoted, the moving address moves, and the old primary becomes its replica. IT Factory does not answer for about 15 seconds, then for about 5 more when the old primary starts to follow. If the replica does not take over, IT Factory starts again where it was.
+**When the primary is lost:** on the replica, `cd /opt/it-factory && sudo bash scripts/standby.sh failover` ([5.6](#56-failover-and-the-test-you-do-once)). The moving address follows within seconds. While both answer, **Make it the primary** does a planned switch: IT Factory stops on the primary, the last change reaches the replica, it is promoted, the moving address moves, and the old primary becomes its replica. IT Factory does not answer for about 15 seconds, then for about 5 more when the old primary starts to follow. If the replica does not take over, IT Factory starts again where it was.
 
-**After a failover by hand**, the page says **Not seen now** for the old primary. When its VM is back, stop IT Factory on it at once (`cd /opt/it-factory && sudo docker compose down`): two servers must never take changes. Then **Remove** it ([6.5](#65-remove-a-server)) and add it again, as a new server.
+**When the old primary comes back** (2.5f; Nutanix starts a lost VM again by itself), its IT Factory sees within seconds that the other server has the work, and **steps aside**: its page says where IT Factory is, nothing runs there, nothing can be changed, and the moving address stays where it is. The page of the server in use says **Stepped aside: it waits to come back**. Press **Bring it back**: it gets this version if it has another one, its database of before is kept there in `/opt/it-factory/backups/aside-….dump`, then it copies the database in use and follows it, as the replica. IT Factory here starts again once. To give it the work back after: **Make it the primary**.
+
+The same button copies the database again to a replica that was away for too long (more than 10 GB of changes).
+
+**Only if the server in use is lost for good** while the other one is aside, give the work back to the one that is left, with its own data:
+
+```bash
+cd /opt/it-factory
+sudo docker compose exec app python -m itfactory take-work
+```
+
+What was changed on the lost server since the failover is not there. If the lost server comes back after all, it steps aside in turn.
 
 ## 6.4 Add two servers (way 3)
 
@@ -2576,7 +2617,7 @@ cd /opt/it-factory
 sudo bash scripts/rebuild.sh
 ```
 
-It asks: whether to install Docker, the name and the moving address, the master key (hidden), the S3 endpoint, bucket, folder and access key, the CA file of Objects, and the secret key (hidden). It takes the newest export, asks its password, restores it (an IT Factory that somebody used already asks you to type `replace`), starts IT Factory and runs `check.sh`. Everyone signs in again.
+It asks: whether to install Docker, the name and the moving address, the master key (hidden), then where from: `export`, as here, or `minute`, when **Restore to any minute** was on ([step 52](#step-52-restore-to-any-minute-optional-25f), 52.3). For an export: the S3 endpoint, bucket, folder and access key, the CA file of Objects, and the secret key (hidden). It takes the newest export, asks its password, restores it (an IT Factory that somebody used already asks you to type `replace`), starts IT Factory and runs `check.sh`. Everyone signs in again.
 
 From 2.5e the code can be newer than the one the lost server ran: an export made by any version since 2.2 is restored, then brought up to this version, as an update does. The other way round, an export of a newer version is refused, with the version to install first. Before 2.5e both had to be the same version.
 
@@ -2591,6 +2632,21 @@ Prepare the PostgreSQL server as in [Migration 1](#migration-1-to-your-own-postg
 5. The databases that came with the servers stop (their volumes are kept) and their ports close. `scripts/backup.sh` copies only those databases, so its timer goes off: back up your PostgreSQL server.
 
 Another server is then installed by hand, as in [5.5](#55-two-app-servers-on-one-highly-available-postgresql), step 2.
+
+## 6.9 The failover drill (2.5f)
+
+**Maintenance, Deployment and recovery, Failover drill**, with two or three servers. Do one at a quiet time, then once or twice a year: a failover that nobody tried is a hope.
+
+Type `drill`, then **Stop itf-1 now**. IT Factory:
+
+1. checks that the other server has the same version and follows closely; else nothing is stopped;
+2. writes a mark in the database five times a second;
+3. stops every container of the primary at once, as if its VM were lost;
+4. lets the other server take over, and measures the time until IT Factory answers again on the moving address;
+5. looks for the last mark that the lost server had accepted: it says whether a change was lost;
+6. brings the stopped server back, as a replica, and checks every server.
+
+The page keeps the last drill, such as `itf-2 took over from itf-1 in 31 seconds. Nothing was lost.`, and Activity has each one. Everyone signs in again. With two servers the other one takes over because the drill tells it to, as you do with `standby.sh failover`; with three, Patroni decides alone, as on the day a server is lost. If the other server does not take over, the stopped one is started again and goes on.
 
 ---
 
