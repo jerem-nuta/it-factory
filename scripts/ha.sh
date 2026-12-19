@@ -1510,7 +1510,7 @@ lose() {  # every container of IT Factory here stops at once, as when its VM is 
 
 drill() {
   need_root
-  local vip port mine lost next ip there here lag marks t0 took acked found gone back="" _
+  local vip port mine lost next ip there here lag marks t0 took acked found gone back="" up="" _
   vip=$(get ITFACTORY_VIP)
   port=$(get HTTP_PORT)
   port=${port:-80}
@@ -1546,7 +1546,7 @@ drill() {
   t0=$(ms)
   if ! ha3 || [ "$(hajson get "$lost" | awk '{print $1}')" = "$mine" ]; then lose; else on "$(hajson get "$lost" | awk '{print $1}')" remote-drill-lose; fi
   step 4 "$next takes over"
-  ha3 || on "$ip" remote-promote > /dev/null &   # with two servers someone gives this command: sudo bash scripts/standby.sh failover
+  if ! ha3; then on "$ip" remote-promote > /dev/null & up=$!; fi   # with two servers someone gives this command: sudo bash scripts/standby.sh failover
   for _ in $(seq 1 20); do answers "$vip" "$port" || break; sleep 0.5; done      # it is noticed
   took=""
   for _ in $(seq 1 600); do if answers "$vip" "$port"; then took=$(( ($(ms) - t0 + 500) / 1000 )); break; fi; sleep 0.5; done
@@ -1566,6 +1566,7 @@ drill() {
   elif [ "$gone" -gt 0 ]; then echo "The last $gone marks of $acked were lost: what $lost accepted in its last $(awk -v n="$gone" 'BEGIN { printf "%.1f", n / 5 }') seconds."
   else echo "The marks could not be compared."; fi
   step 6 "Brings $lost back, as a replica"
+  [ -z "$up" ] || wait "$up" || true   # the failover on NEXT is done with its checks: nothing else changes its containers meanwhile
   drill_back "$lost" "$next" "$ip" "$mine" "$vip" || back="$lost is not back as a replica yet: look at it in Deployment and recovery."
   step 7 "Checks every server"
   if ha3; then up_ok 90 || back="IT Factory does not answer on $(hajson whois "$mine") yet."; else on "$ip" remote-check || true; fi

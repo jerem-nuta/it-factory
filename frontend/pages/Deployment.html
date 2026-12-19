@@ -80,7 +80,7 @@
 </section></sc-if>
 <sc-if value="{{ dlgPrimary }}"><section aria-label="Make it the primary" style="display: flex; flex-direction: column; gap: 12px; padding: 22px; border: 1px solid #d5e4e2; border-radius: 16px; background: #ffffff; border: 2px solid #0f5c56">
 <h2 style="margin: 0; font-size: 22px">Make {{ dlgName }} the primary</h2>
-<p style="margin: 0">A planned switchover: IT Factory stops taking changes here, {{ dlgName }} gets every change and is promoted, the moving address follows, then this server follows it as its replica. About 2 minutes; people sign in again.</p>
+<p style="margin: 0">A planned switchover: IT Factory stops taking changes here, {{ dlgName }} gets every change and is promoted, the moving address follows, then this server follows it as its replica. IT Factory does not answer for about 15 seconds; people stay signed in.</p>
 <ol style="margin: 0; padding-left: 22px"><li>Checks that {{ dlgName }} runs the same version and is not behind</li><li>Stops IT Factory here, waits for the last change</li><li>Promotes {{ dlgName }}; the moving address follows</li><li>Copies the database back here, as its replica</li></ol>
 <div style="display: flex; flex-wrap: wrap; gap: 12px"><button type="button" onClick="{{ doPrimary }}" style="min-height: 46px; padding: 0 22px; border-radius: 12px; border: 0; background: #0f5c56; color: #ffffff; font-weight: 600">Make it the primary</button><button type="button" onClick="{{ closeDlg }}" style="min-height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid #cfe0de; background: #ffffff; color: #10201f; font-weight: 600">Cancel</button></div>
 </section></sc-if>

@@ -187,6 +187,7 @@ failover() {
     R=$(docker compose exec -T db psql -U itfactory -d itfactory -Atc "SELECT pg_promote(true, 60)")
     [ "$R" = t ] || die "The database could not be promoted: sudo docker compose logs --tail 30 db"
     echo promoted > /etc/it-factory/replication/role
+    SAID="People stay signed in: the copy has their sessions."
     echo "The database of server B is now the one in use."
   fi
   P=$(get COMPOSE_PROFILES)
@@ -195,7 +196,8 @@ failover() {
   rm -f /etc/sudoers.d/it-factory-standby "$HOME_B/.ssh/authorized_keys"   # server A may not send copies any more
   docker compose up -d
   bash scripts/ha.sh promoted || true   # 2.5e: the servers of the page
-  sleep 30
+  # 2.5f: the checks run as soon as IT Factory answers, no more after 30 seconds
+  for _ in $(seq 1 45); do [ "$(docker compose ps --format '{{.Health}}' app 2> /dev/null)" = healthy ] && break; sleep 2; done
   bash scripts/check.sh || true
   echo
   if [ -n "$(get ITFACTORY_VIP)" ]; then   # 2.5e: the name points to the moving address already, which Keepalived brings here
@@ -203,7 +205,12 @@ failover() {
   else
     echo "Now move the name $(get ITFACTORY_HOST) (DNS record, or the VIP) to this server: $(hostname -I | awk '{print $1}')."
   fi
-  echo "Everyone signs in again. Later, to protect this server in turn, make the old server A its standby (DEPLOYMENT.md, Part 5)."
+  echo "${SAID:-Everyone signs in again.}"   # 2.5f: a copy that streams has the sessions too; the copies of backup.sh do not
+  if [ -s /etc/it-factory/ha.json ]; then
+    echo "When the old server comes back, its IT Factory steps aside by itself. Then: Maintenance, Deployment and recovery, Bring it back."
+  else
+    echo "Later, to protect this server in turn, make the old server A its standby (DEPLOYMENT.md, Part 5)."
+  fi
 }
 
 off() {

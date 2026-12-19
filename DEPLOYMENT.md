@@ -2533,7 +2533,7 @@ cd /opt/it-factory
 sudo bash scripts/standby.sh failover
 ```
 
-Make sure first that server A is stopped or cut off for good: IT Factory must never run on both. The command promotes the database of B (streaming), starts IT Factory and runs `check.sh`. With the moving address, nothing else is to do: it comes to B within seconds. Without it, move the DNS name (A and PTR records) to B. Everyone signs in again. Later, protect server B in turn: reinstall the old A as its standby, with 5.2 or 5.3 in the other direction.
+Make sure first that server A is stopped or cut off for good: IT Factory must never run on both. (With the servers of **Deployment and recovery**, from 2.5f, a server A that comes back steps aside by itself: [6.3](#63-add-one-server-way-2).) The command promotes the database of B (streaming), starts IT Factory and runs `check.sh`. With the moving address, nothing else is to do: it comes to B within seconds. Without it, move the DNS name (A and PTR records) to B. With a streaming replica, people stay signed in; with copies, everyone signs in again. Later, protect server B in turn: reinstall the old A as its standby, with 5.2 or 5.3 in the other direction.
 
 **Test it once**, before you need it: on a copy of server B (a clone of the VM, on a network that cannot reach server A), run the failover, sign in with the emergency account, and open one password. Then delete the clone. Write down how long it took.
 
@@ -2654,7 +2654,7 @@ Type `drill`, then **Stop itf-1 now**. IT Factory:
 5. looks for the last mark that the lost server had accepted: it says whether a change was lost;
 6. brings the stopped server back, as a replica, and checks every server.
 
-The page keeps the last drill, such as `itf-2 took over from itf-1 in 31 seconds. Nothing was lost.`, and Activity has each one. Everyone signs in again. With two servers the other one takes over because the drill tells it to, as you do with `standby.sh failover`; with three, Patroni decides alone, as on the day a server is lost. If the other server does not take over, the stopped one is started again and goes on.
+The page keeps the last drill, such as `itf-2 took over from itf-1 in 31 seconds. Nothing was lost.`, and Activity has each one. People stay signed in. With two servers the other one takes over because the drill tells it to, as you do with `standby.sh failover`; with three, Patroni decides alone, as on the day a server is lost. If the other server does not take over, the stopped one is started again and goes on.
 
 ---
 
