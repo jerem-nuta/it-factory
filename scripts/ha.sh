@@ -1196,7 +1196,9 @@ vip_all() {  # the moving address with every server: this one keeps its priority
   vip=$(get ITFACTORY_VIP)
   mine=$(where "$vip" | awk '{print $2}')
   for ip in $(hajson ips); do [ "$ip" = "$mine" ] || others+=("$ip"); done
-  HA_PEERS="${others[*]}" vip "$vip" > /dev/null
+  # 2.5e: IT Factory has just started again here (switch_all), so another server may hold the address by now: this one waits behind it then
+  if ! held "$vip" && ping -c 1 -W 1 "$vip" > /dev/null 2>&1; then HA_JOIN=1 HA_PEERS="${others[*]}" vip "$vip" > /dev/null
+  else HA_PEERS="${others[*]}" vip "$vip" > /dev/null; fi
   for ip in "${others[@]}"; do
     n=$((n + 1))
     peers=("$mine")
@@ -1387,9 +1389,11 @@ remove_ha3() {  # NAME: a server leaves; the others go on. Its VM and its files 
   mine=$(where "$vip" | awk '{print $2}')
   [ "$ip" != "$mine" ] || die "$name holds the moving address and runs this page: on $name, sudo systemctl stop keepalived sends the address to another server, then remove $name from there."
   [ "$(pl_who Leader)" != "$name" ] || die "PostgreSQL leads on $name now: make another server the primary first."
-  steps "Stops PostgreSQL and etcd on $name" "Takes it out of etcd" "Tells the others" "Leaves the moving address" "Takes the servers' key off it" "Checks it"
-  step 1 "Stops PostgreSQL and etcd on $name"
-  on "$ip" remote-ha-stop || echo "$name did not answer: it is taken out here only. Stop IT Factory on it when it comes back (sudo docker compose down)."
+  steps "Stops $name, which leaves the moving address" "Takes it out of etcd" "Tells the others" "The moving address without it" "Takes the servers' key off it" "Checks it"
+  step 1 "Stops $name, which leaves the moving address"
+  # 2.5e: all of it before the others change: IT Factory starts again on each of them, and the address went to the server that was leaving
+  if on "$ip" remote-ha-stop; then on "$ip" remote-leave || true
+  else echo "$name did not answer: it is taken out here only. Stop IT Factory on it when it comes back (sudo docker compose down)."; fi
   step 2 "Takes it out of etcd"
   id=$(etcd_exec etcdctl member list 2> /dev/null | awk -F', ' -v n="$name" '$3 == n {print $1}')
   if [ -n "$id" ]; then etcd_exec etcdctl member remove "$id" > /dev/null || die "etcd did not let $name go: see sudo docker compose exec etcd etcdctl member list."; fi
@@ -1398,11 +1402,10 @@ remove_ha3() {  # NAME: a server leaves; the others go on. Its VM and its files 
   ha_reconf
   switch_all
   sync_list
-  step 4 "Leaves the moving address"
+  step 4 "The moving address without it"
   vip_all
   ha_unfirewall "$ip"
   for x in $(hajson ips); do [ "$x" = "$mine" ] || on "$x" remote-unfirewall "$ip" > /dev/null || true; done
-  on "$ip" remote-leave > /dev/null 2>&1 || true
   step 5 "Takes the servers' key off it"
   on "$ip" remote-unkey > /dev/null 2>&1 || echo "The key could not be taken off $ip: it did not answer."
   ssh-keygen -R "$ip" -f "$KNOWN" > /dev/null 2>&1 || true

@@ -125,7 +125,7 @@ def test_the_old_primary_gets_the_certificate_of_the_new_one(tmp_path):
     (tmp_path / "ssh").mkdir()
     (tmp_path / "ssh" / "known_hosts").write_text(f"10.0.0.12 ssh-ed25519 {KEYED}\n")
     r = sh('REPL=$PWD/repl; mkdir repl; echo primary > repl/role; on() { echo "on $*" >> calls; case "$2" in remote-primary-for) echo Q0VSVA==; echo repl-pass;; esac; };'
-           ' r_standby() { echo "standby of $1" >> calls; cat >> calls; }; vip() { echo "vip $* join=$HA_JOIN prio=$HA_PRIORITY peers=$HA_PEERS" >> calls; };'
+           ' r_standby() { local x; x=$(cat); printf "standby of %s\\n%s\\n" "$1" "$x" >> calls; }; vip() { echo "vip $* join=$HA_JOIN prio=$HA_PRIORITY peers=$HA_PEERS" >> calls; };'
            ' hajson init itf-1 10.0.0.11 A; hajson add itf-2 10.0.0.12 B replica; follow itf-2 10.0.0.12 10.0.0.11 10.0.0.10; hajson get itf-1; hajson get itf-2', tmp_path)
     assert r.returncode == 0 and r.stdout.split() == ["10.0.0.11", "replica", "10.0.0.12", "primary"], r.stderr
     calls = (tmp_path / "calls").read_text()
@@ -294,3 +294,29 @@ def test_an_old_primary_is_added_again_after_a_failover(tmp_path):
     r = sh(f'REPL={tmp_path}/repl; cd() {{ :; }}; bash() {{ echo "$* with $REPLICA_A" >> {tmp_path}/calls; }}; printf "QQ==\\npw\\ndbpw\\n" | r_standby 10.0.0.12', tmp_path)
     assert r.returncode == 0, r.stderr
     assert not (tmp_path / "repl" / "role").exists() and (tmp_path / "calls").read_text() == "scripts/replica.sh standby with 10.0.0.12\n"
+
+
+# ---------- three servers: the address moves while they change
+
+THREE = ('need_root() { :; }; ha3() { true; }; get() { echo 10.0.0.10; }; where() { echo "eth0 10.0.0.12 24"; }; pl_who() { echo itf-2; }; etcd_exec() { echo "a1, started, itf-1, x"; };'
+         ' on() { echo "on $*" >> calls; }; vip() { echo "vip $* join=${HA_JOIN:-} peers=$HA_PEERS" >> calls; }; ha_reconf() { echo reconf >> calls; }; switch_all() { echo switch >> calls; };'
+         ' sync_list() { echo list >> calls; }; ha_unfirewall() { :; }; [ -s "$HAJSON" ] || { hajson init itf-1 10.0.0.11 A; hajson add itf-2 10.0.0.12 B replica; hajson add itf-3 10.0.0.13 C replica; };')
+
+
+def test_a_server_that_leaves_stops_before_the_others_start_again(tmp_path):
+    """IT Factory starts again on each one: the moving address went to the server that was leaving, and the removal stopped halfway."""
+    (tmp_path / "ssh").mkdir()
+    (tmp_path / "ssh" / "known_hosts").write_text(f"10.0.0.11 ssh-ed25519 {KEYED}\n")
+    r = sh(THREE + "held() { true; }; remove itf-1", tmp_path)
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert r.returncode == 0 and 'RESULT {"removed": "itf-1"}' in r.stdout, r.stdout + r.stderr
+    assert calls[:2] == ["on 10.0.0.11 remote-ha-stop", "on 10.0.0.11 remote-leave"] and calls.index("switch") > 1
+    assert "vip 10.0.0.10 join= peers=10.0.0.13" in calls and "on 10.0.0.13 remote-vip 10.0.0.10 100 10.0.0.12" in calls
+
+
+@pytest.mark.parametrize(("held", "ping", "join"), [("true", "true", ""), ("false", "true", "1"), ("false", "false", "")])
+def test_the_address_may_be_on_another_server_by_then(tmp_path, held, ping, join):
+    """vip asks for a free address: another server that holds it is not a reason to stop. With nobody on it, this server takes it."""
+    r = sh(THREE + f"held() {{ {held}; }}; ping() {{ {ping}; }}; vip_all", tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "calls").read_text().splitlines()[0] == f"vip 10.0.0.10 join={join} peers=10.0.0.11 10.0.0.13"
