@@ -1449,11 +1449,16 @@ primary_ha3() {  # NAME: PostgreSQL leads from NAME now; Patroni hands over with
 # How long until it answers again, and is anything lost? The database gets a mark five times a second until the loss (itfactory/drill.py).
 
 answers() { curl -sf --noproxy '*' -m 2 -o /dev/null "http://$1:$2/health"; }   # ADDRESS PORT: IT Factory answers, and its database takes changes
-app_once() { docker compose run --rm -T --no-deps app python -m itfactory "$@"; }   # in a container of its own: it stays when the others are stopped
+app_once() { docker compose run --rm -T --no-deps app "$@"; }   # a command of IT Factory in a container of its own: it goes on when the others stop
 ms() { date +%s%3N; }
 
-lose() {  # everything of IT Factory here stops at once, as when its VM is lost (nothing is closed properly)
-  if ha3; then dc kill app flows ztf pg etcd > /dev/null 2>&1 || true; else docker compose kill app flows ztf db > /dev/null 2>&1 || true; fi
+lose() {  # every container of IT Factory here stops at once, as when its VM is lost: nothing is closed properly, and Docker does not start them again
+  local ids
+  # not "docker compose kill app": it takes the containers of "docker compose run app" too, and the one that writes the marks must see the loss
+  ids=$(docker ps -q --filter label=com.docker.compose.project=it-factory --filter label=com.docker.compose.oneoff=False)
+  [ -n "$ids" ] || { echo "No container of IT Factory runs on $(hostname -s)."; return 1; }
+  # shellcheck disable=SC2086  # one word for each container
+  docker kill $ids > /dev/null
 }
 
 drill() {
