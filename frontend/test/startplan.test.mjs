@@ -1,7 +1,8 @@
 // 2.5a: the start order after a power cut, on the lab of Jerem's picture of 18 December 15:15. node --test test/startplan.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { startPlan, stageOf } from '../src/startplan.js';
+import { load } from './load.mjs';
+const { startPlan, stageOf } = await load('../src/startplan.ts');
 
 // the part of map.js that orders what depends on each other: the longest way down (map.js draws, so it is not read here)
 const order = (list, links) => {

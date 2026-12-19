@@ -1,7 +1,8 @@
 // 2.5e: the two views of Components (src/twoviews.js): what is under what, the folders, the search, and what is open at first.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { everyKey, firstOpen, stateWords, viewFolders, viewRows } from '../src/twoviews.js';
+import { load } from './load.mjs';
+const { everyKey, firstOpen, stateWords, viewFolders, viewRows } = await load('../src/twoviews.tsx');
 
 const el = (id, kind, more = {}) => ({ id, name: id, kind, part: '', env: '', fqdns: [], ips: [], deps: [], meta: {}, ...more });
 const tree = {

@@ -1,5 +1,6 @@
 // The demo answers in the browser. These run the real shim with a pretend window, as it opens from a server, from a
 // folder on Linux or macOS, and from a folder on Windows, where /api/state becomes file:///C:/api/state.
+import { load } from './load.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -17,7 +18,7 @@ async function open(href) {
   };
   globalThis.IT_FACTORY_DEMO = { user: rec, admin: rec };
   globalThis.document = { readyState: 'complete', body: { append() {}, appendChild() {} }, createElement: element, getElementById: () => null, addEventListener() {} };
-  await import('../src/demo-shim.js?open=' + n++);
+  await load('../src/demo-shim.ts', n++);
   return { fetch: globalThis.fetch, network: () => network };
 }
 
