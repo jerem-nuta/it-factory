@@ -69,12 +69,15 @@ R=$("${CURL[@]}" -k -o /dev/null -w '%{http_code}' "https://$HOST:$HTTPS/api/sta
 R=$(echo | openssl s_client -connect "127.0.0.1:$HTTPS" -servername "$HOST" 2>/dev/null | openssl x509 -noout -enddate -checkend 1209600 2>/dev/null); [[ "$R" == *"will not expire"* ]] && say "the certificate is valid for more than 14 days" ok || say "the certificate is valid for more than 14 days" no "$R"
 DBC=$(docker compose ps -q db 2>/dev/null)
 if [ "$REPL" = primary ] && [ -n "$DBC" ]; then
-  PEER=$(cat /etc/it-factory/replication/peer 2>/dev/null)
-  echo "INFO    the database sends its changes to server B ($PEER): it is published for replication only, over TLS"
-  R=$(docker compose exec -T db psql -U itfactory -d itfactory -Atc "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'" 2>/dev/null)
-  [ "${R:-0}" -gt 0 ] && say "server B receives the changes" ok || say "server B receives the changes" no "no replica connected. See: sudo bash scripts/replica.sh status"
-  R=$(grep -cvE '^\s*(#|$)|^(local|host\s+all\s+all\s+127\.0\.0\.1/32\s+trust)|^host\s+all\s+itfactory\s|^hostssl\s+replication\s+replicator\s' /etc/it-factory/replication/pg_hba.conf 2>/dev/null)
-  [ "$R" = 0 ] && say "only IT Factory and server B may connect to the database" ok || say "only IT Factory and server B may connect to the database" no "check /etc/it-factory/replication/pg_hba.conf"
+  PEER=$(cat /etc/it-factory/replication/peer 2>/dev/null); ROS=$(awk '{print $1}' /etc/it-factory/replication/readonly 2>/dev/null | paste -sd' ')
+  echo "INFO    the database sends its changes to ${PEER:+server B ($PEER)}${PEER:+${ROS:+ and to }}${ROS:+the read-only server $ROS}: it is published for replication only, over TLS"
+  follows() { [ "$(docker compose exec -T db psql -U itfactory -d itfactory -Atc "SELECT count(*) > 0 FROM pg_stat_replication WHERE state = 'streaming' AND $1" 2>/dev/null)" = t ]; }
+  if [ -n "$PEER" ]; then follows "client_addr = '$PEER'" && say "server B receives the changes" ok || say "server B receives the changes" no "it is not connected. See: sudo bash scripts/replica.sh status"; fi
+  for N in $ROS; do   # 2.5e: each read-only server by its name
+    follows "usename = 'ro_${N//-/_}'" && say "the read-only server $N receives the changes" ok || say "the read-only server $N receives the changes" no "it is not connected. On it: cd /opt/it-factory && sudo bash scripts/check.sh"
+  done
+  R=$(grep -cvE '^\s*(#|$)|^(local|host\s+all\s+all\s+127\.0\.0\.1/32\s+trust)|^host\s+all\s+itfactory\s|^hostssl\s+replication\s+(replicator|ro_[a-z0-9_]+)\s' /etc/it-factory/replication/pg_hba.conf 2>/dev/null)
+  [ "$R" = 0 ] && say "only IT Factory and its other servers may connect to the database" ok || say "only IT Factory and its other servers may connect to the database" no "check /etc/it-factory/replication/pg_hba.conf"
   DBC=""   # the checks of an internal-only database do not apply here
 elif [[ ",$(get COMPOSE_PROFILES)," != *,ha3,* ]]; then   # three servers: see their own checks below
   R=$(docker compose port db 5432 2>/dev/null); [ -z "$R" ] || [ "$R" = ":0" ] && say "the database is not reachable from the network" ok || say "the database is not reachable from the network" no "$R"
