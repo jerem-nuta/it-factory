@@ -79,8 +79,12 @@ bash scripts/setup.sh "$NAME" ${VIP:+"$VIP"}
 docker compose up -d --build
 ready
 
-FROM=$(ask REBUILD_FROM "From the last export, or from Restore to any minute (the last second, when it was on)? Type export or minute" "export")
-[[ "$FROM" =~ ^(export|minute)$ ]] || die "Type export or minute."
+for _ in 1 2 3; do
+  FROM=$(ask REBUILD_FROM "From the last export, or from Restore to any minute (the last second, when it was on)? Type export or minute" "export")
+  [[ "$FROM" =~ ^(export|minute)$ ]] && break
+  echo "It is one of the two words: export or minute." >&2
+done
+[[ "$FROM" =~ ^(export|minute)$ ]] || die "Type export or minute. Run rebuild.sh again: it keeps what is done."
 if [ "$FROM" = minute ]; then
   say "4. The last second kept by Restore to any minute"
   bash scripts/pitr.sh recover

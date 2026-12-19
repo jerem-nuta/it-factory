@@ -43,7 +43,7 @@ def setup(tmp_path):
     (tmp_path / "ca.pem").write_text("-----BEGIN CERTIFICATE-----\nMIIBca\n-----END CERTIFICATE-----\n")
     env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"), "ITFACTORY_ETC": str(etc), "REBUILD_ANY_USER": "1",
            "REBUILD_NAME": "it-factory.emeagso2026.local", "REBUILD_VIP": "10.68.40.70", "REBUILD_S3_ENDPOINT": "https://objects.emeagso2026.local",
-           "REBUILD_S3_BUCKET": "it-factory-exports", "REBUILD_S3_PREFIX": "it-factory/", "REBUILD_S3_ACCESS": "AK123", "REBUILD_S3_CA": str(tmp_path / "ca.pem")}
+           "REBUILD_S3_BUCKET": "it-factory-exports", "REBUILD_S3_PREFIX": "it-factory/", "REBUILD_S3_ACCESS": "AK123", "REBUILD_S3_CA": str(tmp_path / "ca.pem"), "REBUILD_FROM": "export"}
     return app, etc, env
 
 
@@ -67,6 +67,22 @@ def test_a_new_vm_from_the_last_export(tmp_path):
     assert "Export-Password-1" not in "".join(x for x in log.splitlines() if x.startswith("ARGS")) + r.stdout + r.stderr
     assert "ARGS compose exec -T app rm -f /tmp/it-factory-export /tmp/s3-ca.pem" in log and "ARGS compose restart app" in log
     assert "IT Factory runs again here with it-factory/it-factory-2026-12-15.it-factory." in r.stdout and KEY not in r.stdout + r.stderr
+
+
+def test_from_the_last_export_or_from_the_last_second(tmp_path):
+    """2.5f: it asks, and Enter is the export. minute: the last second of Restore to any minute (scripts/pitr.sh recover)."""
+    for said, asks, from_export in (("\n", 1, True), ("exports\nexport\n", 2, True), ("minute\n", 1, False)):
+        d = tmp_path / said.strip().replace("\n", "-") if said.strip() else tmp_path / "enter"
+        d.mkdir()
+        app, _, env = setup(d)
+        del env["REBUILD_FROM"]
+        (app / "scripts" / "pitr.sh").write_text('echo "PITR $*" >> "$LOG"\n')
+        r = rebuild(app, env, f"{KEY}\n\n{said}S3-Secret-Key-77\n\nExport-Password-1\n")
+        log = (d / "log").read_text()
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert r.stderr.count("It is one of the two words") == asks - 1
+        assert ("s3-get" in log) is from_export and ("PITR recover" in log) is not from_export
+        assert ("as it was at that second" in r.stdout) is not from_export
 
 
 def test_it_writes_nothing_when_the_key_is_not_one(tmp_path):
