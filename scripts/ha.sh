@@ -995,6 +995,8 @@ postgresql:
   bin_dir: $PGBIN
   pgpass: $PGRUN/pgpass
   use_unix_socket: true
+  basebackup:
+    - checkpoint: fast   # 2.5e: a new replica is copied at once, not after the next checkpoint (minutes, while IT Factory is stopped)
   authentication:
     superuser:
       username: postgres

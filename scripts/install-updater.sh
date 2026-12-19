@@ -81,7 +81,8 @@ EOF
 systemctl daemon-reload
 systemctl enable --now it-factory-updater.path it-factory-logs.path
 /usr/bin/python3 /usr/local/sbin/it-factory-updater
-docker compose up -d >/dev/null   # gives IT Factory the shared folder, if it did not have it yet
+# IT Factory gets the shared folder, if it did not have it yet. 2.5e: only where it runs: a new server that waits for its database must not start one of its own
+if [ -n "$(docker compose ps -q app 2>/dev/null)" ]; then docker compose up -d >/dev/null; fi
 if [ ! -s /etc/it-factory/update-signers ]; then
   echo "Installed, but no key may sign updates yet. Add yours in /etc/it-factory/update-signers (see DEPLOYMENT.md), then run this again."
   exit 1

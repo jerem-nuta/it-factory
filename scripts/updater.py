@@ -227,8 +227,8 @@ def follow(p: subprocess.Popen, st: dict, path: str) -> None:
     said = time.time()
     for raw in p.stdout:
         line = raw.rstrip()[:300]
-        if line.startswith("STEPS "):
-            st["steps"] = [{"label": x[:200], "state": ""} for x in line[6:].split("|")][:20]
+        if line.startswith("STEPS "):  # 2.5e: the whole line: eleven steps are longer than 300 characters
+            st["steps"] = [{"label": x[:200], "state": ""} for x in raw.rstrip()[6:4000].split("|")][:20]
         elif (m := STEP.match(line)) and st["steps"]:
             n = min(int(m.group(1)), len(st["steps"])) - 1
             for i, s in enumerate(st["steps"]):

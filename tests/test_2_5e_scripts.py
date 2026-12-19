@@ -60,6 +60,8 @@ def _primary(tmp_path, promote: str, follows: str):
     """Make itf-2 the primary, with two servers: docker and the other server stand in, and say what they were asked."""
     from test_2_3b_ha3 import sh
     (tmp_path / ".env").write_text("ITFACTORY_VIP=10.0.0.10\nDB_PASSWORD=x\n")
+    (tmp_path / "ssh").mkdir(exist_ok=True)
+    (tmp_path / "ssh" / "known_hosts").write_text("10.0.0.12 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHostKeyOfItf2\n")
     (tmp_path / "bin").mkdir(exist_ok=True)
     (tmp_path / "bin" / "docker").write_text(f'#!/bin/sh\necho "docker $*" >> "{tmp_path}/calls"\ncase "$*" in *pg_stat_replication*) echo 0;; esac\n')
     (tmp_path / "bin" / "docker").chmod(0o755)

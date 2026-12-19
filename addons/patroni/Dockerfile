@@ -18,9 +18,10 @@ LABEL org.opencontainers.image.title="IT Factory: PostgreSQL with Patroni, and e
 COPY --from=patroni /usr/local /usr/local
 COPY --from=patroni /opt/patroni /opt/patroni
 COPY --from=etcd /usr/local/bin/etcd /usr/local/bin/etcdctl /usr/local/bin/
-# Checked here rather than at a failover: every part of Patroni that runs loads, and etcd starts.
+# Checked here rather than at a failover: every part of Patroni that runs loads, and etcd starts. patroni.postgresql comes first: the
+# other way round, Patroni 4.1 goes in a circle and does not load (corrected in 2.5e: this image was never built before).
 RUN ldconfig \
- && /opt/patroni/bin/python -c "import ssl, json, psycopg, yaml, patroni.ha, patroni.api, patroni.dcs.etcd3, patroni.postgresql" \
+ && /opt/patroni/bin/python -c "import ssl, json, psycopg, yaml, patroni.postgresql, patroni.ha, patroni.api, patroni.dcs.etcd3" \
  && /opt/patroni/bin/patroni --version && etcd --version > /dev/null \
  && install -d -m 700 -o postgres -g postgres /var/lib/etcd
 ENV PATH=/opt/patroni/bin:$PATH
