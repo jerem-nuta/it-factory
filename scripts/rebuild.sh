@@ -4,9 +4,9 @@
 # and the code in /opt/it-factory (git clone). Docker is installed on the second disk if it is not there yet. Then:
 #   cd /opt/it-factory && sudo bash scripts/rebuild.sh
 # It asks for the name and the moving address of IT Factory, the master key, the vault key (2.4b, when the vault had its
-# own; Enter when not), the bucket and its keys, then the export
-# password when it restores. Only the master key is written down, in its own file, root and IT Factory only; the secret
-# key of the bucket and the export password go to IT Factory on standard input or its terminal, never on a command line.
+# own; Enter when not), the bucket and its keys, then the export password. Only the master key is written down, in its own
+# file, root and IT Factory only; the secret key of the bucket and the export password go to IT Factory on standard input,
+# never on a command line.
 # Unattended answers (the tests): REBUILD_NAME, REBUILD_VIP, REBUILD_S3_ENDPOINT, REBUILD_S3_BUCKET, REBUILD_S3_PREFIX,
 # REBUILD_S3_ACCESS, REBUILD_S3_CA (a file), REBUILD_EXPORT, REBUILD_DOCKER, REBUILD_REPLACE; the secrets are always asked.
 set -euo pipefail
@@ -21,7 +21,7 @@ ask() {  # VARIABLE QUESTION [DEFAULT]: the variable already set (unattended), o
   if [ -z "$v" ]; then read -rp "$2${3:+ [$3]}: " v; v=${v:-${3:-}}; fi
   printf '%s' "$v"
 }
-secret() { local v; read -rsp "$1: " v; echo >&2; printf '%s' "$v"; }   # never shown, never kept
+secret() { local v; read -rsp "$1: " v || [ -n "$v" ]; echo >&2; printf '%s' "$v"; }   # never shown, never kept
 
 [ "$(id -u)" = 0 ] || [ -n "${REBUILD_ANY_USER:-}" ] || die "Run it with sudo."
 if [ ! -f docker-compose.yml ] || [ ! -f .env.example ]; then die "Run it in the folder of IT Factory's code (/opt/it-factory)."; fi
@@ -106,12 +106,16 @@ with db.connect().connect() as c: print("new" if dbmove.untouched(c) else "conte
   ANSWER=$(ask REBUILD_REPLACE "This IT Factory has content already. Type replace to replace all of it with $PICK")
   [ "$ANSWER" = replace ] || { docker compose exec -T app rm -f "$EXPORT" /tmp/s3-ca.pem; die "Nothing was replaced."; }
 fi
-echo "IT Factory asks for the export password (it is not shown):"
-if ! docker compose exec app python -m itfactory restore "$EXPORT" --replace; then
-  docker compose exec -T app rm -f "$EXPORT" /tmp/s3-ca.pem
-  die "The export was not restored (a wrong export password says so). Run rebuild.sh again: what is done is kept."
-fi
+DONE=""
+for _ in 1 2 3; do  # a wrong password is asked again; anything else is said once
+  # shellcheck disable=SC2016  # for the shell in the container
+  if SAID=$(secret "The export password (the one of Maintenance, Replication)" | docker compose exec -T app sh -c \
+      'IFS= read -r BACKUP_PASSWORD; export BACKUP_PASSWORD; exec python -m itfactory restore "$@"' sh "$EXPORT" --replace 2>&1); then DONE=yes; fi
+  echo "$SAID"
+  if [ -n "$DONE" ] || [[ "$SAID" != *"Wrong backup password"* ]]; then break; fi
+done
 docker compose exec -T app rm -f "$EXPORT" /tmp/s3-ca.pem
+[ -n "$DONE" ] || die "The export was not restored. Run rebuild.sh again: what is done is kept."
 S3_SECRET=""
 docker compose restart app > /dev/null
 

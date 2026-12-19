@@ -2414,7 +2414,9 @@ In every design the **master key** of server A is needed to open the data: copy 
 
 Each export is the backup file of the **Database** page: locked with the export password, and every secret inside still encrypted with the master key. Nobody opens it with only one of the two. Keep the export password in your password manager or safe, **not** next to the master key. With two app servers, only one of them sends each export.
 
-**Restore an export** on a server with the same master key (a new one: Part 1 up to step 5, with the old key as in Migration 2):
+**A lost server:** `scripts/rebuild.sh` does all of it, on a new VM: [6.7](#67-one-server-a-new-vm-from-the-last-export).
+
+**Restore an export by hand** on a server with the same master key (a new one: Part 1 up to step 5, with the old key as in Migration 2), at the same version of IT Factory or, from 2.5e, at a newer one:
 
 ```bash
 cd /opt/it-factory
@@ -2566,15 +2568,16 @@ One upload, on the page of the server that holds the moving address: that server
 
 ## 6.7 One server: a new VM from the last export
 
-The export to S3 must run ([5.1](#51-encrypted-export-to-s3)). When the server is lost, make a VM like it with the same address, copy the code to it as in [step 3](#step-3-copy-the-code-to-the-server), at the version the lost server ran, then:
+The export to S3 must run ([5.1](#51-encrypted-export-to-s3)). When the server is lost, make a VM like it with the same address, copy the newest code to it as in [step 3](#step-3-copy-the-code-to-the-server), then:
 
 ```bash
 cd /opt/it-factory
-sudo git checkout v2.3b
 sudo bash scripts/rebuild.sh
 ```
 
-It asks: whether to install Docker, the name and the moving address, the master key (hidden), the S3 endpoint, bucket, folder and access key, the CA file of Objects, and the secret key (hidden). It takes the newest export, asks its password, restores it (a server that already has content asks you to type `replace`), starts IT Factory and runs `check.sh`. Everyone signs in again.
+It asks: whether to install Docker, the name and the moving address, the master key (hidden), the S3 endpoint, bucket, folder and access key, the CA file of Objects, and the secret key (hidden). It takes the newest export, asks its password, restores it (an IT Factory that somebody used already asks you to type `replace`), starts IT Factory and runs `check.sh`. Everyone signs in again.
+
+From 2.5e the code can be newer than the one the lost server ran: an export made by any version since 2.2 is restored, then brought up to this version, as an update does. The other way round, an export of a newer version is refused, with the version to install first. Before 2.5e both had to be the same version.
 
 ## 6.8 Every server on your own PostgreSQL
 

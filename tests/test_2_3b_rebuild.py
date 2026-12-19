@@ -22,7 +22,8 @@ case "$*" in
      echo "2026-12-15T02:00:00Z        1300  it-factory/it-factory-2026-12-15.it-factory";;
   *"sh -c "*s3-get*) cat > /dev/null; echo "Saved in /tmp/it-factory-export, 1300 bytes.";;
   *"python -c"*) echo "${CONTENT:-new}";;
-  "compose exec app python -m itfactory restore /tmp/it-factory-export --replace") echo "Restored: 120 rows in 40 tables.";;
+  *"sh -c "*"sh /tmp/it-factory-export --replace") W=$(cat); echo "PASSWORD $W" >> "$LOG"; [ "$W" = Export-Password-1 ] || { echo "${SAYS:-Wrong backup password.}" >&2; exit 1; }
+     echo "Restored: 120 rows in 40 tables.";;
 esac
 exit 0
 """
@@ -52,7 +53,7 @@ def rebuild(app, env, stdin):
 
 def test_a_new_vm_from_the_last_export(tmp_path):
     app, etc, env = setup(tmp_path)
-    r = rebuild(app, env, f"{KEY}\n\nS3-Secret-Key-77\n\n")  # the master key, Enter (no vault key), the secret key, Enter for the newest export
+    r = rebuild(app, env, f"{KEY}\n\nS3-Secret-Key-77\n\nExport-Password-1\n")  # the master key, Enter (no vault key), the secret key, Enter for the newest export, its password
     assert r.returncode == 0, r.stdout + r.stderr
     assert not (etc / "vault").exists() and "No vault key" in r.stdout
     assert (etc / "master.key").read_text() == KEY + "\n" and oct((etc / "master.key").stat().st_mode)[-3:] == "600"
@@ -62,7 +63,8 @@ def test_a_new_vm_from_the_last_export(tmp_path):
     assert "STDIN S3-Secret-Key-77|-----BEGIN CERTIFICATE-----|MIIBca|-----END CERTIFICATE-----|" in log  # on standard input
     assert "-e S3_ENDPOINT=https://objects.emeagso2026.local -e S3_BUCKET=it-factory-exports -e S3_PREFIX=it-factory/ -e S3_ACCESS_KEY=AK123 app sh -c" in log
     assert "sh s3-get it-factory/it-factory-2026-12-15.it-factory /tmp/it-factory-export" in log  # the newest
-    assert "ARGS compose exec app python -m itfactory restore /tmp/it-factory-export --replace" in log  # its terminal asks the export password
+    assert "PASSWORD Export-Password-1" in log and "Restored: 120 rows" in r.stdout  # 2.5e: on standard input too, never shown
+    assert "Export-Password-1" not in "".join(x for x in log.splitlines() if x.startswith("ARGS")) + r.stdout + r.stderr
     assert "ARGS compose exec -T app rm -f /tmp/it-factory-export /tmp/s3-ca.pem" in log and "ARGS compose restart app" in log
     assert "IT Factory runs again here with it-factory/it-factory-2026-12-15.it-factory." in r.stdout and KEY not in r.stdout + r.stderr
 
@@ -78,10 +80,25 @@ def test_it_replaces_content_only_when_told(tmp_path):
     app, etc, env = setup(tmp_path)
     r = rebuild(app, {**env, "CONTENT": "content"}, f"{KEY}\n\nS3-Secret-Key-77\n\nno\n")
     assert r.returncode == 1 and "Nothing was replaced." in r.stderr
-    assert "restore /tmp/it-factory-export" not in (tmp_path / "log").read_text()
-    r = rebuild(app, {**env, "CONTENT": "content", "REBUILD_REPLACE": "replace"}, "\nS3-Secret-Key-77\n\n")  # the key is kept now
+    assert "\nPASSWORD " not in (tmp_path / "log").read_text()
+    r = rebuild(app, {**env, "CONTENT": "content", "REBUILD_REPLACE": "replace"}, "\nS3-Secret-Key-77\n\nExport-Password-1\n")  # the key is kept now
     assert r.returncode == 0, r.stderr
-    assert "Kept:" in r.stdout and "restore /tmp/it-factory-export --replace" in (tmp_path / "log").read_text()
+    assert "Kept:" in r.stdout and "PASSWORD Export-Password-1" in (tmp_path / "log").read_text()
+
+
+def test_a_wrong_export_password_is_asked_again(tmp_path):
+    """2.5e: three times; anything else is said once, and the file never stays in the container."""
+    app, etc, env = setup(tmp_path)
+    r = rebuild(app, env, f"{KEY}\n\nS3-Secret-Key-77\n\nwrong\nExport-Password-1\n")
+    assert r.returncode == 0 and r.stdout.count("Wrong backup password.") == 1 and "Restored: 120 rows" in r.stdout, r.stdout + r.stderr
+    (tmp_path / "log").unlink()
+    r = rebuild(app, env, "\nS3-Secret-Key-77\n\na\nb\nc\nExport-Password-1\n")
+    log = (tmp_path / "log").read_text()
+    assert r.returncode == 1 and "The export was not restored." in r.stderr and log.count("\nPASSWORD ") == 3
+    assert "ARGS compose exec -T app rm -f /tmp/it-factory-export /tmp/s3-ca.pem" in log and "restart app" not in log
+    (tmp_path / "log").unlink()
+    r = rebuild(app, {**env, "SAYS": "This backup was made with another master key."}, "\nS3-Secret-Key-77\n\na\nb\n")
+    assert r.returncode == 1 and (tmp_path / "log").read_text().count("\nPASSWORD ") == 1 and "another master key" in r.stdout
 
 
 def test_docker_is_installed_on_the_second_disk_only_when_told(tmp_path):
@@ -93,7 +110,7 @@ def test_docker_is_installed_on_the_second_disk_only_when_told(tmp_path):
     r = rebuild(app, env, "no\n")
     assert r.returncode == 1 and "Nothing was done." in r.stderr and not (etc / "master.key").exists()
     assert not (tmp_path / "log").exists()  # not asked to: no disk formatted
-    r = rebuild(app, {**env, "REBUILD_DOCKER": "yes"}, f"{KEY}\n\nS3-Secret-Key-77\n\n")
+    r = rebuild(app, {**env, "REBUILD_DOCKER": "yes"}, f"{KEY}\n\nS3-Secret-Key-77\n\nExport-Password-1\n")
     assert r.returncode == 0, r.stderr
     log = (tmp_path / "log").read_text().splitlines()
     assert log[0] == "HA remote-docker" and log[1].startswith("SETUP it-factory.emeagso2026.local")  # Docker first, then the rest
@@ -105,7 +122,7 @@ def test_the_vault_key_too_when_the_vault_had_its_own(tmp_path):
     vk = base64.b64encode(bytes(range(32))).decode()
     r = rebuild(app, env, f"{KEY}\nnot a vault key\n")
     assert r.returncode == 1 and "This is not a vault key" in r.stderr and not (etc / "vault" / "vault.key").exists()
-    r = rebuild(app, env, f"{vk}\nS3-Secret-Key-77\n\n")  # the master key is kept now
+    r = rebuild(app, env, f"{vk}\nS3-Secret-Key-77\n\nExport-Password-1\n")  # the master key is kept now
     assert r.returncode == 0, r.stdout + r.stderr
     assert (etc / "vault" / "vault.key").read_text() == vk + "\n" and oct((etc / "vault" / "vault.key").stat().st_mode)[-3:] == "400"
     assert vk not in r.stdout + r.stderr
