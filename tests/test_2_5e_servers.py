@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 import pytest
+from front import src
 from conftest import sql
 from test_2_3b_ha3 import sh
 
@@ -166,7 +167,7 @@ def test_a_server_that_did_not_finish_joining_starts_again(maint, tmp_path, monk
     r = maint.post("/api/ha/servers", json={**body, "name": "itf-9", "ip": "10.0.0.19"})
     assert r.status_code == 409 and r.json()["error"] == "itf-2 did not finish joining. Remove it first, then add a server."
     assert maint.post("/api/ha/servers", json=body).status_code == 200
-    assert "canRemove: !x.alone && x.role !== 'primary' &&" in (HERE / "frontend" / "src" / "app.js").read_text()
+    assert "canRemove: !x.alone && x.role !== 'primary' &&" in src("pages/Deployment")
     text = (HERE / "scripts" / "ha.sh").read_text()
     part = text[text.index("\nadd() {"):text.index("\napp_cert() {")]
     assert part.index('== *" joining" ]]; then hajson drop "$name"') < part.index('[ "$(hajson count)" -lt 2 ]')

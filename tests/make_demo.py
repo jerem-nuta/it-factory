@@ -790,7 +790,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
 def _looks(admin, ids: dict) -> tuple[dict, list]:
     """What each operation would write, for the choices a visitor of the demo makes: {operation: {key of its choices: answer}}; and all there is to delete.
 
-    The keys are those of lookKey in frontend/src/demo-shim.js; the first one is the example shown for any other choice.
+    The keys are those of lookKey in frontend/src/demo-shim.ts; the first one is the example shown for any other choice.
     """
     from itertools import combinations, product
 

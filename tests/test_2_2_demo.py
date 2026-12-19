@@ -4,6 +4,7 @@ An admin may replay both views (admin and user), anyone else the user view only.
 and the demo page sends nothing to the API but its one reading of /api/demo.
 """
 
+from front import src
 import json
 import pathlib
 import re
@@ -48,16 +49,14 @@ def test_the_recordings_are_complete_and_hold_no_secret():
 
 
 def test_every_menu_offers_the_demo_except_inside_it():
-    pages = [p for p in (ROOT / "frontend" / "pages").glob("*.html") if ">Sign out</a>" in p.read_text()]
-    assert len(pages) > 40
-    for p in pages:
-        assert '<sc-if value="{{ demoMenu }}"><a href="/demo" onClick="{{ openDemo }}"' in p.read_text(), p.name
-    app = (ROOT / "frontend" / "src" / "app.js").read_text()
-    assert "demoMenu: !DEMO" in app and "window.open('/demo#Main', 'it-factory-demo', 'popup" in app
+    # 2.5g: one shell draws the menu of every page, so each one has the entry; the demo itself has none
+    shell = src("app/Shell")
+    assert "{v.demoMenu ? (" in shell and '<a href="/demo" onClick={v.openDemo}' in shell
+    assert "demoMenu: !DEMO" in src("core/page") and "window.open('/demo#Main', 'it-factory-demo', 'popup" in src("core/state")
 
 
 def test_the_demo_answers_changes_in_the_browser():
-    shim = (ROOT / "frontend" / "src" / "demo-shim.js").read_text()
+    shim = src("demo-shim")
     # the only call that goes to the server is the reading of the recordings
     assert shim.count("real(") == 2 and "real('/api/demo'" in shim and "return real(input, o)" in shim
     assert "(FILE ? url.protocol !== 'file:' : url.origin !== location.origin) || path.startsWith('/static/')" in shim
