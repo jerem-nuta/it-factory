@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from .. import itops, itopsask, itopsclean, itopsnet, itopsplan, itopsvc, prism, tasks
+from .. import cleanask, itops, itopsask, itopsclean, itopsnet, itopsplan, itopsvc, prism, tasks
 from ..core import Ctx, Stop, admin
 from ..tables import Element, PrismChange
 
@@ -234,3 +234,29 @@ def read(c: Ctx = Depends(admin)):
     c.s.commit()
     prism.launch(todo)
     return _all(c, reading=len(todo))
+
+
+# ---------- 2.5g: Clean up by owner, each owner confirms first
+
+
+class CleanAskIn(BaseModel):
+    """The rows of Clean up to ask their owners about."""
+
+    model_config = ConfigDict(extra="forbid")
+    keys: list[str] = Field(min_length=1, max_length=300)
+
+
+@router.post("/unused/ask")
+def unused_ask(body: CleanAskIn, c: Ctx = Depends(admin)):
+    """2.5g: one question to each owner of the rows ticked, with only their own items: POST /api/itops/unused/ask. Admins only."""
+    got = cleanask.ask(c, itopsclean.unused(c)["rows"], body.keys)
+    c.s.commit()
+    return got
+
+
+@router.post("/unused/asks/{ask_id}/remind")
+def unused_remind(ask_id: str, c: Ctx = Depends(admin)):
+    """2.5g: remind an owner who has not answered. Admins only."""
+    got = cleanask.remind(c, ask_id)
+    c.s.commit()
+    return got

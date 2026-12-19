@@ -21,7 +21,7 @@ import ipaddress
 
 from sqlalchemy import select
 
-from . import approval, cleanowners, dr, itops, itopsplan, itopsvc, prism, security, vcenter
+from . import approval, cleanask, cleanowners, dr, itops, itopsplan, itopsvc, prism, security, vcenter
 from .core import Ctx, Stop, get_setting
 from .dr import n_of
 from .itopsplan import WHAT, Lab, Plan, finds, some, words
@@ -153,9 +153,11 @@ def unused(c: Ctx) -> dict:
     idle = [x.id for x in lab.subnets if read and not x.free and x.id not in taken and x.vlan not in busy_vlans and bisect.bisect_left(ips, x.lo) == bisect.bisect_right(ips, x.hi)]
     order = ["subnet", "container", "vg", *[k for k in WHAT if k not in ("subnet", "container")]]
     rows.sort(key=lambda r: (order.index(r["what"]), r["name"].lower(), r["on"].lower()))
-    own = cleanowners.Owners(lab)  # 2.5g: Clean up by owner
+    own, said = cleanowners.Owners(lab), cleanask.states(c)  # 2.5g: Clean up by owner, each owner confirms first
     for r in rows:
         r["owner"] = own.of(r)
+        r["ask"] = said.get(cleanask.key(r))
+        r["mayNot"] = cleanask.may_delete(r, r["ask"])
     return {"rows": rows, "n": {k: sum(1 for r in rows if r["what"] == k) for k in order}, "most": MOST, "nets": idle, "unsure": unsure,
             "read": [{"pc": pc.name, "at": ((pc.meta or {}).get("prism") or {}).get("at", "")} for pc in sorted(lab.pcs.values(), key=lambda x: x.name)]}
 
@@ -262,6 +264,7 @@ def clean(c: Ctx, body: dict) -> Plan:
     if len(items) + len(nets) > MOST:
         raise Stop(400, f"{MOST} at a time: untick some, and delete them after.")
     one, names, where, fine, out = len(items) + len(nets) == 1, [], [], 0, 0
+    listed = {cleanask.key(r): r for r in unused(c)["rows"]} if items else {}  # 2.5g: what each owner said
     fns = {"subnet": itopsplan._del_subnet, "container": itopsplan._del_box, "policy": itopsplan._del_policy, "protect": itopsplan._del_protect, "plan": itopsplan._del_plan,
            "category": itopsplan._del_category, "vg": itopsplan._del_vg, "group": _del_group}
     for it in items:
@@ -270,6 +273,13 @@ def clean(c: Ctx, body: dict) -> Plan:
             pc = next((e for e in lab.w.els.values() if e.id == str(it.get("pc")) and e.kind == "vCenter"), None)
         if pc is None or fn is None:
             raise Stop(400, "Choose what to delete.")
+        r = listed.get(f"{it.get('what')}|{it.get('pc')}|{it.get('id')}")
+        if r is not None and r["mayNot"]:
+            (p.bad if one else p.warn)(f"Left out, the {KIND[it['what']]} {r['name']} on {r['on']}: {r['mayNot']}.")
+            out += 1
+            continue
+        if r is not None and (r.get("ask") or {}).get("st") == "late":
+            p.warn(f"The {KIND[it['what']]} {r['name']}: {r['owner']['name']} did not answer {r['ask']['num']} by {r['ask']['due']}. It goes with your reason.")
         q = Plan(lab, "delete")
         try:
             name, on = fn(q, lab, pc, str(it.get("id") or ""))

@@ -10,6 +10,7 @@ OPEN = {"GET /api/public", "POST /api/login", "POST /api/login/code", "POST /api
         # 2.4b: a read-only server asks and reports, signed with its identity key; its locked page, and the key shares typed there
         "POST /api/readonly/ask", "POST /api/readonly/status", "GET /api/readonly/here", "POST /api/readonly/here/share"}
 USERS = {
+    "GET /api/cleanup/asks", "GET /api/cleanup/asks/{ask_id}", "PUT /api/cleanup/asks/{ask_id}",  # 2.5g: the owners answer Clean up
     "GET /api/state", "PUT /api/emergency", "POST /api/accounts/{account_id}/reveal", "POST /api/accounts/{account_id}/key", "POST /api/secrets",
     "POST /api/secrets/{secret_id}/reveal", "DELETE /api/secrets/{secret_id}", "POST /api/requests", "POST /api/requests/{request_id}/csr",
     "POST /api/requests/{request_id}/key", "GET /api/certs/{cert_id}/files/{part}", "PUT /api/subnets/{subnet_id}", "PUT /api/subnets/{subnet_id}/ips",

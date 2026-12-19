@@ -1144,3 +1144,27 @@ class CloudAccount(Base):
 CONTENT += [CloudAccount, ReadonlyServer]  # 2.4c; ReadonlyServer (2.4b) moves with the content too
 TEMPORARY += [ReadonlyAsk]  # 2.4b: an ask lives a few minutes
 
+
+
+class CleanupAsk(Base):
+    """2.5g, Clean up by owner (Jerem, 19 December 10:04 and 10:36): one question to one owner, a person or a team, about what nothing uses.
+
+    items: [{"key": "what|pc|id", "what", "pc", "id", "name", "on", "why", "answer": "" | "go" | "keep", "note", "by", "at"}].
+    An answer never deletes: an admin deletes after, in Clean up. Kept means not asked again for 90 days.
+    """
+    __tablename__ = "cleanup_ask"
+    id: Mapped[str] = Id()
+    num: Mapped[int] = mapped_column(Integer, unique=True)
+    owner: Mapped[str] = mapped_column(String(80), index=True)  # p:<person> or t:<team>
+    owner_name: Mapped[str] = mapped_column(Sealed("cleanup_ask.owner_name"), default="")
+    items: Mapped[list] = mapped_column(Json, default=list)
+    who: Mapped[str] = mapped_column(Name(), index=True)  # the admin who asked
+    who_name: Mapped[str] = mapped_column(Sealed("cleanup_ask.who_name"), default="")
+    st: Mapped[str] = mapped_column(String(6), default="open", index=True)  # open, closed
+    due: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    reminded: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    at: Mapped[dt.datetime] = When()
+    changed: Mapped[dt.datetime] = When()
+
+
+CONTENT += [CleanupAsk]
