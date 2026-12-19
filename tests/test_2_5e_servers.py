@@ -178,6 +178,17 @@ def test_a_task_of_the_server_that_stopped_ends_here(maint, tmp_path, monkeypatc
     assert dict(sql("SELECT id, state FROM task WHERE title = 'Make itf-2 the primary'")) == {JOB: "done", "a" * 16: "done", "b" * 16: "running"}
 
 
+def test_a_job_of_the_updater_goes_on_while_it_factory_restarts(maint):
+    """Add a server, Remove and Make it the primary restart IT Factory: at its start, what the updater still runs is not lost."""
+    assert tasks.RELAY == relay.KINDS
+    with db.session() as s:
+        for i, kind in enumerate(relay.KINDS):
+            s.add(Task(id=str(i) * 16, kind=kind, title="Runs in the updater", server=tasks.me(), state="running", args={}, started=now(), beat=now()))
+        s.commit()
+    tasks.sweep(mine=True)
+    assert {x for (x,) in sql("SELECT state FROM task WHERE title = 'Runs in the updater'")} == {"running"}
+
+
 # ---------- what the updater tells the page
 
 def updater(tmp_path, ha_sh, *args, request=None):

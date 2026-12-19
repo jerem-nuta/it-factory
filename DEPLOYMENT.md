@@ -2508,6 +2508,8 @@ Make sure first that server A is stopped or cut off for good: IT Factory must ne
 | 2. Two servers | A primary, and a streaming replica with its add-ons ready | Seconds at most | About 2 minutes: Make it the primary, or one command ([6.3](#63-add-one-server-way-2)) |
 | 3. Three servers | PostgreSQL 18 with Patroni and etcd on each, synchronous | None | About 30 seconds, by itself ([6.4](#64-add-two-servers-way-3)) |
 
+**Update to 2.5e or later before you add a server.** From 2.3b to 2.5d, **Add one server**, **Add two servers**, **Make it the primary** and `standby.sh failover` stopped before their end: they had been tried on stand-ins only. From 2.5e they are tried on real servers before each version (Docker, Compose, SSH, Keepalived, PostgreSQL, Patroni and etcd, in my workspace).
+
 The page asks the updater of the server that holds the moving address. Each action is one of a fixed list, its values checked by the updater and again by `scripts/ha.sh`; the page shows each step as it runs, **Running tasks** follows it on every page, and Activity records it. The same actions run in the shell: `sudo bash scripts/ha.sh` lists them.
 
 ## 6.1 Before you start
@@ -2525,6 +2527,8 @@ The page asks the updater of the server that holds the moving address. Each acti
 
 **Make the servers' key** (later: **Make a new key**). It is an ed25519 key, `it-factory-servers`. Its private part is kept sealed in the vault (**Show the private key**, written in Activity: keep a copy where the master key is kept) and root only on each IT Factory server, in `/etc/it-factory/ssh/`. When a server is added, the password of `sysadmin` is typed once, used to add the key with a sudo rule that allows only IT Factory's own script (`/usr/local/sbin/it-factory-ha`), and never kept. Once the key works, password sign-in over SSH is turned off there (`PasswordAuthentication no` in `/etc/ssh/sshd_config.d/00-it-factory.conf`, after `sshd -t`); nothing is turned off if the key fails. The console of the VM in Prism still takes the password.
 
+**The first server opens to the others in the same way** (2.5e), so that whichever server is the primary later can manage the others: the key opens its account `sysadmin`, for IT Factory's own script only. If it has no such account, IT Factory makes one, with no password. Its own password sign-in does not change. When the last other server is removed, this goes too.
+
 **Check every server** signs in to each server with the key and says what it finds.
 
 ## 6.3 Add one server (way 2)
@@ -2535,7 +2539,9 @@ The page asks the updater of the server that holds the moving address. Each acti
 
 The steps: the key; Docker; IT Factory with its master key and settings; the database streamed over TLS (a replica); the add-ons built and stopped, ready for a failover; the moving address joined as backup; the checks. Most of the time goes to Docker and the images.
 
-**When the primary is lost:** on the replica, `cd /opt/it-factory && sudo bash scripts/standby.sh failover` ([5.6](#56-failover-and-the-test-you-do-once)). While both answer, **Make it the primary** does a planned switch: IT Factory stops on the primary, the last change reaches the replica, it is promoted, the moving address moves, and the old primary becomes its replica.
+**When the primary is lost:** on the replica, `cd /opt/it-factory && sudo bash scripts/standby.sh failover` ([5.6](#56-failover-and-the-test-you-do-once)). While both answer, **Make it the primary** does a planned switch: IT Factory stops on the primary, the last change reaches the replica, it is promoted, the moving address moves, and the old primary becomes its replica. IT Factory does not answer for about 15 seconds, then for about 5 more when the old primary starts to follow. If the replica does not take over, IT Factory starts again where it was.
+
+**After a failover by hand**, the page says **Not seen now** for the old primary. When its VM is back, stop IT Factory on it at once (`cd /opt/it-factory && sudo docker compose down`): two servers must never take changes. Then **Remove** it ([6.5](#65-remove-a-server)) and add it again, as a new server.
 
 ## 6.4 Add two servers (way 3)
 
@@ -2552,7 +2558,7 @@ IT Factory builds the image `it-factory-patroni` on each server (PostgreSQL 18, 
 
 ## 6.5 Remove a server
 
-**Remove**, type its name, **Remove it**. Its VM and its files are kept; the key is taken off it. Not the primary (way 2), nor the server that holds the moving address or leads PostgreSQL (way 3): make another server the primary first. **After a site is lost:** remove its server first, then add one on another site.
+**Remove**, type its name, **Remove it**. Its VM and its files are kept; the key is taken off it. Password sign-in stays off there: to add it again, first on its console, `sudo rm -f /etc/ssh/sshd_config.d/00-it-factory.conf && sudo systemctl reload sshd`. Not the primary (way 2), nor the server that holds the moving address or leads PostgreSQL (way 3): make another server the primary first. **After a site is lost:** remove its server first, then add one on another site.
 
 ## 6.6 Updates with two or three servers
 

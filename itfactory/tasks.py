@@ -26,7 +26,9 @@ LEASE = dt.timedelta(minutes=3)  # a job not heard of for longer was left by a s
 BEAT = 20  # seconds: a job says it is alive at least this often
 WRITE = 2.0  # seconds: progress is written at most this often
 KEEP = dt.timedelta(days=7)
-RELAY = ("update", "addon")  # run by the updater of a server, outside the app: followed by itfactory/relay.py
+# run by the updater of a server, outside the app: followed by itfactory/relay.py, also after IT Factory restarts. 2.5e: ha and logs too, as in relay.KINDS
+# (adding a server restarts IT Factory, and its task was said lost, so that the page never heard of its end)
+RELAY = ("update", "addon", "ha", "logs")
 RELAY_LEASE = dt.timedelta(minutes=95)  # the updater stops a job after 80 minutes; an install restarts the app itself  # finished jobs kept for the panel and for the time left of the next ones
 LIVE = ("queued", "running")
 WORDS = {"scan": "Scan", "prism": "Prism reading", "automation": "Automation", "autotest": "Automation test", "deploy": "Cluster deployment",
