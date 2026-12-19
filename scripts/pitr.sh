@@ -113,13 +113,14 @@ EOF
   [[ ":$cur:" == *":$WAY:"* ]] || set_env COMPOSE_FILE "$cur:$WAY"
 }
 
-way_off() {  # [--force-recreate]: the relay goes, and the database starts again without it
+way_off() {  # [--force-recreate | leave]: the relay goes, and the database starts again without it (leave: it stops, this server is removed)
   if [[ ":$(get COMPOSE_FILE):" == *":$WAY:"* ]]; then
     docker compose --profile builtin-db rm -sf bucket > /dev/null 2>&1 || true
     set_env COMPOSE_FILE "$(tr ':' '\n' <<< "$(get COMPOSE_FILE)" | grep -vxF "$WAY" | paste -sd: -)"
   fi
   rm -f "$WAY"
-  [ "$(pg_mode)" != builtin ] || docker compose up -d "$@" db > /dev/null
+  if [ "${1:-}" = leave ]; then docker compose --profile builtin-db rm -sf db > /dev/null 2>&1 || true
+  elif [ "$(pg_mode)" = builtin ]; then docker compose up -d "$@" db > /dev/null; fi
   docker network rm it-factory_bucket > /dev/null 2>&1 || true
 }
 
@@ -480,12 +481,12 @@ op_off() {
   echo 'RESULT {"on": false}'
 }
 
-off_here() {  # the timer, the keys of the bucket, and (builtin standby) the two lines of archiving
+off_here() {  # [leave]: the timer, the keys of the bucket, and (builtin standby) the two lines of archiving
   timer_off
   if [ "$(pg_mode)" = builtin ] && [ "$(db_sql 'select pg_is_in_recovery()' 2> /dev/null)" = t ]; then
     docker compose exec -T -u postgres db sh -c 'sed -i "/^archive_mode\|^archive_command\|^archive_timeout/d" "$PGDATA/postgresql.auto.conf"'
   fi
-  [ ! -e "$WAY" ] || way_off
+  [ ! -e "$WAY" ] || way_off ${1:+"$1"}
   rm -f "$REPO" "$PBDIR/pgbackrest.conf"
   printf '{"on": false}\n' > "$STATUS"
   chmod 644 "$STATUS"
@@ -797,5 +798,6 @@ case "${1:-}" in
   remote-pitr-flush) need_root; do_flush ;;
   recover) shift; recover "$@" ;;
   remote-pitr-off) need_root; off_here ;;
+  remote-pitr-leave) need_root; off_here leave ;;
   *) echo "Usage: sudo bash scripts/pitr.sh status | backup full|diff | restore WHEN | keep | switch | drop | off | recover [WHEN] (the rest is for the page)" >&2; exit 2 ;;
 esac

@@ -442,6 +442,18 @@ def tasks_me() -> str:
     return tasks.me()
 
 
+def forget_server(a):
+    """2.5f: a server was removed on purpose: nothing says any more that it is not heard of. For scripts/ha.sh remove."""
+    from .core import get_setting, put_setting
+    db.connect()
+    with db.session() as s:
+        seen = get_setting(s, "copies")
+        left = {k: v for k, v in seen.items() if k.lower() != a.name.lower()}
+        if left != seen:
+            put_setting(s, "copies", left)
+            s.commit()
+
+
 def drill_marks(_):
     """2.5f: marks in the database until it is lost; then the number of the last one committed. For scripts/ha.sh drill."""
     from . import drill
@@ -496,6 +508,8 @@ def main():
     add("ha-status", ha_status, "used by scripts/check.sh: the checks of several servers on one database")
     add("version-check", version_check, "check that this version can open the database (exit 3 when the database is newer)")
     add("take-work", take_work, "2.5f: on a server that stepped aside, when the other one is lost for good: the work comes back here")
+    x = add("forget-server", forget_server, "2.5f: used by scripts/ha.sh remove: a server that was removed is not missing")
+    x.add_argument("name", help="its name")
     add("drill-marks", drill_marks, "2.5f: used by scripts/ha.sh drill: marks in the database until it is lost")
     x = add("drill-mark", drill_mark, "2.5f: used by scripts/ha.sh drill: the mark found where changes are taken now")
     x.add_argument("--wait", type=float, default=0, help="seconds to try again while the database does not answer")

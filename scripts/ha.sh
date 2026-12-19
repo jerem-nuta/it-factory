@@ -683,7 +683,7 @@ readonly_remove() {  # NAME: a read-only server leaves: its account and slot go 
   by=$(secret_maybe by)
   steps "Stops it, so that it holds no key" "Drops its account and its slot here" "Takes the servers' key off it" "Forgets it here"
   step 1 "Stops it, so that it holds no key"
-  if [ -n "$ip" ]; then on "$ip" remote-leave || echo "$ip did not answer: stop IT Factory on it when it comes back (sudo docker compose down)."; fi
+  if [ -n "$ip" ]; then on "$ip" remote-leave || echo "$ip did not answer. When it comes back, stop IT Factory on it: sudo bash /opt/it-factory/scripts/ha.sh remote-leave"; fi
   step 2 "Drops its account and its slot here"
   bash scripts/replica.sh readonly-off "$name"
   step 3 "Takes the servers' key off it"
@@ -810,12 +810,12 @@ remove() {  # NAME: a replica leaves; it keeps its files, its VM is not deleted
   steps "Leaves the moving address" "Stops the replication, drops its slot" "Takes the servers' key off it" "Checks this server"
   step 1 "Leaves the moving address"
   if [ "$(ha_mode)" = external ]; then   # 2.3b: on your PostgreSQL, the servers left keep sharing the moving address
-    on "$ip" remote-leave || echo "$ip did not answer: it is taken out here only. Stop IT Factory on it when it comes back (sudo docker compose down)."
+    on "$ip" remote-leave || echo "$ip did not answer: it is taken out here only. When it comes back, stop IT Factory on it: sudo bash /opt/it-factory/scripts/ha.sh remote-leave"
     hajson drop "$name"
     vip_all
   else
     HA_PEERS="" vip "$vip" > /dev/null
-    on "$ip" remote-leave || echo "$ip did not answer: it is taken out here only. Stop IT Factory on it when it comes back (sudo docker compose down)."
+    on "$ip" remote-leave || echo "$ip did not answer: it is taken out here only. When it comes back, stop IT Factory on it: sudo bash /opt/it-factory/scripts/ha.sh remote-leave"
   fi
   step 2 "Stops the replication, drops its slot"
   if [ "$(cat "$REPL/role" 2>/dev/null)" = primary ]; then REPLICA_YES=yes bash scripts/replica.sh off; fi
@@ -825,6 +825,8 @@ remove() {  # NAME: a replica leaves; it keeps its files, its VM is not deleted
   rm -f "$KNOWN.old"
   step 4 "Checks this server"
   hajson drop "$name"
+  up_ok 120 || true
+  forget "$name"
   if [ "$(hajson count)" -le 1 ]; then me_close; fi
   bash scripts/check.sh > /dev/null 2>&1 && echo "This server is fine." || echo "Look at: sudo bash scripts/check.sh"
   echo "RESULT {\"removed\": \"$name\"}"
@@ -892,6 +894,8 @@ follow() {  # NAME IP MINE VIP: NAME takes changes now; this server copies its d
 }
 
 # 2.5e: the page of a server reads what its updater last said: the servers, who holds the moving address. Said again when another server changed it
+forget() { docker compose exec -T app python -m itfactory forget-server "$1" > /dev/null 2>&1 || true; }   # NAME: removed on purpose, not missing (2.5f)
+
 tell_page() { python3 /opt/it-factory/scripts/updater.py --hello > /dev/null 2>&1 || true; }
 
 promoted() {  # 2.5e: standby.sh failover ends with it: the list says that this server takes changes, and that the one of before is not seen
@@ -1453,7 +1457,7 @@ remove_ha3() {  # NAME: a server leaves; the others go on. Its VM and its files 
   step 1 "Stops $name, which leaves the moving address"
   # 2.5e: all of it before the others change: IT Factory starts again on each of them, and the address went to the server that was leaving
   if on "$ip" remote-ha-stop; then on "$ip" remote-leave || true
-  else echo "$name did not answer: it is taken out here only. Stop IT Factory on it when it comes back (sudo docker compose down)."; fi
+  else echo "$name did not answer: it is taken out here only. When it comes back, stop IT Factory on it: sudo bash /opt/it-factory/scripts/ha.sh remote-leave"; fi
   step 2 "Takes it out of etcd"
   id=$(etcd_exec etcdctl member list 2> /dev/null | awk -F', ' -v n="$name" '$3 == n {print $1}')
   if [ -n "$id" ]; then etcd_exec etcdctl member remove "$id" > /dev/null || die "etcd did not let $name go: see sudo docker compose exec etcd etcdctl member list."; fi
@@ -1471,6 +1475,7 @@ remove_ha3() {  # NAME: a server leaves; the others go on. Its VM and its files 
   ssh-keygen -R "$ip" -f "$KNOWN" > /dev/null 2>&1 || true
   rm -f "$KNOWN.old"
   step 6 "Checks it"
+  forget "$name"
   if [ "$(hajson count)" -lt 3 ]; then echo "$(hajson count) servers left: etcd goes on only while every one of them answers. Add one soon, on another site."; fi
   echo "RESULT {\"removed\": \"$name\"}"
 }
@@ -2057,7 +2062,11 @@ r_park() {  # 2.5f: this server comes back behind the one that took its work: IT
 }
 r_leave() {
   systemctl disable -q --now keepalived 2> /dev/null || true
-  if [ -d /opt/it-factory ]; then (cd /opt/it-factory && docker compose down > /dev/null 2>&1 || true); fi
+  if [ -d /opt/it-factory ]; then
+    cd /opt/it-factory
+    if [ -s "$PITR_REPO" ]; then bash scripts/pitr.sh remote-pitr-leave > /dev/null 2>&1 || true; fi   # 2.5f: the keys of the bucket and the nightly backup go with it
+    docker compose down > /dev/null 2>&1 || true
+  fi
   echo "$(hostname -s) left IT Factory: its containers are stopped, its files kept."
 }
 

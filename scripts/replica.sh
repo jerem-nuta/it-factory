@@ -230,16 +230,33 @@ status() {
   esac
 }
 
+# Server B's place (its replication slot) goes: while it is there, PostgreSQL keeps every change for B, until the disk is full. Until 2.5e it stayed:
+# psql reads :'slot' on its standard input only, not in -c.
+free_b() {
+  for _ in 1 2 3 4 5; do
+    [ -n "$(sql -v slot="$SLOT" <<'SQL'
+SELECT 1 FROM pg_replication_slots WHERE slot_name = :'slot';
+SQL
+)" ] || return 0
+    sql -v slot="$SLOT" > /dev/null 2>&1 <<'SQL' || true
+SELECT pg_terminate_backend(active_pid) FROM pg_replication_slots WHERE slot_name = :'slot' AND active;
+SELECT pg_sleep(1);
+SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = :'slot' AND NOT active;
+SQL
+  done
+  echo "Server B's place is still in the database, which keeps changes for it. Take it out: sudo docker compose exec -T db psql -U itfactory -d itfactory -c \"SELECT pg_drop_replication_slot('$SLOT')\"" >&2
+}
+
 off() {
   [ "$(role)" = primary ] || die "Run it on server A."
   OK=${REPLICA_YES:-}
   [ -n "$OK" ] || read -rp "Stop sending changes to server B? Type yes: " OK
   [ "$OK" = yes ] || exit 1
-  sql -v slot="$SLOT" -c "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = :'slot' AND NOT active" >/dev/null || true
   if [ -s "$DIR/readonly" ]; then   # 2.4b: the read-only servers still stream: only server B goes
     rm -f "$DIR/peer"
     write_hba "$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' it-factory_database 2>/dev/null | awk '{print $1}')" ""
     sql -c "SELECT pg_reload_conf()" > /dev/null
+    free_b
     echo "Server B no longer gets the changes. The read-only servers still do."
     return 0
   fi
@@ -247,6 +264,7 @@ off() {
   rm -f "$OVR" "$DIR/role"
   docker compose up -d --force-recreate db
   wait_db
+  free_b
   docker compose up -d --force-recreate app
   echo "Replication stopped. The database of server A is again on its internal network only. Server B keeps its last copy."
 }

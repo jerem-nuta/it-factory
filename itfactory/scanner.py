@@ -360,9 +360,10 @@ def scheduler() -> None:
         except Exception:  # noqa: BLE001  the next start tries again
             log.exception("DNS servers and directories: not added in Environments")
         while True:
-            # jobs left by a server that stopped; scans and Prism readings; this copy is alive, S3 export; requests for this server's updater
+            # jobs left by a server that stopped; scans and Prism readings; this copy is alive, S3 export; requests for this server's updater; PostgreSQL
+            from . import pgcare
             from .routes.addons import sync_keep
-            for job in (tasks.sweep, tick, replication.tick, sync_keep):
+            for job in (tasks.sweep, tick, replication.tick, sync_keep, pgcare.tick):
                 try:
                     job()
                 except Exception:  # noqa: BLE001, S110  a database that is moving or down: try again in a minute

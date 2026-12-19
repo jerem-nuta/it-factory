@@ -116,6 +116,27 @@ def test_it_goes_with_restore_to_any_minute(box):
     assert "compose --profile builtin-db rm -sf bucket" in calls and "compose up -d db" in calls and "network rm it-factory_bucket" in calls
 
 
+def test_a_server_that_is_removed_keeps_no_key_of_the_bucket(box):
+    """On real servers (19 December) itf-2 kept the keys of the bucket, its relay and its nightly backup after Remove."""
+    box("way_out; conf_write")
+    for f in ("repo.env", "way.yml", "pb/pgbackrest.conf"):
+        assert (box.at / f).exists(), f
+    (box.at / "calls").unlink(missing_ok=True)
+    box("off_here leave")
+    for f in ("repo.env", "way.yml", "pb/pgbackrest.conf"):
+        assert not (box.at / f).exists(), f
+    assert "compose --profile builtin-db rm -sf db" in box.calls() and not [x for x in box.calls() if " up " in x]  # its database stops, and does not start again
+    assert listed(box) == ["COMPOSE_FILE=docker-compose.yml"] and json.loads((box.at / "pitr.json").read_text()) == {"on": False}
+    (box.at / "repo.env").write_text(REPO)
+    (box.at / "calls").unlink(missing_ok=True)
+    leave = (HERE / "scripts" / "ha.sh").read_text().split("\nr_leave() {")[1].split("\n}\n")[0].replace("/opt/it-factory", str(box.at))
+    (box.at / "scripts" / "pitr.sh").write_text('echo "pitr $*" >> "$CALLS"\n')
+    env = {"PATH": f"{box.at / 'bin'}:{os.environ['PATH']}", "CALLS": str(box.at / "calls"), "PITR_REPO": str(box.at / "repo.env")}
+    r = subprocess.run(["/bin/bash", "-c", "set -euo pipefail\nr_leave() {" + leave + "\n}\nr_leave"], cwd=box.at, env=env, capture_output=True, text=True)
+    assert r.returncode == 0 and "left IT Factory" in r.stdout, r.stderr
+    assert box.calls() == ["pitr remote-pitr-leave", "compose down"]
+
+
 def test_three_servers_do_not_need_it(box):
     """PostgreSQL is on the network of its server then: Add two servers takes the relay out."""
     box("way_out")
