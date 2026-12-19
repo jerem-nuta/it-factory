@@ -90,7 +90,7 @@ def view(c: Ctx) -> dict:
     exp, exp_sec = replication.s3_settings(c.s)
     st, m = state(), mode()
     sw = st.get("switched") or {}
-    if sw.get("at") and cfg.get("said") != sw["at"]:  # this database came with a switch: the one that asked for it is the other one
+    if sw.get("at") and str(cfg.get("said") or "") < sw["at"]:  # this database came with a switch: the one that asked for it is the other one
         c.audit("Everyone on a restored minute", str(sw.get("when", "")), f"The database before is in {sw.get('before', '')} on the server")
         cfg = cfg | {"said": sw["at"]}
         put_setting(c.s, KEY, cfg)

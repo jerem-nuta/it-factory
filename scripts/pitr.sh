@@ -250,6 +250,7 @@ bundle() {  # what another server needs, as one JSON on standard output: the buc
 }
 
 setup_here() {  # the settings, the image (builtin), the timer; with a builtin standby, its archiving too (it may be promoted)
+  local _
   conf_write
   if ! ha3; then
     image_build
@@ -262,6 +263,9 @@ setup_here() {  # the settings, the image (builtin), the timer; with a builtin s
     docker compose up -d --force-recreate db > /dev/null   # the image with pgBackRest, the settings read again
   fi
   timer_on
+  wait_pg 60 || true
+  for _ in $(seq 1 10); do pgbr info > /dev/null 2>&1 && break; sleep 2; done   # the way to the bucket has just started
+  status_write   # what the page of this server shows the day it has the work
 }
 
 r_setup() {  # remote-pitr-setup: the bundle on standard input

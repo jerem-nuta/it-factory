@@ -198,6 +198,8 @@ failover() {
   bash scripts/ha.sh promoted || true   # 2.5e: the servers of the page
   # 2.5f: the checks run as soon as IT Factory answers, no more after 30 seconds
   for _ in $(seq 1 45); do [ "$(docker compose ps --format '{{.Health}}' app 2> /dev/null)" = healthy ] && break; sleep 2; done
+  # 2.5f: Restore to any minute goes on from here: its page says the backups of the bucket as they are now
+  if [ -s /etc/it-factory/pitr-repo.env ]; then bash scripts/pitr.sh status > /dev/null 2>&1 || true; fi
   bash scripts/check.sh || true
   echo
   if [ -n "$(get ITFACTORY_VIP)" ]; then   # 2.5e: the name points to the moving address already, which Keepalived brings here
