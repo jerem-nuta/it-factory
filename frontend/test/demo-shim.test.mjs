@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const rec = { _recorded: new Date().toISOString(), 'GET /api/state': { status: 200, body: { me: { name: 'Sample admin' } } } };
+const rec = { _recorded: new Date().toISOString(), 'GET /api/state': { status: 200, body: { me: { name: 'Sample admin' } } }, 'GET /api/pitr': { status: 200, body: { cfg: { hasSecret: true } } } };
 const element = () => ({ style: {}, setAttribute() {}, appendChild() {}, querySelectorAll: () => [] });
 let n = 0;
 
@@ -35,6 +35,8 @@ for (const href of [
     assert.equal(c.status, 200);
     assert.equal((await c.json()).ok, true);
     assert.equal((await w.fetch('/api/nothing-recorded')).status, 404);
+    const v = await (await w.fetch('/api/pitr/backup', { method: 'POST', body: '{}' })).json();
+    assert.equal(v.cfg.hasSecret, true, 'a page that draws the answer of its change gets its view');
     assert.equal(w.network(), 0, 'nothing may leave the window');
   });
 }

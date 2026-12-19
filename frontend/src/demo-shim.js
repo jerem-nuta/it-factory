@@ -154,6 +154,16 @@ function look(rec, b) {
   return answer(200, { ...JSON.parse(text), at: new Date().toISOString() });
 }
 
+// 2.5f: several pages draw what their change answers, which is their own view. Here it is the view as it was recorded: before, such a page had nothing
+// to draw and the window went blank (Restore to any minute, Clouds, My clouds, Deployment and recovery).
+function viewOf(rec, path) {
+  for (let p = path; p.split('/').length > 2; p = p.slice(0, p.lastIndexOf('/'))) {
+    const hit = rec['GET ' + p];
+    if (hit && hit.status === 200 && hit.body && typeof hit.body === 'object' && !Array.isArray(hit.body)) return hit.body;
+  }
+  return {};
+}
+
 let shown = 0;
 function note(text) {
   const n = document.getElementById('demo-note');
@@ -209,6 +219,7 @@ window.fetch = async (input, o = {}) => {
     const on = new Set((JSON.parse(o.body || '{}').vms || []).map((v) => v.tier));
     return answer(200, { rules: rec.SEEN.body.rules.filter((x) => [x.from, x.to].some((e) => on.has(e.t))) });
   }
+  if (path === '/api/scans' || path === '/api/dns/test') return answer(409, { error: 'Not in the demo: it asks the servers of your lab.' });
   note('Demo: this change is not saved. Nothing leaves this window.');
   if (path === '/api/dns' && method === 'PUT' && rec['GET /api/dns']) return answer(200, { ...rec['GET /api/dns'].body, ...JSON.parse(o.body || '{}'), added: [] });
   if (path === '/api/dr/requests') return answer(200, { ok: true, num: 'DR-0001', st: 'wait', steps: [], envs: [], on: [], others: [], now: false });
@@ -216,8 +227,8 @@ window.fetch = async (input, o = {}) => {
     const c = rec.CHANGE.body; // a change of the same kind, as it was recorded
     return answer(200, { ok: true, change: c[JSON.parse(o.body || '{}').op] || c[''] });
   }
-  if (/\/(key|csr|backup|break-glass)$/.test(path)) return answer(200, 'Demo: no file here, nothing was made.', 'text/plain');
-  return answer(200, { ok: true, id: 'demo' + Date.now().toString(36), jobs: [], steps: [], groups: [] });
+  if (/\/(key|csr|backup|break-glass)$/.test(path) && !/^\/api\/(pitr|ha)\//.test(path)) return answer(200, 'Demo: no file here, nothing was made.', 'text/plain');
+  return answer(200, { ok: true, id: 'demo' + Date.now().toString(36), jobs: [], steps: [], groups: [], ...viewOf(rec, path) });
 };
 
 // The bar at the bottom, in the middle (2.3: Running tasks is at the bottom right, Sign out at the bottom left): what this window is, which view, and the switch between the views.
