@@ -476,10 +476,14 @@ def _fips_of(vpc: str, fips: list[dict], vms: list[dict], subs: set[str]) -> lis
     return sorted(out, key=lambda f: [int(n) if n.isdigit() else 0 for n in f["ext"].split(".")])[:2000]
 
 
-def _categories(get) -> tuple[dict[str, str], list[str]]:
-    """2.2: category extId -> "Key: Value", such as AppType: Web. 2.5d: and the ids of those someone made (USER), not those Prism comes with."""
+def _categories(get) -> tuple[dict[str, str], list[str], dict[str, str]]:
+    """2.2: category extId -> "Key: Value", such as AppType: Web. 2.5d: and the ids of those someone made (USER), not those Prism comes with.
+
+    2.5g: and the user who owns each one (`ownerUuid`), for Clean up by owner.
+    """
     rows = [x for x in _pages(get, "/api/prism/v4.0/config/categories") if x.get("extId")]
-    return {str(x["extId"]): f"{x.get('key', '')}: {x.get('value', '')}"[:120] for x in rows}, [str(x["extId"]) for x in rows if str(x.get("type") or "").upper() == "USER"]
+    return ({str(x["extId"]): f"{x.get('key', '')}: {x.get('value', '')}"[:120] for x in rows}, [str(x["extId"]) for x in rows if str(x.get("type") or "").upper() == "USER"],
+            {str(x["extId"]): str(x["ownerUuid"]) for x in rows if x.get("ownerUuid")})
 
 
 def _policies(get) -> list[dict]:
@@ -502,6 +506,7 @@ def _policies(get) -> list[dict]:
             if r.get("remoteLocationLabel"):
                 to += where.get(str(r["remoteLocationLabel"]), []) or [str(r["remoteLocationLabel"])]
         out.append({"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:80], "cats": [str(c) for c in x.get("categoryIds") or []][:200], "rpo": rpo,
+                    "owner": str(x.get("ownerExtId") or ""),  # 2.5g: Clean up by owner
                     "from": sorted(set(frm))[:64], "to": sorted(set(to))[:64]})
     return out
 
@@ -569,7 +574,7 @@ def _containers(get) -> list[dict]:
         out.append({"id": str(x.get("containerExtId") or x.get("extId") or ""), "name": str(x.get("name") or "")[:80], "cluster": str(x.get("clusterExtId") or ""),
                     "pool": str(x.get("storagePoolExtId") or ""), "max": _num(x.get("maxCapacityBytes")), "rf": _num(x.get("replicationFactor")),
                     "comp": bool(x.get("isCompressionEnabled")), "dedup": str(x.get("onDiskDedup") or ""), "ec": str(x.get("erasureCode") or ""),
-                    "internal": bool(x.get("isInternal")), "used": None,
+                    "internal": bool(x.get("isInternal")), "used": None, "owner": str(x.get("ownerExtId") or ""),  # 2.5g: its owner, for Clean up
                     # 2.5a: to make the same container elsewhere (Same name on every cluster, New storage container)
                     "adv": _num(x.get("logicalAdvertisedCapacityBytes")), "res": _num(x.get("logicalExplicitReservedCapacityBytes")), "delay": _num(x.get("compressionDelaySecs"))})
     return out
@@ -694,6 +699,7 @@ def _secpols(get) -> list[dict]:
                           "sag": [str(g) for g in sp.get("srcAddressGroupReferences") or [] if g], "dag": [str(g) for g in sp.get("destAddressGroupReferences") or [] if g],
                           "svc": [str(g) for g in sp.get("serviceGroupReferences") or [] if g]})
         out.append({"id": str(x.get("extId") or ""), "name": str(x.get("name") or "")[:80], "type": str(x.get("type") or ""), "state": str(x.get("state") or ""),
+                    "by": str(x.get("createdBy") or "")[:80],  # 2.5g: who made it, for Clean up by owner
                     "secured": sorted(secured)[:200], "rules": rules[:1000], "hits": bool(x.get("isHitlogEnabled"))})
     return out
 
@@ -777,6 +783,7 @@ def _plans(get) -> list[dict]:
                           "cls": [str(c.get("uuid") or "") for c in z.get("cluster_reference_list") or [] if isinstance(c, dict)]}
                          for z in (m or {}).get("availability_zone_network_mapping_list") or [] if isinstance(z, dict)])
         out.append({"id": str((e.get("metadata") or {}).get("uuid") or ""), "name": str(spec.get("name") or "")[:80], "state": str((e.get("status") or {}).get("state") or ""),
+                    "owner": str(((e.get("metadata") or {}).get("owner_reference") or {}).get("name") or "")[:80],  # 2.5g: Clean up by owner
                     "stages": stages[:100], "zones": zones[:8], "maps": maps[:1000], "primary": int(_num(par.get("primary_location_index")) or 0),
                     "ver": int(_num((e.get("metadata") or {}).get("spec_version")) or 0)})
     return out
@@ -787,12 +794,12 @@ def inventory(get, cluster_ids: list[str]) -> dict:
 
     2.5d: novms: the hypervisors whose VMs it did not give. Their clusters keep the VMs of the reading before.
     """
-    vms = None
+    vms, users = None, None
     ahv, esx = _try(_vms, get, "/api/vmm/v4.0/ahv/config/vms", "AHV"), _try(_vms, get, "/api/vmm/v4.0/esxi/config/vms", "ESXi")
     novms = [h for h, x in (("AHV", ahv), ("ESXi", esx)) if x is None]
     if ahv is not None or esx is not None:
         vms = (ahv or []) + (esx or [])
-        users = (_try(_users, get) or {}) if any(v["owner"] for v in vms) else {}
+        users = _try(_users, get) or {}  # 2.5g: always: the owners of containers, policies and categories too
         v3 = _try(_v3_owners, get) or {}
         for v in vms:
             project, owner = v3.get(v["id"], ("", ""))
@@ -803,11 +810,13 @@ def inventory(get, cluster_ids: list[str]) -> dict:
         for x in containers:  # the size used of each container: one request each
             if x["id"] in sizes:
                 x["used"] = sizes[x["id"]].get("storageUsageBytes", sizes[x["id"]].get("controllerUserBytes"))
-    cats, own = _try(_categories, get) or (None, [])
+    cats, own, cowners = _try(_categories, get) or (None, [], {})
     pps = _try(_policies, get)
     kept = {c for p in pps or [] for c in p["cats"]}
     return {"subnets": _try(_subnets, get), "vms": vms, "novms": novms, "containers": containers, "vgs": _try(_vgs, get), "stats": _try(_stats, get, cluster_ids),
-            "cats": cats, "catown": own, "pps": pps, "pds": _all_pds(get, cluster_ids), "vpcs": _try(_vpcs, get), "fips": _try(_fips, get),
+            "cats": cats, "catown": own, "catowners": cowners, "pps": pps,
+            "pds": _all_pds(get, cluster_ids), "vpcs": _try(_vpcs, get), "fips": _try(_fips, get),
+            "users": users if users is not None else _try(_users, get),  # 2.5g: the people Prism names, for Clean up by owner
             # 2.3c: for the map of the whole company, Backup and replication, and Disaster recovery
             "secpols": _try(_secpols, get), "rps": _try(_rps, get, {v["id"] for v in vms or [] if kept & set(v["cats"])}), "plans": _try(_plans, get),
             # 2.4a: for Security
@@ -1014,7 +1023,7 @@ def pc_key(part: str, pc: Element | str) -> str:
     return f"pc{part}:{pc if isinstance(pc, str) else pc.id}"
 
 
-PC_PARTS = {"sec": "secpols", "rp": "rps", "plans": "plans", "pps": "pps", "cats": "cats"}  # 2.5a: every protection policy and category, with their ids
+PC_PARTS = {"sec": "secpols", "rp": "rps", "plans": "plans", "pps": "pps", "cats": "cats", "users": "users"}  # 2.5a: every protection policy and category, with their ids
 
 
 def vm_mark(pc: Element) -> str:
@@ -1185,7 +1194,7 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
             cap |= {"vms": len(mine), "vmsOn": len([v for v in mine if v["power"] == "ON"]), "vcpu": sum(v["cpu"] for v in mine), "vmem": sum(v["mem"] for v in mine),
                     "vmsAt": when}
         if conts is not None:
-            sto["containers"] = [{k: x.get(k) for k in ("id", "name", "max", "used", "rf", "comp", "dedup", "ec", "internal", "adv", "res", "delay")} for x in conts if x["cluster"] == cid]
+            sto["containers"] = [{k: x.get(k) for k in ("id", "name", "max", "used", "rf", "comp", "dedup", "ec", "internal", "adv", "res", "delay", "owner")} for x in conts if x["cluster"] == cid]
             sto["at"] = when
         if vgs is not None:  # 2.5d: in a setting of their own, as the VMs: Kubernetes and NDB make hundreds of them
             mine = sorted((x for x in vgs if x["cluster"] == cid), key=lambda x: x["name"].lower())
@@ -1222,7 +1231,7 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
                 kept = [x | {"secured": nm(x["secured"]), "rules": [r | {"src": nm(r.get("src") or []), "dst": nm(r.get("dst") or [])} for r in x["rules"]]} for x in kept]
             if k == "pps":
                 kept = [x | {"cats": [cats.get(i, i) for i in x["cats"]]} for x in kept]
-            put_setting(s, pc_key(part, pc), {"at": when, "pc": pc.name, k: kept} | ({"own": got.get("catown") or []} if k == "cats" else {}))
+            put_setting(s, pc_key(part, pc), {"at": when, "pc": pc.name, k: kept} | ({"own": got.get("catown") or [], "owners": got.get("catowners") or {}} if k == "cats" else {}))
     if got.get("secpols") is not None:
         words.append(f"{len(got['secpols'])} security polic{'y' if len(got['secpols']) == 1 else 'ies'}")
         from . import security  # 2.4a: every rule in full, in the security model, and what changed since the last reading

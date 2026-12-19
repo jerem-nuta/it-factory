@@ -276,7 +276,8 @@ def keep_flow(s, pc: Element, got: dict, targets: dict[str, Element], when: str)
         everything = nm(p.get("secured") or [])
         secures = (common or everything)[:40]
         pol = SecPolicy(id=new_id(), source=src.id, ext=p.get("id", "")[:64], name=(p.get("name") or "")[:120], kind=KINDS.get(p.get("type", ""), (p.get("type") or "application").lower()[:12]),
-                        mode=MODES.get(p.get("state", ""), (p.get("state") or "saved").lower()[:10]), secures=secures, meta={"hits": bool(p.get("hits")), "all": everything[:40]})
+                        mode=MODES.get(p.get("state", ""), (p.get("state") or "saved").lower()[:10]), secures=secures,
+                        meta={"hits": bool(p.get("hits")), "all": everything[:40], "by": str(p.get("by") or "")})  # 2.5g: by: who made it in Prism
         old = before["pols"].get(pol.ext or pol.name)
         if old is not None:
             pol.first, pol.changed = old["first"], old["changed"]
