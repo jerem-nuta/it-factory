@@ -14,7 +14,7 @@ const CSS =
     .join(';') +
   '}' +
   '.wm{background:var(--m-bg);color:var(--m-ink);border-radius:18px;display:flex;flex-direction:column;min-height:640px;overflow:hidden;font-size:15px;line-height:1.45}' +
-  '.wm *{box-sizing:border-box}.wm button{font:inherit;color:inherit;cursor:pointer}.wm button:disabled{cursor:default;opacity:.45}' +
+  '.wm *{box-sizing:border-box}.wm{color-scheme:dark}.wm[data-map="day"]{color-scheme:light}.wm select option{background:var(--m-card);color:var(--m-ink)}.wm button{font:inherit;color:inherit;cursor:pointer}.wm button:disabled{cursor:default;opacity:.45}' +
   '.wm :focus-visible{outline:2px solid var(--m-sel);outline-offset:2px}' +
   '.wm-top{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border-bottom:1px solid var(--m-line)}' +
   '.wm-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}' +
