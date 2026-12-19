@@ -43,6 +43,9 @@ def test_every_command_given_to_the_image_is_one_it_has():
     for f, options, words in seen:
         if "--entrypoint" in options:
             assert options[options.index("--entrypoint") + 1] == "sh" and words[0] == "-c", (f, words)
+        elif words == ['"$@"']:  # 2.5f: app_once, which gives its own words: each one that calls it
+            called = set(re.findall(r"app_once ([a-z][a-z-]+)", (HERE / "scripts" / f).read_text()))
+            assert called == {"drill-marks", "drill-mark"} and called <= known, (f, called)
         else:
             assert words and words[0].strip("\"'") in known, f"{f}: docker compose run ... app {' '.join(words[:4])}: the image has no command {words[:1]}"
 
