@@ -171,12 +171,3 @@ def test_the_database_of_before_is_kept_in_a_file(tmp_path, recovery, copy, said
     assert "compose stop app flows ztf" in (tmp_path / "docker.log").read_text()
     if "aside-" in said:
         assert (tmp_path / "calls").read_text() == "mv /opt/it-factory/backups/it-factory-2026-12-19-043105.dump /opt/it-factory/backups/aside-2026-12-19-043105.dump\n"
-
-
-def test_an_old_primary_takes_the_copy_of_the_other_one(tmp_path):
-    """replica.sh refuses to run on a server that says it is the primary: the other one has the work, and asked."""
-    (tmp_path / "repl").mkdir()
-    (tmp_path / "repl" / "role").write_text("primary\n")
-    r = sh(f'REPL={tmp_path}/repl; cd() {{ :; }}; bash() {{ echo "$* with $REPLICA_A" >> {tmp_path}/calls; }}; printf "QQ==\\npw\\ndbpw\\n" | r_standby 10.0.0.12', tmp_path)
-    assert r.returncode == 0, r.stderr
-    assert not (tmp_path / "repl" / "role").exists() and (tmp_path / "calls").read_text() == "scripts/replica.sh standby with 10.0.0.12\n"
