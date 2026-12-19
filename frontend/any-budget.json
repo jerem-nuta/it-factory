@@ -1,0 +1,506 @@
+{
+ "any": 6612,
+ "sure": 1059,
+ "files": {
+  "app/App.tsx": [
+   21,
+   18
+  ],
+  "app/TasksPanel.tsx": [
+   10,
+   0
+  ],
+  "apppage.tsx": [
+   28,
+   0
+  ],
+  "breakglass.tsx": [
+   43,
+   0
+  ],
+  "business.tsx": [
+   15,
+   0
+  ],
+  "cleanasks.tsx": [
+   1,
+   0
+  ],
+  "clouds.tsx": [
+   151,
+   14
+  ],
+  "core/api.ts": [
+   3,
+   0
+  ],
+  "core/apiforms.tsx": [
+   28,
+   0
+  ],
+  "core/browser.ts": [
+   0,
+   1
+  ],
+  "core/clusters.ts": [
+   20,
+   7
+  ],
+  "core/comps.ts": [
+   7,
+   1
+  ],
+  "core/dates.ts": [
+   3,
+   1
+  ],
+  "core/demands.ts": [
+   57,
+   1
+  ],
+  "core/kept.ts": [
+   3,
+   0
+  ],
+  "core/nets.ts": [
+   4,
+   7
+  ],
+  "core/page.ts": [
+   5,
+   0
+  ],
+  "core/state.ts": [
+   18,
+   1
+  ],
+  "core/store.ts": [
+   5,
+   0
+  ],
+  "core/tags.tsx": [
+   26,
+   3
+  ],
+  "core/teams.ts": [
+   1,
+   0
+  ],
+  "core/text.ts": [
+   1,
+   1
+  ],
+  "core/ways.ts": [
+   3,
+   4
+  ],
+  "core/words.ts": [
+   2,
+   0
+  ],
+  "demo-shim.ts": [
+   75,
+   1
+  ],
+  "dr.tsx": [
+   101,
+   0
+  ],
+  "drill.tsx": [
+   4,
+   0
+  ],
+  "formsample.tsx": [
+   61,
+   2
+  ],
+  "itops.tsx": [
+   382,
+   3
+  ],
+  "k8smap.tsx": [
+   166,
+   0
+  ],
+  "keys.tsx": [
+   53,
+   13
+  ],
+  "kit.tsx": [
+   41,
+   0
+  ],
+  "levels.tsx": [
+   210,
+   0
+  ],
+  "lint.tsx": [
+   14,
+   2
+  ],
+  "main.tsx": [
+   0,
+   1
+  ],
+  "map.tsx": [
+   279,
+   5
+  ],
+  "models.ts": [
+   57,
+   1
+  ],
+  "ndb.tsx": [
+   20,
+   0
+  ],
+  "ndbpage.tsx": [
+   56,
+   0
+  ],
+  "nsxpage.tsx": [
+   13,
+   0
+  ],
+  "opsask.tsx": [
+   62,
+   0
+  ],
+  "pages/Activity.tsx": [
+   7,
+   0
+  ],
+  "pages/AdPasswords.tsx": [
+   25,
+   3
+  ],
+  "pages/Addons.tsx": [
+   151,
+   6
+  ],
+  "pages/ApiForms.tsx": [
+   2,
+   0
+  ],
+  "pages/Approvals.tsx": [
+   6,
+   2
+  ],
+  "pages/Backups.tsx": [
+   1,
+   0
+  ],
+  "pages/Bookings.tsx": [
+   142,
+   66
+  ],
+  "pages/BreakGlass.tsx": [
+   1,
+   0
+  ],
+  "pages/Business.tsx": [
+   1,
+   0
+  ],
+  "pages/CertAdmin.tsx": [
+   10,
+   6
+  ],
+  "pages/Certificates.tsx": [
+   23,
+   0
+  ],
+  "pages/CheckFile.tsx": [
+   1,
+   0
+  ],
+  "pages/Closed.tsx": [
+   0,
+   2
+  ],
+  "pages/Clouds.tsx": [
+   1,
+   0
+  ],
+  "pages/ClusterDeploy.tsx": [
+   118,
+   15
+  ],
+  "pages/ClusterNet.tsx": [
+   123,
+   10
+  ],
+  "pages/ClusterNew.tsx": [
+   252,
+   159
+  ],
+  "pages/Code.tsx": [
+   20,
+   5
+  ],
+  "pages/CompAdmin.tsx": [
+   139,
+   6
+  ],
+  "pages/CompEdit.tsx": [
+   313,
+   8
+  ],
+  "pages/CompPage.tsx": [
+   59,
+   17
+  ],
+  "pages/Connection.tsx": [
+   20,
+   1
+  ],
+  "pages/Database.tsx": [
+   4,
+   7
+  ],
+  "pages/DemandForms.tsx": [
+   372,
+   3
+  ],
+  "pages/Demands.tsx": [
+   96,
+   5
+  ],
+  "pages/DepMap.tsx": [
+   90,
+   16
+  ],
+  "pages/Deployment.tsx": [
+   49,
+   0
+  ],
+  "pages/Dns.tsx": [
+   20,
+   0
+  ],
+  "pages/EditAccount.tsx": [
+   37,
+   51
+  ],
+  "pages/Environments.tsx": [
+   27,
+   36
+  ],
+  "pages/Export.tsx": [
+   29,
+   11
+  ],
+  "pages/FirstStart.tsx": [
+   31,
+   0
+  ],
+  "pages/FormEdit.tsx": [
+   73,
+   15
+  ],
+  "pages/FormRun.tsx": [
+   25,
+   12
+  ],
+  "pages/FreeSubnets.tsx": [
+   51,
+   28
+  ],
+  "pages/General.tsx": [
+   14,
+   28
+  ],
+  "pages/Groups.tsx": [
+   17,
+   13
+  ],
+  "pages/Keys.tsx": [
+   1,
+   0
+  ],
+  "pages/Licences.tsx": [
+   99,
+   110
+  ],
+  "pages/Login.tsx": [
+   9,
+   7
+  ],
+  "pages/Logs.tsx": [
+   22,
+   0
+  ],
+  "pages/Main.tsx": [
+   52,
+   12
+  ],
+  "pages/MaintAdmins.tsx": [
+   19,
+   0
+  ],
+  "pages/Maintenance.tsx": [
+   5,
+   0
+  ],
+  "pages/Minute.tsx": [
+   1,
+   0
+  ],
+  "pages/Monitoring.tsx": [
+   57,
+   5
+  ],
+  "pages/MyAdPassword.tsx": [
+   5,
+   0
+  ],
+  "pages/MyClouds.tsx": [
+   1,
+   0
+  ],
+  "pages/MyCode.tsx": [
+   5,
+   0
+  ],
+  "pages/MySecrets.tsx": [
+   14,
+   1
+  ],
+  "pages/MyText.tsx": [
+   1,
+   1
+  ],
+  "pages/NameList.tsx": [
+   33,
+   8
+  ],
+  "pages/NetAdmin.tsx": [
+   30,
+   16
+  ],
+  "pages/Network.tsx": [
+   230,
+   84
+  ],
+  "pages/Notice.tsx": [
+   0,
+   1
+  ],
+  "pages/Operations.tsx": [
+   1,
+   0
+  ],
+  "pages/OpsAsk.tsx": [
+   2,
+   0
+  ],
+  "pages/Places.tsx": [
+   2,
+   0
+  ],
+  "pages/Projects.tsx": [
+   92,
+   1
+  ],
+  "pages/Recovery.tsx": [
+   1,
+   0
+  ],
+  "pages/Replication.tsx": [
+   17,
+   0
+  ],
+  "pages/Security.tsx": [
+   1,
+   0
+  ],
+  "pages/Settings.tsx": [
+   2,
+   3
+  ],
+  "pages/Storage.tsx": [
+   1,
+   0
+  ],
+  "pages/SubnetAsk.tsx": [
+   16,
+   0
+  ],
+  "pages/SubnetEdit.tsx": [
+   69,
+   86
+  ],
+  "pages/SubnetImport.tsx": [
+   24,
+   10
+  ],
+  "pages/Teams.tsx": [
+   9,
+   7
+  ],
+  "pages/Updates.tsx": [
+   33,
+   0
+  ],
+  "pages/Vpcs.tsx": [
+   134,
+   58
+  ],
+  "pitr.tsx": [
+   81,
+   2
+  ],
+  "places.tsx": [
+   76,
+   6
+  ],
+  "readall.tsx": [
+   1,
+   0
+  ],
+  "security.tsx": [
+   151,
+   0
+  ],
+  "startplan.ts": [
+   12,
+   3
+  ],
+  "stores.tsx": [
+   188,
+   0
+  ],
+  "twoviews.tsx": [
+   108,
+   9
+  ],
+  "values.tsx": [
+   27,
+   0
+  ],
+  "vcenter.tsx": [
+   45,
+   0
+  ],
+  "views22.tsx": [
+   223,
+   3
+  ],
+  "volumes.tsx": [
+   44,
+   0
+  ],
+  "world.tsx": [
+   210,
+   8
+  ],
+  "worldapps.tsx": [
+   44,
+   0
+  ],
+  "xlsx.ts": [
+   15,
+   0
+  ]
+ }
+}
