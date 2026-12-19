@@ -3,12 +3,14 @@
 Both are tried on real servers too: checks/docker (two servers), checks/2.5f/drill_ha3.sh (three, with etcd and Patroni).
 """
 
+import json
 import threading
 
 import pytest
 from conftest import audit, sql
 from test_2_3b_ha3 import sh
 from test_2_3b_ha_page import TWO, box, finish, make_key, request  # noqa: F401  box is a fixture
+from test_2_5e_servers import JOB, updater
 
 from itfactory import aside, db, drill
 from itfactory.routes import ha
@@ -171,3 +173,14 @@ def test_the_database_of_before_is_kept_in_a_file(tmp_path, recovery, copy, said
     assert "compose stop app flows ztf" in (tmp_path / "docker.log").read_text()
     if "aside-" in said:
         assert (tmp_path / "calls").read_text() == "mv /opt/it-factory/backups/it-factory-2026-12-19-043105.dump /opt/it-factory/backups/aside-2026-12-19-043105.dump\n"
+
+
+# ---------- what the page sees while a step runs
+
+def test_a_step_shows_as_soon_as_it_starts(tmp_path):
+    """Until 2.5e a step that started within a second of the one before showed only with its next line: at its end, for a backup of 40 seconds."""
+    seen = tmp_path / "seen.json"
+    up = updater(tmp_path, f"echo 'STEPS One|Two'\necho 'STEP 1 One'\necho words\necho 'STEP 2 Two'\nsleep 0.6\ncp {tmp_path}/updates/status/{JOB}.json {seen}\n",
+                 request={"op": "remove", "args": ["itf-2"]})
+    assert [x["state"] for x in json.loads(seen.read_text())["steps"]] == ["done", "run"]
+    assert [x["state"] for x in json.loads((up / "status" / f"{JOB}.json").read_text())["steps"]] == ["done", "done"]

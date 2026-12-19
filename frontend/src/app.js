@@ -12737,9 +12737,11 @@ class Updates extends Base {
     const alive = (S.copies || []).filter((x) => x.alive && !x.waits);
     return {
       copiesWarn: info.others
-        ? 'This server takes the new version first (a backup, the new tables, its checks), then each of the ' +
-          nOf(info.others, 'other server', 'other servers') +
-          ' of Deployment and recovery, one at a time. A server that fails keeps its version, and says why here.'
+        ? 'This server takes the new version first (a backup, the new tables, its checks), then ' +
+          (info.others === 1 ? 'the other server' : 'each of the ' + info.others + ' other servers') +
+          ' of Deployment and recovery' +
+          (info.others === 1 ? '' : ', one at a time') +
+          '. A server that fails keeps its version, and says why here.'
         : alive.length > 1
           ? nOf(alive.length, 'copy', 'copies') +
             ' of IT Factory use this database (' +

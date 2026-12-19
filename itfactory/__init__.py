@@ -1,3 +1,3 @@
 """IT Factory: service accounts, passwords, SSH keys, certificates and network addresses."""
 
-__version__ = "2.5e"
+__version__ = "2.5f"

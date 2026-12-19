@@ -232,6 +232,7 @@ def ha_checks(s) -> list[tuple[str, str, str]]:
     from sqlalchemy import func, select, text
 
     from . import replication, tasks
+    from .routes import pitr
     from .tables import Task, now
     out = []
     every = replication.copies(s)
@@ -258,6 +259,11 @@ def ha_checks(s) -> list[tuple[str, str, str]]:
     lost = s.execute(select(Task.kind, func.count()).where(Task.state == "lost", Task.ended > now() - dt.timedelta(days=1)).group_by(Task.kind)).all()
     out.append(("info" if lost else "ok", "no task lost in the last day",
                 ("lost because their server stopped: " + ", ".join(f"{n} {tasks.WORDS.get(k, k)}" for k, n in lost)) if lost else ""))
+    if pitr.state().get("on"):  # 2.5f: Restore to any minute, where the database takes changes
+        at, bad = s.execute(text("SELECT last_archived_time, last_failed_time FROM pg_stat_archiver")).one()
+        good = at is not None and (bad is None or at > bad)
+        out.append(("ok" if good else "no", "the changes reach the bucket of Restore to any minute",
+                    "" if good else ("the last one was refused at " + bad.strftime("%Y-%m-%d %H:%M") if bad else "none yet") + ": Maintenance, Restore to any minute"))
     return out
 
 

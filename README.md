@@ -87,7 +87,7 @@ Service accounts, passwords, SSH keys, certificates, network addresses and a dep
 - `/metrics` answers only with a token, kept as a keyed hash. Names nobody uses are counted together, so a guessed name never appears in Prometheus.
 - API calls always use the person's own directory account. Its password is never stored.
 - The container runs as an ordinary user, with no privilege and a read-only file system. It cannot change its own code: updates from the browser are installed by a separate service on the server, and only when signed by a key that never leaves your PC.
-- The database publishes no port, and is alone with IT Factory on an internal network: it cannot connect to anything, not even the server.
+- The database publishes no port, and is alone with IT Factory on an internal network: it cannot connect to anything, not even the server. With Restore to any minute, it reaches its bucket and nothing else, through a relay that cannot read what passes.
 - The pictures of the sign-in page are read from their bytes (PNG, JPEG or WebP only, never SVG), cleaned of photo details, and served by IT Factory with their own strict rules: the sign-in page loads nothing from outside.
 
 ## Change something

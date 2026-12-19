@@ -258,7 +258,7 @@ def follow(p: subprocess.Popen, st: dict, path: str) -> None:
                 pass
         else:
             st["lines"] = (st["lines"] + [line])[-80:]
-        if time.time() - said > 1:
+        if time.time() - said > 1 or line.startswith("STEP "):  # 2.5f: a step shows as it starts: a long one says nothing more until its end
             write(path, st)
             said = time.time()
 

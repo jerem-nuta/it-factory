@@ -209,3 +209,15 @@ def test_the_break_glass_file_has_the_bucket(maint, lab):
         assert breakglass._stale(s, {"master": True}) and not breakglass._stale(s, {"master": True, "bucket": mark}) and not breakglass._stale(s, {"master": False})
     assert maint.get("/api/break-glass").json()["bucket"] is True
     assert "d.bucket.pass" in breakglass.SCRIPT and config.UPDATES_DIR
+
+
+def test_check_sh_says_whether_the_changes_reach_the_bucket(maint, lab):
+    from itfactory import __main__ as cli
+    what = "the changes reach the bucket of Restore to any minute"
+
+    def said():
+        with db.session() as s:
+            return {w: (st, why) for st, w, why in cli.ha_checks(s)}.get(what)
+    assert said() is None  # it is off: nothing to say
+    lab.hello(profiles=["builtin-db"], pitr=ON)
+    assert said() == ("no", "none yet: Maintenance, Restore to any minute")  # the PostgreSQL of the tests archives nothing
