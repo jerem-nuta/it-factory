@@ -21,6 +21,10 @@ ask() {  # VARIABLE QUESTION [DEFAULT]: the variable already set (unattended), o
   if [ -z "$v" ]; then read -rp "$2${3:+ [$3]}: " v; v=${v:-${3:-}}; fi
   printf '%s' "$v"
 }
+ready() {  # wait until IT Factory answers
+  for _ in $(seq 1 100); do [ "$(docker compose ps --format '{{.Health}}' app 2> /dev/null)" = healthy ] && return 0; sleep 3; done
+  die "IT Factory does not start: sudo docker compose logs --tail 50 app"
+}
 secret() { local v; read -rsp "$1: " v || [ -n "$v" ]; echo >&2; printf '%s' "$v"; }   # never shown, never kept
 
 [ "$(id -u)" = 0 ] || [ -n "${REBUILD_ANY_USER:-}" ] || die "Run it with sudo."
@@ -72,8 +76,7 @@ fi
 say "3. IT Factory, empty, with this key"
 bash scripts/setup.sh "$NAME" ${VIP:+"$VIP"}
 docker compose up -d --build
-for _ in $(seq 1 100); do [ "$(docker compose ps --format '{{.Health}}' app 2> /dev/null)" = healthy ] && break; sleep 3; done
-[ "$(docker compose ps --format '{{.Health}}' app 2> /dev/null)" = healthy ] || die "IT Factory does not start: sudo docker compose logs --tail 50 app"
+ready
 
 say "4. The bucket in Nutanix Objects where the exports are"
 S3_ENDPOINT=$(ask REBUILD_S3_ENDPOINT "Its address, such as https://objects.emeagso2026.local")
@@ -118,6 +121,7 @@ docker compose exec -T app rm -f "$EXPORT" /tmp/s3-ca.pem
 [ -n "$DONE" ] || die "The export was not restored. Run rebuild.sh again: what is done is kept."
 S3_SECRET=""
 docker compose restart app > /dev/null
+ready
 
 say "6. Checks"
 bash scripts/check.sh || true
