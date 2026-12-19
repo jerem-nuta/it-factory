@@ -21,7 +21,7 @@ case "$*" in
      echo "2026-12-14T02:00:00Z        1200  it-factory/it-factory-2026-12-14.it-factory"
      echo "2026-12-15T02:00:00Z        1300  it-factory/it-factory-2026-12-15.it-factory";;
   *"sh -c "*s3-get*) cat > /dev/null; echo "Saved in /tmp/it-factory-export, 1300 bytes.";;
-  *"python -c"*) echo "${CONTENT:-empty}";;
+  *"python -c"*) echo "${CONTENT:-new}";;
   "compose exec app python -m itfactory restore /tmp/it-factory-export --replace") echo "Restored: 120 rows in 40 tables.";;
 esac
 exit 0

@@ -102,7 +102,7 @@ s3 s3-get "$PICK" "$EXPORT"
 
 say "5. The export, restored"
 if [ "$(docker compose exec -T app python -c 'from itfactory import db, dbmove
-with db.connect().connect() as c: print("empty" if dbmove.empty(c) else "content")' 2> /dev/null)" = content ]; then
+with db.connect().connect() as c: print("new" if dbmove.untouched(c) else "content")' 2> /dev/null)" = content ]; then
   ANSWER=$(ask REBUILD_REPLACE "This IT Factory has content already. Type replace to replace all of it with $PICK")
   [ "$ANSWER" = replace ] || { docker compose exec -T app rm -f "$EXPORT" /tmp/s3-ca.pem; die "Nothing was replaced."; }
 fi

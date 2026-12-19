@@ -147,6 +147,16 @@ def newest_revision() -> str:
     return ScriptDirectory(str(MIGRATIONS)).get_current_head()
 
 
+def revisions() -> set[str]:
+    """Every revision of the tables that this code knows: its own, and the ones of the versions before it."""
+    return {r.revision for r in ScriptDirectory(str(MIGRATIONS)).walk_revisions()}
+
+
+def to_revision(connection, revision: str) -> None:
+    """Bring the tables up to this revision, in the transaction of this connection."""
+    command.upgrade(_alembic(connection), revision)
+
+
 def revision(engine: Engine) -> str | None:
     with engine.connect() as c:
         return MigrationContext.configure(c).get_current_revision()
@@ -170,11 +180,10 @@ def migrate(engine: Engine) -> None:
     with engine.begin() as c:
         c.execute(text("SELECT pg_advisory_xact_lock(:n)"), {"n": BASELINE_LOCK})
         have = MigrationContext.configure(c).get_current_revision()
-        known = {r.revision for r in ScriptDirectory(str(MIGRATIONS)).walk_revisions()}
-        if have and have not in known:
+        if have and have not in revisions():
             raise RuntimeError("This database was upgraded by a newer version of IT Factory. Install that version, or restore a backup.")
         if have != newest_revision():
-            command.upgrade(_alembic(c), "head")
+            to_revision(c, "head")
 
 
 def check_key(engine: Engine) -> None:

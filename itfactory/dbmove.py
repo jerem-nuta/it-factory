@@ -5,11 +5,12 @@ import datetime as dt
 import gzip
 import hashlib
 import json
+import re
 
-from sqlalchemy import Column, Engine, MetaData, Table, func, insert, select, text
+from sqlalchemy import Column, Engine, MetaData, Table, func, insert, select, text, true
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 
-from . import crypto, db
+from . import __version__, crypto, db
 from .net import Refused
 from .sealed import Name, Names, Sealed, raw_type
 from .tables import CONTENT, TEMPORARY, Base
@@ -75,6 +76,26 @@ def empty(connection) -> bool:
         if t.name == "licence_product":  # the usual products, put there by the 1.4 migration
             n -= connection.scalar(select(func.count()).select_from(t).where(t.c.id.in_(SEEDED_PRODUCTS)))
         if n:
+            return False
+    return True
+
+
+BY_ITSELF = re.compile(r"keycheck|copies|(updater|hoststats):.*")
+
+
+def untouched(connection) -> bool:
+    """2.5e: True when IT Factory is as its first start left it: a new server, where an export is restored without asking.
+
+    It writes a few settings by itself: the check of its key, what it says of its server, the certificate it made, and
+    the first texts of its sign-in page.
+    """
+    from .routes.look import DEFAULT, FIRST
+    for t in TABLES:
+        if t.name == "setting":
+            for key, value in connection.execute(select(t.c.key, t.c.value)):
+                if not (BY_ITSELF.fullmatch(key) or (key == "tls" and not value.get("own")) or (key == "look" and value == {**DEFAULT, **FIRST})):
+                    return False
+        elif connection.scalar(select(func.count()).select_from(t).where(t.c.id.not_in(SEEDED_PRODUCTS) if t.name == "licence_product" else true())):
             return False
     return True
 
@@ -179,7 +200,7 @@ def backup(engine: Engine, password: str) -> bytes:
     """Everything, in one file protected by a password. Secrets inside stay encrypted with the master key too."""
     with engine.connect().execution_options(isolation_level="REPEATABLE READ") as c:
         content = {t.name: {"columns": [x.name for x in t.columns], "rows": [[_plain(v) for v in row] for row in c.execute(select(t))]} for t in TABLES}
-    data = {"app": "itfactory", "made": dt.datetime.now(dt.timezone.utc).isoformat(), "revision": db.revision(engine),
+    data = {"app": "itfactory", "version": __version__, "made": dt.datetime.now(dt.timezone.utc).isoformat(), "revision": db.revision(engine),
             "key": crypto.box().key_id.hex(), "vault": crypto.box().vault_id.hex() if crypto.VAULT_ON else "", "content": content}
     return crypto.lock(gzip.compress(json.dumps(data, ensure_ascii=False).encode(), 6), password)
 
@@ -196,24 +217,45 @@ def read_backup(data: bytes, password: str) -> dict:
     if out.get("vault") and out["vault"] != crypto.box().vault_id.hex():  # 2.4b: the vault had its own key
         raise Refused("In this backup the vault has its own key: put that vault key in /etc/it-factory/vault/vault.key first (from the break-glass file), "
                       "start IT Factory again, then restore.")
-    if out.get("revision") != db.newest_revision():
-        raise Refused("This backup was made by another version of IT Factory. Restore it with that version, then update.")
+    if out.get("revision") not in db.revisions():
+        raise Refused(f"This backup was made by a newer version of IT Factory{', ' + out['version'] if out.get('version') else ''} (here: {__version__}). "
+                      "Install that version, then restore.")
     return out
 
 
-def restore(engine: Engine, data: bytes, password: str) -> dict[str, int]:
-    """Replace everything with the content of a backup file. All or nothing."""
-    content = read_backup(data, password)["content"]
+def _fill(connection, tables: list[Table], content: dict) -> dict[str, int]:
     counts = {}
-    with engine.begin() as c:
-        wipe(c)
-        for t in TABLES:
-            part = content.get(t.name, {"columns": [], "rows": []})
-            rows = [dict(zip(part["columns"], (_back(v) for v in row), strict=True)) for row in part["rows"]]
-            for i in range(0, len(rows), 500):
-                c.execute(insert(t), rows[i:i + 500])
-            counts[t.name] = len(rows)
+    for t in tables:
+        part = content.get(t.name, {"columns": [], "rows": []})
+        rows = [dict(zip(part["columns"], (_back(v) for v in row), strict=True)) for row in part["rows"]]
+        for i in range(0, len(rows), 500):
+            connection.execute(insert(t), rows[i:i + 500])
+        counts[t.name] = len(rows)
     return counts
+
+
+def restore(engine: Engine, data: bytes, password: str) -> dict[str, int]:
+    """Replace everything with the content of a backup file. All or nothing.
+
+    2.5e: a file made by an older version too. Its tables are made as they were then, filled, and brought up to this
+    version, as an update does: a lost server comes back with the newest code, whatever its last export was made by.
+    """
+    file = read_backup(data, password)
+    with engine.begin() as c:
+        if file["revision"] == db.newest_revision():
+            wipe(c)
+            return _fill(c, TABLES, file["content"])
+        c.execute(text("SELECT pg_advisory_xact_lock(:n)"), {"n": db.BASELINE_LOCK})  # as an update of the tables
+        Base.metadata.drop_all(c)
+        c.execute(text("DROP TABLE alembic_version"))
+        db.to_revision(c, file["revision"])
+        then = MetaData()  # the columns of that version, not the ones of today
+        tables = [Table(name, then, autoload_with=c) for name in file["content"]]
+        for t in reversed(tables):  # the rows that the migrations put there (the usual licence products): the file has its own
+            c.execute(t.delete())
+        counts = _fill(c, tables, file["content"])
+        db.to_revision(c, "head")
+        return counts
 
 
 # ---------- change of master key

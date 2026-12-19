@@ -1,3 +1,5 @@
+import gzip
+import json
 import os
 import time
 
@@ -54,6 +56,79 @@ def test_a_backup_needs_the_same_master_key(maint):
             dbmove.restore(db.db.engine, data, "a long password")
     finally:
         crypto._box = good
+
+
+def as_made_by(data: bytes, **change) -> bytes:
+    """The same backup file with other words in it, as another version makes it."""
+    file = json.loads(gzip.decompress(crypto.unlock(data, "a long password")))
+    for k, v in change.items():
+        file[k] = v(file[k]) if callable(v) else v
+    return crypto.lock(gzip.compress(json.dumps(file).encode()), "a long password")
+
+
+def before_it_operations(content: dict) -> dict:
+    """What 2.4f wrote (tables 0026): no changes in Prism Central, and people without their role."""
+    people = content["person"]
+    at = people["columns"].index("role")
+    cut = lambda row: row[:at] + row[at + 1:]  # noqa: E731
+    return {k: v for k, v in content.items() if k != "prism_change"} | {"person": {"columns": cut(people["columns"]), "rows": [cut(r) for r in people["rows"]]}}
+
+
+def test_a_backup_of_an_older_version_is_brought_up_to_this_one(maint, user):
+    """2.5e: a server is lost, and its last export was made by an older version: the newest code takes it."""
+    i = content(maint, user)
+    sql("UPDATE person SET role = ''")
+    before, data = prints(), dbmove.backup(db.db.engine, "a long password")
+    old = as_made_by(data, version="2.4f", revision="0026", content=before_it_operations)
+    maint.delete(f"/api/accounts/{i}")
+    dbmove.restore(db.db.engine, old, "a long password")
+    assert prints() == before and db.revision(db.db.engine) == db.newest_revision()
+    b = Browser()
+    assert b.login("alice").status_code == 200 and b.post(f"/api/accounts/{i}/reveal", json={}).json() == {"value": PW}
+    db.migrate(db.db.engine)  # the next start has nothing to do
+
+
+def test_an_older_backup_that_cannot_go_in_changes_nothing(maint, user):
+    content(maint, user)
+    before, data = prints(), dbmove.backup(db.db.engine, "a long password")
+    twice = lambda c: before_it_operations(c) | {"server": {**c["server"], "rows": c["server"]["rows"] * 2}}  # noqa: E731
+    with pytest.raises(Exception, match="duplicate key"):
+        dbmove.restore(db.db.engine, as_made_by(data, revision="0026", content=twice), "a long password")
+    assert prints() == before and db.revision(db.db.engine) == db.newest_revision()
+    assert Browser().login("alice").status_code == 200
+
+
+def test_a_backup_of_a_newer_version_says_which(maint):
+    data = dbmove.backup(db.db.engine, "a long password")
+    with pytest.raises(Refused, match=r"made by a newer version of IT Factory, 3\.1 \(here: 2\."):
+        dbmove.restore(db.db.engine, as_made_by(data, version="3.1", revision="0099"), "a long password")
+    with pytest.raises(Refused, match=r"made by a newer version of IT Factory \(here: 2\."):
+        dbmove.restore(db.db.engine, as_made_by(data, version="", revision="0099"), "a long password")
+
+
+def test_a_new_it_factory_is_known_from_one_in_use(maint):
+    """rebuild.sh asks to type "replace" only when somebody used this IT Factory: not for what its first start wrote."""
+    from itfactory.routes.look import first_texts
+    from itfactory.tables import Setting
+
+    def untouched():
+        with db.db.engine.connect() as c:
+            return dbmove.untouched(c)
+    assert not untouched()  # a directory, people, Activity
+    erase()
+    db.migrate(db.db.engine)
+    with db.session() as s:
+        first_texts(s)
+        s.add_all(Setting(key=k, value=v) for k, v in {"keycheck": {}, "tls": {"own": False}, "copies": {"itf-1": {}}, "updater:itf-1": {"ready": False}, "hoststats:itf-1": {}}.items())
+        s.commit()
+        assert untouched()
+        s.get(Setting, "tls").value = {"own": True}  # a certificate of their own
+        s.commit()
+        assert not untouched()
+        s.get(Setting, "tls").value = {"own": False}
+        s.get(Setting, "look").value = {**s.get(Setting, "look").value, "welcome": "Our lab"}
+        s.commit()
+        assert not untouched()
 
 
 def test_backup_through_the_page(maint):

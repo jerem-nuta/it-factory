@@ -79,7 +79,7 @@ def restore(a):
     data = sys.stdin.buffer.read() if a.file == "-" else open(a.file, "rb").read()
     password = os.environ.get("BACKUP_PASSWORD") or getpass.getpass("Backup password: ")
     with engine.connect() as c:
-        has = not dbmove.empty(c)
+        has = not dbmove.untouched(c)
     if has and not a.replace:
         sys.exit("This IT Factory already has content. Add --replace to replace all of it.")
     counts = dbmove.restore(engine, data, password)
