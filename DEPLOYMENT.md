@@ -2173,7 +2173,7 @@ A server on 2.2 to 2.4c needs the Python packages of the versions in between on 
 
 When all four pass, the page shows what is new. Press **Install 2.5e**. The updater makes a backup, moves the code to the signed version, builds it, restarts IT Factory and runs `check.sh`. The page follows each step, and goes on by itself while IT Factory restarts. Then press **Open the new version**.
 
-**If the new version fails its checks,** the updater goes back by itself: the code of before, and the backup made just before. The page says so. Nothing is lost.
+**If the new version fails its checks,** the updater goes back by itself: the code of before, and the backup made just before. The page says which check, and nothing is lost. From 2.5e, only what worked just before the update counts: a line that was a `PROBLEM` in `sudo bash scripts/check.sh` before (a DNS name to set, a certificate near its end) does not undo an update. On 2.5d and older every line counts: if `check.sh` shows a `PROBLEM`, settle it before you update from the page.
 
 **With two or three servers (2.3b),** sign and upload once, on the page of the server that holds the moving address. The updater installs the new version there first (backup, migrations, checks), then on each other server, one at a time: its code, its images, its start on the new version. A server that does not start it goes back to the version it had, and the page names it with the reason (its logs: **Maintenance, Logs**, every server). **Go back** follows the same way.
 

@@ -143,6 +143,28 @@ def test_an_update_that_fails_its_checks_goes_back_by_itself(lab):
     assert not os.path.exists(lab.up / "history.json")
 
 
+def checks(lab, before, after):
+    """check.sh of the stand-in server: what it says on 1.0e, then on the new version."""
+    (lab.fake / "check.sh").write_text('v=$(sed -n \'s/.*"\\(.*\\)"/\\1/p\' itfactory/__init__.py)\n'
+                                       'echo "OK      HTTPS answers, and the database works ({\\"status\\":\\"ok\\",\\"version\\":\\"$v\\"})"\n'
+                                       f'if [ "$v" = 1.0e ]; then printf "{before}"; else printf "{after}"; fi\nexit 1\n')
+
+
+def test_what_was_wrong_before_does_not_undo_an_update(lab):
+    """2.5e, on a real server: with a name that is not in the DNS yet, every update from the page went back after two minutes, and said broken."""
+    dns = "PROBLEM the name itf.lab.test points to the moving address: it gives nothing: point it to 10.0.0.10\\n"
+    checks(lab, dns + "OK      container app is healthy\\n", dns + "OK      container app is healthy\\nPROBLEM a check that this version adds: not yet\\n")
+    st = lab.ask("install", lab.sign("1.0f"))
+    assert st["state"] == "done" and lab.head() == lab.at("1.0f"), st
+
+
+def test_what_worked_and_stopped_undoes_it_and_is_named(lab):
+    checks(lab, "OK      nothing is shown without signing in\\n", "PROBLEM nothing is shown without signing in: 200\\n")
+    st = lab.ask("install", lab.sign("1.0f"))
+    assert st["state"] == "rolledback" and lab.head() == lab.at("1.0e"), st
+    assert st["error"] == "1.0f did not pass its checks: nothing is shown without signing in: 200. Going back to 1.0e."
+
+
 def test_requests_with_strange_names_are_ignored(lab):
     (lab.up / "requests" / "x.json").write_text(json.dumps({"id": "../../etc/passwd", "action": "install"}))
     lab.ask("check", lab.sign("1.0f"))

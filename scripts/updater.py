@@ -443,16 +443,26 @@ def compose(*args):
     return run([*C["compose"], *args])
 
 
-def works(ver: str) -> bool:
-    """check.sh says everything is fine, and IT Factory answers with the expected version."""
+def fine() -> set[str]:
+    """What check.sh finds in order now, by name (without what it says between brackets, such as the version)."""
+    out = run(C["check"], check=False).stdout
+    return {x[8:].split(" (")[0].strip() for x in out.splitlines() if x.startswith("OK ")}
+
+
+def works(ver: str, was: set[str]) -> str:
+    """Empty when IT Factory answers with the expected version, and everything that was in order before (was) still is; else what is not.
+
+    2.5e: a name that is not in the DNS yet, or a check that this version adds, is shown by check.sh, and does not undo an update.
+    """
     end = time.time() + int(C["wait"])
     while True:
-        r = run(C["check"], check=False)
-        m = re.search(r'"version":\s*"([^"]+)"', r.stdout)
-        if r.returncode == 0 and m and m.group(1) == ver:
-            return True
+        out = run(C["check"], check=False).stdout
+        m = re.search(r'"version":\s*"([^"]+)"', out)
+        bad = [x[8:].strip() for x in out.splitlines() if x.startswith("PROBLEM ") and any(x[8:].startswith(n) for n in was if n)]
+        if m and m.group(1) == ver and not bad:
+            return ""
         if time.time() > end:
-            return False
+            return "; ".join(bad)[:300] or (f"{m.group(1)} answers" if m else "it does not answer")
         time.sleep(5)
 
 
@@ -515,6 +525,7 @@ def install(job: str, by: str) -> None:
     j.step(1)
     before = set(os.listdir(f"{APP}/backups")) if os.path.isdir(f"{APP}/backups") else set()
     prev_commit, prev_ver = git("rev-parse", "HEAD").stdout.strip(), version_at("HEAD")
+    was = fine()
     try:
         run(C["backup"])
         backup = newest_backup(before)
@@ -530,10 +541,10 @@ def install(job: str, by: str) -> None:
         j.step(4)
         compose("up", "-d")
         j.step(5)
-        if not works(st["version"]):
-            raise Failed([f"{st['version']} did not pass its checks."])
+        if why := works(st["version"], was):
+            raise Failed([f"{st['version']} did not pass its checks: {why}."])
     except Failed as e:
-        go_back(j, prev_commit, prev_ver, backup, f"{e} Going back to {prev_ver}.")
+        go_back(j, prev_commit, prev_ver, backup, f"{e} Going back to {prev_ver}.", was)
         return
     keep_updater()
     hist = read(f"{U}/history.json", [])
@@ -543,7 +554,7 @@ def install(job: str, by: str) -> None:
     j.end("done")
 
 
-def go_back(j: Job, commit: str, ver: str, backup: str, why: str) -> None:
+def go_back(j: Job, commit: str, ver: str, backup: str, why: str, was: set[str]) -> None:
     """Automatic: the new version failed. Back to the code and the data of just before."""
     for s in j.st["steps"]:
         if s["state"] == "run":
@@ -558,10 +569,10 @@ def go_back(j: Job, commit: str, ver: str, backup: str, why: str) -> None:
         j.step(n + 1)
         run([*C["restore"], backup, "--yes"])
         j.step(n + 2)
-        ok = works(ver)
+        bad = works(ver, was)
     except Failed as e:
         return j.end("broken", f"{why} Going back failed too: {e}. See Help in DEPLOYMENT.md.")
-    j.end("rolledback" if ok else "broken", why if ok else f"{why} {ver} does not pass its checks either. See Help in DEPLOYMENT.md.")
+    j.end("broken" if bad else "rolledback", f"{why} {ver} does not pass its checks either: {bad}. See Help in DEPLOYMENT.md." if bad else why)
 
 
 def back(job: str, by: str) -> None:
@@ -575,6 +586,7 @@ def back(job: str, by: str) -> None:
     j = Job(job, ["Make a backup of now, in case", f"Put back the code of {prev_ver}", f"Restore the backup made before {cur['ver']}", "Restart IT Factory", "Check that it works"],
             {"id": job, "action": "back", "by": by, "version": prev_ver, "from": cur["ver"]})
     before = set(os.listdir(f"{APP}/backups")) if os.path.isdir(f"{APP}/backups") else set()
+    was = fine()
     try:
         j.step(0)
         run(C["backup"])
@@ -587,8 +599,8 @@ def back(job: str, by: str) -> None:
         j.step(3)
         compose("up", "-d")
         j.step(4)
-        if not works(prev_ver):
-            raise Failed([f"{prev_ver} does not pass its checks."])
+        if why := works(prev_ver, was):
+            raise Failed([f"{prev_ver} does not pass its checks: {why}."])
     except Failed as e:
         return j.end("broken", f"Going back failed: {e}. The backup of just before is {j.st.get('backup', 'not made')}. See Help in DEPLOYMENT.md.")
     write(f"{U}/history.json", hist[1:])
