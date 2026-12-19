@@ -288,11 +288,28 @@ open(sys.argv[2] + ".new", "w").write(d["ca"])
 
 # ---------- archiving, the stanza, the backups
 
+# Under Patroni, each server reads a new setting at its next look, up to 10 seconds later, and only then says that its PostgreSQL must restart:
+# "restart --pending" before that restarts nothing, and says nothing. So: wait until each one that runs has said it.
+pl_restart() {  # SETTING VALUE: every PostgreSQL restarts once, and has it
+  local _ run=0 wait=0
+  for _ in $(seq 1 30); do
+    read -r run wait <<< "$(pl | python3 -c 'import json, sys
+on = [m for m in json.load(sys.stdin) if m.get("State") in ("running", "streaming", "in archive recovery")]
+print(len(on), sum(bool(m.get("Pending restart")) for m in on))' 2> /dev/null || echo "0 0")"
+    if [ "$run" -gt 0 ] && [ "$run" = "$wait" ]; then break; fi
+    if [ "$run" -gt 0 ] && [ "$wait" = 0 ] && [ "$(db_sql "show $1" 2> /dev/null)" = "$2" ]; then return 0; fi   # it was so already
+    sleep 3
+  done
+  pg_exec patronictl restart "$SCOPE" --force --pending > /dev/null || return 1
+  wait_pg 120 || return 1
+  [ "$(db_sql "show $1" 2> /dev/null)" = "$2" ]
+}
+
 archive_on() {  # from the server that runs the op: every PostgreSQL archives (it restarts once)
   if ha3; then
     pg_exec patronictl edit-config "$SCOPE" --force -s "postgresql.parameters.archive_mode='on'" -s "postgresql.parameters.archive_timeout=$ARCHIVE_WAIT" \
       -s "postgresql.parameters.archive_command=$ARCHIVE_CMD" > /dev/null || die "Patroni did not take the settings of archiving."
-    pg_exec patronictl restart "$SCOPE" --force --pending > /dev/null || die "Patroni did not restart PostgreSQL."
+    pl_restart archive_mode on || die "Patroni did not restart PostgreSQL with archiving on."
   else
     db_sql "ALTER SYSTEM SET archive_mode = 'on'" > /dev/null
     db_sql "ALTER SYSTEM SET archive_command = '$ARCHIVE_CMD'" > /dev/null
@@ -452,7 +469,7 @@ archive_reset() {  # archiving off where PostgreSQL takes changes (it restarts o
   if ha3; then
     pg_exec patronictl edit-config "$SCOPE" --force -s postgresql.parameters.archive_mode=null -s postgresql.parameters.archive_command=null \
       -s postgresql.parameters.archive_timeout=null > /dev/null
-    pg_exec patronictl restart "$SCOPE" --force --pending > /dev/null || true
+    pl_restart archive_mode off || true
   elif [ "$(pg_mode)" = builtin ]; then
     db_sql "ALTER SYSTEM RESET archive_mode" > /dev/null
     db_sql "ALTER SYSTEM RESET archive_command" > /dev/null
@@ -713,8 +730,7 @@ after_move() {  # a new database here (Add two servers, a rebuild): the settings
   if ha3; then
     pg_exec patronictl edit-config "$SCOPE" --force -s "postgresql.parameters.archive_mode='on'" -s "postgresql.parameters.archive_timeout=$ARCHIVE_WAIT" \
       -s "postgresql.parameters.archive_command=$ARCHIVE_CMD" > /dev/null 2>&1 || true
-    pg_exec patronictl restart "$SCOPE" --force --pending > /dev/null 2>&1 || true
-    wait_pg 120 || true
+    pl_restart archive_mode on || die "Patroni did not restart PostgreSQL with archiving on."
   fi
   on_leader backup full > /dev/null || echo "The first full backup of the new database did not end: Maintenance, Restore to any minute, Back up now."
   status_write

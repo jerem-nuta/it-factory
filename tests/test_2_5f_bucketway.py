@@ -146,6 +146,36 @@ def test_three_servers_do_not_need_it(box):
     assert "repo1-s3-endpoint=objects.lab.test" in (box.at / "pb" / "pgbackrest.conf").read_text()
 
 
+def test_patroni_restarts_once_each_server_has_seen_the_new_setting(box):
+    """On real servers (19 December): a restart asked two seconds after the new setting restarted nothing, and Add two servers left Restore to any minute
+    without its first backup. Patroni reads a new setting every 10 seconds, then says "Pending restart"."""
+    (box.at / ".env").write_text("COMPOSE_PROFILES=ha3\n")
+    members = [{"Member": f"itf-{i}", "Role": r, "State": s} for i, r, s in ((1, "Leader", "running"), (2, "Sync Standby", "streaming"), (3, "Replica", "stopped"))]
+
+    def seen(*names):
+        return json.dumps([m | ({"Pending restart": "*"} if m["Member"] in names else {}) for m in members])
+    for i, x in enumerate([seen(), seen("itf-2"), seen("itf-1", "itf-2"), seen()]):
+        (box.at / f"list{i}").write_text(x)
+    (box.at / "bin" / "docker").write_text(f"""#!/bin/bash
+echo "$*" >> "$CALLS"
+n=$(grep -c 'patronictl list' "$CALLS"); r=$(grep -c 'patronictl restart' "$CALLS")
+case "$*" in
+  *"patronictl list"*) cat {box.at}/list$(( n > 4 ? 3 : n - 1 ));;
+  *"show archive_mode"*) [ "$r" = 0 ] && echo off || echo on;;
+  *"select 1"*) echo 1;;
+esac
+""")
+    (box.at / "bin" / "sleep").write_text("#!/bin/sh\n")
+    (box.at / "bin" / "sleep").chmod(0o755)
+    assert box("pl_restart archive_mode on && echo done").strip() == "done"
+    calls = [x for x in box.calls() if "patronictl" in x]
+    at = next(i for i, x in enumerate(calls) if "restart" in x)
+    assert at == 3 and calls[at].endswith("--force --pending"), calls  # not at the first look, nor when one of the two that run has seen it
+    (box.at / "calls").write_text("compose --profile ha3 exec -T pg patronictl restart x\n")
+    assert box("pl_restart archive_mode on && echo done").strip() == "done"
+    assert len([x for x in box.calls() if "patronictl restart" in x]) == 1  # it was so already: no second restart
+
+
 def test_the_restored_minute_has_the_same_way(box):
     assert box('way_args; echo "${WAY_ARGS[*]}"').strip() == ""
     box("way_out")
