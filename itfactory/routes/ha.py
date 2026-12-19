@@ -282,6 +282,9 @@ def add_server(body: ServerIn, c: Ctx = Depends(maint)):
     servers = [x for x in _servers() if not x.get("alone")]
     if _mode() == "external":
         raise Stop(409, EXTERNAL_ADD)
+    if half := next((x["name"] for x in servers if x["role"] == "joining" and (_mode() or x["name"] != name)), None):  # 2.5e: an earlier try stopped halfway
+        raise Stop(409, f"{half} did not finish joining. Remove it first, then add a server.")
+    servers = [x for x in servers if x["role"] != "joining"]  # the same one again, with two servers: it starts again from the first step
     if _mode() == "patroni":
         if len(servers) >= 3:
             raise Stop(409, "There are three servers already.")

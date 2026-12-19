@@ -150,6 +150,28 @@ def test_after_a_failover_the_list_says_who_takes_changes(tmp_path):
     assert "bash scripts/ha.sh promoted || true" in (HERE / "scripts" / "standby.sh").read_text()
 
 
+def test_a_server_that_did_not_finish_joining_starts_again(maint, tmp_path, monkeypatch):
+    """Add a server stopped halfway: the page offered nothing more, neither Remove nor Add again."""
+    from itfactory.routes import ha
+    for d in ("inbox", "requests", "status"):
+        (tmp_path / d).mkdir()
+    monkeypatch.setattr(config, "UPDATES_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "SECRETS_DIR", str(tmp_path))
+    half = {"servers": [{"name": "itf-1", "ip": "10.0.0.11", "role": "primary"}, {"name": "itf-2", "ip": "10.0.0.12", "role": "joining"}]}
+    (tmp_path / "updater.json").write_text(json.dumps({"updater": "3", "secrets": True, "vip": {"address": "10.0.0.10", "here": True}, "ha": half}))
+    with db.session() as s:
+        put_setting(s, ha.KEY, {"pub": "ssh-ed25519 AAAA it-factory-servers"})
+        s.commit()
+    body = {"ip": "10.0.0.12", "name": "itf-2", "site": "B", "fp": "SHA256:" + "A" * 43, "password": "x"}
+    r = maint.post("/api/ha/servers", json={**body, "name": "itf-9", "ip": "10.0.0.19"})
+    assert r.status_code == 409 and r.json()["error"] == "itf-2 did not finish joining. Remove it first, then add a server."
+    assert maint.post("/api/ha/servers", json=body).status_code == 200
+    assert "canRemove: !x.alone && x.role !== 'primary' &&" in (HERE / "frontend" / "src" / "app.js").read_text()
+    text = (HERE / "scripts" / "ha.sh").read_text()
+    part = text[text.index("\nadd() {"):text.index("\napp_cert() {")]
+    assert part.index('== *" joining" ]]; then hajson drop "$name"') < part.index('[ "$(hajson count)" -lt 2 ]')
+
+
 # ---------- the end of the change is said by the page of the new primary
 
 JOB = "0123456789abcdef"

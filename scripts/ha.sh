@@ -517,6 +517,7 @@ add() {  # IP NAME SITE FINGERPRINT: a second server, a streaming replica with i
   if ha3; then add_ha3 "$@"; return; fi   # 2.3b: with Patroni, a server joins the others
   [ "$(ha_mode)" != external ] || die "With your own PostgreSQL, another server is installed as in DEPLOYMENT.md, 5.5: the same DATABASE_URL, the master key."
   me_init
+  if [[ "$(hajson get "$name")" == *" joining" ]]; then hajson drop "$name"; fi   # 2.5e: an earlier try stopped halfway: it starts again, from the first step
   [ "$(hajson count)" -lt 2 ] || die "There are two servers already. A third one comes with Add two servers (Patroni and etcd)."
   [ "$(hajson get "$name")" = "" ] || die "A server is called $name already."
   vip=$(get ITFACTORY_VIP)

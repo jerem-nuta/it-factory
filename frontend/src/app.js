@@ -14905,7 +14905,7 @@ class Deployment extends Base {
           canPrimary: sc === 3 ? x.role === 'sync' : x.role === 'replica',
           primaryLabel: 'Make ' + x.name + ' the primary',
           primary: () => this.setState({ dlg: 'primary', name: x.name }),
-          canRemove: !x.alone && x.role !== 'primary' && x.role !== 'joining' && !(sc === 4 && x.name === v.here),
+          canRemove: !x.alone && x.role !== 'primary' && !(sc === 4 && x.name === v.here), // 2.5e: also one that did not finish joining
           removeLabel: 'Remove ' + x.name,
           remove: () => this.setState({ dlg: 'remove', name: x.name, rm: '' }),
         };
