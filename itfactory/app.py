@@ -8,12 +8,11 @@ import pkgutil
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError, TimeoutError as PoolTimeout
 
-from . import __version__, aside, config, crypto, db, routes, tasks
+from . import __version__, aside, config, crypto, db, routes, tasks, webfiles
 from .core import Stop
 from .net import Refused
 
@@ -137,10 +136,15 @@ def create() -> FastAPI:
         return {"status": "ok", "version": __version__, "server": tasks.me(), **turn}
 
     @app.get("/")
-    def home():
-        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+    def home(request: Request):
+        return webfiles.answer(STATIC, "index.html", request.headers)
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    @app.get("/static/{name:path}")
+    def static(name: str, request: Request):
+        """2.5g: a file of the interface: compressed, and kept by the browser for good when its name carries its hash (webfiles.py)."""
+        return webfiles.answer(STATIC, name, request.headers)
+
+    app.add_middleware(webfiles.ApiGzip)  # 2.5g: the outermost: what a reading of the API answers, compressed
     return app
 
 
