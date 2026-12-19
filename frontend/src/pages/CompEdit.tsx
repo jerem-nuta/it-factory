@@ -2491,17 +2491,19 @@ function View(v: Vals) {
                     {v.clNetHelp}
                   </p>
                   {v.clNone ? <p className="m-0">Its nodes have no network yet.</p> : null}
-                  {v.clNet?.map((v, i) => (
-                    <div key={i} className="col gap-4" style={{ padding: '12px 14px', borderRadius: '12px', background: '#f8f0ef' }}>
-                      <span className="w-600">{v?.name}</span>
-                      <span className="fs-15">{v?.how}</span>
-                      {v?.nics?.map((n, i) => (
-                        <span key={i} className="mono break" style={{ fontSize: '13px' }}>
-                          {n}
-                        </span>
-                      ))}
-                    </div>
-                  ))}
+                  {v.clNet?.map((v_, i) =>
+                    ((v) => (
+                      <div key={i} className="col gap-4" style={{ padding: '12px 14px', borderRadius: '12px', background: '#f8f0ef' }}>
+                        <span className="w-600">{v?.name}</span>
+                        <span className="fs-15">{v?.how}</span>
+                        {v?.nics?.map((n, i) => (
+                          <span key={i} className="mono break" style={{ fontSize: '13px' }}>
+                            {n}
+                          </span>
+                        ))}
+                      </div>
+                    ))({ ...v, ...v_ }),
+                  )}
                   <div>
                     <a href="#ClusterNet" onClick={v.editNodesNet} className="btn">
                       Network of the nodes

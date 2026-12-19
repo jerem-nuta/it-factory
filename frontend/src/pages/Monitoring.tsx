@@ -626,101 +626,103 @@ function View(v: Vals) {
                 No server has reported yet: each one writes its numbers once a minute.
               </p>
             ) : null}
-            {v.servers?.map((v, i) => (
-              <div key={i} className="col gap-14" style={{ padding: '16px', border: '1px solid #ecd9d7', borderRadius: '14px' }}>
-                <div className="row wrap middle between gap-8">
-                  <span className="w-650" style={{ fontSize: '17px' }}>
-                    {v?.name}
-                  </span>
-                  <span
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      minHeight: '26px',
-                      padding: '0 10px',
-                      borderRadius: '999px',
-                      fontSize: '13px',
-                      fontWeight: '600',
-                      background: v?.bg,
-                      color: v?.fg,
-                    }}
-                  >
-                    {v?.state}
-                  </span>
-                </div>
-                <div className="gap-12" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(190px, 100%), 1fr))' }}>
-                  {v?.charts?.map((ch, i) => (
-                    <div key={i} className="col gap-2" style={{ padding: '12px', borderRadius: '12px', background: '#fcf7f6' }}>
-                      <span className="fs-14 muted">{ch?.label}</span>
-                      <span className="w-700" style={{ fontSize: '22px', lineHeight: '1.3' }}>
-                        {ch?.now}
-                      </span>
-                      <svg viewBox="0 0 120 32" preserveAspectRatio="none" role="img" aria-label={ch?.aria} className="block" style={{ width: '100%', height: '40px' }}>
-                        <polyline points={ch?.pts} fill="none" stroke="#b3161f" strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-                      </svg>
-                      <span className="muted" style={{ fontSize: '13px' }}>
-                        {ch?.sub}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                {v?.hasRows ? (
-                  <div className="scroll-x" style={{ border: '1px solid #ecd9d7', borderRadius: '14px' }}>
-                    <table className="fs-15" style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '0' }}>
-                      <thead>
-                        <tr>
-                          <th className="left w-500 fs-14 muted" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
-                            Disk or container
-                          </th>
-                          <th className="w-500 fs-14 muted right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
-                            CPU
-                          </th>
-                          <th className="w-500 fs-14 muted right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
-                            Memory
-                          </th>
-                          <th className="w-500 fs-14 muted right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
-                            Reads a second
-                          </th>
-                          <th className="w-500 fs-14 muted right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
-                            Writes a second
-                          </th>
-                          <th className="w-500 fs-14 muted right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
-                            MB/s read, written
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {v?.rows?.map((r: any, i) => (
-                          <tr key={i}>
-                            <td style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7' }}>
-                              <span className="w-600">{r?.name}</span>{' '}
-                              <span className="muted" style={{ fontSize: '13px' }}>
-                                {r?.kind}
-                              </span>
-                            </td>
-                            <td className="right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', fontVariantNumeric: 'tabular-nums' }}>
-                              {r?.cpu}
-                            </td>
-                            <td className="right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', fontVariantNumeric: 'tabular-nums' }}>
-                              {r?.mem}
-                            </td>
-                            <td className="right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', fontVariantNumeric: 'tabular-nums' }}>
-                              {r?.rio}
-                            </td>
-                            <td className="right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', fontVariantNumeric: 'tabular-nums' }}>
-                              {r?.wio}
-                            </td>
-                            <td className="right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', fontVariantNumeric: 'tabular-nums' }}>
-                              {r?.mb}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+            {v.servers?.map((v_, i) =>
+              ((v) => (
+                <div key={i} className="col gap-14" style={{ padding: '16px', border: '1px solid #ecd9d7', borderRadius: '14px' }}>
+                  <div className="row wrap middle between gap-8">
+                    <span className="w-650" style={{ fontSize: '17px' }}>
+                      {v?.name}
+                    </span>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        minHeight: '26px',
+                        padding: '0 10px',
+                        borderRadius: '999px',
+                        fontSize: '13px',
+                        fontWeight: '600',
+                        background: v?.bg,
+                        color: v?.fg,
+                      }}
+                    >
+                      {v?.state}
+                    </span>
                   </div>
-                ) : null}
-              </div>
-            ))}
+                  <div className="gap-12" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(190px, 100%), 1fr))' }}>
+                    {v?.charts?.map((ch, i) => (
+                      <div key={i} className="col gap-2" style={{ padding: '12px', borderRadius: '12px', background: '#fcf7f6' }}>
+                        <span className="fs-14 muted">{ch?.label}</span>
+                        <span className="w-700" style={{ fontSize: '22px', lineHeight: '1.3' }}>
+                          {ch?.now}
+                        </span>
+                        <svg viewBox="0 0 120 32" preserveAspectRatio="none" role="img" aria-label={ch?.aria} className="block" style={{ width: '100%', height: '40px' }}>
+                          <polyline points={ch?.pts} fill="none" stroke="#b3161f" strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                        </svg>
+                        <span className="muted" style={{ fontSize: '13px' }}>
+                          {ch?.sub}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {v?.hasRows ? (
+                    <div className="scroll-x" style={{ border: '1px solid #ecd9d7', borderRadius: '14px' }}>
+                      <table className="fs-15" style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '0' }}>
+                        <thead>
+                          <tr>
+                            <th className="left w-500 fs-14 muted" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
+                              Disk or container
+                            </th>
+                            <th className="w-500 fs-14 muted right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
+                              CPU
+                            </th>
+                            <th className="w-500 fs-14 muted right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
+                              Memory
+                            </th>
+                            <th className="w-500 fs-14 muted right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
+                              Reads a second
+                            </th>
+                            <th className="w-500 fs-14 muted right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
+                              Writes a second
+                            </th>
+                            <th className="w-500 fs-14 muted right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', background: '#fcf7f6' }}>
+                              MB/s read, written
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {v?.rows?.map((r: any, i) => (
+                            <tr key={i}>
+                              <td style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7' }}>
+                                <span className="w-600">{r?.name}</span>{' '}
+                                <span className="muted" style={{ fontSize: '13px' }}>
+                                  {r?.kind}
+                                </span>
+                              </td>
+                              <td className="right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', fontVariantNumeric: 'tabular-nums' }}>
+                                {r?.cpu}
+                              </td>
+                              <td className="right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', fontVariantNumeric: 'tabular-nums' }}>
+                                {r?.mem}
+                              </td>
+                              <td className="right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', fontVariantNumeric: 'tabular-nums' }}>
+                                {r?.rio}
+                              </td>
+                              <td className="right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', fontVariantNumeric: 'tabular-nums' }}>
+                                {r?.wio}
+                              </td>
+                              <td className="right" style={{ padding: '8px 12px', borderBottom: '1px solid #ecd9d7', fontVariantNumeric: 'tabular-nums' }}>
+                                {r?.mb}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : null}
+                </div>
+              ))({ ...v, ...v_ }),
+            )}
             {v.hasDb ? (
               <div className="row wrap fs-15" style={{ gap: '8px 24px', padding: '12px 16px', borderRadius: '12px', background: '#f8f0ef' }}>
                 <span>

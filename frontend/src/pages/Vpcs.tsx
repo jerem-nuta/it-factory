@@ -1012,42 +1012,44 @@ function View(v: Vals) {
                     </tr>
                   </thead>
                   <tbody>
-                    {v.vpcs?.map((v, i) => (
-                      <tr key={i}>
-                        <th scope="row" className="td w-400">
-                          <button
-                            type="button"
-                            onClick={v?.open}
-                            className="bad-user w-700 left"
-                            style={{ minHeight: '44px', padding: '0', border: '0', background: 'transparent', textDecoration: 'underline' }}
-                          >
-                            {v?.name}
-                          </button>
-                        </th>
-                        <td className="td">{v?.plat}</td>
-                        <td className="td">{v?.mode}</td>
-                        <td className="td">{v?.ext}</td>
-                        <td className="mono fs-14" style={{ padding: '12px', borderBottom: '1px solid #ecd9d7' }}>
-                          {v?.nets}
-                        </td>
-                        <td className="td">{v?.fips}</td>
-                        <td className="td">
-                          <span
-                            style={{
-                              whiteSpace: 'nowrap',
-                              padding: '1px 10px',
-                              borderRadius: '8px',
-                              fontWeight: '600',
-                              fontSize: '14px',
-                              background: v?.ckBg,
-                              color: v?.ckFg,
-                            }}
-                          >
-                            {v?.ck}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                    {v.vpcs?.map((v_, i) =>
+                      ((v) => (
+                        <tr key={i}>
+                          <th scope="row" className="td w-400">
+                            <button
+                              type="button"
+                              onClick={v?.open}
+                              className="bad-user w-700 left"
+                              style={{ minHeight: '44px', padding: '0', border: '0', background: 'transparent', textDecoration: 'underline' }}
+                            >
+                              {v?.name}
+                            </button>
+                          </th>
+                          <td className="td">{v?.plat}</td>
+                          <td className="td">{v?.mode}</td>
+                          <td className="td">{v?.ext}</td>
+                          <td className="mono fs-14" style={{ padding: '12px', borderBottom: '1px solid #ecd9d7' }}>
+                            {v?.nets}
+                          </td>
+                          <td className="td">{v?.fips}</td>
+                          <td className="td">
+                            <span
+                              style={{
+                                whiteSpace: 'nowrap',
+                                padding: '1px 10px',
+                                borderRadius: '8px',
+                                fontWeight: '600',
+                                fontSize: '14px',
+                                background: v?.ckBg,
+                                color: v?.ckFg,
+                              }}
+                            >
+                              {v?.ck}
+                            </span>
+                          </td>
+                        </tr>
+                      ))({ ...v, ...v_ }),
+                    )}
                   </tbody>
                 </table>
               </div>

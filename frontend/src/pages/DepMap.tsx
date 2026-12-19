@@ -673,17 +673,19 @@ function View(v: Vals) {
                 {v.fKind}: only what it needs and what needs it.
               </p>
               <div role="group" aria-label="How far" className="row wrap gap-4" style={{ padding: '4px', borderRadius: '14px', background: '#c9d4fb' }}>
-                {v.levels?.map((v, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={v?.pick}
-                    aria-pressed={v?.on}
-                    style={{ minHeight: '40px', padding: '0 14px', border: '0', borderRadius: '10px', color: '#101a3a', background: v?.bg, fontWeight: v?.fw }}
-                  >
-                    {v?.name}
-                  </button>
-                ))}
+                {v.levels?.map((v_, i) =>
+                  ((v) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={v?.pick}
+                      aria-pressed={v?.on}
+                      style={{ minHeight: '40px', padding: '0 14px', border: '0', borderRadius: '10px', color: '#101a3a', background: v?.bg, fontWeight: v?.fw }}
+                    >
+                      {v?.name}
+                    </button>
+                  ))({ ...v, ...v_ }),
+                )}
               </div>
             </div>
             <div className="row wrap gap-8">

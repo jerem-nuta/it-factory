@@ -663,17 +663,19 @@ function View(v: Vals) {
                   </div>
                 </div>
               ) : null}
-              {v.sel?.envs?.map((v: any, i: any) => (
-                <div key={i} className="col gap-4">
-                  <span className="fs-14 muted">{v?.env}</span>
-                  {v?.hosts?.map((h: any, i: any) => (
-                    <div key={i} className="row wrap between mono" style={{ gap: '0 16px', fontSize: '13px' }}>
-                      <span className="break">{h?.f}</span>
-                      <span>{h?.ip}</span>
-                    </div>
-                  ))}
-                </div>
-              ))}
+              {v.sel?.envs?.map((v_: any, i: any) =>
+                ((v) => (
+                  <div key={i} className="col gap-4">
+                    <span className="fs-14 muted">{v?.env}</span>
+                    {v?.hosts?.map((h: any, i: any) => (
+                      <div key={i} className="row wrap between mono" style={{ gap: '0 16px', fontSize: '13px' }}>
+                        <span className="break">{h?.f}</span>
+                        <span>{h?.ip}</span>
+                      </div>
+                    ))}
+                  </div>
+                ))({ ...v, ...v_ }),
+              )}
             </div>
           </aside>
         ) : null}

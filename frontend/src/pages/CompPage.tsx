@@ -1058,35 +1058,37 @@ function View(v: Vals) {
                 {v.hasVs ? (
                   <section className="col gap-16 min-0">
                     <h2 className="h2">Network</h2>
-                    {v.vs?.map((v, i) => (
-                      <div key={i} className="col gap-10" style={{ padding: '14px 18px', borderRadius: '16px', border: '1px solid #dce1ee' }}>
-                        <div className="row wrap between" style={{ gap: '4px 16px' }}>
-                          <strong className="w-650">{v?.name}</strong>
-                          <span className="muted fs-15">{v?.without}</span>
+                    {v.vs?.map((v_, i) =>
+                      ((v) => (
+                        <div key={i} className="col gap-10" style={{ padding: '14px 18px', borderRadius: '16px', border: '1px solid #dce1ee' }}>
+                          <div className="row wrap between" style={{ gap: '4px 16px' }}>
+                            <strong className="w-650">{v?.name}</strong>
+                            <span className="muted fs-15">{v?.without}</span>
+                          </div>
+                          <div className="fs-15">
+                            {'Bond: '}
+                            {v?.bond}
+                          </div>
+                          <div className="col gap-6">
+                            {v?.nics?.map((n, i) => (
+                              <div key={i} className="row wrap middle fs-15" style={{ gap: '4px 10px' }}>
+                                <span className="mono" style={{ fontSize: '13px', minWidth: '52px' }}>
+                                  {n?.nic}
+                                </span>
+                                <span aria-hidden="true">→</span>
+                                <a href={n?.href} className="accent w-600" style={{ textDecoration: 'none' }}>
+                                  {n?.sw}
+                                </a>
+                                <span className="mono" style={{ fontSize: '13px' }}>
+                                  {n?.port}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                          <p style={{ margin: '0', padding: '6px 12px', borderRadius: '10px', fontSize: '15px', background: v?.bg, color: v?.fg }}>{v?.risk}</p>
                         </div>
-                        <div className="fs-15">
-                          {'Bond: '}
-                          {v?.bond}
-                        </div>
-                        <div className="col gap-6">
-                          {v?.nics?.map((n, i) => (
-                            <div key={i} className="row wrap middle fs-15" style={{ gap: '4px 10px' }}>
-                              <span className="mono" style={{ fontSize: '13px', minWidth: '52px' }}>
-                                {n?.nic}
-                              </span>
-                              <span aria-hidden="true">→</span>
-                              <a href={n?.href} className="accent w-600" style={{ textDecoration: 'none' }}>
-                                {n?.sw}
-                              </a>
-                              <span className="mono" style={{ fontSize: '13px' }}>
-                                {n?.port}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                        <p style={{ margin: '0', padding: '6px 12px', borderRadius: '10px', fontSize: '15px', background: v?.bg, color: v?.fg }}>{v?.risk}</p>
-                      </div>
-                    ))}
+                      ))({ ...v, ...v_ }),
+                    )}
                   </section>
                 ) : null}
                 {v.hasPlugged ? (

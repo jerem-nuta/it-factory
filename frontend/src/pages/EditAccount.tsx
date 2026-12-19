@@ -488,28 +488,30 @@ function View(v: Vals) {
                 </div>
               </div>
             ) : null}
-            {v.envs?.map((v, i) => (
-              <div key={i} className="col gap-4">
-                <span className="w-500">{v?.env}</span>
-                {v?.hosts?.map((h, i) => (
-                  <div key={i} className="row middle gap-12" style={{ minHeight: '64px', padding: '6px 8px 6px 14px', borderRadius: '14px', background: '#f8f0ef' }}>
-                    <div className="grow min-0">
-                      <div className="mono fs-14 break">{h?.f}</div>
-                      <div className="fs-14 muted">{h?.info}</div>
+            {v.envs?.map((v_, i) =>
+              ((v) => (
+                <div key={i} className="col gap-4">
+                  <span className="w-500">{v?.env}</span>
+                  {v?.hosts?.map((h, i) => (
+                    <div key={i} className="row middle gap-12" style={{ minHeight: '64px', padding: '6px 8px 6px 14px', borderRadius: '14px', background: '#f8f0ef' }}>
+                      <div className="grow min-0">
+                        <div className="mono fs-14 break">{h?.f}</div>
+                        <div className="fs-14 muted">{h?.info}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={h?.remove}
+                        aria-label={h?.label}
+                        className="fixed-size inline-row middle centered bad"
+                        style={{ width: '44px', height: '44px', padding: '0', border: '0', borderRadius: '12px', background: 'transparent' }}
+                      >
+                        <Icon name="close" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={h?.remove}
-                      aria-label={h?.label}
-                      className="fixed-size inline-row middle centered bad"
-                      style={{ width: '44px', height: '44px', padding: '0', border: '0', borderRadius: '12px', background: 'transparent' }}
-                    >
-                      <Icon name="close" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ))}
+                  ))}
+                </div>
+              ))({ ...v, ...v_ }),
+            )}
           </section>
         </div>
         <div className="row wrap middle gap-8" style={{ borderTop: '1px solid #ecd9d7', paddingTop: '24px' }}>

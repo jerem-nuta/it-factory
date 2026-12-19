@@ -671,25 +671,27 @@ function View(v: any) {
               </div>
               <div className="row wrap middle gap-8">
                 <div role="group" aria-label="View" className="inline-row gap-4" style={{ padding: '4px', borderRadius: '14px', background: '#eef1f8' }}>
-                  {v.views?.map((v: any, i: any) => (
-                    <button
-                      key={i}
-                      type="button"
-                      aria-pressed={v?.on}
-                      onClick={v?.pick}
-                      style={{
-                        minHeight: '40px',
-                        padding: '0 16px',
-                        border: '0',
-                        borderRadius: '10px',
-                        background: v?.bg,
-                        color: '#101a3a',
-                        fontWeight: v?.fw,
-                      }}
-                    >
-                      {v?.name}
-                    </button>
-                  ))}
+                  {v.views?.map((v_: any, i: any) =>
+                    ((v) => (
+                      <button
+                        key={i}
+                        type="button"
+                        aria-pressed={v?.on}
+                        onClick={v?.pick}
+                        style={{
+                          minHeight: '40px',
+                          padding: '0 16px',
+                          border: '0',
+                          borderRadius: '10px',
+                          background: v?.bg,
+                          color: '#101a3a',
+                          fontWeight: v?.fw,
+                        }}
+                      >
+                        {v?.name}
+                      </button>
+                    ))({ ...v, ...v_ }),
+                  )}
                 </div>
                 <button type="button" onClick={v.add} className="btn main" style={{ textDecoration: 'none' }}>
                   <Icon name="plus" />

@@ -2318,134 +2318,82 @@ function View(v: Vals) {
                       {v.netDiff}
                     </p>
                   ) : null}
-                  {v.vss?.map((v: any, i: any) => (
-                    <div key={i} role="group" aria-label={v?.gl} className="col gap-12 min-0" style={{ padding: '16px', borderRadius: '12px', background: '#f8f0ef' }}>
-                      <div className="row wrap gap-12">
-                        <div className="min-0 col gap-6" style={{ flex: '1 1 120px' }}>
-                          <label htmlFor={`${v?.hid ?? ''}-n`} className="w-500">
-                            {v.netOne_}
-                          </label>
-                          <input id={`${v?.hid ?? ''}-n`} type="text" value={v?.name} onChange={v?.onName} autoComplete="off" className="field" />
+                  {v.vss?.map((v_: any, i: any) =>
+                    ((v) => (
+                      <div key={i} role="group" aria-label={v?.gl} className="col gap-12 min-0" style={{ padding: '16px', borderRadius: '12px', background: '#f8f0ef' }}>
+                        <div className="row wrap gap-12">
+                          <div className="min-0 col gap-6" style={{ flex: '1 1 120px' }}>
+                            <label htmlFor={`${v?.hid ?? ''}-n`} className="w-500">
+                              {v.netOne_}
+                            </label>
+                            <input id={`${v?.hid ?? ''}-n`} type="text" value={v?.name} onChange={v?.onName} autoComplete="off" className="field" />
+                          </div>
+                          <div className="min-0 col gap-6" style={{ flex: '2 1 200px' }}>
+                            <label htmlFor={`${v?.hid ?? ''}-u`} className="w-500">
+                              Used for
+                            </label>
+                            <input id={`${v?.hid ?? ''}-u`} type="text" value={v?.use} onChange={v?.onUse} placeholder={v?.usePh} className="field" />
+                          </div>
+                          <div className="min-0 col gap-6" style={{ flex: '1 1 180px' }}>
+                            <label htmlFor={`${v?.hid ?? ''}-m`} className="w-500">
+                              {v.modeLabel}
+                            </label>
+                            <select id={`${v?.hid ?? ''}-m`} value={v?.mode} onChange={v?.onMode} className="field">
+                              {v.modes?.map((m: any, i: number) => (
+                                <option key={i}>{m}</option>
+                              ))}
+                            </select>
+                            {v?.ovs ? <span className="fs-14 muted">{v?.ovs}</span> : null}
+                          </div>
+                          <div className="min-0 col gap-6" style={{ flex: '1 1 270px' }}>
+                            <label htmlFor={`${v?.hid ?? ''}-k`} className="w-500">
+                              If it is down
+                            </label>
+                            <select id={`${v?.hid ?? ''}-k`} value={v?.k} onChange={v?.onK} className="field">
+                              <option value="stop">
+                                {'The '}
+                                {v.nodeWordLow}
+                                {' stops'}
+                              </option>
+                              <option value="limit">
+                                {'The '}
+                                {v.nodeWordLow}
+                                {' works with limits'}
+                              </option>
+                            </select>
+                          </div>
                         </div>
-                        <div className="min-0 col gap-6" style={{ flex: '2 1 200px' }}>
-                          <label htmlFor={`${v?.hid ?? ''}-u`} className="w-500">
-                            Used for
-                          </label>
-                          <input id={`${v?.hid ?? ''}-u`} type="text" value={v?.use} onChange={v?.onUse} placeholder={v?.usePh} className="field" />
-                        </div>
-                        <div className="min-0 col gap-6" style={{ flex: '1 1 180px' }}>
-                          <label htmlFor={`${v?.hid ?? ''}-m`} className="w-500">
-                            {v.modeLabel}
-                          </label>
-                          <select id={`${v?.hid ?? ''}-m`} value={v?.mode} onChange={v?.onMode} className="field">
-                            {v.modes?.map((m: any, i: number) => (
-                              <option key={i}>{m}</option>
-                            ))}
-                          </select>
-                          {v?.ovs ? <span className="fs-14 muted">{v?.ovs}</span> : null}
-                        </div>
-                        <div className="min-0 col gap-6" style={{ flex: '1 1 270px' }}>
-                          <label htmlFor={`${v?.hid ?? ''}-k`} className="w-500">
-                            If it is down
-                          </label>
-                          <select id={`${v?.hid ?? ''}-k`} value={v?.k} onChange={v?.onK} className="field">
-                            <option value="stop">
-                              {'The '}
-                              {v.nodeWordLow}
-                              {' stops'}
-                            </option>
-                            <option value="limit">
-                              {'The '}
-                              {v.nodeWordLow}
-                              {' works with limits'}
-                            </option>
-                          </select>
-                        </div>
-                      </div>
-                      <div className="scroll-x">
-                        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '560px' }}>
-                          <thead>
-                            <tr>
-                              <th scope="col" className="w-500 fs-14 muted left" style={{ padding: '10px 8px', borderBottom: '1px solid #ecd9d7', verticalAlign: 'bottom' }}>
-                                NIC
-                              </th>
-                              <th scope="col" className="w-500 fs-14 muted left" style={{ padding: '10px 8px', borderBottom: '1px solid #ecd9d7', verticalAlign: 'bottom' }}>
-                                Switch
-                              </th>
-                              {v.notEdit ? (
+                        <div className="scroll-x">
+                          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: '560px' }}>
+                            <thead>
+                              <tr>
                                 <th scope="col" className="w-500 fs-14 muted left" style={{ padding: '10px 8px', borderBottom: '1px solid #ecd9d7', verticalAlign: 'bottom' }}>
-                                  {'Port of the first '}
-                                  {v.nodeWordLow}
+                                  NIC
                                 </th>
-                              ) : null}
-                              <th scope="col" className="w-500 fs-14 muted left" style={{ padding: '10px 8px', borderBottom: '1px solid #ecd9d7', verticalAlign: 'bottom' }}>
-                                <br />
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {v?.nics?.map((k: any, i: any) => (
-                              <tr key={i}>
-                                <td className="v-top" style={{ padding: '6px 8px', borderBottom: '1px solid #ecd9d7' }}>
-                                  <input
-                                    type="text"
-                                    value={k?.nic}
-                                    onChange={k?.onNic}
-                                    aria-label={k?.nicAl}
-                                    aria-invalid={k?.nicBad}
-                                    autoComplete="off"
-                                    style={{
-                                      width: '100%',
-                                      minWidth: '120px',
-                                      minHeight: '40px',
-                                      boxSizing: 'border-box',
-                                      padding: '0 10px',
-                                      font: 'inherit',
-                                      fontSize: '15px',
-                                      color: '#2a1210',
-                                      background: '#ffffff',
-                                      border: `1px solid ${k?.nicLine ?? ''}`,
-                                      borderRadius: '10px',
-                                    }}
-                                  />
-                                  {k?.nicErr ? (
-                                    <span className="block bad" style={{ fontSize: '13px', paddingTop: '4px' }}>
-                                      {k?.nicErr}
-                                    </span>
-                                  ) : null}
-                                </td>
-                                <td className="v-top" style={{ padding: '6px 8px', borderBottom: '1px solid #ecd9d7' }}>
-                                  <select
-                                    value={k?.sw}
-                                    onChange={k?.onSw}
-                                    aria-label={k?.swAl}
-                                    className="border-box same-font fs-15 ink"
-                                    style={{
-                                      width: '100%',
-                                      minWidth: '120px',
-                                      minHeight: '40px',
-                                      padding: '0 10px',
-                                      background: '#ffffff',
-                                      border: '1px solid #a0827f',
-                                      borderRadius: '10px',
-                                    }}
-                                  >
-                                    {v.switches?.map((w: any, i: number) => (
-                                      <option key={i} value={w?.id}>
-                                        {w?.name}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </td>
+                                <th scope="col" className="w-500 fs-14 muted left" style={{ padding: '10px 8px', borderBottom: '1px solid #ecd9d7', verticalAlign: 'bottom' }}>
+                                  Switch
+                                </th>
                                 {v.notEdit ? (
+                                  <th scope="col" className="w-500 fs-14 muted left" style={{ padding: '10px 8px', borderBottom: '1px solid #ecd9d7', verticalAlign: 'bottom' }}>
+                                    {'Port of the first '}
+                                    {v.nodeWordLow}
+                                  </th>
+                                ) : null}
+                                <th scope="col" className="w-500 fs-14 muted left" style={{ padding: '10px 8px', borderBottom: '1px solid #ecd9d7', verticalAlign: 'bottom' }}>
+                                  <br />
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {v?.nics?.map((k: any, i: any) => (
+                                <tr key={i}>
                                   <td className="v-top" style={{ padding: '6px 8px', borderBottom: '1px solid #ecd9d7' }}>
                                     <input
                                       type="text"
-                                      value={k?.port}
-                                      onChange={k?.onPort}
-                                      aria-label={k?.portAl}
-                                      aria-invalid={k?.bad}
-                                      placeholder="Ethernet1/1"
+                                      value={k?.nic}
+                                      onChange={k?.onNic}
+                                      aria-label={k?.nicAl}
+                                      aria-invalid={k?.nicBad}
                                       autoComplete="off"
                                       style={{
                                         width: '100%',
@@ -2457,71 +2405,125 @@ function View(v: Vals) {
                                         fontSize: '15px',
                                         color: '#2a1210',
                                         background: '#ffffff',
-                                        border: `1px solid ${k?.line ?? ''}`,
+                                        border: `1px solid ${k?.nicLine ?? ''}`,
                                         borderRadius: '10px',
                                       }}
                                     />
-                                    <span className="block muted" style={{ fontSize: '13px', paddingTop: '4px' }}>
-                                      {k?.last}
-                                    </span>
-                                    {k?.err ? (
-                                      <span className="block bad" style={{ fontSize: '13px', paddingTop: '2px' }}>
-                                        {k?.err}
+                                    {k?.nicErr ? (
+                                      <span className="block bad" style={{ fontSize: '13px', paddingTop: '4px' }}>
+                                        {k?.nicErr}
                                       </span>
                                     ) : null}
                                   </td>
-                                ) : null}
-                                <td className="v-top" style={{ padding: '6px 8px', borderBottom: '1px solid #ecd9d7' }}>
-                                  <button
-                                    type="button"
-                                    onClick={k?.del}
-                                    aria-label={k?.delAl}
-                                    className="inline-row middle centered w-600 fs-14 border-box ink"
-                                    style={{ minHeight: '36px', padding: '0 12px', borderRadius: '10px', border: '1px solid #ecd9d7', background: '#ffffff' }}
-                                  >
-                                    Remove
-                                  </button>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      <p role="status" style={{ margin: '0', padding: '6px 12px', borderRadius: '10px', fontSize: '15px', background: v?.bg, color: v?.fg }}>
-                        {v?.risk}
-                      </p>
-                      <div className="row wrap gap-8">
-                        <button
-                          type="button"
-                          onClick={v?.addNic}
-                          aria-label={v?.addNicAl}
-                          className="inline-row middle centered w-600 fs-14 border-box ink"
-                          style={{ minHeight: '36px', padding: '0 12px', borderRadius: '10px', border: '1px solid #ecd9d7', background: '#ffffff' }}
-                        >
-                          Add a NIC
-                        </button>
-                        {v?.canDel ? (
+                                  <td className="v-top" style={{ padding: '6px 8px', borderBottom: '1px solid #ecd9d7' }}>
+                                    <select
+                                      value={k?.sw}
+                                      onChange={k?.onSw}
+                                      aria-label={k?.swAl}
+                                      className="border-box same-font fs-15 ink"
+                                      style={{
+                                        width: '100%',
+                                        minWidth: '120px',
+                                        minHeight: '40px',
+                                        padding: '0 10px',
+                                        background: '#ffffff',
+                                        border: '1px solid #a0827f',
+                                        borderRadius: '10px',
+                                      }}
+                                    >
+                                      {v.switches?.map((w: any, i: number) => (
+                                        <option key={i} value={w?.id}>
+                                          {w?.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  {v.notEdit ? (
+                                    <td className="v-top" style={{ padding: '6px 8px', borderBottom: '1px solid #ecd9d7' }}>
+                                      <input
+                                        type="text"
+                                        value={k?.port}
+                                        onChange={k?.onPort}
+                                        aria-label={k?.portAl}
+                                        aria-invalid={k?.bad}
+                                        placeholder="Ethernet1/1"
+                                        autoComplete="off"
+                                        style={{
+                                          width: '100%',
+                                          minWidth: '120px',
+                                          minHeight: '40px',
+                                          boxSizing: 'border-box',
+                                          padding: '0 10px',
+                                          font: 'inherit',
+                                          fontSize: '15px',
+                                          color: '#2a1210',
+                                          background: '#ffffff',
+                                          border: `1px solid ${k?.line ?? ''}`,
+                                          borderRadius: '10px',
+                                        }}
+                                      />
+                                      <span className="block muted" style={{ fontSize: '13px', paddingTop: '4px' }}>
+                                        {k?.last}
+                                      </span>
+                                      {k?.err ? (
+                                        <span className="block bad" style={{ fontSize: '13px', paddingTop: '2px' }}>
+                                          {k?.err}
+                                        </span>
+                                      ) : null}
+                                    </td>
+                                  ) : null}
+                                  <td className="v-top" style={{ padding: '6px 8px', borderBottom: '1px solid #ecd9d7' }}>
+                                    <button
+                                      type="button"
+                                      onClick={k?.del}
+                                      aria-label={k?.delAl}
+                                      className="inline-row middle centered w-600 fs-14 border-box ink"
+                                      style={{ minHeight: '36px', padding: '0 12px', borderRadius: '10px', border: '1px solid #ecd9d7', background: '#ffffff' }}
+                                    >
+                                      Remove
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                        <p role="status" style={{ margin: '0', padding: '6px 12px', borderRadius: '10px', fontSize: '15px', background: v?.bg, color: v?.fg }}>
+                          {v?.risk}
+                        </p>
+                        <div className="row wrap gap-8">
                           <button
                             type="button"
-                            onClick={v?.del}
-                            aria-label={v?.delAl}
-                            className="inline-row middle centered w-600 fs-14 border-box bad"
-                            style={{
-                              minHeight: '36px',
-                              padding: '0 12px',
-                              borderRadius: '10px',
-                              border: '1px solid #ecd9d7',
-                              background: '#ffffff',
-                              borderColor: '#e0a19b',
-                            }}
+                            onClick={v?.addNic}
+                            aria-label={v?.addNicAl}
+                            className="inline-row middle centered w-600 fs-14 border-box ink"
+                            style={{ minHeight: '36px', padding: '0 12px', borderRadius: '10px', border: '1px solid #ecd9d7', background: '#ffffff' }}
                           >
-                            {'Remove this '}
-                            {v.netOne}
+                            Add a NIC
                           </button>
-                        ) : null}
+                          {v?.canDel ? (
+                            <button
+                              type="button"
+                              onClick={v?.del}
+                              aria-label={v?.delAl}
+                              className="inline-row middle centered w-600 fs-14 border-box bad"
+                              style={{
+                                minHeight: '36px',
+                                padding: '0 12px',
+                                borderRadius: '10px',
+                                border: '1px solid #ecd9d7',
+                                background: '#ffffff',
+                                borderColor: '#e0a19b',
+                              }}
+                            >
+                              {'Remove this '}
+                              {v.netOne}
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ))({ ...v, ...v_ }),
+                  )}
                   <div>
                     <button type="button" onClick={v.addVs} className="btn" style={{ textDecoration: 'none' }}>
                       {'Add a '}

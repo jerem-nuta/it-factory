@@ -1482,163 +1482,165 @@ function View(v: Vals) {
                   </span>
                 </div>
                 <div className="col gap-10">
-                  {v.vlans?.map((v, i) => (
-                    <section key={i} aria-label={v?.id} style={{ border: '1px solid #dce1ee', borderRadius: '14px', overflow: 'clip', background: '#ffffff' }}>
-                      <button
-                        type="button"
-                        onClick={v?.toggle}
-                        aria-expanded={v?.open}
-                        style={{
-                          width: '100%',
-                          minHeight: '56px',
-                          boxSizing: 'border-box',
-                          padding: '8px 16px',
-                          display: 'flex',
-                          flexWrap: 'wrap',
-                          alignItems: 'center',
-                          gap: '4px 16px',
-                          border: '0',
-                          background: v?.bg,
-                          font: 'inherit',
-                          color: '#101a3a',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <svg
-                          aria-hidden="true"
-                          width="18"
-                          height="18"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          style={{ flex: 'none', transform: v?.rot }}
+                  {v.vlans?.map((v_, i) =>
+                    ((v) => (
+                      <section key={i} aria-label={v?.id} style={{ border: '1px solid #dce1ee', borderRadius: '14px', overflow: 'clip', background: '#ffffff' }}>
+                        <button
+                          type="button"
+                          onClick={v?.toggle}
+                          aria-expanded={v?.open}
+                          style={{
+                            width: '100%',
+                            minHeight: '56px',
+                            boxSizing: 'border-box',
+                            padding: '8px 16px',
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            alignItems: 'center',
+                            gap: '4px 16px',
+                            border: '0',
+                            background: v?.bg,
+                            font: 'inherit',
+                            color: '#101a3a',
+                            textAlign: 'left',
+                          }}
                         >
-                          <path d="M9 6l6 6-6 6" />
-                        </svg>
-                        <span className="fixed-size mono w-600" style={{ minWidth: '104px', fontSize: '17px' }}>
-                          {v?.id}
-                        </span>
-                        <span className="min-0 col" style={{ flex: '1 1 340px' }}>
-                          <span className="w-600 break">{v?.names}</span>
-                          <span className="fs-14 muted break">{v?.line}</span>
-                        </span>
-                        {v?.warn ? (
-                          <span className="fs-14 w-600" style={{ padding: '3px 10px', borderRadius: '8px', background: '#fff1cc', color: '#5a3d00' }}>
-                            {v?.warn}
+                          <svg
+                            aria-hidden="true"
+                            width="18"
+                            height="18"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            style={{ flex: 'none', transform: v?.rot }}
+                          >
+                            <path d="M9 6l6 6-6 6" />
+                          </svg>
+                          <span className="fixed-size mono w-600" style={{ minWidth: '104px', fontSize: '17px' }}>
+                            {v?.id}
                           </span>
-                        ) : null}
-                      </button>
-                      {v?.open ? (
-                        <div className="scroll-x" style={{ borderTop: '1px solid #dce1ee' }}>
-                          <table className="t left" style={{ width: '100%', minWidth: '900px' }}>
-                            <thead>
-                              <tr>
-                                <th scope="col" className="th" style={{ width: '22%' }}>
-                                  Subnet
-                                </th>
-                                <th scope="col" className="th" style={{ width: '15%' }}>
-                                  CIDR
-                                </th>
-                                <th scope="col" className="th" style={{ width: '12%' }}>
-                                  Gateway
-                                </th>
-                                <th scope="col" className="th" style={{ width: '27%' }}>
-                                  Clusters, and its name there
-                                </th>
-                                <th scope="col" className="th" style={{ width: '12%' }}>
-                                  For
-                                </th>
-                                <th scope="col" className="th" style={{ width: '12%' }}>
-                                  Free
-                                </th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {v?.rows?.map((r: any, i: number) => (
-                                <tr key={i}>
-                                  <th scope="row" className="w-400" style={{ padding: '4px 12px', borderBottom: '1px solid #dce1ee' }}>
-                                    {r?.can ? (
-                                      <button type="button" onClick={r?.open} className="accent w-600 left break" style={{ minHeight: '48px', padding: '0', border: '0', background: 'transparent' }}>
-                                        {r?.name}
-                                      </button>
-                                    ) : null}
-                                    {r?.only ? (
-                                      <span className="w-600" style={{ display: 'inline-block', padding: '12px 0' }}>
-                                        {r?.name}
-                                      </span>
-                                    ) : null}
+                          <span className="min-0 col" style={{ flex: '1 1 340px' }}>
+                            <span className="w-600 break">{v?.names}</span>
+                            <span className="fs-14 muted break">{v?.line}</span>
+                          </span>
+                          {v?.warn ? (
+                            <span className="fs-14 w-600" style={{ padding: '3px 10px', borderRadius: '8px', background: '#fff1cc', color: '#5a3d00' }}>
+                              {v?.warn}
+                            </span>
+                          ) : null}
+                        </button>
+                        {v?.open ? (
+                          <div className="scroll-x" style={{ borderTop: '1px solid #dce1ee' }}>
+                            <table className="t left" style={{ width: '100%', minWidth: '900px' }}>
+                              <thead>
+                                <tr>
+                                  <th scope="col" className="th" style={{ width: '22%' }}>
+                                    Subnet
                                   </th>
-                                  <td className="td mono">{r?.cidr}</td>
-                                  <td className="td mono">{r?.gw}</td>
-                                  <td className="td">
-                                    <div className="row wrap gap-6">
-                                      {r?.cls?.map((c: any, i: number) => (
-                                        <span key={i} className="inline-row middle gap-4 fs-14" style={{ padding: '2px 4px 2px 10px', borderRadius: '8px', background: '#eef1f8' }}>
-                                          {c?.t}
-                                          {c?.can ? (
-                                            <button
-                                              type="button"
-                                              onClick={c?.rm}
-                                              aria-label={c?.al}
-                                              title={c?.al}
-                                              className="muted"
-                                              style={{
-                                                minWidth: '28px',
-                                                minHeight: '28px',
-                                                padding: '0',
-                                                border: '0',
-                                                borderRadius: '6px',
-                                                background: 'transparent',
-                                                fontSize: '17px',
-                                                lineHeight: '1',
-                                              }}
-                                            >
-                                              ×
-                                            </button>
-                                          ) : null}
-                                          {c?.no ? <span style={{ width: '6px' }} /> : null}
-                                        </span>
-                                      ))}
-                                      {r?.noCl ? <span className="muted">—</span> : null}
-                                    </div>
-                                  </td>
-                                  <td className="td">{r?.who}</td>
-                                  <td className="td">
-                                    {r?.free}
-                                    {r?.bar ? (
-                                      <div style={{ height: '6px', marginTop: '6px', borderRadius: '3px', background: '#dce1ee' }}>
-                                        <div style={{ height: '6px', borderRadius: '3px', background: '#7d88a8', width: r?.pct }} />
-                                      </div>
-                                    ) : null}
-                                    {r?.canForget ? (
-                                      <button
-                                        type="button"
-                                        onClick={r?.forget}
-                                        className="block ink fs-14 w-600"
-                                        style={{
-                                          marginTop: '6px',
-                                          minHeight: '36px',
-                                          padding: '0 10px',
-                                          border: '1px solid #dce1ee',
-                                          borderRadius: '10px',
-                                          background: '#ffffff',
-                                        }}
-                                      >
-                                        Forget this VLAN
-                                      </button>
-                                    ) : null}
-                                  </td>
+                                  <th scope="col" className="th" style={{ width: '15%' }}>
+                                    CIDR
+                                  </th>
+                                  <th scope="col" className="th" style={{ width: '12%' }}>
+                                    Gateway
+                                  </th>
+                                  <th scope="col" className="th" style={{ width: '27%' }}>
+                                    Clusters, and its name there
+                                  </th>
+                                  <th scope="col" className="th" style={{ width: '12%' }}>
+                                    For
+                                  </th>
+                                  <th scope="col" className="th" style={{ width: '12%' }}>
+                                    Free
+                                  </th>
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      ) : null}
-                    </section>
-                  ))}
+                              </thead>
+                              <tbody>
+                                {v?.rows?.map((r: any, i: number) => (
+                                  <tr key={i}>
+                                    <th scope="row" className="w-400" style={{ padding: '4px 12px', borderBottom: '1px solid #dce1ee' }}>
+                                      {r?.can ? (
+                                        <button type="button" onClick={r?.open} className="accent w-600 left break" style={{ minHeight: '48px', padding: '0', border: '0', background: 'transparent' }}>
+                                          {r?.name}
+                                        </button>
+                                      ) : null}
+                                      {r?.only ? (
+                                        <span className="w-600" style={{ display: 'inline-block', padding: '12px 0' }}>
+                                          {r?.name}
+                                        </span>
+                                      ) : null}
+                                    </th>
+                                    <td className="td mono">{r?.cidr}</td>
+                                    <td className="td mono">{r?.gw}</td>
+                                    <td className="td">
+                                      <div className="row wrap gap-6">
+                                        {r?.cls?.map((c: any, i: number) => (
+                                          <span key={i} className="inline-row middle gap-4 fs-14" style={{ padding: '2px 4px 2px 10px', borderRadius: '8px', background: '#eef1f8' }}>
+                                            {c?.t}
+                                            {c?.can ? (
+                                              <button
+                                                type="button"
+                                                onClick={c?.rm}
+                                                aria-label={c?.al}
+                                                title={c?.al}
+                                                className="muted"
+                                                style={{
+                                                  minWidth: '28px',
+                                                  minHeight: '28px',
+                                                  padding: '0',
+                                                  border: '0',
+                                                  borderRadius: '6px',
+                                                  background: 'transparent',
+                                                  fontSize: '17px',
+                                                  lineHeight: '1',
+                                                }}
+                                              >
+                                                ×
+                                              </button>
+                                            ) : null}
+                                            {c?.no ? <span style={{ width: '6px' }} /> : null}
+                                          </span>
+                                        ))}
+                                        {r?.noCl ? <span className="muted">—</span> : null}
+                                      </div>
+                                    </td>
+                                    <td className="td">{r?.who}</td>
+                                    <td className="td">
+                                      {r?.free}
+                                      {r?.bar ? (
+                                        <div style={{ height: '6px', marginTop: '6px', borderRadius: '3px', background: '#dce1ee' }}>
+                                          <div style={{ height: '6px', borderRadius: '3px', background: '#7d88a8', width: r?.pct }} />
+                                        </div>
+                                      ) : null}
+                                      {r?.canForget ? (
+                                        <button
+                                          type="button"
+                                          onClick={r?.forget}
+                                          className="block ink fs-14 w-600"
+                                          style={{
+                                            marginTop: '6px',
+                                            minHeight: '36px',
+                                            padding: '0 10px',
+                                            border: '1px solid #dce1ee',
+                                            borderRadius: '10px',
+                                            background: '#ffffff',
+                                          }}
+                                        >
+                                          Forget this VLAN
+                                        </button>
+                                      ) : null}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        ) : null}
+                      </section>
+                    ))({ ...v, ...v_ }),
+                  )}
                 </div>
                 {v.hasHits ? (
                   <>
