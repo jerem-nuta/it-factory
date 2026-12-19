@@ -188,6 +188,8 @@ networks:
 EOF
   chmod 644 "$DIR/primary.crt"
   add_file "$OVR"
+  # 2.5e: a server that was promoted before and follows again: its IT Factory waits again for the next failover
+  set_env COMPOSE_PROFILES "$(get COMPOSE_PROFILES | tr ',' '\n' | grep -vx promoted | paste -sd, || true)"
   docker compose stop app >/dev/null 2>&1 || true
   docker compose rm -sf db
   docker volume rm -f it-factory_db18 >/dev/null

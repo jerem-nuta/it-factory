@@ -101,6 +101,17 @@ def test_installing_the_updater_starts_nothing_on_a_server_that_waits():
     assert last == ['if [ -n "$(docker compose ps -q app 2>/dev/null)" ]; then docker compose up -d >/dev/null; fi']
 
 
+@pytest.mark.parametrize(("was", "now"), [("builtin-db,promoted", "builtin-db"), ("builtin-db", "builtin-db"), ("promoted,builtin-db,flows", "builtin-db,flows")])
+def test_a_server_that_follows_again_waits_again(was, now, tmp_path):
+    """It was the primary once: the profile that starts IT Factory there goes when it follows again."""
+    lines = (HERE / "scripts" / "replica.sh").read_text().splitlines()
+    take = [x for x in lines if x.startswith(("get() {", "set_env() {"))] + [x.strip() for x in lines if x.strip().startswith('set_env COMPOSE_PROFILES "$(get COMPOSE_PROFILES')]
+    assert len(take) == 3
+    (tmp_path / ".env").write_text(f"A=1\nCOMPOSE_PROFILES={was}\n")
+    r = subprocess.run([BASH, "-c", "set -euo pipefail\n" + "\n".join(take)], cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode == 0 and (tmp_path / ".env").read_text() == f"A=1\nCOMPOSE_PROFILES={now}\n", r.stderr
+
+
 def test_patroni_loads_in_the_order_of_its_image():
     """patroni.ha before patroni.postgresql goes in a circle (4.1.6): the image of the three servers could not be built."""
     line = next(x for x in (HERE / "addons" / "patroni" / "Dockerfile").read_text().splitlines() if "import ssl" in x)
