@@ -17,6 +17,10 @@ echo "INFO    IT Factory ${CODE:-?}${TAG:+ ($TAG)} on $(hostname -s)"
 clock() {
   local sync off
   command -v timedatectl > /dev/null 2>&1 || return 0
+  if systemd-detect-virt -cq 2> /dev/null; then  # a container: its clock is the one of its host, which keeps it right
+    say "the clock is the one of the host (this server is a container)" ok
+    return 0
+  fi
   sync=$(timedatectl show -p NTPSynchronized --value 2> /dev/null)
   off=$(chronyc -n tracking 2> /dev/null | awk '/^System time/ {print ($4 < 0 ? -$4 : $4)}')
   if [ "$sync" != yes ]; then
