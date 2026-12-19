@@ -67,11 +67,11 @@ def as_made_by(data: bytes, **change) -> bytes:
 
 
 def before_it_operations(content: dict) -> dict:
-    """What 2.4f wrote (tables 0026): no changes in Prism Central, and people without their role."""
+    """What 2.4f wrote (tables 0026): no changes in Prism Central, no Clean up asks (2.5g), and people without their role."""
     people = content["person"]
     at = people["columns"].index("role")
     cut = lambda row: row[:at] + row[at + 1:]  # noqa: E731
-    return {k: v for k, v in content.items() if k != "prism_change"} | {"person": {"columns": cut(people["columns"]), "rows": [cut(r) for r in people["rows"]]}}
+    return {k: v for k, v in content.items() if k not in ("prism_change", "cleanup_ask")} | {"person": {"columns": cut(people["columns"]), "rows": [cut(r) for r in people["rows"]]}}
 
 
 def test_a_backup_of_an_older_version_is_brought_up_to_this_one(maint, user):
