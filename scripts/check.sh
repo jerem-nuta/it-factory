@@ -13,6 +13,22 @@ CURL=(curl -s --noproxy '*' -m 10 --resolve "$HOST:$HTTPS:127.0.0.1" --resolve "
 CODE=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' itfactory/__init__.py 2>/dev/null); TAG=$(git describe --tags 2>/dev/null)
 echo "INFO    IT Factory ${CODE:-?}${TAG:+ ($TAG)} on $(hostname -s)"
 
+# 2.5g: the clock (Jerem, 19 December 09:56: a phone code accepted only after several tries). Phone codes follow it, to about 30 seconds
+clock() {
+  local sync off
+  command -v timedatectl > /dev/null 2>&1 || return 0
+  sync=$(timedatectl show -p NTPSynchronized --value 2> /dev/null)
+  off=$(chronyc -n tracking 2> /dev/null | awk '/^System time/ {print ($4 < 0 ? -$4 : $4)}')
+  if [ "$sync" != yes ]; then
+    say "the clock is set by a time server" no "it is not, and phone codes need the right time: chronyc sources shows the time servers it tries (DEPLOYMENT.md, step 1)"
+  elif [ -n "$off" ] && awk -v o="$off" 'BEGIN { exit !(o > 5) }'; then
+    say "the clock is within 5 seconds of its time server" no "$off seconds: sudo chronyc makestep"
+  else
+    say "the clock is set by a time server${off:+ (${off} s from it)}" ok
+  fi
+}
+clock
+
 VKEY=/etc/it-factory/vault/vault.key
 if [ "$(get ITFACTORY_READONLY)" = 1 ]; then
   # 2.4b: a read-only server, layer 1 of the protection of its passwords: no key on its disk, no swap, no core dump

@@ -50,6 +50,32 @@ def check(secret: str, code: str, last_step: int = 0, at: float | None = None) -
     return None
 
 
+FAR = 20  # steps of 30 seconds: 10 minutes each way
+
+
+def apart(secret: str, code: str, at: float | None = None) -> int | None:
+    """2.5g: a wrong code that is the right one 1 to 10 minutes away: how many seconds the phone is ahead (or behind, below 0).
+
+    Only to say it (Jerem, 19 December 09:56: "I have to enter the code several time before it accepts"): such a code is still refused.
+    """
+    code = "".join(c for c in code if c.isdigit())
+    if len(code) != DIGITS:
+        return None
+    now = step_now(at)
+    for d in sorted(range(-FAR, FAR + 1), key=abs):
+        if abs(d) > 1 and hmac.compare_digest(code_at(secret, now + d), code):
+            return d * STEP
+    return None
+
+
+def apart_words(secs: int) -> str:
+    """The words of a refused code that is right at another time."""
+    n = abs(secs)
+    much = f"about {round(n / 60)} minutes" if n >= 120 else f"about {n} seconds"
+    return (f"Wrong code for this time. Your phone is {much} {'ahead of' if secs > 0 else 'behind'} the server of IT Factory: "
+            "set the time of your phone to automatic, or ask an admin to check the time of the server (scripts/check.sh).")
+
+
 def uri(secret: str, account: str, issuer: str) -> str:
     """What the QR code holds.
 

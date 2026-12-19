@@ -67,7 +67,8 @@ def confirm(body: CodeIn, c: Ctx = Depends(signed_in)):
     secret = box.unseal(mine.next, f"person_code.next:{c.me}")
     step = totp.check(secret, body.code)
     if step is None:
-        raise Stop(400, "Wrong code. Check the time on your phone, and try the next code.")
+        off = totp.apart(secret, body.code)  # 2.5g
+        raise Stop(400, totp.apart_words(off) if off else "Wrong code. Check the time on your phone, and try the next code.")
     was_on, codes = mine.on, totp.recovery_codes()
     mine.secret, mine.next, mine.on, mine.last_step, mine.changed = box.seal(secret, f"person_code:{c.me}"), None, True, step, now()
     mine.recovery = [box.token_hash(totp.clean(x)) for x in codes]

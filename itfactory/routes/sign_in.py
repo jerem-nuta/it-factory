@@ -333,19 +333,23 @@ def login_code(body: CodeIn, request: Request, response: Response):
                 mine.recovery = [x for x in mine.recovery if x != hashed]
                 how = f"recovery code, {len(mine.recovery)} left"
         else:
-            step = totp.check(box.unseal(mine.secret, f"person_code:{p.person}"), body.code, mine.last_step)
+            secret = box.unseal(mine.secret, f"person_code:{p.person}")
+            step = totp.check(secret, body.code, mine.last_step)
             if step is not None:
                 mine.last_step = step
+        off = None if step is not None or body.recovery else totp.apart(secret, body.code)  # 2.5g: the clocks, said, never a way in
         if step is None:
             p.tries += 1
             failed(s, p.attempt, ip)
-            record(s, p.person, ip, "Sign-in refused", where, "Wrong recovery code" if body.recovery else "Wrong phone code")
+            why = "Wrong recovery code" if body.recovery else "Wrong phone code" + (f" (the phone is {off:+d} s from the server)" if off else "")
+            record(s, p.person, ip, "Sign-in refused", where, why)
             count(s, p.person, p.way, "wrong_code", ip)
             last = p.tries >= CODE_TRIES
             if last:
                 s.delete(p)
             s.commit()
-            raise Stop(401, "Too many wrong codes. Enter your password again." if last else "Wrong code. Check the time on your phone, and try the next code.", again=last)
+            said = totp.apart_words(off) if off else "Wrong code. Check the time on your phone, and try the next code."
+            raise Stop(401, "Too many wrong codes. Enter your password again." if last else said, again=last)
         succeeded(s, p.attempt)
         s.delete(p)
         start_session(s, response, request, p.person, p.name, p.dir_id, p.groups, code=True)
