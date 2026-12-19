@@ -168,6 +168,20 @@ def test_test_the_bucket_then_export_keep_and_restore(maint, objects):
     assert counts["setting"] >= 1
 
 
+@pytest.mark.parametrize("folder", ["lab", "lab/", "/lab/"])
+def test_a_new_server_finds_the_exports_in_their_folder(maint, objects, monkeypatch, capsys, tmp_path, folder):
+    """2.5e: scripts/rebuild.sh asks for the folder, and a person types it without its last slash."""
+    from itfactory import __main__ as cli
+    maint.post("/api/certificates/trust", json={"pem": objects["root"]})
+    maint.put("/api/replication/s3", json=settings(objects))
+    key = maint.post("/api/replication/s3/export").json()["key"]
+    (tmp_path / "ca.pem").write_text(objects["root"])
+    for k, v in {"S3_ENDPOINT": objects["endpoint"], "S3_BUCKET": "it-factory-lab", "S3_PREFIX": folder, "S3_ACCESS_KEY": ACCESS, "S3_SECRET_KEY": SECRET, "S3_CA_FILE": str(tmp_path / "ca.pem")}.items():
+        monkeypatch.setenv(k, v)
+    cli.s3_list(None)
+    assert key in capsys.readouterr().out
+
+
 def test_a_failed_export_says_why(maint, objects):
     maint.post("/api/certificates/trust", json={"pem": objects["root"]})
     maint.put("/api/replication/s3", json=settings(objects, bucket="no-such-bucket"))

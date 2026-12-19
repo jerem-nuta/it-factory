@@ -193,7 +193,7 @@ def _bucket():
         with db.session() as s:
             cas = web.published_cas(s) if not os.environ.get("S3_CA_FILE") else open(os.environ["S3_CA_FILE"]).read()
         return s3.Bucket(os.environ["S3_ENDPOINT"], os.environ.get("S3_BUCKET", ""), os.environ.get("S3_ACCESS_KEY", ""), os.environ.get("S3_SECRET_KEY", ""),
-                         os.environ.get("S3_REGION", "us-east-1"), cas), os.environ.get("S3_PREFIX", "")
+                         os.environ.get("S3_REGION", "us-east-1"), cas), replication.prefix({"prefix": os.environ.get("S3_PREFIX", "")})
     _ready()
     with db.session() as s:
         cfg, _ = replication.s3_settings(s)
