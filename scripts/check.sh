@@ -57,6 +57,15 @@ if [ "$REPL" = standby ] || [ "$STANDBY" = receiver ]; then
   [ "$BAD" = 0 ] && echo "Everything is fine." || echo "Look at the problems above."
   exit "$BAD"
 fi
+# 2.5f: with two servers, the other one took the work of this one (itfactory/aside.py): nothing runs here, on purpose
+R=$("${CURL[@]}" "http://127.0.0.1:$HTTP/health")
+if [[ "$R" == *'"stepped aside"'* ]]; then
+  R=$(sed -n 's/.*"work": *"\([^"]*\)".*/\1/p' <<< "$R")
+  echo "INFO    this server stepped aside: ${R:-the other server} has the work of IT Factory now, so nothing runs here and nothing can be changed"
+  echo "INFO    to make it follow: Maintenance, Deployment and recovery, Bring it back. Only if ${R:-the other server} is lost for good: sudo docker compose exec app python -m itfactory take-work"
+  [ "$BAD" = 0 ] && echo "Everything is fine." || echo "Look at the problems above."
+  exit "$BAD"
+fi
 for S in $(docker compose ps --services 2>/dev/null); do
   H=$(docker compose ps --format '{{.Health}}' "$S" 2>/dev/null)
   [ "$H" = healthy ] && say "container $S is healthy" ok || say "container $S is healthy" no "${H:-not running}"
