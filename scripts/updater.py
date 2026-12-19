@@ -176,6 +176,7 @@ def hello() -> None:
     write(f"{U}/updater.json", {"updater": VERSION, "signers": signers(), "at": now(), "app": APP,
                                 "profiles": [p for p in e.pop("COMPOSE_PROFILES", "").split(",") if p], "env": e,
                                 "vip": {"address": vip, "here": holds(vip)} if vip else {},
+                                "ips": addresses(),
                                 "ha": read("/etc/it-factory/ha.json", {}), "secrets": os.path.isdir(SECRETS),
                                 "pitr": read("/etc/it-factory/pitr.json", {}),
                                 "origin": git("config", "--get", "remote.origin.url", check=False).stdout.strip()[:300]})
@@ -186,6 +187,15 @@ def ha_ok(op, args) -> bool:
     if not isinstance(op, str) or op not in HA or not isinstance(args, list) or len(args) != len(HA[op]):
         return False
     return all(isinstance(a, str) and ARG[k].match(a) for k, a in zip(HA[op], args, strict=True))
+
+
+def addresses() -> list[str]:
+    """2.5f: the IPv4 addresses of this server: IT Factory, in its container, finds itself in the list of servers with them (itfactory/aside.py)."""
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5).stdout  # noqa: S603, S607  fixed command
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [x for x in out.split() if re.fullmatch(r"[0-9]{1,3}(\.[0-9]{1,3}){3}", x)][:32]
 
 
 def holds(address: str) -> bool:

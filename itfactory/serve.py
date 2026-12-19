@@ -80,8 +80,8 @@ def _settings() -> tuple[dict, dict, str]:
         return general(s), tls, secret_setting(s, "tls") if tls else ""
 
 
-async def run() -> None:
-    app = web_app.create()
+async def run(app=None) -> None:
+    app = app or web_app.create()
     # An ingress in front of IT Factory says who the visitor is; on Docker nothing is, so nothing is trusted.
     proxy = {"proxy_headers": not config.TLS, "forwarded_allow_ips": "*" if not config.TLS else "127.0.0.1"}
     common = {"app": app, "host": "0.0.0.0", "log_config": None, "access_log": False, "server_header": False, "timeout_graceful_shutdown": 10, **proxy}  # noqa: S104  in its container; Docker and the firewall decide what reaches it
@@ -149,7 +149,16 @@ def main() -> None:
         readonly.start()
         asyncio.run(run())
         return
-    from . import hoststats, relay, scanner, tasks
+    from . import aside, hoststats, relay, scanner, tasks
+    with db.session() as s:
+        aside.start(s)
+        s.commit()
+    if other := aside.behind(tries=3):  # 2.5f: with two servers, the other one took the work: this one shows where IT Factory is, and nothing else
+        log.warning("%s has the work of IT Factory: this server steps aside", other.get("name"))
+        aside.wait()
+        asyncio.run(run(aside.create(other)))
+        return
+    aside.loop()
     tasks.sweep(mine=True)  # what this server ran before it stopped: repaired, or taken over
     scanner.scheduler()  # Automatic scans, when an admin turns them on
     relay.loop()  # requests for this server's updater, wherever they were asked

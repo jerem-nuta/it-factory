@@ -417,6 +417,25 @@ def prism_check(_):
     prismcheck.main()
 
 
+def take_work(_):
+    """2.5f: on a server that stepped aside (aside.py), when the one that took its work is lost for good."""
+    from . import aside
+    db.connect()
+    with db.session() as s:
+        was = aside.take(s)
+        s.commit()
+    if not was:
+        raise SystemExit("This server did not step aside: nothing to take back.")
+    print(f"{tasks_me()} has the work again, with its own data: what was changed on {was.get('name')} since {str(was.get('since', ''))[:16].replace('T', ' ')} is not here.\n"
+          "IT Factory starts here within ten seconds. If the other server comes back, it steps aside.")
+
+
+def tasks_me() -> str:
+    """The name of this server."""
+    from . import tasks
+    return tasks.me()
+
+
 def drill_marks(_):
     """2.5f: marks in the database until it is lost; then the number of the last one committed. For scripts/ha.sh drill."""
     from . import drill
@@ -470,6 +489,7 @@ def main():
     add("copies", copies, "list the copies of IT Factory that use this database")
     add("ha-status", ha_status, "used by scripts/check.sh: the checks of several servers on one database")
     add("version-check", version_check, "check that this version can open the database (exit 3 when the database is newer)")
+    add("take-work", take_work, "2.5f: on a server that stepped aside, when the other one is lost for good: the work comes back here")
     add("drill-marks", drill_marks, "2.5f: used by scripts/ha.sh drill: marks in the database until it is lost")
     x = add("drill-mark", drill_mark, "2.5f: used by scripts/ha.sh drill: the mark found where changes are taken now")
     x.add_argument("--wait", type=float, default=0, help="seconds to try again while the database does not answer")

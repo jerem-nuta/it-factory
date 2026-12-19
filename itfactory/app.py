@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError, TimeoutError as PoolTimeout
 
-from . import __version__, config, crypto, db, routes, tasks
+from . import __version__, aside, config, crypto, db, routes, tasks
 from .core import Stop
 from .net import Refused
 
@@ -117,22 +117,24 @@ def create() -> FastAPI:
         return JSONResponse({"error": "Nothing here." if e.status_code == 404 else str(e.detail)}, status_code=e.status_code)
 
     @app.get("/health")
-    def health():
+    def health(n: str = ""):
         """For Docker, HAProxy and Keepalived.
 
         2.3: a database that is read-only (a standby, or a Patroni replica) is not healthy: the moving address must go
-        to a server whose database takes changes.
+        to a server whose database takes changes. 2.5f: with n, 32 characters, the other one of two servers asks whose turn
+        it is, and gets an answer signed with the master key (aside.py).
         """
         try:
             with db.session() as s:
                 ro = s.execute(text("SELECT pg_is_in_recovery() OR current_setting('transaction_read_only') = 'on'")).scalar()
+                turn = aside.asked(s, n) if n and not ro and not config.READONLY else {}
         except Exception:
             return JSONResponse({"status": "database not available"}, status_code=503)
         if config.READONLY:  # 2.4b: a read-only server answers its own health: its copy answers; locked or not is said
             return {"status": "ok", "version": __version__, "server": tasks.me(), "readonly": True, "locked": not crypto.is_open()}
         if ro:
             return JSONResponse({"status": "database is read-only", "version": __version__, "server": tasks.me()}, status_code=503)
-        return {"status": "ok", "version": __version__, "server": tasks.me()}
+        return {"status": "ok", "version": __version__, "server": tasks.me(), **turn}
 
     @app.get("/")
     def home():
