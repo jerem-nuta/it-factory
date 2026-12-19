@@ -427,7 +427,7 @@ def take_work(_):
     if not was:
         raise SystemExit("This server did not step aside: nothing to take back.")
     print(f"{tasks_me()} has the work again, with its own data: what was changed on {was.get('name')} since {str(was.get('since', ''))[:16].replace('T', ' ')} is not here.\n"
-          "IT Factory starts here within ten seconds. If the other server comes back, it steps aside.")
+          "IT Factory starts here within a minute, and the moving address comes back with it. If the other server comes back, it steps aside.")
 
 
 def tasks_me() -> str:
