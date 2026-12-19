@@ -2226,6 +2226,8 @@ When all four pass, the page shows what is new. Press **Install 2.5f**. The upda
 
 An update installed from the browser is undone from the same page ([above](#install-updates-from-the-browser)). After a `git pull`, use the backup made just before the update. What people changed since is lost.
 
+**With [Restore to any minute](#step-52-restore-to-any-minute-optional-25f) on, to a version before 2.5f:** turn it off on its page first (from the browser, the updater does it for you). Else PostgreSQL keeps every change for a program that is not there any more, and the disk fills up.
+
 ```bash
 cd /opt/it-factory
 sudo ls -t backups/ | head -3

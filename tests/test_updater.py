@@ -133,6 +133,26 @@ def test_install_then_go_back(lab):
     assert json.loads((lab.up / "history.json").read_text()) == [] and json.loads((lab.up / "gone.json").read_text())[0]["ver"] == "1.0f"
 
 
+def test_a_version_without_restore_to_any_minute_does_not_keep_postgresql_archiving(lab, tmp_path):
+    """2.5f: back to 2.5e with it on, PostgreSQL would keep every change for a program that is not set any more, and fill the disk."""
+    (lab.pc / "scripts").mkdir()
+    (lab.pc / "scripts" / "pitr.sh").write_text(f'echo "pitr $*" >> {lab.log}\n')
+    for v in ("1.0h", "1.0i"):
+        commit(lab.pc, v)
+    with open(tmp_path / "updater.conf", "a") as f:
+        f.write(f"\npitr={tmp_path / 'repo.env'}\n")
+    (tmp_path / "repo.env").write_text("ENDPOINT=objects.lab.test\n")  # it is on
+    for v, prev in (("1.0h", "1.0e"), ("1.0i", "1.0h")):
+        lab.ask("check", lab.sign(v, prev=prev))
+        assert lab.ask("install")["state"] == "done"
+    lab.log.write_text("")
+    assert lab.ask("back")["state"] == "done" and lab.head() == lab.at("1.0h") and "pitr" not in lab.log.read_text()  # 1.0h has it: it goes on
+    lab.log.write_text("")
+    assert lab.ask("back")["state"] == "done" and lab.head() == lab.at("1.0e")
+    said = lab.log.read_text().splitlines()
+    assert said.index("pitr off") < said.index("compose build app") and said.count("pitr off") == 1
+
+
 def test_an_update_that_fails_its_checks_goes_back_by_itself(lab):
     (lab.fake / "broken-1.0f").write_text("")
     st = lab.ask("install", lab.sign("1.0f"))

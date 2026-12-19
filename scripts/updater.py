@@ -496,6 +496,15 @@ def put_code(commit: str) -> None:
         git("checkout", "--force", commit)
 
 
+def without_minutes(commit: str) -> None:
+    """2.5f: before the code of a version that does not have Restore to any minute is put back, it is turned off, on every server.
+
+    Else PostgreSQL would go on giving each change to a program that finds nothing any more, keep them all, and fill the disk.
+    """
+    if os.path.exists(C.get("pitr", "/etc/it-factory/pitr-repo.env")) and git("cat-file", "-e", f"{commit}:scripts/pitr.sh", check=False).returncode:
+        run(["bash", "scripts/pitr.sh", "off"])
+
+
 def keep_updater() -> None:
     """When the new version brings a new updater, use it from the next request on."""
     src = f"{APP}/scripts/updater.py"
@@ -578,6 +587,7 @@ def go_back(j: Job, commit: str, ver: str, backup: str, why: str, was: set[str])
     n = len(j.st["steps"]) - 3
     try:
         j.step(n, "run")
+        without_minutes(commit)
         put_code(commit)
         compose("build", "app")
         j.step(n + 1)
@@ -606,6 +616,7 @@ def back(job: str, by: str) -> None:
         run(C["backup"])
         j.st["backup"] = newest_backup(before)
         j.step(1)
+        without_minutes(cur["prev"])
         put_code(cur["prev"])
         compose("build", "app")
         j.step(2)
