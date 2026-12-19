@@ -129,3 +129,18 @@ def test_a_removed_server_is_forgotten():
     cli.forget_server(SimpleNamespace(name="itf-9"))
     with db.session() as s:
         assert set(get_setting(s, "copies")) == {replication.me(), "itf-3"}
+
+
+def test_a_server_removed_from_three_is_gone_from_patroni_too(tmp_path):
+    """A stopped member stays in Patroni's list until its key in etcd ends (30 s): Remove waits for it, as real servers showed on 19 December."""
+    from test_2_3b_ha3 import sh
+    from test_2_5e_servers import KEYED, THREE
+
+    (tmp_path / "ssh").mkdir()
+    (tmp_path / "ssh" / "known_hosts").write_text(f"10.0.0.11 ssh-ed25519 {KEYED}\n")
+    listed = ('pl() { n=$(cat plc 2> /dev/null || echo 0); n=$((n + 1)); echo $n > plc; if [ $n -le 2 ]; then echo \'[{"Member": "itf-1"}, {"Member": "itf-2"}]\';'
+              ' else echo \'[{"Member": "itf-2"}]\'; fi; }; sleep() { :; }; forget() { echo "forget $1 after $(cat plc)" >> calls; };')
+    r = sh(THREE + listed + "held() { true; }; remove itf-1", tmp_path)
+    assert r.returncode == 0 and 'RESULT {"removed": "itf-1"}' in r.stdout, r.stdout + r.stderr
+    assert "forget itf-1 after 4" in (tmp_path / "calls").read_text().splitlines()
+    assert "Patroni still lists" not in r.stdout   # two readings found it, the third did not, the fourth is the last look

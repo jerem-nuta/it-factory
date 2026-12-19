@@ -1151,6 +1151,10 @@ pl_count() {  # STATE: how many members are in that state (running: the leader; 
   pl | python3 -c 'import json, sys; print(sum(1 for m in json.load(sys.stdin) if m.get("State") == sys.argv[1]))' "$1" 2> /dev/null || echo 0
 }
 
+pl_has() {  # NAME: Patroni still lists it. A stopped member stays in its list until its key in etcd ends (ttl, 30 s) (2.5f)
+  pl | python3 -c 'import json, sys; sys.exit(0 if any(m.get("Member") == sys.argv[1] for m in json.load(sys.stdin)) else 1)' "$1" 2> /dev/null
+}
+
 pl_who() {  # ROLE: the member with that role (Leader, Sync Standby), or nothing
   pl | python3 -c 'import json, sys; print(next((m["Member"] for m in json.load(sys.stdin) if m.get("Role") == sys.argv[1]), ""))' "$1" 2> /dev/null || true
 }
@@ -1475,6 +1479,8 @@ remove_ha3() {  # NAME: a server leaves; the others go on. Its VM and its files 
   ssh-keygen -R "$ip" -f "$KNOWN" > /dev/null 2>&1 || true
   rm -f "$KNOWN.old"
   step 6 "Checks it"
+  for _ in $(seq 1 45); do pl_has "$name" || break; sleep 1; done   # 2.5f: removed once Patroni has forgotten it too
+  if pl_has "$name"; then echo "Patroni still lists $name: it goes from the list by itself within a minute."; fi
   forget "$name"
   if [ "$(hajson count)" -lt 3 ]; then echo "$(hajson count) servers left: etcd goes on only while every one of them answers. Add one soon, on another site."; fi
   echo "RESULT {\"removed\": \"$name\"}"
