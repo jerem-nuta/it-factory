@@ -4,6 +4,7 @@ Its network has none (docker-compose.yml), on purpose. On real containers pgBack
 relay of IT Factory takes its connections to the bucket (itfactory/bucketway.py), on a network that scripts/pitr.sh writes in a file of Compose."""
 
 import asyncio
+import json
 import os
 import pathlib
 import subprocess
@@ -128,6 +129,21 @@ def test_the_restored_minute_has_the_same_way(box):
     assert box('way_args; echo "${WAY_ARGS[*]}"').strip() == ""
     box("way_out")
     assert box('way_args; echo "${WAY_ARGS[*]}"').strip() == "--network it-factory_bucket --add-host objects.lab.test:198.18.76.2"
+
+
+@pytest.mark.parametrize(("says", "ok", "bad"), [
+    ("", True, []),  # 2.50 has no word when all is right
+    ("stanza: it-factory\nstatus: ok\n", True, []),
+    ("stanza: it-factory\nstatus: error\n  backup: 20261219-062822F, status: invalid, total files checked: 966, total valid files: 965\n    checksum invalid: 1\n"
+     "  backup: 20261220-013500F, status: valid, total files checked: 966, total valid files: 966\n", False, ["20261219-062822F"]),
+    ("ERROR: [055]: unable to load info file\n", False, [])])
+def test_a_damaged_file_of_the_bucket_is_said(box, says, ok, bad):
+    """Tried with pgBackRest 2.50 on 19 December: verify ends with 0 even when a file is damaged or gone. Its words say it."""
+    (box.at / "says").write_text(says)
+    (box.at / "bin" / "docker").write_text(f'#!/bin/bash\necho "$*" >> "$CALLS"\ncat {box.at}/says\n')
+    d = json.loads(box("bucket_read"))
+    assert (d["ok"], d["bad"]) == (ok, bad) and d["at"].endswith("Z")
+    assert any("pgbackrest --stanza=it-factory verify --output=text" in x for x in box.calls())
 
 
 def test_an_address_is_not_a_name(maint, tmp_path, monkeypatch):

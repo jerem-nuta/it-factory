@@ -658,18 +658,27 @@ op_drop() {
 
 # ---------- each night (the timer), and after Add two servers or a rebuild
 
+bucket_read() {  # every file of the bucket is read back, as JSON for the page: ok, and the backups with a damaged file.
+  local out rc=0      # verify ends well even when it finds one (tried with 2.50): its words say it
+  out=$(pgbr verify --output=text 2>&1) || rc=$?
+  python3 -c '
+import datetime as dt, json, re, sys
+rc, out = sys.argv[1], sys.stdin.read()
+at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+bad = sorted(set(re.findall(r"backup: (\S+), status: invalid", out)))
+print(json.dumps({"at": at, "ok": rc == "0" and not re.search(r"^ *status: error|status: invalid|ERROR", out, re.M), "bad": bad}))' "$rc" <<< "$out"
+}
+
 scheduled() {
   pitr_on || exit 0
   [ "$(pg_mode)" != external ] || { timer_off; exit 0; }
   if primary_here; then
-    local kind=diff full ok
+    local kind=diff full
     full=$(last_full)
-    if [ -z "$full" ] || [ $(( $(date +%s) - ${full%.*} )) -gt $(( 6 * 86400 + 12 * 3600 )) ]; then kind=full; fi
+    if [ -z "$full" ] || [ $(( $(date +%s) - ${full%.*} )) -gt "${PITR_WEEK:-$(( 6 * 86400 + 12 * 3600 ))}" ]; then kind=full; fi
     do_backup "$kind"
     if [ "$kind" = full ]; then   # each week, every file of the bucket is read back and checked
-      ok=false
-      pgbr verify > /dev/null 2>&1 && ok=true
-      status_write "{\"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"ok\": $ok}"
+      status_write "$(bucket_read)"
     else
       status_write
     fi

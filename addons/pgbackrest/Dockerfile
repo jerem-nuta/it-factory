@@ -6,7 +6,8 @@
 ARG BASE=postgres:18
 FROM ${BASE}
 LABEL org.opencontainers.image.title="IT Factory: PostgreSQL with pgBackRest"
+# Tried as postgres: from 2.59 pgBackRest refuses to run as root.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends pgbackrest \
  && rm -rf /var/lib/apt/lists/* \
- && pgbackrest version
+ && su postgres -s /bin/sh -c "pgbackrest version"

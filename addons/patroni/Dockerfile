@@ -25,9 +25,10 @@ RUN ldconfig \
  && /opt/patroni/bin/patroni --version && etcd --version > /dev/null \
  && install -d -m 700 -o postgres -g postgres /var/lib/etcd
 # pgBackRest (Restore to any minute, scripts/pitr.sh): the archive of each change and the backups, in Nutanix Objects.
+# Tried as postgres: from 2.59 pgBackRest refuses to run as root.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends pgbackrest \
  && rm -rf /var/lib/apt/lists/* \
- && pgbackrest version
+ && su postgres -s /bin/sh -c "pgbackrest version"
 ENV PATH=/opt/patroni/bin:$PATH
 USER postgres

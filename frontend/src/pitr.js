@@ -282,6 +282,8 @@ export function PitrView({ call, toast, take }) {
   const backups = (st.backups || []).slice().reverse();
   const full = backups.filter((b) => b.type === 'full').length;
   const newest = backups.length ? backups[0].db : 0;
+  const damaged = (st.checked && st.checked.bad) || []; // the weekly reading found a damaged file in these
+  const stopOf = (l) => (backups.find((b) => b.label === l) || { stop: '' }).stop;
   const wish = utc(at.day, at.time);
   const TH = { textAlign: 'left', padding: '10px 14px', fontWeight: 500, fontSize: 14, color: C.grey, background: C.soft },
     TD = { padding: '10px 14px', borderTop: '1px solid ' + C.line, verticalAlign: 'top' },
@@ -427,7 +429,13 @@ export function PitrView({ call, toast, take }) {
           (st.checked && st.checked.at
             ? st.checked.ok
               ? 'Every file of the bucket was read back on ' + when(st.checked.at) + ': all right.'
-              : 'A file of the bucket could not be read back on ' + when(st.checked.at) + ': make a full backup now.'
+              : 'Every file of the bucket was read back on ' +
+                when(st.checked.at) +
+                ': ' +
+                (damaged.length ? 'a file is damaged in ' + plural(damaged.length, 'backup') + ', in red below. ' : 'one could not be read. ') +
+                (backups.find((b) => b.type === 'full' && !damaged.includes(b.label) && b.stop > (damaged.length ? damaged.map(stopOf).sort().pop() : st.checked.at))
+                  ? 'A full backup was made since: nothing to do.'
+                  : 'Make a full backup now.')
             : 'Every file of the bucket is read back each week, after the full backup.'),
         { color: C.grey },
       ),
@@ -441,7 +449,7 @@ export function PitrView({ call, toast, take }) {
               'tr',
               { key: b.label },
               h('td', { style: { ...TD, whiteSpace: 'nowrap' } }, when(b.stop), b.db !== newest ? h('div', { style: { fontSize: 14, color: C.grey } }, 'Of the database before') : null),
-              h('td', { style: TD }, b.type === 'full' ? chip('In full', 'ok') : 'Differences'),
+              h('td', { style: TD }, damaged.includes(b.label) ? chip('Damaged', 'bad') : b.type === 'full' ? chip('In full', 'ok') : 'Differences'),
               h('td', { style: NUM }, size(b.size)),
               h('td', { style: NUM }, size(b.stored)),
             ),

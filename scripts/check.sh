@@ -67,7 +67,7 @@ if [[ "$R" == *'"stepped aside"'* ]]; then
   exit "$BAD"
 fi
 for S in $(docker compose ps --services 2>/dev/null); do
-  H=$(docker compose ps --format '{{.Health}}' "$S" 2>/dev/null)
+  for _ in $(seq 1 20); do H=$(docker compose ps --format '{{.Health}}' "$S" 2>/dev/null); [ "$H" = starting ] || break; sleep 2; done   # 2.5f: just started: Docker's first check says it
   [ "$H" = healthy ] && say "container $S is healthy" ok || say "container $S is healthy" no "${H:-not running}"
 done
 R=$("${CURL[@]}" -k "https://$HOST:$HTTPS/health"); [[ "$R" == *'"ok"'* ]] && say "HTTPS answers, and the database works ($R)" ok || say "HTTPS answers, and the database works" no "$R"
