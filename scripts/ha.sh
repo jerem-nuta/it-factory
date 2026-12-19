@@ -326,6 +326,49 @@ me_init() {
   me_open "$src"
 }
 
+# 2.5f: Bring it back. After a failover by hand the old primary comes back (Nutanix starts a lost VM again by itself) and steps aside
+# (itfactory/aside.py). From the page of the server that has the work now, it follows that one. Its own database of before is kept in a file there.
+rejoin() {  # NAME
+  need_root
+  local name=$1 got ip role vip mine here there _
+  is_name "$name" || die "Not a name."
+  if ha3; then die "With three servers, $name follows the others by itself as soon as it is back."; fi
+  [ "$(ha_mode)" != external ] || die "The servers use your PostgreSQL: $name works again as soon as it is back."
+  got=$(hajson get "$name")
+  [ -n "$got" ] || die "There is no server called $name."
+  read -r ip role <<< "$got"
+  [ "$role" = down ] || die "$name does not wait to come back ($role)."
+  vip=$(get ITFACTORY_VIP)
+  held "$vip" || die "Run it on the server that holds $vip."
+  mine=$(where "$vip" | awk '{print $2}')
+  steps "Checks that $name answers" "Gives it this version" "Stops IT Factory on it, and keeps its database of before in a file" "Copies the database of this server to it" \
+        "Joins the moving address, as backup" "Checks it"
+  step 1 "Checks that $name answers"
+  on "$ip" remote-ping || die "$name does not answer on $ip yet: start its VM, wait a minute, then try again. Nothing was changed."
+  step 2 "Gives it this version"
+  here=$(git -c safe.directory='*' rev-parse HEAD)
+  there=$(on "$ip" remote-commit)
+  if [ "$here" != "$there" ]; then send_code "$ip"; else echo "$name runs this version already."; fi
+  step 3 "Stops IT Factory on it, and keeps its database of before in a file"
+  on "$ip" remote-park
+  step 4 "Copies the database of this server to it"
+  send_secrets "$ip"
+  replicate "$ip"
+  [ "$here" = "$there" ] || on "$ip" remote-build
+  step 5 "Joins the moving address, as backup"
+  HA_PEERS="$ip" vip "$vip" > /dev/null
+  on "$ip" remote-vip "$vip" 100 "$mine"
+  step 6 "Checks it"
+  for _ in $(seq 1 30); do streams "$ip" && break; sleep 2; done
+  streams "$ip" || die "$name does not receive the changes of this database: on $name, cd /opt/it-factory && sudo docker compose logs --tail 50 db"
+  hajson role "$name" replica
+  sync_list
+  pitr_join "$ip"
+  on "$ip" remote-check || echo "$name follows this server. Look at the lines PROBLEM above when you have the time."
+  echo "$name ($ip) follows this server again. To give it the work back: Make it the primary."
+  echo "RESULT {\"back\": \"$name\"}"
+}
+
 # 2.5e: the other servers reach this one as it reaches them, for the day one of them is the primary: the servers' key opens the same account, its sudo
 # rule allows this script only, and the host key of this server is in the list that they get. Its own password sign-in stays as it is.
 me_open() {  # THE ADDRESS OF THIS SERVER
@@ -1980,6 +2023,25 @@ r_primary_for() {  # B: after a switchover, this server sends its changes to B (
   rm -f "$pwf"
 }
 
+r_park() {  # 2.5f: this server comes back behind the one that took its work: IT Factory stops here, and its own database, the older one, is kept in a file
+  local said file _
+  cd /opt/it-factory
+  docker compose stop app flows ztf > /dev/null 2>&1 || true
+  docker compose up -d db > /dev/null 2>&1 || true   # after a drill that stopped halfway, nothing runs here
+  for _ in $(seq 1 30); do [ -n "$(r_in_recovery 2> /dev/null)" ] && break; sleep 2; done
+  case "$(r_in_recovery 2> /dev/null)" in
+    f)
+      if said=$(KEEP=1000 bash scripts/backup.sh 2>&1); then
+        file=$(sed -n 's/^Saved: \(.*\) ([0-9]* bytes)$/\1/p' <<< "$said" | tail -1)
+        mv "$file" "${file/it-factory-/aside-}"   # a name of its own: the daily backup keeps the last 14 of its own names
+        echo "IT Factory is stopped on $(hostname -s). Its database of before is kept there in ${file/it-factory-/aside-}."
+      else
+        echo "IT Factory is stopped on $(hostname -s). Its database of before could not be kept in a file: $(tail -1 <<< "$said")"
+      fi;;
+    t) echo "IT Factory is stopped on $(hostname -s). Its database follows another one already: nothing to keep.";;
+    *) echo "IT Factory is stopped on $(hostname -s). Its database of before does not start: nothing to keep.";;
+  esac
+}
 r_leave() {
   systemctl disable -q --now keepalived 2> /dev/null || true
   if [ -d /opt/it-factory ]; then (cd /opt/it-factory && docker compose down > /dev/null 2>&1 || true); fi
@@ -2094,6 +2156,8 @@ case "${1:-}" in
   remote-drill-lose) r_drill_lose;;
   remote-drill-back) r_drill_back;;
   remote-drill-mark) r_drill_mark;;
+  rejoin) rejoin "${2:-}";;
+  remote-park) r_park;;
   job-end) job_end "${2:-}";;
   remote-job-end) r_job_end "${2:-}";;
   remote-primary-for) r_primary_for "${2:-}";;

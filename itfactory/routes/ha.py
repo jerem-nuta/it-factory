@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
-from .. import config, dbmove, pki, relay, tasks
+from .. import aside, config, dbmove, pki, relay, tasks
 from ..core import Ctx, Stop, get_setting, maint, put_setting, secret_setting
 from ..tables import ReadonlyAsk, ReadonlyServer, Setting, Task, now
 from . import settings, updates
@@ -37,7 +37,7 @@ WORDS = {"key-install": ("Servers' key installed", "Servers' key not installed")
          "remove": ("Server removed", "Server not removed"), "primary": ("Primary changed", "Primary not changed"),
          "check-key": ("Servers' key checked", "Servers' key checked"),
          "readonly-add": ("Read-only server added", "Read-only server not added"), "readonly-remove": ("Read-only server removed", "Read-only server not removed"),
-         "drill": ("Failover drill done", "Failover drill not done"),  # 2.5f
+         "drill": ("Failover drill done", "Failover drill not done"), "rejoin": ("Server back", "Server not back"),  # 2.5f
          # 2.5f: Restore to any minute (routes/pitr.py)
          "pitr-on": ("Restore to any minute turned on", "Restore to any minute not turned on"), "pitr-off": ("Restore to any minute turned off", "Restore to any minute not turned off"),
          "pitr-backup": ("Backup made in the bucket", "Backup not made in the bucket"), "pitr-restore": ("Minute restored, beside the database", "Minute not restored"),
@@ -179,19 +179,33 @@ def _ask(c: Ctx, op: str, args: list[str], title: str, secret: str | None = None
     return job
 
 
+def _back(ip: str) -> str:
+    """2.5f: the old primary after a failover, as it answers now.
+
+    "aside" (it stepped aside, and waits for Bring it back), "running" (it did not see yet that the other one has the work: a matter of seconds),
+    "stopped" (its machine answers, IT Factory does not run there), or "" (nothing answers).
+    """
+    d = aside.seen(ip)
+    return "" if d is None else {"stepped aside": "aside", "ok": "running"}.get(d.get("status", ""), "stopped")
+
+
 def view(c: Ctx) -> dict:
     """What the page shows."""
     _ends(c)
     h = _hello()
     servers, k, new, lag = _servers(c), get_setting(c.s, KEY), get_setting(c.s, NEW_KEY), _lag(c)
+    vip = h.get("vip") or {}
     for x in servers:
         if x.get("ip") in lag:
             x["lag"] = lag[x["ip"]]
+        if x["role"] == "down" and not _mode():
+            x["back"] = _back(x["ip"])
+    holder = (aside.seen(vip["address"]) or {}).get("server", "") if vip.get("address") and len(servers) > 1 else ""  # 2.5f: who answers on the moving address
     n = len([x for x in servers if not x.get("alone")])
     running = _busy(c)
     jobs = get_setting(c.s, JOBS)
     last = [{"id": j, "op": v["op"], "args": v.get("args", []), "state": (relay.status(c.s, j) or {}).get("state", "waiting")} for j, v in list(jobs.items())[-8:]]
-    return {"ready": not can_ask(), "why": can_ask(), "here": tasks.me(), "vip": h.get("vip") or {}, "servers": servers, "readonly": _readonly(c),
+    return {"ready": not can_ask(), "why": can_ask(), "here": tasks.me(), "vip": vip, "holder": holder, "servers": servers, "readonly": _readonly(c),
             "scenario": 4 if _mode() == "external" else 3 if _mode() == "patroni" else 1 if n < 2 else 2, "user": "sysadmin", "origin": str(h.get("origin") or "")[:300],
             "key": {x: k.get(x) for x in ("pub", "fp", "at", "by")} if k.get("pub") else None, "newKey": bool(new.get("pub")),
             "running": {"id": running.id, "title": running.title} if running else None, "jobs": last,
@@ -463,6 +477,25 @@ def make_primary(name: str, c: Ctx = Depends(maint)):
         raise Stop(409, f"{name} is not a replica now.")
     job = _ask(c, "primary", [name], f"Make {name} the primary")
     c.audit("Primary change asked", name)
+    c.s.commit()
+    return {"id": job, **view(c)}
+
+
+@router.post("/api/ha/servers/{name}/rejoin")
+def bring_back(name: str, c: Ctx = Depends(maint)):
+    """2.5f: Bring it back, after a failover: POST /api/ha/servers/{name}/rejoin. Maintenance admins only.
+
+    The old primary follows this server from now on (scripts/ha.sh rejoin): its IT Factory stops, its own database of before is kept in a file there,
+    then it gets a live copy of this one and waits behind it for the moving address. Activity: "Server asked back", then "Server back" or "Server not
+    back" with the reason.
+    """
+    x = _known(name, c)
+    if _mode():
+        raise Stop(409, f"{name} works again by itself as soon as it is back." if _mode() == "external" else f"With three servers, {name} follows the others by itself as soon as it is back.")
+    if x["role"] != "down":
+        raise Stop(409, f"{name} did not leave: there is nothing to bring back.")
+    job = _ask(c, "rejoin", [name], f"Bring {name} back")
+    c.audit("Server asked back", name, x.get("ip", ""))
     c.s.commit()
     return {"id": job, **view(c)}
 

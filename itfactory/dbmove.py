@@ -80,7 +80,7 @@ def empty(connection) -> bool:
     return True
 
 
-BY_ITSELF = re.compile(r"keycheck|copies|(updater|hoststats):.*")
+BY_ITSELF = re.compile(r"keycheck|copies|turn|(updater|hoststats):.*")
 
 
 def untouched(connection) -> bool:

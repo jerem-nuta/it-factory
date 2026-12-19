@@ -14495,6 +14495,11 @@ const HA_ROLE = {
   down: ['Not seen now', '#fde8e6', '#7a0f15'],
   app: ['IT Factory, on your PostgreSQL', '#e6f6ee', '#07452f'],
 };
+const HA_BACK = {
+  aside: ['Stepped aside: it waits to come back', '#fff1d6', '#5c3b00'],
+  running: ['Back: it steps aside within seconds', '#fff1d6', '#5c3b00'],
+  stopped: ['Its IT Factory is stopped', '#fff1d6', '#5c3b00'],
+};
 const HA_TWO = () => [
   { ip: '', name: 'itf-2', site: '', hk: null, fp: '', trusted: false, readNote: '' },
   { ip: '', name: 'itf-3', site: '', hk: null, fp: '', trusted: false, readNote: '' },
@@ -14746,6 +14751,8 @@ class Deployment extends Base {
             ? ['Three servers: a site can be lost', '#e6f6ee', '#07452f']
             : [v.servers.length + ' servers on your own PostgreSQL', '#e6f6ee', '#07452f'];
     const lagText = (x) => (x.lag ? (x.lag.bytes ? Math.round(x.lag.bytes / 1024) + ' KB behind' : 'Not behind') : x.role === 'replica' ? 'Not seen now' : '');
+    // 2.5f: with two servers, the old primary after a failover: what it says now, then Bring it back
+    const roleOf = (x) => (x.back ? HA_BACK[x.back] : sc === 3 && x.role === 'replica' ? ['Patroni replica', '#e8f0fb', '#123a6b'] : HA_ROLE[x.role] || [x.role, '#f1ecea', '#4a3633']);
     return {
       title: 'Deployment and recovery',
       subtitle: 'The servers of IT Factory, the address everyone uses, and what happens if one is lost. Maintenance admins only.',
@@ -14759,9 +14766,9 @@ class Deployment extends Base {
         name: x.name,
         ip: x.ip || 'this server',
         site: x.site || '',
-        role: sc === 3 && x.role === 'replica' ? 'Patroni replica' : (HA_ROLE[x.role] || [x.role])[0],
+        role: roleOf(x)[0],
         border: x.role === 'primary' ? '#0f5c56' : x.role === 'down' ? '#9b1219' : '#9cc9c3',
-        holds: sc === 3 ? x.name === v.here && !!(v.vip && v.vip.here) : x.role === 'primary' && !!(v.vip && v.vip.address),
+        holds: v.holder ? x.name === v.holder : sc === 3 ? x.name === v.here && !!(v.vip && v.vip.here) : x.role === 'primary' && !!(v.vip && v.vip.address), // 2.5f: the one that answers there
       })),
       hasRun: !!st,
       runTitle: v.running
@@ -14772,6 +14779,8 @@ class Deployment extends Base {
               'add-two': 'Add two servers',
               remove: 'Remove a server',
               primary: 'Make it the primary',
+              rejoin: 'Bring a server back',
+              drill: 'Failover drill',
               'key-install': "Install the servers' key",
               'check-key': "Check the servers' key",
               'to-external': 'Every server on your PostgreSQL',
@@ -14899,13 +14908,16 @@ class Deployment extends Base {
         }),
       cantAdd: !s.trusted || !a.pw || !a.name || busy,
       addNote: s.addNote,
+      dlgBack: s.dlg === 'back',
+      cantBack: busy,
+      doBack: () => this.ask('POST', '/api/ha/servers/' + s.name + '/rejoin', undefined, (r) => this.setState({ dlg: null, job: r.id, st: null, v: r })),
       doPrimary: () => this.ask('POST', '/api/ha/servers/' + s.name + '/primary', undefined, (r) => this.setState({ dlg: null, job: r.id, st: null, v: r })),
       rmTyped: s.rm,
       onRm: (e) => this.setState({ rm: e.target.value }),
       cantRemove: s.rm.trim() !== s.name || busy,
       doRemove: () => this.ask('POST', '/api/ha/servers/' + s.name + '/remove', { confirm: s.rm.trim() }, (r) => this.setState({ dlg: null, job: r.id, st: null, v: r, rm: '' })),
       rows: v.servers.map((x) => {
-        const r = sc === 3 && x.role === 'replica' ? ['Patroni replica', '#e8f0fb', '#123a6b'] : HA_ROLE[x.role] || [x.role, '#f1ecea', '#4a3633'];
+        const r = roleOf(x);
         return {
           name: x.name,
           ip: x.ip || '',
@@ -14918,6 +14930,9 @@ class Deployment extends Base {
           canPrimary: sc === 3 ? x.role === 'sync' : x.role === 'replica',
           primaryLabel: 'Make ' + x.name + ' the primary',
           primary: () => this.setState({ dlg: 'primary', name: x.name }),
+          canBack: sc === 2 && x.role === 'down',
+          backLabel: 'Bring ' + x.name + ' back',
+          back: () => this.setState({ dlg: 'back', name: x.name }),
           canRemove: !x.alone && x.role !== 'primary' && !(sc === 4 && x.name === v.here), // 2.5e: also one that did not finish joining
           removeLabel: 'Remove ' + x.name,
           remove: () => this.setState({ dlg: 'remove', name: x.name, rm: '' }),

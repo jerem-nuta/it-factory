@@ -119,7 +119,7 @@ def test_a_new_it_factory_is_known_from_one_in_use(maint):
     db.migrate(db.db.engine)
     with db.session() as s:
         first_texts(s)
-        s.add_all(Setting(key=k, value=v) for k, v in {"keycheck": {}, "tls": {"own": False}, "copies": {"itf-1": {}}, "updater:itf-1": {"ready": False}, "hoststats:itf-1": {}}.items())
+        s.add_all(Setting(key=k, value=v) for k, v in {"keycheck": {}, "tls": {"own": False}, "copies": {"itf-1": {}}, "turn": {"n": 0}, "updater:itf-1": {"ready": False}, "hoststats:itf-1": {}}.items())
         s.commit()
         assert untouched()
         s.get(Setting, "tls").value = {"own": True}  # a certificate of their own

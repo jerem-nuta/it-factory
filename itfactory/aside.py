@@ -2,11 +2,11 @@
 
 A failover (scripts/standby.sh failover, or the drill) makes the replica the primary. When the VM of the old primary comes back, and Nutanix starts a
 lost VM again by itself, its IT Factory starts too, on its database of before: two servers would take changes and run their schedules. So the work has a
-turn, a number kept in the database: it goes up when IT Factory starts on a database that was promoted since. Each of the two servers asks the other
-one's turn, before its first schedule and then every ten seconds, and the one with the lower turn steps aside: every page says where IT Factory is now,
-/health says no, so that the moving address stays away, no schedule runs and nothing is written. It stays so after a restart, even when the other one
-does not answer, until Bring it back on the page of the other one makes it follow again (scripts/ha.sh rejoin), or until someone gives it the work back
-because the other one is lost for good (python -m itfactory take-work).
+turn, a number kept in the database, and in a file of its server: it goes up when IT Factory starts on a database that was promoted since. Each of the two
+servers asks the other one's turn, before its first schedule and then every ten seconds, and the one with the lower turn steps aside: every page says where
+IT Factory is now, /health says no, so that the moving address stays away, no schedule runs and nothing is written. It stays so after a restart, even when
+the other one does not answer, until Bring it back on the page of the other one makes it follow again (scripts/ha.sh rejoin), or until someone gives it the
+work back because the other one is lost for good (python -m itfactory take-work).
 
 The answer is signed with the master key, which only the servers of IT Factory have: nobody else can make one step aside. With three servers, or your own
 PostgreSQL, the servers share one database: none of this runs.
@@ -79,8 +79,8 @@ def _keep(n: int) -> None:
 
 
 def turn(s) -> int:
-    """The turn of this server: how many times the work came to its database."""
-    return int(get_setting(s, KEY, {"n": 0}).get("n") or 0)
+    """The turn of this server: how many times the work came to its database, or the one it had before an older backup was restored."""
+    return max(int(get_setting(s, KEY, {"n": 0}).get("n") or 0), _kept())
 
 
 def start(s) -> None:
@@ -91,10 +91,10 @@ def start(s) -> None:
     if not tl:
         return
     was = get_setting(s, KEY, {"n": 0, "timeline": ""})
-    n = max(int(was.get("n") or 0), _kept()) + (1 if was.get("timeline") and was["timeline"] != tl else 0)
-    if {"n": n, "timeline": tl} != {"n": was.get("n"), "timeline": was.get("timeline")}:
-        put_setting(s, KEY, {"n": n, "timeline": tl})
-    _keep(n)
+    now = {"n": turn(s) + (1 if was.get("timeline") and was["timeline"] != tl else 0), "timeline": tl}
+    if now != was:
+        put_setting(s, KEY, now)
+    _keep(now["n"])
 
 
 def _proof(server: str, n: int, nonce: str) -> str:
@@ -110,54 +110,80 @@ def asked(s, nonce: str) -> dict:
 
 
 def ask(ip: str, timeout: float = 3) -> dict | None:
-    """The answer of the other server: {"status", "server", "turn"}; None when it does not answer, or is not a server of this IT Factory."""
+    """The answer of another server: {"status", "server", "version", "turn"}; the turn only when the answer is signed with the master key.
+
+    {} when its machine answers and IT Factory does not run there. None when nothing answers.
+    """
     nonce = secrets.token_hex(16)
     try:
         c = http.client.HTTPConnection(ip, int(config.HTTP_PORT), timeout=timeout)
         c.request("GET", f"/health?n={nonce}")
         d = json.loads(c.getresponse().read(4000))
-    except (OSError, ValueError, http.client.HTTPException):
+    except (ConnectionRefusedError, ValueError):
+        return {}
+    except (OSError, http.client.HTTPException):
         return None
-    if not isinstance(d, dict) or not isinstance(d.get("turn"), int):
-        return None
-    return d if secrets.compare_digest(str(d.get("proof", "")), _proof(str(d.get("server", "")), d["turn"], nonce)) else None
+    if not isinstance(d, dict):
+        return {}
+    said = {k: str(d.get(k, ""))[:64] for k in ("status", "server", "version")}
+    n = d.get("turn")
+    signed = isinstance(n, int) and secrets.compare_digest(str(d.get("proof", "")), _proof(said["server"], n, nonce))
+    return {**said, "turn": n} if signed else said
+
+
+SEEN: dict[str, tuple[float, dict | None]] = {}
+
+
+def seen(ip: str) -> dict | None:
+    """What a server answered within the last five seconds, for the page, which asks often: one that is lost takes a second to say nothing."""
+    at, d = SEEN.get(ip, (0.0, None))
+    if time.monotonic() - at > 5 or not at:
+        d = ask(ip, timeout=1)
+        SEEN[ip] = (time.monotonic(), d)
+    return d
 
 
 # ---------- which of the two has the work
 
-def behind(tries: int = 1) -> dict | None:
-    """The other server, when it has the work. It is kept in this database, which nothing else writes from then on."""
+def _took(s) -> dict:
+    """Who took the work of this server, as it is kept here.
+
+    It counts as long as that turn is above this server's own: this database is the older one, whether the other server answers or not. A backup of
+    that time, restored later, does not count.
+    """
+    was = get_setting(s, ASIDE)
+    return was if int(was.get("turn") or 0) > turn(s) else {}
+
+
+def behind(tries: int = 1) -> dict:
+    """The other server when it has the work, else {}. It is kept in this database, which nothing else writes from then on."""
     for x in others():
         d = None
         for i in range(tries):
             d = ask(x["ip"])
-            if d or i + 1 == tries:
+            if d is not None or i + 1 == tries:  # its machine answers: no need to ask again
                 break
             time.sleep(1)
         with db.session() as s:
-            was = get_setting(s, ASIDE)
-            if d and d.get("status") == "ok" and d["turn"] > turn(s):
-                now = {"name": str(x.get("name", "")), "ip": x["ip"], "turn": d["turn"], "since": was.get("since") if was.get("ip") == x["ip"] else tasks.now().isoformat(timespec="seconds")}
+            if d and d["status"] == "ok" and d.get("turn", -1) > turn(s):
+                was = _took(s)
+                now = {"name": str(x.get("name", "")), "ip": x["ip"], "turn": d["turn"], "since": was.get("since") or tasks.now().isoformat(timespec="seconds")}
                 if now != was:
                     put_setting(s, ASIDE, now)
                     if not was:
                         record(s, "IT Factory", "", "Stepped aside", tasks.me(), f"{now['name']} has the work")
                     s.commit()
                 return now
-            if was.get("ip") == x["ip"] and not d:  # it had the work, and does not answer now: this database is the older one all the same
-                return was
-            if was:
-                put_setting(s, ASIDE, {})
-                s.commit()
-    return None
+    with db.session() as s:
+        return _took(s)
 
 
 def take(s) -> dict:
     """The other server is lost for good: this one takes the work back, with its own data. If the other one comes back, it steps aside."""
-    was = get_setting(s, ASIDE)
+    was = _took(s)
     if not was:
         return {}
-    n = max(int(was.get("turn") or 0), turn(s), _kept()) + 1
+    n = int(was["turn"]) + 1
     put_setting(s, KEY, {**get_setting(s, KEY, {"n": 0, "timeline": ""}), "n": n})
     put_setting(s, ASIDE, {})
     _keep(n)

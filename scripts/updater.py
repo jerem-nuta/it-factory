@@ -51,7 +51,7 @@ ARG = {"ip": re.compile(r"^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d
        "yesno": re.compile(r"^(yes|no)$"),
        "kind": re.compile(r"^(full|diff)$"), "when": re.compile(r"^20\d\d-[01]\d-[0-3]\dT[0-2]\d:[0-5]\d:[0-5]\dZ$")}  # 2.5f
 HA = {"key-install": [], "hostkey": ["ip"], "check-key": [], "add": ["ip", "name", "site", "fp"],
-      "add-two": ["ip", "name", "site", "fp", "ip", "name", "site", "fp"], "remove": ["name"], "primary": ["name"], "drill": [], "to-external": [],
+      "add-two": ["ip", "name", "site", "fp", "ip", "name", "site", "fp"], "remove": ["name"], "primary": ["name"], "drill": [], "rejoin": ["name"], "to-external": [],
       "readonly-add": ["ip", "name", "site", "fp", "dns", "yesno"], "readonly-remove": ["name"],  # 2.4b: read-only servers
       # 2.5f, Restore to any minute (scripts/pitr.sh): the bucket and its keys come as a one-shot file
       "pitr-on": [], "pitr-off": [], "pitr-backup": ["kind"], "pitr-restore": ["when"], "pitr-keep": [], "pitr-switch": [], "pitr-drop": []}
