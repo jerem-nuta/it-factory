@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 RUN = re.compile(r"docker compose run ([^|&;>\n]*)")
@@ -44,6 +45,19 @@ def test_every_command_given_to_the_image_is_one_it_has():
             assert options[options.index("--entrypoint") + 1] == "sh" and words[0] == "-c", (f, words)
         else:
             assert words and words[0].strip("\"'") in known, f"{f}: docker compose run ... app {' '.join(words[:4])}: the image has no command {words[:1]}"
+
+
+def test_every_service_of_the_image_gets_a_command_it_has():
+    """The keeper of a read-only server (2.4b) had "python -m itfactory keeper" too: it never started, and no password could be opened there."""
+    known, seen = commands(), {}
+    for f in sorted(HERE.glob("docker-compose*.yml")):
+        for name, x in (yaml.safe_load(f.read_text()).get("services") or {}).items():
+            if "ITFACTORY_IMAGE" in str(x.get("image", "")):
+                seen[f"{f.name} {name}"] = x
+                assert not x.get("command") or x["command"][0] in known, (f.name, name, x["command"])
+                # the health check of the image asks for the web page: a container without it has its own
+                assert not x.get("command") or x.get("healthcheck", {}).get("test"), (f.name, name)
+    assert {"docker-compose.yml app", "docker-compose.yml flows", "docker-compose.readonly.yml keeper"} <= set(seen)
 
 
 @pytest.mark.parametrize("words", [["python", "-m", "itfactory", "version-check"], ["sh", "-c", "true"]])
