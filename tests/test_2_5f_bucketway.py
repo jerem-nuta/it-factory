@@ -180,6 +180,9 @@ def test_the_restored_minute_has_the_same_way(box):
     assert box('way_args; echo "${WAY_ARGS[*]}"').strip() == ""
     box("way_out")
     assert box('way_args; echo "${WAY_ARGS[*]}"').strip() == "--network it-factory_bucket --add-host objects.lab.test:198.18.76.2"
+    (box.at / ".env").write_text("COMPOSE_PROFILES=ha3\n")  # three servers: as PostgreSQL under Patroni, which found the bucket where a bridge did not (19 December)
+    (box.at / "way.yml").unlink()
+    assert box('way_args; echo "${WAY_ARGS[*]}"').strip() == "--network host"
 
 
 @pytest.mark.parametrize(("says", "ok", "bad"), [

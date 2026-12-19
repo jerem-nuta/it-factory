@@ -127,6 +127,7 @@ way_off() {  # [--force-recreate | leave]: the relay goes, and the database star
 way_args() {  # the restored minute has the same way: to the bucket only
   WAY_ARGS=()
   if [ -f "$WAY" ] && docker network inspect it-factory_bucket > /dev/null 2>&1; then WAY_ARGS=(--network it-factory_bucket --add-host "$(rv ENDPOINT):$WAY_IP"); fi
+  if ha3; then WAY_ARGS=(--network host); fi   # as PostgreSQL under Patroni: the network of its server (it listens on its socket only)
 }
 
 # ---------- the settings of pgBackRest on one server
