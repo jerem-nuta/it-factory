@@ -7,11 +7,13 @@ Nobody sees the VMs of a cluster hidden from them, nor the traffic of an address
 """
 
 import ipaddress
+import operator
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
+from ..answer import APIRouter
 from .. import flows as flowlogs, prism, vmlists
 from ..core import Ctx, Stop, admin, get_setting, signed_in
 from ..state import hidden
@@ -21,6 +23,7 @@ router = APIRouter(prefix="/api")
 HOURS = 24
 MAX_ROWS = 20000  # pairs read from the totals; the largest first
 FIND = 20
+PAGE = 200  # VMs on one page of the list of every cluster
 
 
 def _clusters(c: Ctx) -> dict[str, Element]:
@@ -52,6 +55,62 @@ def find(q: str = "", c: Ctx = Depends(signed_in)):
     hits.sort(key=lambda x: (not x[1]["n"].lower().startswith(q), x[1]["n"].lower()))
     return {"vms": [{"cl": e.id, "clName": e.name, "id": v.get("id") or v["n"], "n": v["n"], "ips": (v.get("ips") or [])[:2], "p": v.get("p", "")} for e, v in hits[:FIND]],
             "more": max(0, len(hits) - FIND)}
+
+
+def _sub(x: dict) -> str:
+    """A subnet as the page Network names it: prod-web (VLAN 121)."""
+    return f"{x.get('name', '')}{' (VLAN ' + str(x['vlan']) + ')' if x.get('vlan') else ''}"
+
+
+GROUPS = {"subnet": lambda v: list(dict.fromkeys(_sub(x) for x in v.get("subs") or [])) or ["No subnet"], "system": lambda v: [(v.get("ost") or ["No system read"])[-1]],
+          "project": lambda v: [v.get("pj") or "No project"], "owner": lambda v: [v.get("o") or "No owner"], "": lambda v: [""]}
+
+
+@router.get("/vms")
+def every_vm(q: str = "", by: str = "", page: int = 1, c: Ctx = Depends(signed_in)):
+    """2.6a: the VMs of all the clusters, 200 at a time: GET /api/vms?q=&by=&page=. Anyone, on the clusters they see, as the list of one cluster.
+
+    q: in the name, the addresses, the owner, the project, the system and the subnets. by: subnet, system, project or owner; a VM with two
+    subnets is in both groups. The rows are in the order of the groups, then by name; the groups of this page come with their whole count.
+    """
+    if by not in GROUPS:
+        raise Stop(400, "Group by: subnet, system, project or owner.")
+    q, cls, key = q.strip().lower()[:80], _clusters(c), GROUPS[by]
+    found, every, on, pcs, at = [], 0, 0, set(), []
+    for cid, kept in vmlists.every(c.s).items():
+        e = cls.get(cid)
+        if e is None:
+            continue
+        every += len(kept.vms)
+        if kept.vms:
+            pcs.add(kept.value.get("pc") or "")
+            at.append(kept.at)
+        on_ = e.name.lower()
+        if q:
+            found += [(low, on_, i, e, v) for i, (v, low, words) in enumerate(zip(kept.vms, kept.low, kept.words, strict=True)) if q in words]
+        else:
+            found += [(low, on_, i, e, v) for i, (v, low) in enumerate(zip(kept.vms, kept.low, strict=True))]
+    if by:
+        rows = [(((g.startswith("No "), g.lower()), low, on_, i), g, e, v) for low, on_, i, e, v in found for g in key(v)]
+        rows = [x[1:] for x in sorted(rows, key=operator.itemgetter(0))]
+    else:
+        rows = [("", e, v) for _low, _on, _i, e, v in sorted(found, key=operator.itemgetter(0, 1, 2))]
+    pages = max(1, -(-len(rows) // PAGE))
+    page = max(1, min(page, pages))
+    here = rows[(page - 1) * PAGE:page * PAGE]
+    groups: dict[str, dict] = {}
+    if by:
+        shown = {g for g, _e, _v in here}
+        for g, _e, v in rows:
+            if g in shown:
+                x = groups.setdefault(g, {"name": g, "n": 0, "on": 0, "cidr": next((s.get("cidr", "") for s in v.get("subs") or [] if _sub(s) == g), "") if by == "subnet" else ""})
+                x["n"] += 1
+                x["on"] += v.get("p") == "ON"
+    on = sum(1 for x in found if x[4].get("p") == "ON")
+    return {"every": every, "found": len(found), "on": on, "rows": len(rows), "page": page, "pages": pages, "size": PAGE, "clusters": len(at), "sources": sorted(x for x in pcs if x),
+            "oldest": min(at, default=""), "groups": list(groups.values()),
+            "vms": [{"g": g, "cl": e.id, "clName": e.name, "id": v.get("id") or v["n"], "n": v["n"], "p": v.get("p", ""), "os": (v.get("ost") or [""])[-1], "ips": v.get("ips") or [],
+                     "subs": [_sub(x) for x in v.get("subs") or []], "cpu": v.get("cpu") or 0, "mem": v.get("mem") or 0, "o": v.get("o", ""), "pj": v.get("pj", "")} for g, e, v in here]}
 
 
 def _names(c: Ctx, cls: dict[str, Element]) -> dict[str, tuple[str, str, str, str, str]]:

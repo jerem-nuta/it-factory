@@ -1,8 +1,9 @@
 """Phone code of each person (My account, Phone code), and the sign-in rules of General settings."""
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field
 
+from ..answer import APIRouter
 from .. import crypto, totp
 from ..core import Ctx, MFA_RULES, Stop, admin, general, put_setting, rules, signed_in
 from ..tables import Directory, PersonCode, now

@@ -123,15 +123,17 @@ class Lab:
 
 def members(lab: Lab, p: dict, cls: list[Element]) -> list[tuple[Element, dict, int]]:
     """The VMs a recovery plan starts, on these clusters, with their stage: by one of the stage's categories, or by name."""
-    ids = {e.id for e in cls}
+    ids, stages = {e.id for e in cls}, p.get("stages") or []
     out = []
-    for e, v in lab.w.vms.values():
-        if ids and e.id not in ids:
+    for cid, kept in lab.w.lists.items() if stages else ():
+        if ids and cid not in ids:
             continue
-        for i, st in enumerate(p.get("stages") or []):
-            if starts(st, v) is not None:
-                out.append((e, v, i))
-                break
+        e = lab.w.els[cid]
+        for v in kept.vms:
+            for i, st in enumerate(stages):
+                if starts(st, v) is not None:
+                    out.append((e, v, i))
+                    break
     return out
 
 
@@ -262,14 +264,15 @@ def to_answer(c: Ctx) -> int:
 
 # ---------- what each person sees
 
-def overview(c: Ctx) -> dict:
+def overview(c: Ctx, lab: Lab | None = None) -> dict:
     """Admins: the pairs of Prism Centrals, the counts, and what needs them."""
-    lab = Lab(c)
+    lab = lab or Lab(c)
     plans = [plan_view(lab, pc, p) for pc, p in lab.plans()]
     in_plan = {(e.id, v.get("id") or v["n"]) for pc, p in lab.plans() for e, v, i in members(lab, p, [])}
-    prot = [(e, v) for e, v in lab.w.vms.values() if lab.w.protected(e, v)]
+    prot, bare = [], []
+    for e, v in lab.w.vms.values():
+        (prot if lab.w.protected(e, v) else bare).append((e, v))
     no_plan = [(e, v) for e, v in prot if (e.id, v.get("id") or v["n"]) not in in_plan]
-    bare = [(e, v) for e, v in lab.w.vms.values() if not lab.w.protected(e, v)]
     group = lambda rows: sorted({next((c.split(": ", 1)[1] for c in v.get("cats") or [] if c.startswith("AppType: ")), "") or f"project {v.get('pj') or 'none'}" for e, v in rows})  # noqa: E731
     pairs = {}
     for x in plans:
@@ -299,9 +302,9 @@ def why(x: dict) -> str:
     return f"Prism maps {m['name']} to {(m['prism'] or {}).get('net') or 'nothing'}; IT Factory expects {m['rec']}" + (f" (tests on {m['test']})." if m.get("test") else ".")
 
 
-def pairs_view(c: Ctx) -> list[dict]:
+def pairs_view(c: Ctx, lab: Lab | None = None) -> list[dict]:
     """Admins: each subnet of a protected VM, where it recovers (Network, recovers to)."""
-    lab = Lab(c)
+    lab = lab or Lab(c)
     out, seen = [], set()
     for pc, p in lab.plans():
         x = plan_view(lab, pc, p)
@@ -314,9 +317,9 @@ def pairs_view(c: Ctx) -> list[dict]:
     return sorted(out, key=lambda r: r["name"])
 
 
-def mine(c: Ctx) -> dict:
+def mine(c: Ctx, lab: Lab | None = None) -> dict:
     """Everyone: their VMs, by AppType, with their protection and their plan; their requests; for admins, the requests to answer."""
-    lab = Lab(c)
+    lab = lab or Lab(c)
     plan_of = {}
     for _pc, p in lab.plans():
         for e, v, i in members(lab, p, []):
@@ -343,9 +346,9 @@ def view(lab: Lab, x: DrRequest) -> dict:
             "at": x.at.isoformat(timespec="seconds"), "changed": x.changed.isoformat(timespec="seconds")}
 
 
-def form(c: Ctx) -> dict:
+def form(c: Ctx, lab: Lab | None = None) -> dict:
     """What the request form offers: the Prism Centrals and their clusters, the categories the VMs have, the protection policies, the plans."""
-    lab = Lab(c)
+    lab = lab or Lab(c)
     keys: dict[str, set] = {}
     for _e, v in lab.w.vms.values():
         for k in v.get("cats") or []:
@@ -370,9 +373,10 @@ def form(c: Ctx) -> dict:
 
 def everything(c: Ctx) -> dict:
     """GET /api/dr."""
-    out = {"admin": c.is_admin, "mine": mine(c), "form": form(c)}
+    lab = Lab(c)  # 2.6a: read once for the four parts of the page
+    out = {"admin": c.is_admin, "mine": mine(c, lab), "form": form(c, lab)}
     if c.is_admin:
-        out |= {"overview": overview(c), "pairs": pairs_view(c),
+        out |= {"overview": overview(c, lab), "pairs": pairs_view(c, lab),
                 "settings": {k: v for k, v in setting(c.s).items() if k in SETTING} | {"on": approval.where(c.s, approval.ENVS), "emergency": c.me == EMERGENCY}}
     return out
 

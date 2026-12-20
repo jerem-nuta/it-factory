@@ -1,7 +1,8 @@
 """2.3: the Running tasks panel. Each person sees the jobs they started; admins see every job of the admin pages."""
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 
+from ..answer import APIRouter
 from .. import tasks
 from ..core import Ctx, Stop, signed_in
 from ..tables import Task

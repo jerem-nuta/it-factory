@@ -1,8 +1,9 @@
 """2.3c: the break-glass export (itfactory/breakglass.py), on the Maintenance view."""
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import Depends, Response
 from pydantic import BaseModel, Field
 
+from ..answer import APIRouter
 from .. import breakglass
 from ..core import Ctx, maint
 

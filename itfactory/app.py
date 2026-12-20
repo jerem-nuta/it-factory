@@ -8,11 +8,11 @@ import pkgutil
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, IntegrityError, TimeoutError as PoolTimeout
 
-from . import __version__, aside, config, crypto, db, routes, tasks, webfiles
+from . import __version__, aside, config, crypto, db, pageproc, routes, tasks, webfiles
 from .core import Stop
 from .net import Refused
 
@@ -26,27 +26,43 @@ HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin", "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
 }
 
+# 2.6a: the readings made of PostgreSQL and of the memory alone
+PAGES = ("/api/state", "/api/map/", "/api/vms", "/api/clusters/", "/api/storage", "/api/backups", "/api/dr", "/api/security/map", "/api/security/find", "/api/business", "/api/tasks")
 LOCKED_OK = ("/api/readonly/here", "/api/public")  # 2.4b: what a locked read-only server answers
+
+def _given(status: int, headers: list, body: bytes) -> Response:
+    """What a page process answered, as it is."""
+    r = Response(body, status_code=status)
+    r.raw_headers = [(k, v) for k, v in headers if k.lower() != b"content-length"] + [(b"content-length", str(len(body)).encode())]
+    return r
+
 
 # Set by serve.py from the settings: None, or the port people use for HTTPS.
 redirect_to: dict = {"https": None}
 
 
-def create() -> FastAPI:
+def create(pages: bool = True) -> FastAPI:
+    """The whole application. pages: the readings that only compute may go to the page processes (pageproc.py); in one of them, they do not."""
     app = FastAPI(title="IT Factory", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 
     # A queue at the door. A request takes its database connection in one step and does its work in a second step,
     # and each step needs a free thread. Without a limit, a crowd of new requests can take every thread while
     # waiting for connections that are held by requests waiting for a thread, and nothing moves any more.
     # So only a few requests work at once (fewer than the connections); the others wait here, holding nothing.
-    gates = {"sign-in": asyncio.Semaphore(10), "work": asyncio.Semaphore(20)}
+    # 2.6a: the readings that only compute (PAGES) share one processor: a few at a time, they are all sooner done than 20 at once. The others
+    # may wait for a Prism Central or a directory: they keep their own places, so that they never hold up the pages.
+    gates = {"sign-in": asyncio.Semaphore(10), "work": asyncio.Semaphore(20), "pages": asyncio.Semaphore(config.PAGES_AT_ONCE)}
 
     @app.middleware("http")
     async def queue(request, call_next):
         path = request.url.path
         if not path.startswith(("/api/", "/sso/")) or path == "/api/public":
             return await call_next(request)
-        async with gates["sign-in" if path.startswith(("/api/login", "/sso/")) else "work"]:
+        if pages and request.method == "GET" and path.startswith(PAGES) and pageproc.pool.usable():
+            out = await pageproc.pool.ask(request.scope)  # 2.6a: they wait for a free process there, and hold nothing here
+            if out is not None:
+                return _given(*out)
+        async with gates["sign-in" if path.startswith(("/api/login", "/sso/")) else "pages" if request.method == "GET" and path.startswith(PAGES) else "work"]:
             return await call_next(request)
     for part in sorted(pkgutil.iter_modules(routes.__path__), key=lambda m: m.name):
         module = importlib.import_module(f"{routes.__name__}.{part.name}")

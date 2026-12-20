@@ -2,6 +2,7 @@
 
 import base64
 import json
+import multiprocessing
 import os
 import pathlib
 
@@ -47,7 +48,20 @@ def pool_sizes() -> tuple[int, int]:
             return max(lo, min(hi, int(os.environ.get(name, default))))
         except ValueError:
             return default
-    return num("ITFACTORY_DB_POOL", 20, 2, 100), num("ITFACTORY_DB_OVERFLOW", 30, 0, 200)
+    size, more = num("ITFACTORY_DB_POOL", 20, 2, 100), num("ITFACTORY_DB_OVERFLOW", 30, 0, 200)
+    from . import pageproc
+    if multiprocessing.parent_process() is None:  # 2.6a: the page processes take their connections out of these, so that the sum stays the same
+        more = max(0, more - pageproc.workers() * sum(pageproc.CONNECTIONS))
+    return size, more
+
+
+def from_json(data: bytes | str):
+    """2.6a: a JSON column. Most are empty ({} or []), a dozen on each component: those are not parsed."""
+    if data in (b"[]", "[]"):
+        return []
+    if data in (b"{}", "{}"):
+        return {}
+    return json.loads(data)
 
 
 def make_engine(dsn: str, timeout: int = 8) -> Engine:
@@ -56,7 +70,7 @@ def make_engine(dsn: str, timeout: int = 8) -> Engine:
     args = {"application_name": "itfactory", "client_encoding": "utf8"}
     if "connect_timeout" not in url.query:  # 2.3b: the address of three servers gives its own, for each server it tries
         args["connect_timeout"] = timeout
-    engine = create_engine(url, pool_pre_ping=True, pool_size=size, max_overflow=more, pool_timeout=10, connect_args=args)
+    engine = create_engine(url, pool_pre_ping=True, pool_size=size, max_overflow=more, pool_timeout=10, connect_args=args, json_deserializer=from_json)
 
     @event.listens_for(engine, "connect")
     def _utc(connection, _):

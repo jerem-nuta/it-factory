@@ -4,9 +4,10 @@ Places are given by their id as a query parameter: the sites drawn from the regi
 "vs:Paris · DC1" until an admin types the places.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field
 
+from ..answer import APIRouter
 from .. import companymap as m
 from ..core import Ctx, Stop, admin, signed_in
 

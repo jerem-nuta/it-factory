@@ -10,7 +10,7 @@ import tempfile
 import uvicorn
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import __version__, app as web_app, config, crypto, db, pki, tags
+from . import __version__, app as web_app, config, crypto, db, pageproc, pki, tags
 from .core import general, get_setting, secret_setting
 from .routes import look
 from .routes.settings import put_tls
@@ -84,6 +84,8 @@ async def run(app=None) -> None:
     app = app or web_app.create()
     # An ingress in front of IT Factory says who the visitor is; on Docker nothing is, so nothing is trusted.
     proxy = {"proxy_headers": not config.TLS, "forwarded_allow_ips": "*" if not config.TLS else "127.0.0.1"}
+    # 2.6a: a browser keeps its connection between two clicks (after 5 seconds, until 2.5g, each click began with a new TLS greeting)
+    proxy["timeout_keep_alive"] = 75
     common = {"app": app, "host": "0.0.0.0", "log_config": None, "access_log": False, "server_header": False, "timeout_graceful_shutdown": 10, **proxy}  # noqa: S104  in its container; Docker and the firewall decide what reaches it
     servers = [uvicorn.Server(uvicorn.Config(port=config.LISTEN_HTTP, **common))]
     current, loaded = None, ""  # the HTTPS settings with the certificate now in use
@@ -125,6 +127,7 @@ async def run(app=None) -> None:
                     log.warning("Settings not read: %s", e)
         for server in servers:
             server.should_exit = True
+        pageproc.pool.stop()
 
     for server in servers:
         server.capture_signals = _no_signals  # both servers stop together, from follow()
@@ -162,5 +165,6 @@ def main() -> None:
     tasks.sweep(mine=True)  # what this server ran before it stopped: repaired, or taken over
     scanner.scheduler()  # Automatic scans, when an admin turns them on
     relay.loop()  # requests for this server's updater, wherever they were asked
+    pageproc.pool.start()  # 2.6a: the pages, on the other processors
     hoststats.loop()  # 2.3: CPU, memory, disks, this container and the database, every 10 seconds
     asyncio.run(run())

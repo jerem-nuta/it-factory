@@ -8,11 +8,12 @@ import time
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
-from fastapi import APIRouter, Depends, Request
+from fastapi import Depends, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
+from ..answer import APIRouter
 from .. import __version__, config, crypto, db, flows, hoststats, syslog, tasks, web
 from ..core import EMERGENCY, MFA_RULES, Ctx, Stop, admin, get_setting, paused_names, put_setting, rules, secret_setting
 from ..tables import Audit, Directory, Person, PersonCode, Session, SignInCount, now

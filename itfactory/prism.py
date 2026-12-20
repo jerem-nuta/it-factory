@@ -48,7 +48,6 @@ import contextvars
 import datetime as dt
 import ipaddress
 import re
-import threading
 import time
 
 import httpx
@@ -134,10 +133,14 @@ def _pages(get, path: str, enough=None) -> list[dict]:
     """
     key, sep = path.split("?")[0], "&" if "?" in path else "?"
     out, seen, total, cut = [], set(), None, ""
+    ask = lambda n: get(f"{path}{sep}$page={n}&$limit={LIMIT}")  # noqa: E731
     for turn in range(3):
-        had, page, done = len(out), 0, False
+        had, page, done, ahead = len(out), 0, False, {}
         while True:
-            st, body = get(f"{path}{sep}$page={page}&$limit={LIMIT}")
+            if page and page not in ahead and not enough and total:  # 2.6a: the pages it still has, several at the same time
+                more = range(page, min(-(-min(total, MOST) // LIMIT), page + 4 * get.at))
+                ahead = dict(zip(more, get.many(ask, more), strict=True))
+            st, body = ahead.pop(page) if page in ahead else ask(page)
             if st != 200:
                 if not out and not page:
                     get.lists[key] = {"n": 0, "of": None, "cut": "", "no": _answered(st)}
@@ -194,10 +197,11 @@ def _ip(x) -> str:
     return str(((x or {}).get("ipv4") or {}).get("value", "")) if isinstance(x, dict) else ""
 
 
-def read(url: str, login: str, password: str, cas: str, deep: bool = False) -> dict:
+def read(url: str, login: str, password: str, cas: str, deep: bool = False, at: int = pace.AT_ONCE) -> dict:
     """Read one Prism. Gives {"kind": "pc" | "pe", "clusters", "hosts", "entities"} in a shape that does not depend on the API version.
 
     deep: also the network cards of each node and the virtual switches ("vswitches"), from a Prism Central.
+    at: the most calls made at the same time (2.6a: Calls at a time, on the page of the Prism).
     """
     web.check_target(url)
     base = url.rstrip("/")
@@ -205,12 +209,12 @@ def read(url: str, login: str, password: str, cas: str, deep: bool = False) -> d
     t0 = time.monotonic()  # 2.4a: how long a reading took and how many calls it made, for Security, Sources
     try:
         with web.client(cas, timeout=30) as c:
-            get = pace.Calls(lambda path, body: fetch(c, base, path, auth, body) if body is not None else fetch(c, base, path, auth), _ON_CALL.get())
+            get = pace.Calls(lambda path, body: fetch(c, base, path, auth, body) if body is not None else fetch(c, base, path, auth), _ON_CALL.get(), at)
             st, body = get("/api/clustermgmt/v4.0/config/clusters?$limit=1")
             if st == 401:
                 raise Refused("Prism refused the user name or the password.")
             if st == 200:
-                return _v4(get, deep) | {"took": round(time.monotonic() - t0, 1), "calls": get.n, "again": get.again, "lists": _lists(get)}
+                return _v4(get, deep) | {"took": round(time.monotonic() - t0, 1), "calls": get.n, "again": get.again, "at": get.at, "low": get.low, "lists": _lists(get)}
             st, body = get("/PrismGateway/services/rest/v2.0/cluster")
             if st == 401:
                 raise Refused("Prism refused the user name or the password.")
@@ -794,33 +798,31 @@ def inventory(get, cluster_ids: list[str]) -> dict:
 
     2.5d: novms: the hypervisors whose VMs it did not give. Their clusters keep the VMs of the reading before.
     """
-    vms, users = None, None
-    ahv, esx = _try(_vms, get, "/api/vmm/v4.0/ahv/config/vms", "AHV"), _try(_vms, get, "/api/vmm/v4.0/esxi/config/vms", "ESXi")
-    novms = [h for h, x in (("AHV", ahv), ("ESXi", esx)) if x is None]
+    # 2.6a: the lists are asked at the same time, within the calls this reading may make (Calls at a time); they are put together after
+    one = {"ahv": lambda: _vms(get, "/api/vmm/v4.0/ahv/config/vms", "AHV"), "esx": lambda: _vms(get, "/api/vmm/v4.0/esxi/config/vms", "ESXi"),
+           "users": lambda: _users(get), "v3": lambda: _v3_owners(get), "containers": lambda: _containers(get), "cats": lambda: _categories(get), "pps": lambda: _policies(get),
+           "subnets": lambda: _subnets(get), "vgs": lambda: _vgs(get), "stats": lambda: _stats(get, cluster_ids), "pds": lambda: _all_pds(get, cluster_ids),
+           "vpcs": lambda: _vpcs(get), "fips": lambda: _fips(get), "secpols": lambda: _secpols(get), "plans": lambda: _plans(get),  # 2.3c: for the map of the whole company
+           "agroups": lambda: _addrgroups(get), "sgroups": lambda: _svcgroups(get)}  # 2.4a: for Security
+    got = dict(zip(one, get.many(lambda k: _try(one[k]), list(one)), strict=True))
+    ahv, esx, users, containers, pps = got["ahv"], got["esx"], got["users"], got["containers"], got["pps"]
+    vms, novms = None, [h for h, x in (("AHV", ahv), ("ESXi", esx)) if x is None]
     if ahv is not None or esx is not None:
-        vms = (ahv or []) + (esx or [])
-        users = _try(_users, get) or {}  # 2.5g: always: the owners of containers, policies and categories too
-        v3 = _try(_v3_owners, get) or {}
+        vms, users, v3 = (ahv or []) + (esx or []), users or {}, got["v3"] or {}  # 2.5g: the users always: the owners of containers, policies and categories too
         for v in vms:
             project, owner = v3.get(v["id"], ("", ""))
             v["owner"], v["project"] = users.get(v["owner"]) or owner, project
-    containers = _try(_containers, get)
     if containers is not None:
         sizes = _each(get, lambda g, i: _stat(g, f"/api/clustermgmt/v4.0/stats/storage-containers/{i}"), [x["id"] for x in containers if not x["internal"] and x["id"]])
         for x in containers:  # the size used of each container: one request each
             if x["id"] in sizes:
                 x["used"] = sizes[x["id"]].get("storageUsageBytes", sizes[x["id"]].get("controllerUserBytes"))
-    cats, own, cowners = _try(_categories, get) or (None, [], {})
-    pps = _try(_policies, get)
+    cats, own, cowners = got["cats"] or (None, [], {})
     kept = {c for p in pps or [] for c in p["cats"]}
-    return {"subnets": _try(_subnets, get), "vms": vms, "novms": novms, "containers": containers, "vgs": _try(_vgs, get), "stats": _try(_stats, get, cluster_ids),
-            "cats": cats, "catown": own, "catowners": cowners, "pps": pps,
-            "pds": _all_pds(get, cluster_ids), "vpcs": _try(_vpcs, get), "fips": _try(_fips, get),
-            "users": users if users is not None else _try(_users, get),  # 2.5g: the people Prism names, for Clean up by owner
-            # 2.3c: for the map of the whole company, Backup and replication, and Disaster recovery
-            "secpols": _try(_secpols, get), "rps": _try(_rps, get, {v["id"] for v in vms or [] if kept & set(v["cats"])}), "plans": _try(_plans, get),
-            # 2.4a: for Security
-            "agroups": _try(_addrgroups, get), "sgroups": _try(_svcgroups, get)}
+    return {k: got[k] for k in ("subnets", "vgs", "stats", "pds", "vpcs", "fips", "secpols", "plans", "agroups", "sgroups")} | {
+        "vms": vms, "novms": novms, "containers": containers, "cats": cats, "catown": own, "catowners": cowners, "pps": pps,
+        "users": users,  # 2.5g: the people Prism names, for Clean up by owner
+        "rps": _try(_rps, get, {v["id"] for v in vms or [] if kept & set(v["cats"])})}  # 2.3c: the last copy of each protected VM
 
 
 def _v2(c: dict, hosts: list) -> dict:
@@ -991,6 +993,8 @@ def apply(s, pc: Element, got: dict) -> list[str]:
         lines += [f"{pc.name}: " + ", ".join(w)] if w else []
     more = keep_inventory(s, pc, got, targets, when) if got["kind"] == "pc" else []
     meta = dict(pc.meta or {})
+    if got.get("took") is not None:  # 2.6a: the time, the calls, and whether it was busy, for its page
+        meta["prism"] = {**meta.get("prism", {}), "did": {k: got.get(k) for k in ("took", "calls", "again", "at", "low")}}
     meta["prism"] = {**meta.get("prism", {}), "at": when, "err": "", "stale": stale, "lists": told, "host": own.get("on") or meta.get("prism", {}).get("host", ""),
                      "seen": ", ".join([f"{len([c for c in got['clusters'] if not c['pc']])} cluster(s)", f"{len(got['hosts'])} node(s)",
                                         f"{len(got['entities'])} LCM item(s)", *more])}
@@ -1275,11 +1279,13 @@ def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[s
     deep = bool(cfg.get("add"))
     try:
         login, password = credentials(s, cfg)
-        got = read(cfg["url"], login, password, web.published_cas(s), deep=deep)
+        got = read(cfg["url"], login, password, web.published_cas(s), deep=deep, at=at_a_time(cfg))
     except (Refused, web.Refused) as x:
         e.meta = {**(e.meta or {}), "prism": {**cfg, "err": str(x), "tried": now().isoformat(timespec="minutes")}}
         record(s, who, ip, "Versions not read from Prism", e.name, str(x))
         raise Refused(str(x)) from None
+    tasks.alone(s)  # 2.6a: several are read at the same time, and write one after the other
+    cfg = (e.meta or {}).get("prism") or cfg
     new = adds.Adding(s, e, who, ip) if deep else None
     if new:
         new.part("its clusters", new.prism_clusters, got)
@@ -1307,6 +1313,12 @@ def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[s
     if found and not auto:
         lines.append("Not in Components yet: " + "; ".join(found) + ". Look for clusters, nodes and CVMs to add them.")
     return lines
+
+
+def at_a_time(cfg: dict) -> int:
+    """2.6a: how many calls IT Factory makes at the same time on this Prism: what an admin chose, else the usual number."""
+    n = cfg.get("atOnce")
+    return n if n in pace.CHOICES else pace.AT_ONCE
 
 
 def wanted(s) -> list[str]:
@@ -1385,9 +1397,8 @@ def queue(s) -> list[tuple[str, str]]:
 
 
 def launch(todo: list[tuple[str, str]]) -> None:
-    """Read them one after another, in a thread, so that the scan scheduler is never held up."""
-    if todo:
-        threading.Thread(target=lambda: _quiet(lambda: [run_task(t, i, SYSTEM, auto=True) for t, i in todo]), name="prism-versions", daemon=True).start()
+    """Read them at the same time (2.6a: 5 Prism Centrals take the time of the slowest), in threads, so that the scan scheduler is never held up."""
+    tasks.side_by_side(todo, lambda t, i: run_task(t, i, SYSTEM, auto=True), "prism-versions")
 
 
 def run_all() -> int:
@@ -1419,10 +1430,3 @@ def _taken_over(row: dict) -> None:
 
 
 tasks.HANDLERS["prism"] = _taken_over
-
-
-def _quiet(f) -> None:
-    try:
-        f()
-    except Exception:  # noqa: BLE001, S110  a database that moves, a Prism that hangs: the next scan tries again
-        pass

@@ -6,9 +6,10 @@ Read-only, given at the top of the inventory and propagated. Nothing is ever wri
 
 import re
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field
 
+from ..answer import APIRouter
 from .. import tasks, vcenter
 from ..core import Ctx, Stop, admin, client_ip
 from ..net import Refused

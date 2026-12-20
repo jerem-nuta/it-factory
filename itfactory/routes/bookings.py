@@ -10,10 +10,11 @@ Admins choose which AHV clusters can be booked, the longest booking and the list
 import datetime as dt
 import json
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from ..answer import APIRouter
 from ..core import Ctx, Stop, admin, get_setting, put_setting, signed_in
 from ..tables import Booking, ClusterDef, Element, now
 

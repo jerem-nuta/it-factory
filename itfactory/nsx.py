@@ -25,7 +25,7 @@ from urllib.parse import quote
 import httpx
 from sqlalchemy import select
 
-from . import prism, web
+from . import prism, tasks, web
 from .core import get_setting, put_setting, record
 from .net import Refused
 from .tables import Element, now
@@ -254,6 +254,7 @@ def run_one(s, e: Element, who: str, ip: str = "") -> list[str]:
         e.meta = {**(e.meta or {}), "nsx": {**cfg, "err": str(x)[:300], "at": when}}
         record(s, who, ip, "NSX not read", e.name, str(x)[:300])
         raise
+    tasks.alone(s)  # 2.6a
     words = keep(s, e, got, when)
     if cfg.get("add") is not False:
         new = adds.Adding(s, e, who, ip)

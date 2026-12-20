@@ -10,10 +10,11 @@ a floating IP outside its network or used twice. The page also lists what only d
 import ipaddress
 import re
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 
+from ..answer import APIRouter
 from ..core import Ctx, Stop, admin, get_setting, put_setting
 from ..tables import Element, Setting, Subnet, Vpc, VpcExternal, new_id, now
 

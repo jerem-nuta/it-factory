@@ -7,10 +7,11 @@ the vault its own key and making the shares take a fresh phone code, and are wri
 import datetime as dt
 import re
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
+from ..answer import APIRouter
 from .. import __version__, breakglass, crypto, keys, replication
 from ..core import Ctx, Stop, get_setting, maint
 from ..tables import ReadonlyServer, now

@@ -10,9 +10,10 @@ import json
 import pathlib
 from functools import cache
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from fastapi.responses import FileResponse
 
+from ..answer import APIRouter
 from ..core import Ctx, signed_in
 
 router = APIRouter()

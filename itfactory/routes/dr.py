@@ -1,8 +1,9 @@
 """2.3c: Disaster recovery (itfactory/dr.py): everything in one read, requests, approvals, fixes, the owner's Take it out, settings."""
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field
 
+from ..answer import APIRouter
 from .. import dr
 from ..core import Ctx, Stop, admin, put_setting, signed_in
 from ..tables import Account, Subnet

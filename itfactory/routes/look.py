@@ -5,10 +5,11 @@ The pictures are served by IT Factory itself, so the sign-in page still loads no
 
 import hashlib
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi import Depends, File, Form, Response, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
+from ..answer import APIRouter
 from .. import pictures
 from ..core import EMERGENCY, Ctx, Stop, admin, get_setting, put_setting
 from ..tables import Audit, Directory, LookFile, Person, Setting, now

@@ -383,11 +383,12 @@ export class CompEdit extends Base<CompEditState> {
         acc: cfg.acc || '',
         env: cfg.env || '',
         auto: cfg.on !== false,
+        calls: cfg.atOnce || 4, // 2.6a
         add: cfg.url ? !!cfg.add : true, // on at first
         ...(this.state.pr || {}),
       };
-    const up = (o: { url?: string; acc?: string; env?: string; auto?: boolean; add?: boolean }) => this.setState({ pr: { ...(this.state.pr || {}), ...o } });
-    (this as any).prDraft = { url: p.url.trim(), acc: p.acc, env: p.env, on: p.auto, add: p.add };
+    const up = (o: { url?: string; acc?: string; env?: string; auto?: boolean; add?: boolean; calls?: number }) => this.setState({ pr: { ...(this.state.pr || {}), ...o } });
+    (this as any).prDraft = { url: p.url.trim(), acc: p.acc, env: p.env, on: p.auto, add: p.add, atOnce: p.calls };
     const accs = S.accounts.filter((a) => !a.approval && a.has.length),
       a = accs.find((x) => x.id === p.acc);
     const envs = a ? a.has.map((e) => ({ v: e, t: e || 'The same in every environment' })) : [];
@@ -414,6 +415,7 @@ export class CompEdit extends Base<CompEditState> {
       onEnv: (e: React.ChangeEvent<HTMLSelectElement, HTMLSelectElement>) => up({ env: e.target.value }),
       auto: p.auto,
       toggleAuto: () => up({ auto: !p.auto }),
+      calls: [1, 2, 4, 6, 8].map((n) => ({ n, on: p.calls === n, pick: () => up({ calls: n }) })),
       add: p.add,
       toggleAdd: () => up({ add: !p.add }),
       addHelp:
@@ -430,7 +432,7 @@ export class CompEdit extends Base<CompEditState> {
           ? 'Not read yet.'
           : '',
       err: res && !res.ok ? res.error : cfg.err ? 'Last try ' + when(cfg.tried) + ': ' + cfg.err : '',
-      lists: cfg.at && cfg.lists ? <ReadLists lists={cfg.lists} admin /> : null,
+      lists: cfg.at && cfg.lists ? <ReadLists lists={cfg.lists} did={cfg.did} admin /> : null,
       certErr: /certificate|trusted CA/i.test((res && !res.ok ? res.error : cfg.err) || ''),
       lookCerts: () => {
         S.trustAddr = p.url.trim();
@@ -439,7 +441,7 @@ export class CompEdit extends Base<CompEditState> {
       lines: res && res.ok ? (res.lines.length ? res.lines : ['Nothing changed.']) : [],
       save: async () => {
         this.setState({ prBusy: true, prRes: null });
-        const r = await act('PUT', `/api/components/${(this as any).old.id}/prism`, { url: p.url.trim(), acc: p.acc, env: p.env, on: p.auto, add: p.add });
+        const r = await act('PUT', `/api/components/${(this as any).old.id}/prism`, { url: p.url.trim(), acc: p.acc, env: p.env, on: p.auto, add: p.add, atOnce: p.calls });
         this.setState({ prBusy: false, prRes: r, pr: null });
         if (r) toast(r.ok ? 'Versions read from Prism' : 'Saved, but Prism could not be read');
       },
@@ -2099,6 +2101,35 @@ function View(v: Vals) {
                         <span className="block fs-14 muted">{v.pr?.addHelp}</span>
                       </span>
                     </label>
+                    <div className="col gap-6">
+                      <span id="pr-calls" className="w-600">
+                        Calls at a time
+                      </span>
+                      <div
+                        role="group"
+                        aria-labelledby="pr-calls"
+                        aria-describedby="pr-callsh"
+                        className="row gap-4"
+                        style={{ padding: '4px', borderRadius: '12px', background: '#ffffff', border: '1px solid #ecd9d7', alignSelf: 'flex-start' }}
+                      >
+                        {v.pr?.calls?.map((o) => (
+                          <button
+                            key={o.n}
+                            type="button"
+                            onClick={o.pick}
+                            aria-pressed={o.on}
+                            aria-label={o.n + (o.n === 1 ? ' call' : ' calls') + ' at a time'}
+                            className="w-600"
+                            style={{ minWidth: '46px', minHeight: '42px', border: '0', borderRadius: '9px', background: o.on ? '#2a1210' : 'transparent', color: o.on ? '#ffffff' : '#2a1210' }}
+                          >
+                            {o.n}
+                          </button>
+                        ))}
+                      </div>
+                      <span id="pr-callsh" className="fs-14 muted">
+                        How many questions IT Factory asks this Prism at once. More is faster, and more work for it. When it says it is busy, IT Factory asks half as many, then goes back up by itself.
+                      </span>
+                    </div>
                     {v.pr?.addOld ? (
                       <p className="m-0 fs-15" style={{ padding: '10px 12px', borderRadius: '10px', background: '#fff1d6', color: '#5c3b00' }}>
                         {v.pr?.addOld}

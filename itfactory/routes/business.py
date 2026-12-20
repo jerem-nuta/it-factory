@@ -1,8 +1,9 @@
 """2.3c: the Business view (itfactory/business.py), for the members of a group with the Business right."""
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field
 
+from ..answer import APIRouter
 from .. import business
 from ..core import Ctx, Stop, signed_in
 

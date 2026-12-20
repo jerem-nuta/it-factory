@@ -197,6 +197,7 @@ def run_one(s, e: Element, who: str, ip: str = "") -> list[str]:
         e.meta = {**(e.meta or {}), "ndb": {**cfg, "err": str(x)[:300], "at": when}}
         record(s, who, ip, "NDB not read", e.name, str(x)[:300])
         raise
+    tasks.alone(s)  # 2.6a
     words = keep(s, e, got, when)
     words += apps.apart(s, "Its databases", apps.from_ndb, e, got, when, who, ip)  # 2.5e: each is a component of the Application view
     e.meta = {**(e.meta or {}), "ndb": {**cfg, "err": "", "at": when, "seen": ", ".join(words)}}

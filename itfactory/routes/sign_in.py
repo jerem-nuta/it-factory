@@ -7,11 +7,12 @@ from urllib.parse import quote
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import Depends, Request, Response
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete
 
+from ..answer import APIRouter
 from .. import config, crypto, db, directory, sso, state, totp, web
 from ..core import (EMERGENCY, Ctx, Stop, check_caller, client_ip, count, failed, find_session, general, get_setting, in_maint_group, put_setting, record, role_for, rules,
                     signed_in, start_session, succeeded, wait_before)

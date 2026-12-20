@@ -24,6 +24,7 @@ from sqlalchemy import select, text
 
 from . import access, prism, vmlists
 from .core import Ctx, get_setting
+from .vmlists import login_of
 from .tables import Dependency, Element, Place, PlaceLink, Subnet, Team
 
 KINDS = ("region", "site", "room", "row", "rack")
@@ -51,11 +52,6 @@ HOURS = 24
 MAX_FLOWS = 20000
 TIERS = [("edge", "Edge: firewalls and load balancers"), ("core", "Core"), ("leaf", "Leaf"), ("mgmt", "Management"), ("compute", "Servers and clusters"),
          ("storage", "Storage"), ("services", "Services")]  # 2.5d: the management just above the clusters it manages
-
-
-def login_of(x: str) -> str:
-    r"""The login part of a name: jeremie.moreau of EMEAGSO\\jeremie.moreau, jeremie.moreau@emeagso2026.local or jeremie.moreau."""
-    return str(x or "").strip().lower().rpartition("\\")[2].partition("@")[0]
 
 
 def tier(e: Element) -> str:
@@ -147,19 +143,20 @@ class World:
                         needs.setdefault((e.id, i), g.get("k", "stop") if g.get("need", 1) >= len(g["ids"]) else "limit")
         self.deps = [(a, b, k) for (a, b), k in needs.items()]
         self.vms: dict[str, tuple[Element, dict]] = {}
+        self.lists: dict[str, vmlists.Kept] = {}  # 2.6a: a cluster -> its VMs: a page that goes cluster by cluster does not go through all of them each time
+        self._mine: dict[tuple[bool, str], list[dict]] = {}
+        self._prot: dict[str, tuple[set[str], set[str]]] = {}
         self.vms_at: dict[str, str] = {}  # 2.5e: a cluster -> when its VMs were read
         for cid, kept in vmlists.every(s).items():  # 2.6a: from the memory of this process; never changed here
             e = self.els.get(cid)
             if e is not None:
-                self.vms_at[e.id] = kept.at
+                self.vms_at[e.id], self.lists[e.id] = kept.at, kept
                 for ref, v in kept.rows:
                     self.vms[ref] = (e, v)
         self._site: dict[str, str] = {}
         self._stands: dict[str, dict] = {}
         self._ext: dict[str, str] | None = None
         self._nodes: dict[str, Element] | None = None
-        self._vm_at: dict[str, Element] | None = None
-        self._vm_named: dict[str, Element] = {}
         self._vsites: dict[str, dict] = {}  # virtual sites and regions, from the regions of the Prism Centrals
         if self.virtual:
             for e in self.els.values():
@@ -178,7 +175,7 @@ class World:
         """2.5d: what NDB runs on the VMs, with every name (ndb.Index), made once."""
         if self._dbs is None:
             from . import ndb
-            self._dbs = ndb.Index(self.c.s, [(ref, e, v) for ref, (e, v) in self.vms.items()])
+            self._dbs = ndb.Index(self.c.s, ((ref, e, v) for ref, (e, v) in self.vms.items()))
         return self._dbs
 
     # ---------- who sees what
@@ -186,6 +183,14 @@ class World:
     def vm_mine(self, v: dict) -> bool:
         """A VM of this person: its Prism owner is them, or its project has the name of one of their teams."""
         return self.admin or (bool(self.login) and login_of(v.get("o", "")) == self.login) or (str(v.get("pj") or "").lower() in self.my_names)
+
+    def mine_on(self, cluster: str) -> list[dict]:
+        """2.6a: the VMs of this person on a cluster (vm_mine), every one for admins. Only to read."""
+        k = (self.admin, cluster)
+        if k not in self._mine:
+            kept = self.lists.get(cluster)
+            self._mine[k] = [] if kept is None else kept.vms if self.admin else kept.of(self.login, self.my_names)
+        return self._mine[k]
 
     def login_match(self, v: dict) -> bool:
         """This person is the owner of the VM in Prism Central."""
@@ -215,7 +220,7 @@ class World:
                 self._mine_sites = set(self.sites())
             else:
                 out = {self.on_map(e) for e in self.els.values() if self.el_mine(e)}
-                out |= {self.on_map(e) for e, v in self.vms.values() if self.vm_mine(v)}
+                out |= {self.on_map(self.els[i]) for i in self.lists if self.mine_on(i)}
                 from . import k8sinv  # 2.4d: the sites of the clusters where their team owns a namespace
                 out |= k8sinv.user_sites(self)
                 self._mine_sites = {x for x in out if x}
@@ -312,15 +317,15 @@ class World:
         mine = next((x for x in self.els.values() if host and x.kind in CLUSTERS and (x.meta or {}).get("ext") == host), None)
         if mine is not None:
             return mine
-        if self._vm_at is None:
-            self._vm_at, names = {}, {}
-            for cl, v in self.vms.values():
-                for a in v.get("ips") or []:
-                    self._vm_at[str(a)] = cl
-                names.setdefault(v["n"].lower(), []).append(cl)
-            self._vm_named = {n: cls[0] for n, cls in names.items() if len(cls) == 1}
-        hit = next((self._vm_at[a] for a in map(str, e.ips or []) if a in self._vm_at), None)
-        return hit or next((self._vm_named[n] for n in (e.name.lower(), *(f.lower() for f in e.fqdns or [])) if n in self._vm_named), None)
+        for a in map(str, e.ips or []):
+            on = [i for i, kept in self.lists.items() if kept.has_ip(a)]
+            if on:
+                return self.els[on[-1]]
+        for n in (e.name.lower(), *(f.lower() for f in e.fqdns or [])):
+            on = {i: k for i, kept in self.lists.items() if (k := kept.called(n))}
+            if sum(on.values()) == 1:
+                return self.els[next(iter(on))]
+        return None
 
     def place_of(self, e: Element) -> str:
         """The place of a component: its own when it may be there, else the one of the node or of the cluster it runs on."""
@@ -396,7 +401,7 @@ class World:
             x["port"] = port
         if e.kind in CLUSTERS:
             cap = (e.meta or {}).get("cap") or {}
-            x["vms"] = sum(1 for cl, v in self.vms.values() if cl.id == e.id and self.vm_mine(v)) if not self.admin else int(cap.get("vms") or 0)
+            x["vms"] = len(self.mine_on(e.id)) if not self.admin else int(cap.get("vms") or 0)
             if self.admin:
                 x["sto"] = pct(cap.get("stoUsed"), cap.get("sto"))
                 x["cpu"], x["mem"] = cap.get("cpuPct"), pct(cap.get("memUsed"), cap.get("mem"))
@@ -406,7 +411,7 @@ class World:
         """A cluster as a box. For a user with VMs on it: its name and their VMs, nothing of the cluster itself (2.5d); else as any component."""
         if self.admin or self.el_mine(e) or not self.has_vms(e):
             return self.el_box(e)
-        return {"ref": f"c:{e.id}", "name": e.name, "kind": e.kind, "vms": sum(1 for cl, v in self.vms.values() if cl.id == e.id and self.vm_mine(v)), "health": "ok"}
+        return {"ref": f"c:{e.id}", "name": e.name, "kind": e.kind, "vms": len(self.mine_on(e.id)), "health": "ok"}
 
     def vm_box(self, e: Element, v: dict, port: str = "") -> dict:
         """A VM as a box: in full if it is this person's, else locked."""
@@ -450,8 +455,11 @@ class World:
 
     def protected(self, e: Element, v: dict) -> bool:
         """Covered by a protection domain (by name) or a protection policy (by category)."""
-        pr = (e.meta or {}).get("prot") or {}
-        return any(v["n"] in d.get("vms", []) for d in pr.get("pds") or []) or any(set(p.get("cats") or []) & set(v.get("cats") or []) for p in pr.get("pps") or [])
+        if e.id not in self._prot:  # 2.6a: asked for every VM of the cluster
+            pr = (e.meta or {}).get("prot") or {}
+            self._prot[e.id] = ({n for d in pr.get("pds") or [] for n in d.get("vms") or []}, {k for p in pr.get("pps") or [] for k in p.get("cats") or []})
+        names, cats = self._prot[e.id]
+        return v["n"] in names or (bool(cats) and not cats.isdisjoint(v.get("cats") or []))
 
     def pc_of(self, e: Element) -> Element | None:
         """The Prism Central of a cluster."""
@@ -513,8 +521,8 @@ class World:
     def site_counts(self, sid: str) -> dict:
         """What a site holds: clusters, VMs, not protected; for admins also racks, devices and storage. And its health."""
         cls = [e for e in self.els.values() if e.kind in CLUSTERS and self.on_map(e) == sid and (self.admin or self.el_mine(e) or self.has_vms(e))]
-        vms = [v for e, v in self.vms.values() if self.on_map(e) == sid and self.vm_mine(v)]
-        out = {"clusters": len(cls), "vms": len(vms), "notProtected": sum(1 for e, v in self.vms.values() if self.on_map(e) == sid and self.vm_mine(v) and not self.protected(e, v))}
+        here = [(self.els[i], self.mine_on(i)) for i in self.lists if self.on_map(self.els[i]) == sid]
+        out = {"clusters": len(cls), "vms": sum(len(vms) for _e, vms in here), "notProtected": sum(1 for e, vms in here for v in vms if not self.protected(e, v))}
         if self.admin:
             racks = [p for p in self.places.values() if p.kind == "rack" and self.up(p.id, "site") == sid]
             out |= {"racks": len(racks), "devices": sum(1 for e in self.els.values() if e.place and self.on_map(e) == sid and not e.part)}
@@ -531,7 +539,7 @@ class World:
 
     def has_vms(self, e: Element) -> bool:
         """This person has a VM on this cluster."""
-        return any(cl.id == e.id and self.vm_mine(v) for cl, v in self.vms.values())
+        return bool(self.mine_on(e.id))
 
     # ---------- lines between places
 
@@ -713,7 +721,7 @@ def copies(w: World, sites: set[str]) -> tuple[list[dict], int]:
         if e.kind not in CLUSTERS or w.on_map(e) not in sites:
             continue
         pr = (e.meta or {}).get("prot") or {}
-        mine = [v for cl, v in w.vms.values() if cl.id == e.id and w.vm_mine(v)]
+        mine = w.mine_on(e.id)
         part = w.pc_part(w.pc_of(e), "rp")
         rps = part.get("rps") or {}
         for p in pr.get("pps") or []:
@@ -831,12 +839,11 @@ def storage_of(w: World, e: Element) -> dict:
     sto = (e.meta or {}).get("sto") or {}
     if not sto.get("containers"):
         return {}
-    by_ctr: dict[str, list] = {}
-    for cl, v in w.vms.values():
-        if cl.id == e.id and w.vm_mine(v):
-            for d in v.get("d") or []:
-                if len(d) > 2 and d[2] and v["n"] not in by_ctr.get(d[2], []):
-                    by_ctr.setdefault(d[2], []).append(v["n"])
+    by_ctr: dict[str, dict] = {}
+    for v in w.mine_on(e.id):
+        for d in v.get("d") or []:
+            if len(d) > 2 and d[2] and v["n"] not in by_ctr.setdefault(d[2], {}):
+                by_ctr[d[2]][v["n"]] = True
     out = []
     for x in sto["containers"]:
         if x.get("internal"):
@@ -1053,11 +1060,13 @@ def runs_on(w: World, e: Element) -> list[dict]:
     node = e.kind in HOST_KINDS
     called = {str(x).lower() for x in (e.name, *(e.fqdns or []))}
 
-    def here(cl: Element, v: dict) -> bool:
+    def here(v: dict) -> bool:
         at = str(v.get("host") or "").lower()
-        return cl.id == e.part and bool(at) and bool({at, at.partition(".")[0]} & called) if node else cl.id == e.id
+        return not node or (bool(at) and bool({at, at.partition(".")[0]} & called))
 
-    mine = sorted(((cl, v) for cl, v in w.vms.values() if here(cl, v)), key=lambda x: x[1]["n"].lower())
+    cl = w.els.get((e.part or "") if node else e.id)
+    kept = w.lists.get(cl.id) if cl is not None else None
+    mine = sorted(((cl, v) for v in (kept.vms if kept is not None else []) if here(v)), key=lambda x: x[1]["n"].lower())
     return merge_locked([{k: y for k, y in w.vm_box(cl, v).items() if k not in ("cats", "on")} for cl, v in mine[:ON]])
 
 
@@ -1111,7 +1120,7 @@ def el_details(w: World, e: Element) -> dict:
         out |= {"fqdns": e.fqdns or [], "ips": e.ips or []}
     if e.kind in CLUSTERS:
         cap = (e.meta or {}).get("cap") or {}
-        out["vms"] = sum(1 for cl, v in w.vms.values() if cl.id == e.id and w.vm_mine(v))
+        out["vms"] = len(w.mine_on(e.id))
         if w.admin:
             out["cap"] = {k: cap.get(k) for k in ("nodes", "cpuPct", "mem", "memUsed", "sto", "stoUsed")}
         out |= storage_of(w, e)

@@ -18,11 +18,12 @@ import json
 import re
 import secrets
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from ..answer import APIRouter
 from .. import access, automation, config, net
 from ..core import Ctx, Stop, admin, client_ip, get_setting, record, signed_in
 from ..net import Refused

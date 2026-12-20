@@ -3,12 +3,13 @@
 import datetime as dt
 import json
 import os
+import types
 import zoneinfo
 
 from sqlalchemy import func, select
 
-from . import __version__, access, breakglass, config, db, dr, itops, itopsask, ndb, net, replication, scanner
-from .core import EMERGENCY, Ctx, general, get_setting, in_maint_group, is_local, maintenance, rules
+from . import __version__, access, breakglass, config, db, dr, itops, itopsask, memo, ndb, net, replication, scanner
+from .core import EMERGENCY, Ctx, general, get_setting, in_maint_group, is_local, maintenance, rules, settings_at_once
 from .routes import names as name_lists
 from .routes import adpasswords, bookings, demands, firststart, freesubnets, licences, network, places, vpcs
 from .routes.codes import my_code
@@ -164,7 +165,13 @@ def groups_of(e: Element) -> list[dict]:
 
 
 def components(c: Ctx) -> list[dict]:
-    unseen, links = hidden(c), {}
+    """The components this person sees. 2.6a: made once for all those who see the same ones (memo.py)."""
+    unseen = hidden(c)
+    return memo.once(c.s, "components", (c.is_admin, frozenset(unseen)), ("element", "dependency"), lambda: _components(c, unseen))
+
+
+def _components(c: Ctx, unseen: set[str]) -> list[dict]:
+    links: dict[str, dict[str, str]] = {}
     for d in c.s.scalars(select(Dependency).order_by(Dependency.kind.desc(), Dependency.needs_id)):
         links.setdefault(d.element_id, {})[d.needs_id] = d.kind
     every = list(c.s.scalars(select(Element).order_by(func.lower(Element.name))))
@@ -187,19 +194,27 @@ def components(c: Ctx) -> list[dict]:
 
 
 def subnets(c: Ctx) -> list[dict]:
+    """The subnets this person may use, with their right on each. 2.6a: the rest of each is made once for all those who see the same components."""
     unseen = hidden(c)
+    rows = memo.once(c.s, "subnets", frozenset(unseen), ("subnet", "ip_address", "element"), lambda: _subnets(c, unseen), ("ndb:%", "underlay"))
+    if not c.is_admin:
+        rows = [(x, who) for x, who in rows if net.right_on(who, c.me, c.role, c.groups)]
+    return [x | {"my": net.right_on(who, c.me, c.role, c.groups)} for x, who in rows]
+
+
+def _subnets(c: Ctx, unseen: set[str]) -> list[tuple[dict, types.SimpleNamespace]]:
+    """Every subnet as the pages take it, and what says who may use it."""
     ips: dict[str, list] = {}
     for i in c.s.scalars(select(IpAddress)):
         ips.setdefault(i.subnet_id, []).append({"ip": i.ip, "host": i.host, "fqdn": i.fqdn, "fn": i.fn, "owner": i.owner})
-    out, cls, ndbs = [], freesubnets.clusters(c.s, unseen), ndb.everything(c.s)  # 2.6a: the NDB servers read once, not for each subnet
+    out, cls, ndbs = [], freesubnets.clusters(c.s, unseen), ndb.everything(c.s)  # the NDB servers read once, not for each subnet
     for x in c.s.scalars(select(Subnet).order_by(Subnet.lo, Subnet.name)):
-        my = net.right_on(x, c.me, c.role, c.groups)
-        if my:
-            out.append(freesubnets.subnet_extra(c.s, x, cls, ndbs) | {"id": x.id, "name": x.name, "cidr": x.cidr, "gw": x.gw, "vlan": x.vlan, "cloud": x.cloud,  # 2.4c: its cloud account
+        who = types.SimpleNamespace(who=x.who, right=x.right, person=x.person, groups=x.groups)
+        out.append((freesubnets.subnet_extra(c.s, x, cls, ndbs) | {"id": x.id, "name": x.name, "cidr": x.cidr, "gw": x.gw, "vlan": x.vlan, "cloud": x.cloud,  # 2.4c: its cloud account
                                                                   "who": x.who, "groups": x.groups, "user": x.person,
-                        "right": x.right, "my": my, "envs": x.envs, "els": [e for e in x.els if e not in unseen],
-                        "ranges": [r | {"el": ""} if r.get("el") in unseen else r for r in x.ranges], "ips": ips.get(x.id, []), "scan": x.scan,
-                        "aliases": x.aliases or []})
+                    "right": x.right, "envs": x.envs, "els": [e for e in x.els if e not in unseen],
+                    "ranges": [r | {"el": ""} if r.get("el") in unseen else r for r in x.ranges], "ips": ips.get(x.id, []), "scan": x.scan,
+                    "aliases": x.aliases or []}, who))
     return out
 
 
@@ -226,6 +241,12 @@ def kind_of(dsn: str) -> str:
 
 
 def build(c: Ctx) -> dict:
+    """Everything this person sees, for the browser."""
+    with settings_at_once(c.s):
+        return _build(c)
+
+
+def _build(c: Ctx) -> dict:
     s, mine = c.s, c.is_admin
     g = general(s)
     names = {d.id: d.name for d in s.scalars(select(Directory))}

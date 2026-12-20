@@ -19,7 +19,7 @@ import pytest  # noqa: E402
 from sqlalchemy import select, text  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
-from itfactory import app as web_app, crypto, db, directory, envlines, vmlists  # noqa: E402
+from itfactory import app as web_app, crypto, db, directory, envlines, memo, vmlists  # noqa: E402
 from itfactory.routes.sign_in import set_emergency  # noqa: E402
 from itfactory.tables import Directory, GroupRight  # noqa: E402
 
@@ -77,7 +77,16 @@ def fresh(monkeypatch):
         said.update({id(x): (x, json.dumps(x.value, sort_keys=True)) for x in out.values()})
         return out
     monkeypatch.setattr(vmlists, "_read", seen)
+    once, given = memo.once, {}
+
+    def kept(s, what, key, tables, make, settings=()):  # and what memo.py gives, the same
+        out = once(s, what, key, tables, make, settings)
+        given.setdefault(id(out), (out, repr(out)))
+        return out
+    monkeypatch.setattr(memo, "once", kept)
     yield
+    for out, was in given.values():
+        assert repr(out) == was, "A page changed an answer that every request shares (itfactory/memo.py): copy it first."
     for x, was in said.values():
         assert json.dumps(x.value, sort_keys=True) == was, "A page changed a VM list that every request shares (itfactory/vmlists.py): copy the VM first."
 

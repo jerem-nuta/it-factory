@@ -13,10 +13,11 @@ On a read-only server, before anyone can sign in:
 import datetime as dt
 import logging
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
+from ..answer import APIRouter
 from .. import breakglass, config, db, keys, readonly
 from ..core import Ctx, Stop, check_caller, client_ip, get_setting, maint, record
 from ..tables import ReadonlyAsk, ReadonlyServer, now

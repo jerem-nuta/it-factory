@@ -163,7 +163,44 @@ export function VolumeGroups({
 }
 
 // tone: the colours of the page it is on
-export function ReadLists({ lists, at, admin }: { lists: any; at?: any; admin?: boolean }) {
+// 2.6a: how the last reading went: its time, its calls, how many at once, and whether the source was busy
+interface Did {
+  took: number;
+  calls: number;
+  again: number;
+  at: number;
+  low: number;
+}
+export function howLong(sec: number) {
+  return sec < 90 ? (sec < 10 ? Math.round(sec * 10) / 10 : Math.round(sec)) + ' s' : Math.floor(sec / 60) + ' min ' + Math.round(sec % 60) + ' s';
+}
+function HowItWent({ did, muted }: { did: Did; muted: string }) {
+  const boxes: [string, string][] = [
+    ['Time', howLong(did.took)],
+    ['Calls', did.calls.toLocaleString('en')],
+    ['At a time', String(did.at)],
+    ['Asked again', String(did.again)],
+  ];
+  return (
+    <>
+      <dl style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 8, margin: 0 }}>
+        {boxes.map(([t, x]) => (
+          <div key={t} style={{ padding: '8px 12px', borderRadius: 10, background: 'rgba(120, 80, 76, 0.08)' }}>
+            <dt style={{ fontSize: 14, color: muted }}>{t}</dt>
+            <dd style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{x}</dd>
+          </div>
+        ))}
+      </dl>
+      {did.again && did.low < did.at ? (
+        <p style={{ margin: 0, fontSize: 14, color: muted }}>
+          {'It was busy: IT Factory came down to ' + did.low + (did.low === 1 ? ' call' : ' calls') + ' at a time, then went back up. If this comes often, choose fewer calls at a time.'}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+export function ReadLists({ lists, at, admin, did }: { lists: any; at?: any; admin?: boolean; did?: Did | null }) {
   const K = kit(admin ? ADMIN : USER),
     [all, setAll] = useState(false);
   if (!lists || !lists.length) return null;
@@ -206,6 +243,7 @@ export function ReadLists({ lists, at, admin }: { lists: any; at?: any; admin?: 
         cut.length ? K.chip(n_of(cut.length, 'list') + ' not complete', 'bad') : K.chip('Every list is complete', 'ok'),
         at ? K.muted(when(at, true), 14) : null,
       )}
+      {did && did.took != null ? <HowItWent did={did} muted={(admin ? ADMIN : USER).muted} /> : null}
       {rows.length ? <K.Checks rows={rows} /> : null}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
         {good.map((x: any) => (

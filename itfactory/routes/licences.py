@@ -16,10 +16,11 @@ import datetime as dt
 import json
 import re
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi import Depends, File, Form, Response, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import func, select
 
+from ..answer import APIRouter
 from .. import crypto
 from ..core import Ctx, Stop, admin
 from ..tables import Dependency, Element, Licence, LicenceProduct, new_id, now

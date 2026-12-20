@@ -9,6 +9,7 @@
 Until 2.5f every file went whole at each visit: app.js was 3.4 MB.
 """
 
+import asyncio
 import gzip
 import hashlib
 import mimetypes
@@ -21,7 +22,7 @@ from starlette.responses import Response
 HASHED = re.compile(r"-[0-9A-Z]{8}\.(js|css)$")  # esbuild's [hash]
 TEXT = (".js", ".css", ".html", ".svg", ".json", ".txt", ".map")
 YEAR = "public, max-age=31536000, immutable"
-SMALL = 1024
+SMALL, BIG = 1024, 64 * 1024
 _kept: dict[str, tuple[int, int, bytes, bytes | None, str]] = {}  # name -> (changed, size, content, compressed, etag)
 
 
@@ -92,7 +93,7 @@ class ApiGzip:
             body = b"".join(parts)
             h = MutableHeaders(raw=list(start["headers"]))
             if len(body) >= SMALL:
-                body = gzip.compress(body, 5)
+                body = gzip.compress(body, 5) if len(body) < BIG else await asyncio.to_thread(gzip.compress, body, 3)  # 2.6a: a big one away from the loop
                 h["Content-Encoding"] = "gzip"
                 h.add_vary_header("Accept-Encoding")
             h["Content-Length"] = str(len(body))

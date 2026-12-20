@@ -3,11 +3,12 @@
 import ipaddress
 import re
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, or_, select
 
-from .. import config, net, prism, tags, tasks, web
+from ..answer import APIRouter
+from .. import config, net, pace, prism, tags, tasks, web
 from ..core import Ctx, Stop, admin, client_ip
 from ..tables import Dependency, Element, Server, Setting, Subnet, Team, new_id
 
@@ -526,6 +527,7 @@ class PrismIn(BaseModel):
     acc: str = Field(max_length=32)
     env: str = Field(max_length=40)
     on: bool = True  # read again at each automatic scan
+    at_once: int | None = Field(None, alias="atOnce")  # 2.6a: Calls at a time: 1, 2, 4, 6 or 8; not given: as it was
     add: bool = False  # 2.0b: also add the new clusters, nodes and CVMs; 2.5a: at each reading, with its subnets and VPCs (adds.py)
 
 
@@ -539,12 +541,17 @@ def set_prism(component_id: str, body: PrismIn, c: Ctx = Depends(admin)):
     if not re.fullmatch(r"https://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?", url):
         raise Stop(400, "Give the address of Prism, such as https://prism.emeagso2026.local:9440")
     cfg = {"url": url, "acc": body.acc, "env": body.env, "on": body.on, "add": body.add, "nets": body.add}
+    if body.at_once is not None:
+        if body.at_once not in pace.CHOICES:
+            raise Stop(400, "Calls at a time: 1, 2, 4, 6 or 8.")
+        cfg["atOnce"] = body.at_once
     try:
         prism.credentials(c.s, cfg)
     except prism.Refused as e:
         raise Stop(400, str(e)) from None
     x.meta = {**(x.meta or {}), "prism": {**((x.meta or {}).get("prism") or {}), **cfg}}
-    c.audit("Prism reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}" + (", adding what the readings find" if cfg["add"] else ""))
+    c.audit("Prism reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}" + (", adding what the readings find" if cfg["add"] else "")
+            + (f", {body.at_once} call{'s' if body.at_once > 1 else ''} at a time" if body.at_once else ""))
     return _read_now(c, x)
 
 
@@ -587,7 +594,7 @@ def _deep(c: Ctx, x: Element) -> dict:
         raise Stop(400, "Choose first how to read this Prism.")
     try:
         login, password = prism.credentials(c.s, cfg)
-        return prism.read(cfg["url"], login, password, web.published_cas(c.s), deep=True)
+        return prism.read(cfg["url"], login, password, web.published_cas(c.s), deep=True, at=prism.at_a_time(cfg))
     except (prism.Refused, web.Refused) as e:
         raise Stop(400, str(e)) from None
 
@@ -617,6 +624,7 @@ def prism_add(component_id: str, body: PickIn, c: Ctx = Depends(admin)):
 
     x = _component(c, component_id)
     got = _deep(c, x)
+    tasks.alone(c.s)  # 2.6a: after the readings that write now
     out = prism_import.run(c, x, got, pick=set(body.keys))
     done = [r for r in out if r["done"]]
     lines = []

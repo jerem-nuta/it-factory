@@ -1,5 +1,6 @@
 """Who is asking, what they may do, and the record of everything they did."""
 
+import contextlib
 import datetime as dt
 import math
 import secrets
@@ -41,7 +42,27 @@ moving = _Moving()
 
 # ---------- settings kept in the database
 
+@contextlib.contextmanager
+def settings_at_once(s: DbSession):
+    """2.6a: for a short while, the settings are read in one question to PostgreSQL, where the state of a page asked 29.
+
+    Those of a component ("vms:...", "pcnets:...") are not: some are large, and few are read. Short: another request may change one.
+    """
+    if "settings" in s.info:
+        yield
+        return
+    rows = {x.key: x for x in s.scalars(select(Setting).where(Setting.key.not_like("%:%")))}  # held: the session then finds them by itself
+    s.info["settings"] = rows
+    try:
+        yield
+    finally:
+        s.info.pop("settings", None)
+
+
 def get_setting(s: DbSession, key: str, default: dict | None = None) -> dict:
+    known = s.info.get("settings")
+    if known is not None and key not in known and ":" not in key:
+        return dict(default or {})
     row = s.get(Setting, key)
     return {**(default or {}), **(row.value if row else {})}
 
@@ -51,6 +72,8 @@ def put_setting(s: DbSession, key: str, value: dict, secret: str | None = None) 
     if row is None:
         row = Setting(key=key, value={})
         s.add(row)
+        if "settings" in s.info:
+            s.info["settings"][key] = row
     row.value = value
     if secret is not None:
         row.secret = crypto.box().seal(secret, f"setting:{key}")
@@ -260,15 +283,16 @@ READONLY_CHANGES: tuple[str, ...] = ()  # 2.4b: changes a read-only server would
 def signed_in(request: Request):
     check_caller(request)
     with db.session() as s:
-        row = find_session(s, request)
-        role = role_for(s, row.person, row.dir_id, row.groups) if row else None
+        with settings_at_once(s):
+            row = find_session(s, request)
+            role = role_for(s, row.person, row.dir_id, row.groups) if row else None
+            m = maintenance(s)
         if row is None or role is None:
             raise Stop(401, "Sign in first.")
         changing = request.method not in ("GET", "HEAD") and not request.url.path.endswith(READING)
         crypto.WHO.set(row.person)  # 2.4b: the keeper of a read-only server opens a vault value for a named person
         if config.READONLY and changing and request.url.path not in READONLY_CHANGES:
             raise Stop(423, f"This is a read-only server: changes are made on the primary, {config.PRIMARY_URL or 'the usual address of IT Factory'}.", readonly=True)
-        m = maintenance(s)
         if moving.on and changing:
             raise Stop(423, "IT Factory is moving to another database. Try again in a moment.")
         if m["on"] and role != "Admin":

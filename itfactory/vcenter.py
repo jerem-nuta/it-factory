@@ -22,7 +22,6 @@ by itopsvc.py, with an account of their own (2.5d).
 import contextlib
 import ipaddress
 import re
-import threading
 import time
 from urllib.parse import urlsplit
 
@@ -591,6 +590,8 @@ def run_one(s, vc: Element, who: str, ip: str = "", auto: bool = False) -> list[
         vc.meta = {**(vc.meta or {}), "vc": {**cfg, "err": str(x), "tried": now().isoformat(timespec="minutes")}}
         record(s, who, ip, "vCenter not read", vc.name, str(x))
         raise Refused(str(x)) from None
+    tasks.alone(s)  # 2.6a
+    cfg = (vc.meta or {}).get("vc") or cfg
     when = now().isoformat(timespec="minutes")
     words, said = keep(s, vc, got, when), []
     if cfg.get("add"):  # 2.5a: what it found is added, then kept again: the VMs of the new clusters, in the new subnets
@@ -647,9 +648,8 @@ def queue(s) -> list[tuple[str, str]]:
 
 
 def launch(todo: list[tuple[str, str]]) -> None:
-    """Read them one after another, in a thread, so that the scan scheduler is never held up."""
-    if todo:
-        threading.Thread(target=lambda: [run_task(t, i, SYSTEM, auto=True) for t, i in todo], name="vcenter-reading", daemon=True).start()
+    """Read them at the same time, in threads, so that the scan scheduler is never held up."""
+    tasks.side_by_side(todo, lambda t, i: run_task(t, i, SYSTEM, auto=True), "vcenter-reading")
 
 
 # ---------- clusters into Components

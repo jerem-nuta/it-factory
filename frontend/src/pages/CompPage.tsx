@@ -518,7 +518,7 @@ export class CompPage extends Base<CompPageState> {
       ...wayVals,
       has: true,
       tagsView: <CompTags key={c.id} c={c} />, // 2.5c
-      ...((l: any) => ({ hasRead: S.role === 'Admin' && !!(l.lists || []).length, readBox: <ReadLists lists={l.lists} at={l.at} /> }))((c.meta as any)?.prism || {}), // 2.5d: what each list of its last reading gave
+      ...((l: any) => ({ hasRead: S.role === 'Admin' && !!(l.lists || []).length, readBox: <ReadLists lists={l.lists} at={l.at} did={l.did} /> }))((c.meta as any)?.prism || {}), // 2.5d: what each list of its last reading gave
       // 2.5e: how an NDB is built and what it deployed; 2.5d: its DB servers, the VM of each, its databases with every name
       ndbOn: isNdb,
       ndbView: isNdb ? (

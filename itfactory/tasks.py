@@ -11,17 +11,19 @@ then repairs what the job left behind or takes it over (HANDLERS):
 No secret is written in a task: titles, steps and details are names, counts and words.
 """
 
+import contextlib
 import datetime as dt
 import logging
 import threading
 import time
 
-from sqlalchemy import and_, delete, literal_column, or_, select, update
+from sqlalchemy import and_, delete, literal_column, or_, select, text, update
 
 from . import db
 from .tables import Task, new_id, now
 
 log = logging.getLogger("itfactory")
+KEEPING = 704_312_002  # any number: the lock of what a reading writes (alone)
 LEASE = dt.timedelta(minutes=3)  # a job not heard of for longer was left by a server that stopped
 BEAT = 20  # seconds: a job says it is alive at least this often
 WRITE = 2.0  # seconds: progress is written at most this often
@@ -124,6 +126,48 @@ class Work:
             s.execute(update(Task).where(Task.id == self.id, Task.state.in_(LIVE))
                       .values(state=state, detail=detail[:600], ended=now(), beat=now(), **values))
             s.commit()
+
+
+SOURCES = 5  # 2.6a: sources read at the same time by one server: each keeps a connection of the database while it is read
+
+
+def side_by_side(todo: list[tuple], run, name: str) -> None:
+    """Run queued jobs a few at a time, each in its own thread: run(task id, ...) for each. Those that wait their turn are said alive."""
+    todo = list(todo)
+    if not todo:
+        return
+    lock = threading.Lock()
+
+    def work() -> None:
+        while True:
+            with lock:
+                if not todo:
+                    return
+                x = todo.pop(0)
+            try:
+                run(*x)
+            except Exception:  # noqa: BLE001  a database that moves, a source that hangs: the next scan tries again, and the others go on
+                log.exception("%s: one was not read", name)
+
+    def go() -> None:
+        hands = [threading.Thread(target=work, name=f"{name}-{i + 1}", daemon=True) for i in range(min(SOURCES, len(todo)))]
+        for h in hands:
+            h.start()
+        for h in hands:
+            while h.is_alive():
+                h.join(BEAT)
+                with contextlib.suppress(Exception):
+                    beat_all([x[0] for x in list(todo)])
+    threading.Thread(target=go, name=name, daemon=True).start()
+
+
+def alone(s) -> None:
+    """2.6a: one reading at a time writes what it found: wait for the others, on every server, until this transaction is saved.
+
+    Two Prism Centrals can have the same address, or bring the same subnet. What this session knew is read again, as the others left it.
+    """
+    s.execute(text("SELECT pg_advisory_xact_lock(:n)"), {"n": KEEPING})
+    s.expire_all()
 
 
 def beat_all(ids: list[str]) -> None:

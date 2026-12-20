@@ -7,10 +7,11 @@ balancer pool becomes an IPAM range of the cluster, and the cluster can be added
 
 import ipaddress
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
+from ..answer import APIRouter
 from .. import config, net
 from ..core import Ctx, Stop, admin, put_setting
 from ..tables import Dependency, Element, IpAddress, Server, Subnet, new_id

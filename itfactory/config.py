@@ -50,6 +50,7 @@ PLATFORM = os.environ.get("ITFACTORY_PLATFORM", "other").strip().lower()
 # Defaults of Administration, General settings, Sign-in. 15 minutes and 30 minutes are what PCI DSS asks.
 SESSION_IDLE_MINUTES = int(os.environ.get("ITFACTORY_SESSION_IDLE_MINUTES", "15"))
 PAUSE_MINUTES = int(os.environ.get("ITFACTORY_PAUSE_MINUTES", "30"))
+PAGES_AT_ONCE = max(1, int(os.environ.get("ITFACTORY_PAGES_AT_ONCE", "4")))  # 2.6a: pages made at the same time by one process (app.py)
 SESSION_MAX_HOURS = int(os.environ.get("ITFACTORY_SESSION_MAX_HOURS", "10"))
 
 COOKIE = "itfactory_session"

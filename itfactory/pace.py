@@ -4,15 +4,21 @@ Jerem, 18 December 21:34: "I think the api doens't return all the objects (vm fi
 many calls answers 429, for IT Factory or for anything else that asks it at that moment; the reading took it as the end of the list.
 Now every call of the reading waits, then the call is made again. What still does not answer is said: prism._pages never gives half a
 list for the whole one.
+
+2.6a: each Prism Central has its own number of calls at a time (Calls at a time, 1 to 8). It is the most of the whole reading: the pages of
+a long list and the lists themselves share it. When the source says it is busy, half as many are made, then one more after each twenty that
+were answered, up to that number again.
 """
 
 import concurrent.futures
+import contextlib
 import threading
 import time
 
 import httpx
 
-AT_ONCE = 4  # calls at the same time, for what is asked one object at a time (the disks of each volume group)
+AT_ONCE, CHOICES = 4, (1, 2, 4, 6, 8)  # calls at the same time: the usual number, and those an admin can choose for a Prism Central
+CALM = 20  # calls answered before one more is made at the same time, after a source was busy
 AGAIN = (1, 2, 4, 8, 16)  # seconds before a call is made again
 BUSY = (429, 503)  # "too many calls", "not now": everybody waits
 SHAKY = (500, 502, 504)  # errors that often pass: asked again twice
@@ -35,24 +41,28 @@ class Calls:
     the code that reads them: {address: {"n": objects read, "of": how many the source says it has, "cut": why it stopped before its end}}.
     """
 
-    def __init__(self, ask, hook=None):
-        self.ask, self.hook = ask, hook
+    def __init__(self, ask, hook=None, at: int = AT_ONCE):
+        self.ask, self.hook, self.at = ask, hook, at
         self.n = self.again = self.lost = 0
+        self.room = self.low = at  # how many at the same time now, and the fewest it came down to
+        self._out, self._good, self._cut, self._free = 0, 0, 0.0, threading.Condition()
         self.lists: dict[str, dict] = {}
         self._waited, self._until, self._answered, self._lock = 0.0, 0.0, False, threading.Lock()
 
     def __call__(self, path: str, body=None) -> tuple[int, dict]:
         """One call, made again while the source is busy."""
         for turn, wait in enumerate((*AGAIN, 0)):
-            pause = self._until - time.monotonic()
-            if pause > 0:
-                sleep(pause)
-            with self._lock:
-                self.n += 1
-                if self.hook:
-                    self.hook(path)
             try:
-                st, ans = self.ask(path, body)
+                with self._slot():
+                    pause = self._until - time.monotonic()
+                    if pause > 0:
+                        sleep(pause)
+                    with self._lock:
+                        self.n += 1
+                        if self.hook:
+                            self.hook(path)
+                    sent = time.monotonic()
+                    st, ans = self.ask(path, body)
                 self._answered = True
             except (httpx.TimeoutException, httpx.RemoteProtocolError, httpx.ReadError):
                 self.lost += turn > 1
@@ -60,6 +70,7 @@ class Calls:
                     raise
                 st, ans = 0, {}
             said = ans.pop("_after", 0) if isinstance(ans, dict) else 0
+            self._felt(st in BUSY, sent)
             if not wait or self._waited > MOST_WAIT or not (st in BUSY or (turn < 2 and (st in SHAKY or not st))):
                 return st, ans
             with self._lock:
@@ -69,12 +80,38 @@ class Calls:
                 self._until = until
         return st, ans
 
+    @contextlib.contextmanager
+    def _slot(self):
+        """One of the calls made at the same time: the others wait until it is answered."""
+        with self._free:
+            self._free.wait_for(lambda: self._out < self.room)
+            self._out += 1
+        try:
+            yield
+        finally:
+            with self._free:
+                self._out -= 1
+                self._free.notify_all()
+
+    def _felt(self, busy: bool, sent: float) -> None:
+        """Half as many calls at a time when the source is busy, then one more each time CALM of them were answered. sent: when the call was made."""
+        with self._free:
+            if busy:
+                if sent >= self._cut:  # those sent together are told "busy" together: that is one time, not four
+                    self.room, self._good, self._cut = max(1, self.room // 2), 0, time.monotonic()
+                    self.low = min(self.low, self.room)
+            else:
+                self._good += 1
+                if self.room < self.at and self._good >= CALM:
+                    self.room, self._good = self.room + 1, 0
+                    self._free.notify_all()
+
     def many(self, fn, items) -> list:
         """fn(item) for each item, a few at a time, in the order of the items. What stops one stops the others."""
         items = list(items)
         if len(items) < 2:
             return [fn(x) for x in items]
-        with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+        with concurrent.futures.ThreadPoolExecutor(self.at) as pool:
             jobs = [pool.submit(fn, x) for x in items]
             try:
                 return [j.result() for j in jobs]

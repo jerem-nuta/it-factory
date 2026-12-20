@@ -8,6 +8,7 @@ import { elOf, isCvm } from '../core/comps';
 import { moment_ } from '../core/dates';
 import { RNAME, cidrOf, freeInfo, gib, ip2n, isFqdn, isName, isV4, n2ip, rightOn, scan, usage } from '../core/nets';
 import { Base } from '../core/page';
+import { AllVms } from '../allvms';
 import { S, me, nOf, readOnly, roToast, set, short, toast, uniq } from '../core/state';
 import { CatMenu, lowKind } from '../core/tags';
 import { persons, whoText } from '../core/teams';
@@ -17,7 +18,14 @@ import { PortGroupsView } from '../vcenter';
 import type { Comp, StateResult, StateVlan, Subnet } from '../core/answers';
 import type { ChangeEvent, MouseEvent } from 'react';
 
-export interface NetworkState {
+export interface VmState {
+  by: string;
+  q?: string;
+  n?: number;
+  cl?: string;
+  byAll?: string; // 2.6a: the groups of All clusters
+}
+interface NetworkState {
   as?: null | { ip: string; f: string; noDns: boolean; env: string; cats: string[]; take: boolean; found: string };
   mk?: { plat: string; q: string; pick: Record<string, never> } | null;
   q?: string;
@@ -32,7 +40,7 @@ export interface NetworkState {
   job?: any;
   pr?: any;
   fl?: any;
-  vm?: any;
+  vm?: VmState;
 }
 
 export const rrNames = (cl: Comp) => uniq((cl.fqdns || []).concat([cl.name]).map((x) => x.toLowerCase()));
@@ -840,13 +848,45 @@ export class Network extends Base<NetworkState> {
     this.setState({});
   }
   vmView() {
-    const st = this.state.vm || { by: 'subnet', q: '', n: 200 },
-      up = (o: { by: string; n: number }) => this.setState({ vm: { ...st, ...o } });
+    const st: VmState = this.state.vm || { by: 'subnet', q: '', n: 200 },
+      up = (o: Partial<VmState>) => this.setState({ vm: { ...st, ...o } });
     const cls = S.elements
       .filter((e) => NX_KINDS.includes(e.kind) || (e.kind === 'VMware cluster' && (e.meta as any).cap?.vms != null)) // 2.5d: those of a vCenter too
       .sort((a, b) => (((b.meta as any).cap?.vms != null) as any) - (((a.meta as any).cap?.vms != null) as any) || a.name.localeCompare(b.name));
     if (!cls.length) return { cls: [], none: 'No Nutanix cluster in Components yet.', sections: [], status: '' };
-    const cl = cls.find((e) => e.id === (st.cl || S.vmCl)) || cls[0],
+    const read = cls.filter((e) => (e.meta as any).cap?.vms != null),
+      every = read.length > 1 ? read.reduce((n, e) => n + (e.meta as any).cap.vms, 0) : 0,
+      chosen = st.cl || S.vmCl || (every ? '*' : ''); // 2.6a: every cluster at first, when there are several
+    const onCl = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+        S.vmCl = e.target.value;
+        up({ cl: e.target.value, n: 200 });
+      },
+      options = (every ? [{ v: '*', t: 'All clusters · ' + every.toLocaleString('en') + ' VMs' }] : []).concat(
+        cls.map((e) => ({ v: e.id, t: e.name + ((e.meta as any).cap?.vms != null ? ' · ' + nOf((e.meta as any).cap.vms, 'VM', 'VMs') : ' · not read yet') })),
+      ),
+      find = { q: st.q || '', onQ: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => up({ q: e.target.value, n: 200 }) },
+      ways = (now: string, set_: (id: string) => void, none: boolean) =>
+        [...(none ? [['', 'None']] : []), ['subnet', 'Subnet'], ['system', 'System'], ['project', 'Project'], ['owner', 'Owner']].map(([id, name]) => ({
+          name,
+          on: now === id,
+          bg: now === id ? '#ffffff' : 'transparent',
+          fw: now === id ? 650 : 500,
+          pick: () => set_(id),
+        }));
+    if (every && chosen === '*') {
+      const by = st.byAll || '';
+      return {
+        cl: '*',
+        cls: options,
+        onCl,
+        groups: ways(by, (id) => up({ byAll: id }), true),
+        ...find,
+        status: '',
+        sections: [],
+        all: <AllVms q={st.q || ''} by={by} size={gib} moment={moment_} open={(cl, id) => set({ over: { k: 'vm', cl, id } })} />,
+      };
+    }
+    const cl = cls.find((e) => e.id === chosen) || cls[0],
       cache = S.vmCache?.[cl.id];
     if (!cache && (this as any).vmBusy !== cl.id) {
       (this as any).vmBusy = cl.id;
@@ -898,25 +938,10 @@ export class Network extends Base<NetworkState> {
     });
     return {
       cl: cl.id,
-      cls: cls.map((e) => ({ v: e.id, t: e.name + ((e.meta as any).cap?.vms != null ? ' · ' + nOf((e.meta as any).cap.vms, 'VM', 'VMs') : ' · not read yet') })),
-      onCl: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-        S.vmCl = e.target.value;
-        up({ cl: e.target.value, n: 200 } as any);
-      },
-      groups: [
-        ['subnet', 'Subnet'],
-        ['system', 'System'],
-        ['project', 'Project'],
-        ['owner', 'Owner'],
-      ].map(([id, name]) => ({
-        name,
-        on: st.by === id,
-        bg: st.by === id ? '#ffffff' : 'transparent',
-        fw: st.by === id ? 650 : 500,
-        pick: () => up({ by: id, n: 200 }),
-      })),
-      q: st.q || '',
-      onQ: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => up({ q: e.target.value, n: 200 } as any),
+      cls: options,
+      onCl,
+      groups: ways(st.by, (id) => up({ by: id, n: 200 }), false),
+      ...find,
       status: !cache
         ? 'Reading the VMs of ' + cl.name + '…'
         : cache.err
@@ -937,7 +962,7 @@ export class Network extends Base<NetworkState> {
       sections,
       none: cache && cache.at && !vms.length ? (q ? 'No VM matches this search on ' + cl.name + '.' : 'Prism Central has no VM on ' + cl.name + '.') : '',
       more: hidden ? 'Show 200 more (' + hidden + ' not shown)' : '',
-      showMore: () => up({ n: (st.n || 200) + 200 } as any),
+      showMore: () => up({ n: (st.n || 200) + 200 }),
     };
   }
   renderVals() {
@@ -1742,9 +1767,12 @@ function View(v: Vals) {
                     <input id="vm-q" type="search" value={(v.vm as any)?.q} onChange={(v.vm as any)?.onQ} placeholder="VM, IP address, owner or project" className="field" />
                   </div>
                 </div>
-                <p role="status" className="m-0 muted">
-                  {(v.vm as any)?.status}
-                </p>
+                {(v.vm as any)?.all}
+                {(v.vm as any)?.status ? (
+                  <p role="status" className="m-0 muted">
+                    {(v.vm as any)?.status}
+                  </p>
+                ) : null}
                 {(v.vm as any)?.sections?.map((g: any, i: number) => (
                   <section key={i} aria-label={g?.title} style={{ border: '1px solid #dce1ee', borderRadius: '14px', overflow: 'clip', background: '#ffffff' }}>
                     <div className="row wrap baseline" style={{ gap: '4px 12px', padding: '12px 16px', background: '#f6f8fd', borderBottom: '1px solid #dce1ee' }}>

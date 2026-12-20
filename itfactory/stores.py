@@ -51,7 +51,7 @@ def storage(c: Ctx) -> dict:
     w = World(c)
     clusters, rows = [], []
     for e in sorted((x for x in w.els.values() if x.kind in CLUSTERS), key=lambda x: x.name.lower()):
-        mine = [v for cl, v in w.vms.values() if cl.id == e.id and w.vm_mine(v)]
+        mine = w.mine_on(e.id)
         if not w.admin and not mine:
             continue
         site = w.site_of(e)
@@ -94,7 +94,7 @@ def stored(c: Ctx, cluster: str, name: str) -> dict:
     """2.5d (Jerem, 18 December 19:37): the VMs that have a disk in one container or datastore: GET /api/storage/vms. Anyone, for their own VMs."""
     w = World(c)
     e = w.els.get(cluster)
-    mine = [v for cl, v in w.vms.values() if cl.id == cluster and w.vm_mine(v)]
+    mine = w.mine_on(cluster)
     if e is None or e.kind not in CLUSTERS or (not w.admin and not mine):
         raise Stop(404, "This cluster does not exist.")
     disks = _on(mine).get(name, [])
@@ -124,7 +124,7 @@ def backups(c: Ctx) -> dict:
         pc = w.pc_of(e)
         part = w.pc_part(pc, "rp")
         rps, read = part.get("rps") or {}, part.get("at") or ""
-        mine = [v for cl, v in w.vms.values() if cl.id == e.id and w.vm_mine(v)]
+        mine = w.mine_on(e.id)
         for p in pr.get("pps") or []:
             covered = [v for v in mine if set(p.get("cats") or []) & set(v.get("cats") or [])]
             if not covered and not w.admin:
@@ -154,10 +154,15 @@ def backups(c: Ctx) -> dict:
                 continue
             pds.append({"name": d["name"], "cluster": e.name, "on": d.get("on", True), "every": d.get("every", ""), "to": d.get("to") or [],
                         "vms": len(covered) if not w.admin else len(d.get("vms") or [])})
+        by_cat, by_name = [(p["name"], set(p.get("cats") or [])) for p in pr.get("pps") or []], [(d["name"], set(d.get("vms") or [])) for d in pr.get("pds") or []]
         for v in mine:
             last = rps.get(v.get("id") or "")
-            pol = [p["name"] for p in pr.get("pps") or [] if set(p.get("cats") or []) & set(v.get("cats") or [])]
-            dom = [d["name"] for d in pr.get("pds") or [] if v["n"] in d.get("vms", [])]
+            pol = [n for n, k in by_cat if not k.isdisjoint(v.get("cats") or [])]
+            dom = [n for n, names_ in by_name if v["n"] in names_]
+            if not pol and not dom and not last:  # 2.6a: most VMs of a lab: nothing to work out
+                bare.append({"ref": f"v:{e.id}:{v.get('id') or v['n']}", "n": v["n"], "on": e.name, "policies": [], "domains": [], "last": "", "kind": "", "points": 0, "rpo": "", "rpoSec": 0,
+                             "age": None, "read": read, "met": None, "where": []})
+                continue
             rpo = min((p.get("rpo") for p in pr.get("pps") or [] if p["name"] in pol and p.get("rpo")), default=None)
             age = _ago(last["at"], read) if last else None
             row = {"ref": f"v:{e.id}:{v.get('id') or v['n']}", "n": v["n"], "on": e.name, "policies": pol, "domains": dom, "last": last["at"] if last else "", "kind": (last or {}).get("kind", ""),

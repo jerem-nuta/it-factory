@@ -7,9 +7,10 @@ See replication.py for the four designs.
 import json
 import secrets
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field
 
+from ..answer import APIRouter
 from .. import replication
 from ..core import Ctx, Stop, get_setting, maint, put_setting
 from ..net import Refused

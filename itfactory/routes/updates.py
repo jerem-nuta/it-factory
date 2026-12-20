@@ -9,8 +9,9 @@ import os
 import re
 import secrets
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import Depends, File, UploadFile
 
+from ..answer import APIRouter
 from .. import __version__, config, relay, tasks
 from ..core import Ctx, Stop, maint
 

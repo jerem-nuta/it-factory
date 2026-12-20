@@ -1,8 +1,9 @@
 """2.3c: Check what people paste (itfactory/lint.py), as they type."""
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from pydantic import BaseModel, Field
 
+from ..answer import APIRouter
 from .. import lint
 from ..core import Ctx, signed_in
 

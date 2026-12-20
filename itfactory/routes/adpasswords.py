@@ -13,11 +13,12 @@ The first three need no new right in AD: a change is everyone's right, so IT Fac
 import datetime as dt
 import re
 
-from fastapi import APIRouter, Depends
+from fastapi import Depends
 from ldap3.core.exceptions import LDAPException
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
+from ..answer import APIRouter
 from .. import adpw, automation, crypto, directory, sso
 from ..core import EMERGENCY, Ctx, Stop, admin, client_ip, failed, get_setting, put_setting, signed_in, succeeded, wait_before
 from ..tables import Account, Directory, Person, Session, Team
