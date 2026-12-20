@@ -491,7 +491,7 @@ export function kit(C: KitC | KitC2) {
     return (
       <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {rows.map((s: any, i: number) => {
-          const k = state ? s.state || (waits && s.gate ? 'wait' : '') : '',
+          const k = state ? (s.left ? 'failed' : s.state || (waits && s.gate ? 'wait' : '')) : '', // left, 2.6b: a step of Clean up that failed while the others went on
             look = (ST as any)[k] || [C.soft, C.ink, ''];
           const right = !state
             ? s.gate
@@ -503,11 +503,13 @@ export function kit(C: KitC | KitC2) {
                 ? 'Running'
                 : k === 'exists'
                   ? muted('Not needed', 14)
-                  : k === 'later'
-                    ? chip('Later', 'warn')
-                    : s.at && k
-                      ? mono(hms(s.at))
-                      : null;
+                  : s.left
+                    ? chip('Failed', 'bad')
+                    : k === 'later'
+                      ? chip('Later', 'warn')
+                      : s.at && k
+                        ? mono(hms(s.at))
+                        : null;
           return (
             <li
               key={i}

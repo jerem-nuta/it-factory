@@ -23,7 +23,7 @@ import threading
 import httpx
 from sqlalchemy import func, select
 
-from . import db, dr, ntnxapi, prism, prismdr, prismnet, prismwrite, tasks, vcenter, web
+from . import db, dr, maywrite, ntnxapi, prism, prismdr, prismnet, prismwrite, tasks, vcenter, web
 from .approval import ENVS, approvers
 from .core import EMERGENCY, Ctx, Stop, get_setting, put_setting, record
 from .dr import n_of
@@ -58,6 +58,11 @@ def in_vcenter(st: dict) -> bool:
     return bool(st.get("vc")) and (st["do"] in ("portgroup", "groupgone") or (st["do"] == "again" and st.get("what") == "group"))
 
 
+def left(x: PrismChange) -> list[int]:
+    """2.6b: the steps of Clean up that failed while the others went on: they were not written, and can be written again."""
+    return [n for n, o in enumerate(x.steps or []) if o.get("alone") and o.get("state") == "later"]
+
+
 def label(x: PrismChange) -> str:
     """How a change is shown: CHG-0041."""
     return f"CHG-{x.num:04d}"
@@ -77,7 +82,7 @@ def writer(s, pc_id: str, acc: str = ""):
     if _SECRETS.get() is not None:
         _SECRETS.get().append(password)
     with prismdr.session(url, login, password, web.published_cas(s)) as get:
-        yield ntnxapi.Versions(get, pc.name)
+        yield ntnxapi.Versions(maywrite.watch(get, pc_id, acc), pc.name)  # 2.6b: a write that is refused is kept
 
 
 def mask(text: str) -> str:
@@ -381,13 +386,22 @@ def _save(change_id: str, i: int, st: dict, **more) -> None:
 
 def attempt(x_id: str, i: int, work) -> dict:
     """Do one step; when its Prism Central does not answer, try again after 10, 30 and 60 seconds."""
-    tries = 0
+    tries, token = 0, maywrite.NOTED.set([])
+    try:
+        return _attempt(x_id, i, work, tries)
+    finally:
+        maywrite.NOTED.reset(token)
+
+
+def _attempt(x_id: str, i: int, work, tries: int) -> dict:
     while True:
         try:
             with db.session() as s:
                 x = s.get(PrismChange, x_id)
                 st = dict(x.steps[i])
-                return _do(s, x, st, work, i) | {"step": st}
+                res = _do(s, x, st, work, i)
+                st["refused"] = bool(maywrite.NOTED.get()) and res["state"] in ("failed", "later")  # 2.6b: the account may not do it
+                return res | {"step": st}
         except (Refused, web.Refused) as e:
             return {"state": "failed", "detail": str(e)}
         except httpx.HTTPError as e:
@@ -402,6 +416,14 @@ def attempt(x_id: str, i: int, work) -> dict:
             tries += 1
         except Exception as e:  # noqa: BLE001  never leave a step running: say it stopped, and why
             return {"state": "failed", "detail": f"IT Factory stopped on this step: {e.__class__.__name__}."}
+
+
+def _with(s, st: dict) -> str:
+    """The name of the account a step is written with, kept in the step: another one may be chosen after."""
+    if own_step(st) or st["do"] in ("network", "setting"):
+        return ""
+    a = s.get(Account, (setting(s).get("accVc") if in_vcenter(st) else account(s)) or "")
+    return a.name if a is not None else ""
 
 
 def run(change_id: str, by: str, ip: str, tid: str) -> None:
@@ -426,11 +448,11 @@ def run(change_id: str, by: str, ip: str, tid: str) -> None:
                     work.end("done", f"Step {i + 1} waits for another admin.")
                     _finish(change_id, by, ip, WAITING)
                     return
-                n, total, name = i + 1, len(x.steps), label(x)
+                n, total, name, with_ = i + 1, len(x.steps), label(x), _with(s, st)
             if work.step(st["title"], n, total):
                 st_, why = "stopped", f"Stopped before step {n}, as asked."
                 break
-            _save(change_id, i, st | {"state": "run", "at": now().isoformat(timespec="seconds")})
+            _save(change_id, i, st | {"state": "run", "at": now().isoformat(timespec="seconds"), "with": with_})
             res = attempt(change_id, i, work)
             st = res.pop("step", st)
             if res["state"] == "failed" and st.get("alone") and not res.get("down"):  # 2.5d, Clean up: the others go on
@@ -445,6 +467,8 @@ def run(change_id: str, by: str, ip: str, tid: str) -> None:
                 if res["state"] != "stop":
                     at = "vCenter" if in_vcenter(st) else "Prism Central"
                     words = {"done": f"{at} step written", "failed": f"{at} change stopped", "exists": f"{at} step not needed", "later": f"{at} step left for later"}
+                    if st.get("alone"):  # 2.6b (Jerem, 20:34: "it shouldn't say later but failed")
+                        words["later"] = f"{at} step failed"
                     if own_step(st) and res["state"] == "done":  # 2.5d: a step in IT Factory only, under the name it always had
                         words["done"] = "Subnet deleted" if st["do"] == "netgone" else "Subnet created"
                     record(s, by, ip, words[res["state"]], f"{name}, step {n}: {st['title']}"[:400], "; ".join(t for t in (st.get("detail", ""), st["note"]) if t))
@@ -455,13 +479,19 @@ def run(change_id: str, by: str, ip: str, tid: str) -> None:
         with db.session() as s:
             x = s.get(PrismChange, change_id, with_for_update=True)
             x.st, x.changed = st_, now()
-            own = all(own_step(o) for o in x.steps)
-            if st_ == "done" and not own:
+            own, rest = all(own_step(o) for o in x.steps), left(x) if st_ == "done" else []
+            if rest:  # 2.6b: it said "Written" when nothing was
+                why = x.steps[rest[0]]["note"]
+                record(s, by, ip, "Prism Central change failed", f"{label(x)}: {x.title}"[:400], f"{len(rest)} of {n_of(len(x.steps), 'step')} failed: {why}"[:900])
+            elif st_ == "done" and not own:
                 record(s, by, ip, "Prism Central change done", f"{label(x)}: {x.title}"[:400], n_of(len(x.steps), "step"))
                 if x.demand:
                     _answer(s, x)
             s.commit()
-        work.end("done" if st_ == "done" else "stopped" if work.stop else "failed", ("Done in IT Factory." if own else "Written.") if st_ == "done" else why)
+        if rest:
+            work.end("failed", f"{len(rest)} of {n_of(len(x.steps), 'step')} failed. {why}")
+        else:
+            work.end("done" if st_ == "done" else "stopped" if work.stop else "failed", ("Done in IT Factory." if own else "Written.") if st_ == "done" else why)
         _finish(change_id, by, ip, st_)
     finally:
         _SECRETS.reset(token)
@@ -636,13 +666,65 @@ def cancel(c: Ctx, cid: str) -> PrismChange:
 
 
 def again(c: Ctx, cid: str) -> PrismChange:
-    """Go on with a change that stopped, from the step that stopped. Any admin can, after looking at what happened."""
+    """Go on with a change that stopped, from the step that stopped, or write again the steps of Clean up that were not written (2.6b).
+
+    Any admin can, after looking at what happened. An account that may not write stops it here, before any step.
+    """
     x = _get(c, cid)
-    if x.st != "stopped":
+    todo = left(x) if x.st == "done" else []
+    if x.st != "stopped" and not todo:
         raise Stop(409, "Only a change that stopped is written again.")
-    c.audit("Prism Central change written again", f"{label(x)}: {x.title}"[:400], "from the step that stopped")
+    for i, areas in maywrite.places([x.steps[n] for n in todo] or [o for o in x.steps if o.get("state") not in ("done", "exists", "later")]).items():
+        pc = c.s.get(Element, i)
+        if pc is not None and (why := maywrite.stops(c.s, pc, account(c.s), areas)):
+            raise Stop(409, why)
+    if todo:
+        todo = _gone(c, x, todo)
+        if not todo:  # deleted in Prism Central meanwhile: the change is finished
+            c.audit("Prism Central change done", f"{label(x)}: {x.title}"[:400], "what was left was deleted already")
+            x.changed = now()
+            return x
+        _renew(c, x, todo)
+    c.audit("Prism Central change written again", f"{label(x)}: {x.title}"[:400], f"the {n_of(len(todo), 'step')} that failed" if todo else "from the step that stopped")
     start(c, x)
     return x
+
+
+def _gone(c: Ctx, x: PrismChange, todo: list[int]) -> list[int]:
+    """2.6b: what was deleted in Prism Central meanwhile, by hand or by the other site, needs nothing. Gives the steps still to write."""
+    rest, steps = [], [dict(o) for o in x.steps]
+    for n in todo:
+        st = steps[n]
+        if st["do"] == "delete" and st["what"] != "plan":
+            try:
+                with writer(c.s, st["pc"]) as get:
+                    prismwrite.read(get, st["what"], st["id"])
+            except (Refused, web.Refused) as e:
+                if "does not have it any more" in str(e):
+                    st |= {"state": "exists", "note": "It was deleted already in Prism Central.", "refused": False, "at": now().isoformat(timespec="seconds")}
+                    continue
+            except httpx.HTTPError as e:
+                raise Stop(409, f"Prism Central does not answer. {web.why(e)}") from None
+        rest.append(n)
+    x.steps = steps
+    return rest
+
+
+def _renew(c: Ctx, x: PrismChange, todo: list[int]) -> None:
+    """2.6b: the steps not written are planned again, with today's checks: what something uses since stays, and says why."""
+    from . import itopsplan
+
+    at = lambda st: (st["do"], st.get("what"), st.get("vc") or st["pc"], st["id"])  # noqa: E731
+    p = itopsplan.plan(c, "clean", {"items": [{"what": o.get("what") or "group", "pc": o.get("vc") or o["pc"], "id": o["id"]} for o in (x.steps[n] for n in todo)]})
+    new = {at(st): st for st in p.steps}
+    if p.errors or not new:
+        raise Stop(409, p.errors[0] if p.errors else "Nothing is left to delete.")
+    if p.gate and x.by_at is None and not approvers(c.s, x.who):
+        raise Stop(409, "No other admin has signed in yet: nobody can approve this change. Ask another admin to sign in once.")
+    out = [t for k, t in p.checks if k == "warn" and t.startswith("Left out")]
+    x.steps = [(new.get(at(o)) or o | {"note": next((t for t in out if f" {o['name']} " in t), o.get("note", ""))}) if n in todo else dict(o) for n, o in enumerate(x.steps)]
+    x.gate = x.gate or p.gate
+    x.envs = sorted({*x.envs, *p.envs}, key=ENVS.index)
 
 
 def back(c: Ctx, cid: str) -> PrismChange:
@@ -670,7 +752,18 @@ def recreate(c: Ctx, cid: str) -> PrismChange:
     return y
 
 
-def save_settings(c: Ctx, acc: str, approve_: dict, ask: dict | None = None, acc_vc: str | None = None) -> PrismChange | None:
+def _reader(c: Ctx, acc: str) -> None:
+    """2.6b: an account that only reads, on every Prism Central that says its role, is not kept as the one that writes."""
+    a, rows = c.s.get(Account, acc), []
+    for pc in c.s.scalars(select(Element).where(Element.kind == "Prism Central").order_by(Element.name)) if a is not None else []:
+        with contextlib.suppress(Refused, web.Refused, httpx.HTTPError), writer(c.s, pc.id, acc) as get:
+            rows.append((pc.name, maywrite.look(c.s, pc.id, acc, get, a.name)))
+    rows = [(n, r) for n, r in rows if r["can"] is not None]
+    if rows and all(r["can"] is False for _n, r in rows):
+        raise Stop(409, f"{a.name} only reads: its role on {rows[0][0]} is {' and '.join(rows[0][1]['roles'])}. Choose an account with the role Prism Admin.")
+
+
+def save_settings(c: Ctx, acc: str, approve_: dict, ask: dict | None = None, acc_vc: str | None = None, sure: bool = False) -> PrismChange | None:
     """The account that writes, the approval of each environment, and what people may ask for. Turning an approval off again waits for another admin."""
     from . import itopsask
 
@@ -683,6 +776,8 @@ def save_settings(c: Ctx, acc: str, approve_: dict, ask: dict | None = None, acc
     vc = cfg.get("accVc", "") if acc_vc is None else acc_vc  # 2.5d: the account that writes in vCenter; None: unchanged
     for a in filter(None, (acc, vc)):
         dr._account(c.s, {"acc": a, "env": "", "name": "IT operations"})  # refused when it needs an approval to open
+    if acc and acc != cfg.get("acc") and not sure:
+        _reader(c, acc)
     asks = itopsask.save_setting(c, ask) if ask is not None else cfg.get("ask") or {}
     if ask is not None and asks != itopsask.setting(c.s):
         c.audit("IT operations settings changed", "IT demands", itopsask.said(asks))
@@ -694,6 +789,7 @@ def save_settings(c: Ctx, acc: str, approve_: dict, ask: dict | None = None, acc
             "ask": asks,
             "acc": acc,
             "accVc": vc,
+            "sure": (acc or account(c.s)) if sure else "",  # 2.6b: an admin says it writes, whatever its role says
             "approve": {**old, **dict.fromkeys(on, True)},
             "by": {**(cfg.get("by") or {}), **{e: [c.name, now().isoformat(timespec="minutes")] for e in on}},
         },
@@ -746,7 +842,9 @@ def view(c: Ctx, x: PrismChange, full: bool = False) -> dict:
         "canAnswer": waits(x) and not mine and c.me != EMERGENCY,
         "canRefuse": waits(x) and x.st == WAITING and not mine and c.me != EMERGENCY,
         "canCancel": mine and x.st == WAITING,
-        "canAgain": x.st == "stopped",
+        "canAgain": x.st == "stopped" or (x.st == "done" and bool(left(x))),
+        "left": len(left(x)) if x.st == "done" else 0,  # 2.6b: not written, while the others were
+        "refused": any(o.get("refused") or "may not do it" in (o.get("note") or "") for o in steps if o.get("state") == "failed" or (o.get("alone") and o.get("state") == "later")),
         "typed": typed(x) if waits(x) else "",
         "at": _time(x.at),
         "changed": _time(x.changed),
@@ -758,7 +856,11 @@ def view(c: Ctx, x: PrismChange, full: bool = False) -> dict:
     }
     if full:
         show = ("title", "detail", "gate", "state", "note", "at")
-        out["steps"] = [{k: o.get(k, "") for k in show} | ({"vms": [{"n": v["n"], "ok": bool(v.get("ok"))} for v in o["vms"]]} if o.get("vms") else {}) for o in steps]
+        lost_ = set(left(x))  # 2.6b: shown as failed
+        out["steps"] = [
+            {k: o.get(k, "") for k in show} | {"left": n in lost_} | ({"vms": [{"n": v["n"], "ok": bool(v.get("ok"))} for v in o["vms"]]} if o.get("vms") else {})
+            for n, o in enumerate(steps)
+        ]
         out["info"] = x.info
         t = tasks.live(c.s, "itops", x.id)
         if t is not None:
@@ -767,7 +869,9 @@ def view(c: Ctx, x: PrismChange, full: bool = False) -> dict:
         # 2.5d: the accounts of its steps, one in Prism Central, one in vCenter; none when it is written in IT Factory only
         prism_ = any(o["do"] != "network" and not own_step(o) and not in_vcenter(o) for o in steps)
         used = [account(c.s) if prism_ else "", setting(c.s).get("accVc") or "" if any(in_vcenter(o) for o in steps) else ""]
-        out["accNames"] = [a.name for a in (c.s.get(Account, i) for i in dict.fromkeys(used) if i) if a is not None]
+        now_ = [a.name for a in (c.s.get(Account, i) for i in dict.fromkeys(used) if i) if a is not None]
+        out["accNames"] = list(dict.fromkeys(o["with"] for o in steps if o.get("with"))) or now_  # 2.6b: the one it was written with, not the one chosen since
+        out["accNow"] = now_
     return out
 
 
@@ -784,6 +888,8 @@ def everything(c: Ctx) -> dict:
         "acc": cfg.get("acc") or "",
         "accUsed": acc,
         "accName": a.name if a else "",
+        "accReads": maywrite.only_reads(c.s, acc),  # 2.6b: where it only reads
+        "sure": bool(acc) and cfg.get("sure") == acc,
         "accVc": cfg.get("accVc") or "",
         "accVcName": v.name if (v := c.s.get(Account, cfg.get("accVc") or "")) is not None else "",
         "vcs": sum(1 for e in c.s.scalars(select(Element).where(Element.kind == "vCenter")) if ((e.meta or {}).get("vc") or {}).get("url")),
@@ -825,12 +931,12 @@ tasks.STOPPABLE.add("itops")
 
 
 def try_account(c: Ctx, acc: str) -> list[dict]:
-    """Sign in on every Prism Central with an account, read one subnet and one policy, and ask the versions it has. It writes nothing."""
+    """Sign in on every Prism Central with an account, read one subnet and one policy, ask the versions it has and the role of the account. It writes nothing."""
     rows = []
     for pc in sorted(c.s.scalars(select(Element).where(Element.kind == "Prism Central")), key=lambda e: e.name.lower()):
         if not ((pc.meta or {}).get("prism") or {}).get("url"):
             continue
-        row = {"pc": pc.name, "ok": False, "said": "", "has": {}, "use": {}}
+        row = {"pc": pc.name, "ok": False, "said": "", "has": {}, "use": {}, "may": None, "role": ""}
         try:
             with writer(c.s, pc.id, acc or account(c.s)) as get:
                 bad = []
@@ -840,7 +946,10 @@ def try_account(c: Ctx, acc: str) -> list[dict]:
                         raise Refused("Prism Central refused the user name or the password.")
                     if st != 200:
                         bad.append(f"{area} ({st})")
-                row |= {"ok": not bad, "has": get.has, "use": get.use, "said": f"Signs in, but these parts do not answer: {', '.join(bad)}." if bad else "Signs in, and every part answers."}
+                row |= {"ok": not bad, "has": get.has, "use": get.use}
+                a = c.s.get(Account, acc or account(c.s))
+                may = maywrite.tried(c.s, pc, a.id, get, a.name)  # 2.6b: may it write there? Every part answered to an account that only reads
+                row |= {"may": may["may"], "role": may["role"], "said": f"Signs in, but these parts do not answer: {', '.join(bad)}." if bad else may["said"]}
         except (Refused, web.Refused) as e:
             row["said"] = str(e)
         except httpx.HTTPError as e:

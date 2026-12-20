@@ -9,6 +9,7 @@ pc-anna (DC1) has anna (AHV, Production) and angharad (ESXi, Lab); pc-vortirgen 
 (AHV, Staging). The names are those of the sample of 2.5a.
 """
 
+import base64
 import copy
 import json
 import pathlib
@@ -95,6 +96,7 @@ class PC:
              "vmm/ahv/config/vms": "vms", "vmm/esxi/config/vms": "esx", "prism/config/categories": "cats", "prism/config/domain-managers": "dms",
              "microseg/config/policies": "pols", "microseg/config/address-groups": "ags", "microseg/config/service-groups": "sgs",
              "datapolicies/config/protection-policies": "pps", "volumes/config/volume-groups": "vgs", "volumes/config/iscsi-clients": "iscsi", "iam/authn/users": "users",
+             "iam/authn/user-groups": "ugs", "iam/authz/roles": "roles", "iam/authz/authorization-policies": "acps",  # 2.6b: who may do what
              "dataprotection/config/recovery-points": "rps", "lifecycle/resources/entities": "lcm"}
 
     def __init__(self, url: str, name: str, has: str = "v4.2"):
@@ -136,6 +138,7 @@ class Prisms:
         self.pauses: list[float] = []  # the seconds a reading waited (pace.sleep)
         self.down: set[str] = set()  # these addresses do not answer
         self.refuse: list[str] = []  # 403 for these parts of an address
+        self.readers: set[str] = set()  # 2.6b: these logins get 403 for each write
         self.fail: dict[str, str] = {}  # part of "METHOD address": the message of the task that fails
         self.busy: dict[str, int] = {}  # part of "METHOD address": how many times it answers 429 first
         self.meanwhile: dict[str, callable] = {}  # part of "METHOD address": run once just before, as someone else would
@@ -179,6 +182,8 @@ class Prisms:
                 return 429, {}, {"Retry-After": "1"}
         if any(k in path for k in self.refuse):
             return 403, {"data": {"error": [{"message": "Access denied"}]}}, {}
+        if method in ("POST", "PUT", "DELETE") and not path.endswith("/list") and self.readers and login(auth) in self.readers:
+            return 403, {"data": {"error": [{"message": "User is not allowed to do this operation"}]}}, {}
         if method == "OPTIONS":
             return 200, {"data": pc.has}, {}
         if path.startswith("/api/nutanix/v3/"):
@@ -415,6 +420,31 @@ class Prisms:
 
 
 # ---------- what they hold at the start
+
+def login(auth) -> str:
+    """The user name a call signs in with."""
+    return base64.b64decode(auth._auth_header.split()[1]).decode().partition(":")[0]
+
+
+def roles(w: Prisms, who: dict[str, str], groups: dict[str, str] | None = None, kind: str = "LDAP") -> None:
+    """2.6b: the authorization policies of both Prism Centrals, as v4 iam gives them. who: login -> role; groups: the DN of a group -> role."""
+    for pc in w.pcs.values():
+        for part in ("users", "ugs", "roles", "acps"):
+            pc.db[part].clear()
+        for name in ("Super Admin", "Prism Admin", "Prism Viewer", "Flow Viewer", "Subnet Maker", "Night Viewer"):
+            pc.put("roles", {"extId": u(f"role {name}"), "displayName": name, "isSystemDefined": name not in ("Subnet Maker", "Night Viewer"), "operations": []})
+        pc.put("users", {"extId": u("user admin"), "username": "admin", "userType": "LOCAL"})
+        rows = [("Super Admin", {"user": {"uuid": {"anyof": [u("user admin")]}}})]
+        for n, role in who.items():
+            pc.put("users", {"extId": u(f"user {n}"), "username": n, "userType": kind})
+            rows += [(role, {"user": {"uuid": {"anyof": [u(f"user {n}")]}}})] if role else []
+        for dn, role in (groups or {}).items():
+            pc.put("ugs", {"extId": u(f"group {dn}"), "name": dn.partition(",")[0][3:], "distinguishedName": dn, "groupType": "LDAP"})
+            rows.append((role, {"user": {"group": {"anyof": [u(f"group {dn}")]}}}))
+        for i, (role, who_) in enumerate(rows):
+            pc.put("acps", {"extId": u(f"acp {i}"), "displayName": f"{role}_acp", "role": u(f"role {role}"), "identities": [{"$reserved": who_} if i % 2 else who_],
+                            "entities": [{"$reserved": {"*": {"*": {"eq": "*"}}}}]})
+
 
 def fill(w: Prisms) -> None:
     """The lab of the sample: names that differ, a payroll to secure and to copy, an old subnet and an old container."""

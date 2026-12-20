@@ -281,6 +281,19 @@ def groups_of(conn: Connection, d: Directory, entry: dict) -> list[str]:
     return sorted(n for n in names if n)
 
 
+def group_dns(conn: Connection, d: Directory, entry: dict) -> list[str]:
+    """2.6b: the DN of every group this person is in, including through other groups: to compare them with the groups of a Prism Central."""
+    dn = escape_filter_chars(entry["dn"])
+    if not d.is_ad:
+        uid = escape_filter_chars(_one(entry, d.login_attribute))
+        return [g["dn"] for g in _search(conn, d.base, f"(|(member={dn})(uniqueMember={dn})(memberUid={uid}))", ["cn"])] + _many(entry, "memberOf")
+    out = [g["dn"] for g in _search(conn, d.base, f"(&(objectClass=group)(member:{NESTED}:={dn}))", ["cn"])]
+    sid, primary = _sid(entry), _one(entry, "primaryGroupID")
+    if sid and primary:  # "Domain Users" is not listed as a normal membership
+        out += [g["dn"] for g in _search(conn, d.base, f"(&(objectClass=group)(objectSid={sid.rpartition('-')[0]}-{primary}))", ["cn"])]
+    return out
+
+
 def check_password(d: Directory, dn: str, password: str, server: tuple[str, int]) -> bool:
     """Sign in as this person. An empty password is always refused: LDAP would accept it as anonymous."""
     if not password.strip("\0") or not dn:

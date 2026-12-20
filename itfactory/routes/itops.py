@@ -32,6 +32,7 @@ class SettingsIn(BaseModel):
     acc: str = Field("", max_length=32)
     accVc: str | None = Field(None, max_length=32)  # 2.5d: the account that writes in vCenter; None: unchanged
     approve: dict[str, bool] = Field(default_factory=dict)
+    sure: bool = False  # 2.6b: it may write, whatever its role in Prism Central says
     ask: dict | None = None  # {"policy", "container", "copies": offered in IT demands; "time"}; None: unchanged
 
 
@@ -210,7 +211,7 @@ def settings(body: SettingsIn, c: Ctx = Depends(admin)):
 
     Turning an approval off waits for another admin: it becomes a change to approve. Activity: "IT operations settings changed".
     """
-    x = itops.save_settings(c, body.acc, body.approve, body.ask, body.accVc)
+    x = itops.save_settings(c, body.acc, body.approve, body.ask, body.accVc, body.sure)
     return _all(c, change=x.id if x is not None else "")
 
 

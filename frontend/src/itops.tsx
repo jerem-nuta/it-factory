@@ -146,7 +146,13 @@ function Finish({
   const right = (
     <>
       {side || null}
-      {card('Checked', '', row(12, h2('Checked at ' + when(p.at)), look.busy ? muted('Checking again…', 14) : btn('Check again', look.again, { small: true })), <Checks rows={p.checks} />)}
+      {card(
+        'Checked',
+        '',
+        row(12, h2('Checked at ' + when(p.at)), look.busy ? muted('Checking again…', 14) : btn('Check again', look.again, { small: true })),
+        <Checks rows={p.checks} />,
+        p.accBad ? btn('Choose another account', () => open('settings'), { look: 'primary' }) : null,
+      )}
     </>
   );
   const reason = label(
@@ -205,19 +211,44 @@ const FLOWS = [
   ['clean', 'broom', 'Clean up', 'What nothing uses any more, on every Prism Central: tick it, and delete it.', 'gate'],
 ];
 const stateChip = (x: any) =>
-  x.st === 'done'
-    ? chip('Written', 'ok')
-    : x.st === 'running'
-      ? chip('Running, step ' + x.step, 'grey')
-      : x.st === 'stopped'
-        ? chip('Stopped at step ' + x.step, 'bad')
-        : x.st === 'refused'
-          ? chip('Refused', 'bad')
-          : x.st === 'cancelled'
-            ? chip('Taken back', 'grey')
-            : x.canAnswer
-              ? chip('Waiting for you', 'warn')
-              : chip('Waiting' + (x.step > 1 ? ' at step ' + x.step : ''), 'warn');
+  x.st === 'done' && x.left
+    ? chip(x.left === x.n ? 'Failed' : x.left + ' of ' + x.n + ' failed', 'bad') // 2.6b: it said Written
+    : x.st === 'done'
+      ? chip('Written', 'ok')
+      : x.st === 'running'
+        ? chip('Running, step ' + x.step, 'grey')
+        : x.st === 'stopped'
+          ? chip('Stopped at step ' + x.step, 'bad')
+          : x.st === 'refused'
+            ? chip('Refused', 'bad')
+            : x.st === 'cancelled'
+              ? chip('Taken back', 'grey')
+              : x.canAnswer
+                ? chip('Waiting for you', 'warn')
+                : chip('Waiting' + (x.step > 1 ? ' at step ' + x.step : ''), 'warn');
+
+// 2.6b: why a change has no environment: it comes from the VMs of a policy or a plan, and from the cluster of the rest
+const NO_VM = 'No environment: no VM is concerned, or its cluster has none',
+  NO_ENV: Record<string, string> = { clean: NO_VM, delete: NO_VM, enforce: NO_VM, out: NO_VM, policy: NO_VM, protect: NO_VM };
+
+// 2.6b: the account a change goes on with, when it is not the one it began with
+const withNow = (x: { accNow?: string[]; accNames: string[] }) => (x.accNow && x.accNow.length && x.accNow.join() !== x.accNames.join() ? ' It goes on with ' + words(x.accNow) + '.' : '');
+
+// 2.6b (Jerem, 20 December 2026, 20:22: "it used the read only account"): the account chosen has only a viewer role
+const onlyReads = (d: { accName: string; accReads: { pc: string; roles: string[] }[] }) =>
+  card(
+    'The account only reads',
+    'red',
+    row(
+      16,
+      icon('warn', 26, C.redInk, 2),
+      <p style={{ margin: 0, flex: '1 1 420px' }}>
+        <b>{d.accName + ' only reads on ' + words(d.accReads.map((r) => r.pc)) + '.'}</b>
+        {' Its role there is ' + words([...new Set(d.accReads.flatMap((r) => r.roles))]) + '. Nothing can be written there: choose an account with the role Prism Admin.'}
+      </p>,
+      btn('Choose another account', () => open('settings'), { look: 'primary' }),
+    ),
+  );
 
 function Home({ d, names, idle }: { d: any; names: number; idle: number }) {
   const [f, setF] = useState('all');
@@ -234,11 +265,12 @@ function Home({ d, names, idle }: { d: any; names: number; idle: number }) {
           ? row(8, chip('Policy: at once'), two('Plan: approval in ' + words(on)))
           : chip('Runs at once')
         : chip(k || 'Runs at once');
-  const is: any = { all: () => true, running: (x: any) => x.st === 'running', wait: (x: any) => x.waits, stopped: (x: any) => x.st === 'stopped', mine: (x: any) => x.mine };
+  const is: any = { all: () => true, running: (x: any) => x.st === 'running', wait: (x: any) => x.waits, stopped: (x: any) => x.st === 'stopped' || x.left > 0, mine: (x: any) => x.mine };
   const count = (k: string) => d.changes.filter(is[k]).length;
   const rows = d.changes.filter(is[f]);
   return (
     <>
+      {d.accReads && d.accReads.length ? onlyReads(d) : null}
       {d.accUsed
         ? null
         : card(
@@ -316,7 +348,7 @@ function Home({ d, names, idle }: { d: any; names: number; idle: number }) {
             ['all', 'All'],
             ['running', 'Running (' + count('running') + ')'],
             ['wait', 'Waiting (' + count('wait') + ')'],
-            ['stopped', 'Stopped (' + count('stopped') + ')'],
+            ['stopped', 'Failed or stopped (' + count('stopped') + ')'],
             ['mine', 'Mine'],
           ],
           f,
@@ -2826,7 +2858,8 @@ function Change({
   const about = [
     ['Asked by', x.whoName + ', ' + when(x.at, true)],
     ['Approved by', x.byName ? x.byName + (x.byAt ? ', ' + when(x.byAt, true) : '') : x.gate ? (x.waits ? 'Waiting for another admin' : 'Nobody') : 'Not needed'],
-    ['Environments', x.envs.join(', ')],
+    // 2.6b (Jerem, 20 December 2026, 20:36: "not sure why environments say (no Environment)")
+    ['Environments', x.envs.join() === 'No environment' ? NO_ENV[x.kind] || 'No environment' : x.envs.join(', ')],
     ['Written with', x.accNames.length ? words(x.accNames) + ', from the vault' : 'No account: in IT Factory only'],
     ...(x.canBack ? [['The old names', 'Kept until ' + when(x.keepUntil)]] : []),
     ['In Activity', 'One line for each step, also sent to syslog'],
@@ -2875,13 +2908,14 @@ function Change({
             failed ? 'red' : 'amber',
             row(12, icon('warn', 26, failed ? C.redInk : C.ink, 2), h2(failed ? 'It stopped at step ' + x.step : 'Stopped ' + (at.note ? 'during' : 'before') + ' step ' + x.step + ', as asked')),
             at.note ? <p style={{ margin: 0, overflowWrap: 'anywhere' }}>{at.note}</p> : null,
-            muted(x.step > 1 ? 'The steps before it are written, and stay.' : 'No step before it.'),
+            muted((x.step > 1 ? 'The steps before it are written, and stay.' : 'No step before it.') + withNow(x)),
             row(
               10,
               btn((failed ? 'Write step ' : 'Go on from step ') + x.step + (failed ? ' again' : ''), () => send('again', 'It goes on from step ' + x.step), {
                 look: 'primary',
                 off: busy,
               }),
+              x.refused ? btn('Choose another account', () => open('settings')) : null,
               x.canBack ? btn('Put the old names back', () => send('back', 'The old names come back'), { off: busy, ic: 'undo' }) : null,
             ),
           )
@@ -2901,18 +2935,32 @@ function Change({
             )
           : x.st === 'refused'
             ? card('Refused', 'red', h2('Refused by ' + x.byName), <p style={{ margin: 0 }}>{x.reason}</p>)
-            : x.canBack || x.canCreate
+            : x.left
               ? card(
-                  'After it',
-                  'soft',
+                  'Failed',
+                  'red',
+                  row(12, icon('warn', 26, C.redInk, 2), h2(x.left === x.n ? 'It failed: nothing was written' : x.left + ' of ' + n_of(x.n, 'step') + ' failed')),
+                  <p style={{ margin: 0, overflowWrap: 'anywhere' }}>{(x.steps.find((s: { left: boolean; note: string }) => s.left) || {}).note}</p>,
+                  muted('They are checked again first: what something uses since stays.' + withNow(x)),
                   row(
-                    12,
-                    x.canBack ? btn('Put the old names back', () => send('back', 'The old names come back'), { off: busy, ic: 'undo' }) : null,
-                    x.canCreate ? btn('Create it again', () => send('recreate', 'It is created again'), { off: busy, ic: 'undo' }) : null,
-                    muted(x.canBack ? 'The old names are kept until ' + when(x.keepUntil) + '.' : 'Its settings are kept in this change.'),
+                    10,
+                    btn('Write ' + (x.left === 1 ? 'it' : 'them') + ' again', () => send('again', 'It is checked, then written again'), { look: 'primary', off: busy }),
+                    x.refused ? btn('Choose another account', () => open('settings')) : null,
+                    x.canCreate ? btn('Create again what was deleted', () => send('recreate', 'It is created again'), { off: busy, ic: 'undo' }) : null,
                   ),
                 )
-              : null;
+              : x.canBack || x.canCreate
+                ? card(
+                    'After it',
+                    'soft',
+                    row(
+                      12,
+                      x.canBack ? btn('Put the old names back', () => send('back', 'The old names come back'), { off: busy, ic: 'undo' }) : null,
+                      x.canCreate ? btn('Create it again', () => send('recreate', 'It is created again'), { off: busy, ic: 'undo' }) : null,
+                      muted(x.canBack ? 'The old names are kept until ' + when(x.keepUntil) + '.' : 'Its settings are kept in this change.'),
+                    ),
+                  )
+                : null;
   return (
     <>
       {crumbs(x.num)}
@@ -2974,6 +3022,8 @@ function Settings({
     [vcRows, setVcRows] = useState<any>(null),
     [busy, setBusy] = useState(''),
     [err, setErr] = useState('');
+  const [sure, setSure] = useState<boolean>(!!d.sure), // 2.6b: it may write, whatever its role says
+    [reads, setReads] = useState<boolean>(!!d.sure || !!(d.accReads && d.accReads.length));
   const [cls, setCls] = useState<any>([]);
   useEffect(() => {
     call('GET', '/api/itops/lists')
@@ -2986,7 +3036,9 @@ function Settings({
     setBusy('test');
     setRows(null);
     try {
-      setRows((await call('POST', '/api/itops/settings/test', { acc })).rows);
+      const got = (await call('POST', '/api/itops/settings/test', { acc })).rows as { may?: boolean | null }[];
+      setRows(got);
+      setReads(got.some((r) => r.may === false));
     } catch (e) {
       setErr(errorText(e));
     }
@@ -3006,12 +3058,13 @@ function Settings({
     setBusy('save');
     setErr('');
     try {
-      const x = await call('PUT', '/api/itops/settings', { acc, accVc, approve: ap, ask });
+      const x = await call('PUT', '/api/itops/settings', { acc, accVc, approve: ap, ask, sure: sure && reads });
       done(x);
       toast(x.change ? 'Saved. Turning the approval off waits for another admin' : 'Saved');
       open('');
     } catch (e) {
       setErr(errorText(e));
+      setReads((r) => r || errorText(e).includes('only reads'));
       setBusy('');
     }
   };
@@ -3110,14 +3163,15 @@ function Settings({
           {btn(busy === 'test' ? 'Trying…' : 'Test it', test, { off: !!busy || (!acc && !d.accUsed) })}
         </div>,
         muted(
-          'An account of Prism Central that may change subnets, storage containers, VMs, categories, policies and recovery plans. It opens without approval in the vault, so IT Factory can use it by itself.',
+          'An account with the role Prism Admin, the same on every Prism Central: it changes subnets, storage containers, VMs, categories, policies and recovery plans. It is not the one of the readings, which only reads. It opens without approval in the vault, so IT Factory can use it by itself.',
         ),
+        reads ? tick('This account may write, whatever its role says', sure, setSure, 'Tick it only when you are sure: IT Factory read in Prism Central that its role only reads.') : null,
         rows ? (
           <Checks
             rows={
               rows.length
                 ? rows.map((r: any) => [
-                    r.ok ? 'ok' : 'bad',
+                    !r.ok || r.may === false ? 'bad' : r.may ? 'ok' : 'warn',
                     r.pc +
                       ': ' +
                       r.said +

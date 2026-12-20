@@ -1,6 +1,6 @@
 # IT Factory architecture, in TOGAF views
 
-Version 2.6a, 20 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
+Version 2.6b, 20 December 2026. This document describes IT Factory as it is, then where it goes. It follows the phases of the TOGAF Architecture Development Method: vision and principles, then the business, data, application and technology architectures, then the opportunities, the migration plan and the governance. The diagrams are in Mermaid, so GitLab and GitHub draw them; they follow the layers of ArchiMate (business, application, technology).
 
 The **design register** holds the details that change often: requirements (R-xx), risks (K-xx) and architecture decisions (D-xx), each with its TOGAF domain. This document names them where they apply. Register: the Sheet "IT Factory design register" in Claude, kept up to date with each version.
 
@@ -595,3 +595,11 @@ IT operations (Jerem, 18 December 09:53 to 11:00; fifteen screens shown before a
 - **The pages that only compute go to processes of their own** (`pageproc.py`), and not the whole application to several workers: the tasks, the readings, a move to another database and the updates stay in one process, as they were written. A page process has the whole application and the same rights; it gets the question, and gives the answer. When one dies, the first process answers itself and starts them again after 30 seconds. None on a read-only server: its keys are in the memory of one process.
 - **Several calls at a time, within one number for each Prism Central** (`pace.py`): the pages of a long list and the lists themselves share it. Busy (429 or 503): half as many, then one more after each twenty answers. Several sources are read at the same time, five at most; they write one after the other (a lock of PostgreSQL, so also between servers), because two Prism Centrals can bring the same subnet or the same address.
 - **Not done in 2.6a:** answers smaller than the whole state (it now takes 40 ms, and 24 KB on the network), and a page of numbers on the speed of the pages (proposed, not answered).
+
+## 30. Decisions of 2.6b
+
+- **The role is asked, and what is not known is not guessed** (`maywrite.py`). A Prism Viewer may read who has which role (v4 `iam`: users, groups, authorization policies, roles), so IT Factory asks with the account itself. Only Nutanix's own viewer roles count as "it only reads"; a role made by hand is not judged by its name. A role can come from a group: the groups of the account are asked to the directory and compared by their whole DN. When one of these does not answer, the operation goes on, and Prism Central decides.
+- **An admin has the last word.** IT Factory was written without seeing every Prism Central: **This account may write, whatever its role says** turns that stop off, for this account only.
+- **A refusal is kept by kind.** A write answered 403 is kept with the part of the API that refused it, so that an account that makes subnets is not stopped for subnets because it may not delete a protection policy. Another account, **Test it**, or a write that passes ends it.
+- **No trial write.** A delete of something that does not exist would show the right at once; it was not done: IT Factory writes nothing in Prism Central before its steps are shown.
+- **What failed is planned again, not only sent again.** **Write it again** of Clean up goes through the checks of the day: what a VM uses since stays, what was deleted meanwhile ends the change, and an approval turned on since is asked.

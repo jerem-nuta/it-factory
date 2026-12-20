@@ -26,7 +26,7 @@ import threading
 
 from sqlalchemy import func, select
 
-from . import approval, db, prism, prismdr, prismnet, tasks, web
+from . import approval, db, maywrite, prism, prismdr, prismnet, tasks, web
 from .automation import _account
 from .companymap import World, starts
 from .core import EMERGENCY, Ctx, Stop, get_setting, record
@@ -593,7 +593,7 @@ def _do(s, st: dict) -> dict:
     for pid in pcs:
         url, login, password, cas = _get_for(s, pid)
         with prismdr.session(url, login, password, cas) as get:
-            res = _one(s, get, st, pid)
+            res = _one(s, maywrite.watch(get, pid, ACCOUNT.get() or writer(s)), st, pid)  # 2.6b
         res["detail"] = (res.get("detail") or "").replace(password, "••••••") if password else res.get("detail", "")
         if res["state"] == "failed":
             return res

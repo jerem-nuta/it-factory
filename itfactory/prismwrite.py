@@ -84,7 +84,8 @@ def why(st: int, ans: dict, what: str) -> str:
     if st == 401:
         return f"Prism Central refused to {what}: the user name or the password of the account that writes is wrong."
     if st == 403:
-        return f"Prism Central refused to {what}: the account that writes may not do it."
+        said = prismnet._error(ans)  # 2.6b: its own words too: an approval policy, a role, an object of the other site
+        return f"Prism Central refused to {what}: the account that writes may not do it." + (f" It says: {said}" if said else "")
     if st == 404:
         return f"Prism Central does not have it any more: it was asked to {what}."
     return f"Prism Central answered {st} when asked to {what}. {prismnet._error(ans)}".strip()

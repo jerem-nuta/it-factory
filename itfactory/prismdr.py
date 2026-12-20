@@ -37,7 +37,9 @@ def session(url: str, login: str, password: str, cas: str):
 
 def _err(st: int, ans: dict, what: str) -> dict:
     if st in (401, 403):
-        return {"state": "failed", "detail": f"Prism Central refused to {what}: the account that writes may not do it" + (" (user name or password)." if st == 401 else ".")}
+        said = prismnet._error(ans) if st == 403 else ""  # 2.6b: its own words too
+        return {"state": "failed", "detail": f"Prism Central refused to {what}: the account that writes may not do it"
+                + (" (user name or password)." if st == 401 else ".") + (f" It says: {said}" if said else "")}
     return {"state": "failed", "detail": f"Prism Central answered {st} when asked to {what}. {prismnet._error(ans)}".strip()}
 
 

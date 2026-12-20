@@ -2587,7 +2587,13 @@ export interface ItopsPlacesRow {
 export interface ItopsSettingsTestDone {
   rows: ItopsSettingsTestRow[] | Record<string, ItopsSettingsTestRow2>;
 }
-export interface ItopsSettingsTestRow {}
+export interface ItopsSettingsTestRow {
+  pc?: string;
+  ok?: boolean;
+  said?: string;
+  may?: boolean | null;
+  role?: string;
+}
 export interface ItopsSettingsTestRow2 {
   as: string;
   id?: string;
@@ -7048,6 +7054,7 @@ export interface ToItopsSettingsIn {
   accVc?: string | null;
   approve?: Record<string, boolean>;
   ask?: Record<string, any> | null;
+  sure?: boolean;
 }
 export interface ToItopsTestIn {
   acc?: string;

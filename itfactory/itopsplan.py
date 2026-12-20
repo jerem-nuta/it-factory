@@ -11,7 +11,7 @@ import re
 import httpx
 from sqlalchemy import select
 
-from . import approval, dr, itops, prism, prismdr, prismwrite, security, web
+from . import approval, dr, itops, maywrite, prism, prismdr, prismwrite, security, web
 from .core import Ctx, Stop, get_setting, put_setting
 from .dr import n_of
 from .net import Refused
@@ -268,6 +268,15 @@ class Plan:
             st["gate"] = st["gate"] and need
         self.gate = any(st["gate"] for st in self.steps)
         self.pcs = list(dict.fromkeys(self.pcs))
+        if not self.errors:  # 2.6b (Jerem, 20 December 20:22): an account that only reads is stopped here, not at the first step
+            acc = itops.account(self.lab.s)
+            for i, areas in maywrite.places(self.steps).items():
+                pc = self.lab.s.get(Element, i)
+                if pc is not None and (why := maywrite.stops(self.lab.s, pc, acc, areas)):
+                    self.bad(why)
+                    self.more["accBad"] = True
+                elif pc is not None and (why := maywrite.warns(self.lab.s, pc, acc, areas)):
+                    self.warn(why)
         return self
 
     def view(self, c: Ctx) -> dict:
