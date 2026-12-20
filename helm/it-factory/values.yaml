@@ -42,7 +42,10 @@ persistence:
 
 resources:
   requests: { cpu: 100m, memory: 256Mi }
-  limits: { memory: 768Mi }
+  limits: { memory: 1280Mi }
+
+# 2.6a: the processes that make the pages, on the other processors (about 200 MB each; more with many VMs). 0: none.
+pageWorkers: 1
 
 # Logs and monitoring (1.2). Turn on "Publish the numbers for Prometheus" and make a token in Administration,
 # Logs and monitoring, then keep the token in a secret (DEPLOYMENT.md, Step 17). Syslog is set in the page itself.

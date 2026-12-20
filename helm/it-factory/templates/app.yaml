@@ -48,6 +48,7 @@ spec:
             - { name: ITFACTORY_TLS, value: "off" }   # the ingress handles HTTPS
             - { name: ITFACTORY_PLATFORM, value: kubernetes }
             - { name: ITFACTORY_BUILTIN_DB, value: {{ .Release.Name }}-db }
+            - { name: ITFACTORY_PAGE_WORKERS, value: {{ .Values.pageWorkers | quote }} }
             - { name: TZ, value: {{ .Values.timezone | quote }} }
             {{- if .Values.database.external }}
             - name: ITFACTORY_DATABASE_URL

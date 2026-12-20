@@ -106,9 +106,9 @@ def test_the_connections_to_postgresql_stay_the_same(monkeypatch):
     monkeypatch.setenv("ITFACTORY_PAGE_WORKERS", "3")
     monkeypatch.setenv("ITFACTORY_DB_POOL", "10")
     monkeypatch.setenv("ITFACTORY_DB_OVERFLOW", "15")
-    assert db.pool_sizes() == (10, 9) and 10 + 9 + 3 * sum(pageproc.CONNECTIONS) == 25
+    assert db.pool_sizes() == (10, 15) and db.own_pool() == (10, 9) and 10 + 9 + 3 * sum(pageproc.CONNECTIONS) == 25
     monkeypatch.setenv("ITFACTORY_DB_OVERFLOW", "2")
-    assert db.pool_sizes() == (10, 0)
+    assert db.own_pool() == (10, 0)
 
 
 def test_none_started_the_pages_are_made_here(admin):

@@ -750,6 +750,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     ids = seed(admin, user, carol)
     addons(maint, tmp_path, monkeypatch)  # 2.3: Add-ons is a page of the Maintenance view
     vm_pages = inventory(admin) + ["/api/traffic", "/api/vms/find?q=web", "/api/vms/find?q=10.68"]  # 10.68: every VM, filtered in the browser
+    vm_pages += [f"/api/vms?q=&by={by}&page=1" for by in ("", "subnet", "system", "project", "owner")]  # 2.6a: Network, VMs, All clusters
     more = [f"/api/clusters/{c}/{w}" for c in ids["clusters"] for w in ("vms", "vgs")] + [f"/api/subnets/{s}/scan" for s in ids["subnets"]] + [f"/api/bookings/{ids['booked']}/run"] + vm_pages
     two_three(admin, maint)
     c23 = two_three_c(admin, maint)

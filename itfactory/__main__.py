@@ -232,7 +232,6 @@ def ha_checks(s) -> list[tuple[str, str, str]]:
     from sqlalchemy import func, select, text
 
     from . import replication, tasks
-    from . import pageproc
     from .routes import pitr
     from .tables import Task, now
     out = []
@@ -251,7 +250,6 @@ def ha_checks(s) -> list[tuple[str, str, str]]:
                     ", ".join(f"{x['name']} {x['v']}" for x in alive) + " (during an update, one at a time, this is expected)"))
     size, more = db.pool_sizes()
     most = int(s.execute(text("SHOW max_connections")).scalar() or 100)
-    more += pageproc.workers() * sum(pageproc.CONNECTIONS)  # 2.6a: those of the page processes
     need = max(1, len(alive)) * (size + more) + 10  # and a few for psql, backups, the flows receiver
     out.append(("ok" if need <= most else "no", "the connections of every server fit in PostgreSQL",
                 f"{max(1, len(alive))} server(s) at {size} + {more} need {need}, PostgreSQL allows {most}: set ITFACTORY_DB_POOL and ITFACTORY_DB_OVERFLOW lower in .env"

@@ -30,7 +30,7 @@ USERS = {
     "POST /api/code/start", "POST /api/code/confirm", "POST /api/code/recovery", "DELETE /api/code",
     "GET /api/clusters/{cluster_id}/vms",  # 2.1: the VMs of a cluster, for anyone who sees it
     "GET /api/clusters/{cluster_id}/vgs",  # 2.5d: its volume groups, cut for each person inside (those of their own VMs)
-    "GET /api/clusters/{cluster_id}/vms/{vm_id}", "GET /api/vms/find", "GET /api/traffic",  # 2.2: the page of a VM, Open a VM, VM traffic
+    "GET /api/clusters/{cluster_id}/vms/{vm_id}", "GET /api/vms", "GET /api/vms/find", "GET /api/traffic",  # 2.2: the page of a VM, Open a VM, VM traffic
     "GET /api/tasks", "GET /api/tasks/{task_id}", "POST /api/tasks/{task_id}/stop",  # 2.3: Running tasks, each person's own (admins: the admin ones)
     "GET /api/demo",  # 2.2: the sample answers of the demo; the admin view only for admins, checked inside
     # 2.2, Ask for a subnet: anyone signed in asks when admins offer it; who sees and gives the subnets is checked inside

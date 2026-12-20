@@ -49,6 +49,15 @@ def _begin() -> None:
     crypto.box()
     db.connect()
     _app, _loop = app.create(pages=False), asyncio.new_event_loop()
+    threading.Thread(target=_with_the_first, name="with-the-first", daemon=True).start()
+
+
+def _with_the_first() -> None:
+    """Ends with the first process, also when that one was killed and could not say it."""
+    first = multiprocessing.parent_process()
+    if first is not None:
+        first.join()
+        os._exit(0)
 
 
 def _ready() -> bool:

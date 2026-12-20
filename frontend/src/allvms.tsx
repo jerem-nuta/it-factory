@@ -92,7 +92,7 @@ function Pager({ d, turn, busy, by }: { d: Page; turn: (page: number) => void; b
 
 export function AllVms({ q, by, open, size, moment }: { q: string; by: string; open: (cl: string, id: string) => void; size: (bytes: number) => string; moment: (iso: string) => string }) {
   const [ask, setAsk] = useState({ q, by, page: 1 }),
-    [d, setD] = useState<Page | null>(null),
+    [got, setGot] = useState<{ d: Page; q: string; by: string } | null>(null), // the last answer, with what it answers
     [err, setErr] = useState(''),
     [busy, setBusy] = useState(true);
   // what is typed is looked for a quarter of a second after the last letter, from the first page
@@ -106,7 +106,7 @@ export function AllVms({ q, by, open, size, moment }: { q: string; by: string; o
     call('GET', '/api/vms?q=' + encodeURIComponent(ask.q.trim()) + '&by=' + ask.by + '&page=' + ask.page).then(
       (x) => {
         if (!here) return; // an answer that comes after a newer question is left
-        setD(x as Page);
+        setGot({ d: x as Page, q: ask.q.trim(), by: ask.by });
         setErr('');
         setBusy(false);
       },
@@ -120,7 +120,8 @@ export function AllVms({ q, by, open, size, moment }: { q: string; by: string; o
       here = false;
     };
   }, [ask]);
-  if (!d) return <p role={err ? 'alert' : 'status'}>{err || 'Reading the VMs of every cluster…'}</p>;
+  if (!got) return <p role={err ? 'alert' : 'status'}>{err || 'Reading the VMs of every cluster…'}</p>;
+  const d = got.d;
   const turn = (page: number) => {
     setAsk({ ...ask, page });
     document.getElementById('all-vms')?.scrollIntoView({ block: 'start' });
@@ -130,7 +131,7 @@ export function AllVms({ q, by, open, size, moment }: { q: string; by: string; o
   return (
     <div id="all-vms" className="col gap-14 min-0">
       <p role="status" className="m-0 muted">
-        {said(d, ask.q.trim(), moment)}
+        {said(d, got.q, moment)}
       </p>
       {err ? (
         <p role="alert" className="m-0" style={{ color: '#8c0f16' }}>
@@ -139,7 +140,7 @@ export function AllVms({ q, by, open, size, moment }: { q: string; by: string; o
       ) : null}
       {d.vms.length ? (
         <section aria-label="VMs of all clusters" aria-busy={busy} style={{ border: '1px solid #dce1ee', borderRadius: '14px', overflow: 'clip', background: '#ffffff' }}>
-          <Pager d={d} turn={turn} busy={busy} by={ask.by} />
+          <Pager d={d} turn={turn} busy={busy} by={got.by} />
           <div className="scroll-x">
             <table className="t left" style={{ width: '100%', minWidth: '1080px' }}>
               <thead>
@@ -163,7 +164,7 @@ export function AllVms({ q, by, open, size, moment }: { q: string; by: string; o
               <tbody>
                 {d.vms.map((r, i) => {
                   const g = heads.get(r.g),
-                    head = !!ask.by && (i === 0 || d.vms[i - 1].g !== r.g) && g;
+                    head = !!got.by && (i === 0 || d.vms[i - 1].g !== r.g) && g;
                   return (
                     <React.Fragment key={r.g + '|' + r.cl + '|' + r.id}>
                       {head ? (
@@ -206,7 +207,7 @@ export function AllVms({ q, by, open, size, moment }: { q: string; by: string; o
               </tbody>
             </table>
           </div>
-          {d.pages > 1 ? <Pager d={d} turn={turn} busy={busy} by={ask.by} /> : null}
+          {d.pages > 1 ? <Pager d={d} turn={turn} busy={busy} by={got.by} /> : null}
         </section>
       ) : d.every ? (
         <p className="m-0 muted">No VM matches this search.</p>

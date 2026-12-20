@@ -48,9 +48,14 @@ def pool_sizes() -> tuple[int, int]:
             return max(lo, min(hi, int(os.environ.get(name, default))))
         except ValueError:
             return default
-    size, more = num("ITFACTORY_DB_POOL", 20, 2, 100), num("ITFACTORY_DB_OVERFLOW", 30, 0, 200)
+    return num("ITFACTORY_DB_POOL", 20, 2, 100), num("ITFACTORY_DB_OVERFLOW", 30, 0, 200)
+
+
+def own_pool() -> tuple[int, int]:
+    """2.6a: those of this process: the page processes (pageproc.py) take theirs out of the ones of the server, so that the sum stays the same."""
     from . import pageproc
-    if multiprocessing.parent_process() is None:  # 2.6a: the page processes take their connections out of these, so that the sum stays the same
+    size, more = pool_sizes()
+    if multiprocessing.parent_process() is None:
         more = max(0, more - pageproc.workers() * sum(pageproc.CONNECTIONS))
     return size, more
 
@@ -65,7 +70,7 @@ def from_json(data: bytes | str):
 
 
 def make_engine(dsn: str, timeout: int = 8) -> Engine:
-    size, more = pool_sizes()
+    size, more = own_pool()
     url = sqlalchemy_url(dsn)
     args = {"application_name": "itfactory", "client_encoding": "utf8"}
     if "connect_timeout" not in url.query:  # 2.3b: the address of three servers gives its own, for each server it tries

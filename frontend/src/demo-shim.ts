@@ -30,8 +30,21 @@ const REC = Promise.all([DATA, ROLE]).then(([d, role]: any) => {
   return ms > 6e4 ? moved(rec, ms, Math.round(ms / 864e5)) : rec;
 });
 
-const answer = (status: number, body: { error: string } | { ok: boolean } | { value: string } | string, type = 'application/json') =>
+const answer = (status: number, body: object | string, type = 'application/json') =>
   new Response((type === 'application/json' ? JSON.stringify(body) : body) as any, { status, headers: { 'content-type': type } });
+
+interface DemoVm {
+  g: string;
+  cl: string;
+  id: string;
+  n: string;
+  p: string;
+  os: string;
+  ips: string[];
+  subs: string[];
+  o: string;
+  pj: string;
+}
 
 // A reading: the same address, else the same page with other filters, else nothing recorded.
 function read(rec: any, path: string, query: string) {
@@ -41,6 +54,21 @@ function read(rec: any, path: string, query: string) {
     const q = (new URLSearchParams(query).get('q') || '').trim().toLowerCase(),
       vms = q ? every.body.vms.filter((v: any) => v.n.toLowerCase().includes(q) || (v.ips || []).some((a: any) => a.startsWith(q))) : [];
     return answer(200, { vms, more: 0 } as any);
+  }
+  if (path === '/api/vms') {
+    // 2.6a: the VMs of every cluster, searched and grouped as the server does; the sample lab has less than a page of them
+    const p = new URLSearchParams(query),
+      of = rec['GET /api/vms?q=&by=' + (p.get('by') || '') + '&page=1'],
+      q = (p.get('q') || '').trim().toLowerCase();
+    if (of && q) {
+      const d: { vms: DemoVm[]; groups: { name: string; n: number; on: number }[] } = of.body,
+        vms = d.vms.filter((v) => [v.n, ...v.ips, v.o, v.pj, v.os, ...v.subs].join('\n').toLowerCase().includes(q)),
+        on = (rows: DemoVm[]) => rows.filter((v) => v.p === 'ON').length,
+        groups = d.groups.map((g) => ({ ...g, n: vms.filter((v) => v.g === g.name).length, on: on(vms.filter((v) => v.g === g.name)) })).filter((g) => g.n),
+        once = [...new Map(vms.map((v) => [v.cl + v.id, v])).values()];
+      return answer(200, { ...d, found: once.length, on: on(once), rows: vms.length, page: 1, pages: 1, groups, vms });
+    }
+    if (of) return answer(200, of.body);
   }
   const vms = rec['GET /api/itops/vms?q='];
   if (path === '/api/itops/vms' && vms) {
