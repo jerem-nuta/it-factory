@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import net, prism
+from .. import net, prism, vmlists
 from ..core import Ctx, Stop, admin, get_setting, put_setting, signed_in
 from ..state import hidden
 from ..tables import Element, IpAddress, Setting, Subnet, new_id
@@ -32,7 +32,7 @@ def cluster_vms(cluster_id: str, c: Ctx = Depends(signed_in)):
     x = c.s.get(Element, cluster_id)
     if x is None or x.id in hidden(c):
         raise Stop(404, "This component does not exist.")
-    got = get_setting(c.s, prism.vms_key(x), {"vms": []})
+    got = vmlists.one(c.s, x.id).value
     return {"at": got.get("at", ""), "pc": got.get("pc", ""), "vms": got.get("vms") or []}
 
 

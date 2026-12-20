@@ -105,7 +105,7 @@ def stored(c: Ctx, cluster: str, name: str) -> dict:
         r = rows.setdefault(d["id"], {"ref": f"v:{e.id}:{d['id']}", "n": d["vm"], "p": d["p"], "os": d["os"], "disks": [], "size": 0})
         r["disks"].append({"disk": d["disk"], "size": d["size"]})
         r["size"] += d["size"] or 0
-    return {"cluster": e.name, "name": name, "vms": sorted(rows.values(), key=lambda r: r["n"].lower()), "at": (get_setting(c.s, f"vms:{e.id}", {}) or {}).get("at", "")}
+    return {"cluster": e.name, "name": name, "vms": sorted(rows.values(), key=lambda r: r["n"].lower()), "at": w.vms_at.get(e.id, "")}
 
 
 def backups(c: Ctx) -> dict:

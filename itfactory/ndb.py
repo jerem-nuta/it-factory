@@ -238,8 +238,8 @@ def _bg(eid: str, kind: str, what: str, run) -> None:
 # ---------- where NDB shows
 
 def everything(s) -> list[tuple[Element, dict]]:
-    """Each NDB server with what was read of it."""
-    return [(e, get_setting(s, key(e), {})) for e in s.scalars(select(Element)) if (e.meta or {}).get("ndb")]
+    """Each NDB server with what was read of it. 2.6a: PostgreSQL finds them, so that the other components are not read for it."""
+    return [(e, get_setting(s, key(e), {})) for e in s.scalars(select(Element).where(Element.meta.op("?")("ndb"))) if (e.meta or {}).get("ndb")]
 
 
 def engine(x: str) -> str:
@@ -397,20 +397,26 @@ def _in(a: str, n) -> bool:
         return False
 
 
-def on_subnet(s, x: Subnet) -> list[dict]:
-    """The NDB networks on a subnet of Network: by name, a name it has on a cluster, its gateway or its pool."""
+def on_subnet(s, x: Subnet, every: list | None = None) -> list[dict]:
+    """The NDB networks on a subnet of Network: by name, a name it has on a cluster, its gateway or its pool.
+
+    every: what everything() gave, read once by a page that shows many subnets (2.6a: 300 subnets read every component 600 times).
+    """
     n, names = _net(x), {x.name} | {a.get("name") for a in x.aliases or []}
     out = []
-    for e, kept in everything(s):
+    for e, kept in everything(s) if every is None else every:
         for net in kept.get("networks") or []:
             if net["name"] in names or _in(net.get("gw", ""), n) or any(_in(p[0], n) for p in net.get("pools") or []):
                 out.append(net | {"ndb": e.name})
     return out
 
 
-def checks(s, x: Subnet) -> list[dict]:
-    """NDB's own IP pools on this subnet against the IPAM pools of the clusters and the addresses taken in Network."""
+def checks(s, x: Subnet, nets: list[dict] | None = None) -> list[dict]:
+    """NDB's own IP pools on this subnet against the IPAM pools of the clusters and the addresses taken in Network. nets: what on_subnet() gave."""
     out = []
+    nets = on_subnet(s, x) if nets is None else nets
+    if not any(n.get("pools") for n in nets):
+        return out
     taken = [i.ip for i in s.scalars(select(IpAddress).where(IpAddress.subnet_id == x.id))]
     ipam = [(r.get("from", ""), r.get("to", "")) for r in x.ranges or [] if r.get("type") == "ipam"]
 
@@ -419,7 +425,7 @@ def checks(s, x: Subnet) -> list[dict]:
             return ipaddress.ip_address(lo) <= ipaddress.ip_address(a) <= ipaddress.ip_address(hi)
         except ValueError:
             return False
-    for net in on_subnet(s, x):
+    for net in nets:
         for lo, hi in net.get("pools") or []:
             over = [f"{a}-{b}" for a, b in ipam if inside(lo, a, b) or inside(hi, a, b) or inside(a, lo, hi)]
             used = [a for a in taken if inside(a, lo, hi)]

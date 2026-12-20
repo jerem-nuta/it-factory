@@ -17,10 +17,10 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import delete, select
 
-from . import config, k8sinv, ndb
+from . import config, k8sinv, ndb, vmlists
 from .adds import words
 from .core import get_setting, put_setting, record
-from .tables import Dependency, Element, SecSource, Setting, Team, new_id
+from .tables import Dependency, Element, SecSource, Team, new_id
 
 log = logging.getLogger("itfactory")
 ENGINES = {"Oracle": "Oracle database", "SQL Server": "SQL Server", "PostgreSQL": "PostgreSQL", "MySQL": "MySQL", "MariaDB": "MariaDB", "MongoDB": "MongoDB"}
@@ -76,10 +76,10 @@ class Made:
         self.teams = {t.name.lower(): t.id for t in s.scalars(select(Team))}
         self.deps = {(d.element_id, d.needs_id): d.kind for d in s.scalars(select(Dependency))}
         self.vms: dict[str, tuple[Element, dict]] = {}
-        for row in s.scalars(select(Setting).where(Setting.key.like("vms:%"))):
-            e = self.every.get(row.key[4:])
-            for v in (row.value or {}).get("vms") or [] if e is not None else []:
-                self.vms[f"v:{e.id}:{v.get('id') or v['n']}"] = (e, v)
+        for cid, kept in vmlists.every(s).items():
+            e = self.every.get(cid)
+            for ref, v in kept.rows if e is not None else []:
+                self.vms[ref] = (e, v)
 
     # ---------- what the VMs say
     def env(self, refs: list[str], clusters: list[Element]) -> str:

@@ -34,9 +34,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from .. import automation, config, db, net, prism, prismnet, tasks, web
+from .. import automation, config, db, net, prism, prismnet, tasks, vmlists, web
 from ..core import Ctx, Stop, admin, client_ip, get_setting, put_setting, record, signed_in
-from ..tables import Account, Demand, Element, IpAddress, Setting, Subnet, Team, now
+from ..tables import Account, Demand, Element, IpAddress, Subnet, Team, now
 from . import demands
 
 router = APIRouter(prefix="/api")
@@ -123,8 +123,8 @@ def fitting(s, ask: dict) -> list[Subnet]:
 def prism_vms(s) -> tuple[set[int], set[str]]:
     """The addresses of the VMs Prism Central gave (2.1, setting vms:<cluster id>), and the ranges of their subnets."""
     ips, cidrs = set(), set()
-    for row in s.scalars(select(Setting).where(Setting.key.like("vms:%"))):
-        for v in (row.value or {}).get("vms", []):
+    for kept in vmlists.every(s).values():
+        for v in kept.vms:
             ips.update(net.num(a) for a in v.get("ips", []) if net.is_v4(a))
             cidrs.update(x.get("cidr") for x in v.get("subs", []) if x.get("cidr"))
     return ips, cidrs
@@ -193,17 +193,17 @@ def view(c: Ctx) -> dict:
     return out
 
 
-def subnet_extra(s, x: Subnet, cls: dict[str, dict]) -> dict:
-    """What state.py adds to each subnet: free, stretched, given; 2.3c: the NDB networks on it and their checks."""
+def subnet_extra(s, x: Subnet, cls: dict[str, dict], ndbs: list | None = None) -> dict:
+    """What state.py adds to each subnet: free, stretched, given; 2.3c: the NDB networks on it and their checks. ndbs: ndb.everything(), read once (2.6a)."""
     from .. import ndb
 
-    st = x.stretch or {}
+    st, on = x.stretch or {}, ndb.on_subnet(s, x, ndbs)
     return {"free": bool(x.free), "freeAt": x.free_at.date().isoformat() if x.free_at else "", "room": room(x),
             "stretch": {"on": bool(st.get("on")), "how": st.get("how", ""), "howText": HOW.get(st.get("how", ""), ""),
                         "sites": [{"region": site.get("region", ""), "cls": site.get("cls", []), "names": [cls[i]["name"] for i in site.get("cls", []) if i in cls]}
                                   for site in st.get("sites", [])]} if st.get("on") else {"on": False},
-            "given": {k: x.given.get(k, "") for k in ("num", "to", "at", "by")} if x.given else {}, "checks": checks(s, x, cls) + ndb.checks(s, x),
-            "ndb": [{k: n.get(k) for k in ("ndb", "name", "cluster", "how", "pools", "gw")} for n in ndb.on_subnet(s, x)]}  # 2.3c
+            "given": {k: x.given.get(k, "") for k in ("num", "to", "at", "by")} if x.given else {}, "checks": checks(s, x, cls) + ndb.checks(s, x, on),
+            "ndb": [{k: n.get(k) for k in ("ndb", "name", "cluster", "how", "pools", "gw")} for n in on]}  # 2.3c
 
 
 # ---------- admins: the built-in form, free subnets, stretched subnets

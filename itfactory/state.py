@@ -7,7 +7,7 @@ import zoneinfo
 
 from sqlalchemy import func, select
 
-from . import __version__, access, breakglass, config, db, dr, itops, itopsask, net, replication, scanner
+from . import __version__, access, breakglass, config, db, dr, itops, itopsask, ndb, net, replication, scanner
 from .core import EMERGENCY, Ctx, general, get_setting, in_maint_group, is_local, maintenance, rules
 from .routes import names as name_lists
 from .routes import adpasswords, bookings, demands, firststart, freesubnets, licences, network, places, vpcs
@@ -191,11 +191,11 @@ def subnets(c: Ctx) -> list[dict]:
     ips: dict[str, list] = {}
     for i in c.s.scalars(select(IpAddress)):
         ips.setdefault(i.subnet_id, []).append({"ip": i.ip, "host": i.host, "fqdn": i.fqdn, "fn": i.fn, "owner": i.owner})
-    out, cls = [], freesubnets.clusters(c.s, unseen)
+    out, cls, ndbs = [], freesubnets.clusters(c.s, unseen), ndb.everything(c.s)  # 2.6a: the NDB servers read once, not for each subnet
     for x in c.s.scalars(select(Subnet).order_by(Subnet.lo, Subnet.name)):
         my = net.right_on(x, c.me, c.role, c.groups)
         if my:
-            out.append(freesubnets.subnet_extra(c.s, x, cls) | {"id": x.id, "name": x.name, "cidr": x.cidr, "gw": x.gw, "vlan": x.vlan, "cloud": x.cloud,  # 2.4c: its cloud account
+            out.append(freesubnets.subnet_extra(c.s, x, cls, ndbs) | {"id": x.id, "name": x.name, "cidr": x.cidr, "gw": x.gw, "vlan": x.vlan, "cloud": x.cloud,  # 2.4c: its cloud account
                                                                   "who": x.who, "groups": x.groups, "user": x.person,
                         "right": x.right, "my": my, "envs": x.envs, "els": [e for e in x.els if e not in unseen],
                         "ranges": [r | {"el": ""} if r.get("el") in unseen else r for r in x.ranges], "ips": ips.get(x.id, []), "scan": x.scan,

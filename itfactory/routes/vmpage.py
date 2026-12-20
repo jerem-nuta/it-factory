@@ -12,10 +12,10 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
-from .. import flows as flowlogs, prism
+from .. import flows as flowlogs, prism, vmlists
 from ..core import Ctx, Stop, admin, get_setting, signed_in
 from ..state import hidden
-from ..tables import Dependency, Element, Setting, Subnet, Team
+from ..tables import Dependency, Element, Subnet, Team
 
 router = APIRouter(prefix="/api")
 HOURS = 24
@@ -31,10 +31,10 @@ def _clusters(c: Ctx) -> dict[str, Element]:
 def _vms(c: Ctx, cls: dict[str, Element]) -> list[tuple[Element, dict]]:
     """Every VM of the clusters this person sees, with its cluster."""
     out = []
-    for row in c.s.scalars(select(Setting).where(Setting.key.like("vms:%"))):
-        e = cls.get(row.key[4:])
+    for cid, kept in vmlists.every(c.s).items():
+        e = cls.get(cid)
         if e is not None:
-            out += [(e, v) for v in (row.value or {}).get("vms") or []]
+            out += [(e, v) for v in kept.vms]
     return out
 
 
@@ -101,7 +101,7 @@ def vm(cluster_id: str, vm_id: str, c: Ctx = Depends(signed_in)):
     e = cls.get(cluster_id)
     if e is None:
         raise Stop(404, "This VM does not exist.")
-    kept = get_setting(c.s, prism.vms_key(e), {"vms": []})
+    kept = vmlists.one(c.s, e.id).value
     v = next((x for x in kept.get("vms") or [] if (x.get("id") or x["n"]) == vm_id), None)
     if v is None:
         raise Stop(404, f"This VM is not in the last reading of its {'vCenter' if e.kind == 'VMware cluster' else 'Prism Central'}.")
@@ -277,7 +277,7 @@ def make_components(cluster_id: str, body: MakeIn, c: Ctx = Depends(admin)):
     e = c.s.get(Element, cluster_id)
     if e is None or e.kind not in (*prism.NX_KINDS, "VMware cluster"):
         raise Stop(404, "This cluster does not exist.")
-    kept = {(v.get("id") or v["n"]): v for v in get_setting(c.s, prism.vms_key(e), {"vms": []}).get("vms") or []}
+    kept = {(v.get("id") or v["n"]): v for v in vmlists.one(c.s, e.id).vms}
     made = {((x.meta or {}).get("vm") or {}).get("id") for x in c.s.scalars(select(Element).where(Element.kind == "VM"))}
     names = {x.name.lower() for x in c.s.scalars(select(Element))}
     done, skipped = [], []

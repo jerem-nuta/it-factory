@@ -18,7 +18,7 @@ import re
 
 from sqlalchemy import select
 
-from . import k8sinv, prism
+from . import k8sinv, prism, vmlists
 from .companymap import World
 from .core import Ctx, Stop, get_setting
 from .tables import Element, SecSource
@@ -99,7 +99,7 @@ class Volumes:
             return "ask", "A volume of Kubernetes: no cluster read in Security has it"
         if g.get("at"):
             return "ask", "Prism Central says that something is attached to it, and not what"
-        kept, vms = self.kept(e), get_setting(self.s, prism.vms_key(e), {}) or {}
+        kept, vms = self.kept(e), vmlists.one(self.s, e.id).value
         if not kept.get("iscsi"):
             return "ask", "Prism Central did not give its iSCSI clients"
         if not vms.get("at") or vms.get("part"):

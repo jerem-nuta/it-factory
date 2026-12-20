@@ -22,9 +22,9 @@ import re
 
 from sqlalchemy import select, text
 
-from . import access, prism
+from . import access, prism, vmlists
 from .core import Ctx, get_setting
-from .tables import Dependency, Element, Place, PlaceLink, Setting, Subnet, Team
+from .tables import Dependency, Element, Place, PlaceLink, Subnet, Team
 
 KINDS = ("region", "site", "room", "row", "rack")
 PARENTS = {"region": ("",), "site": ("region",), "room": ("site",), "row": ("site", "room"), "rack": ("site", "room", "row")}
@@ -148,12 +148,12 @@ class World:
         self.deps = [(a, b, k) for (a, b), k in needs.items()]
         self.vms: dict[str, tuple[Element, dict]] = {}
         self.vms_at: dict[str, str] = {}  # 2.5e: a cluster -> when its VMs were read
-        for row in s.scalars(select(Setting).where(Setting.key.like("vms:%"))):
-            e = self.els.get(row.key[4:])
+        for cid, kept in vmlists.every(s).items():  # 2.6a: from the memory of this process; never changed here
+            e = self.els.get(cid)
             if e is not None:
-                self.vms_at[e.id] = str((row.value or {}).get("at") or "")
-                for v in (row.value or {}).get("vms") or []:
-                    self.vms[f"v:{e.id}:{v.get('id') or v['n']}"] = (e, v)
+                self.vms_at[e.id] = kept.at
+                for ref, v in kept.rows:
+                    self.vms[ref] = (e, v)
         self._site: dict[str, str] = {}
         self._stands: dict[str, dict] = {}
         self._ext: dict[str, str] | None = None

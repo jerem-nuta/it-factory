@@ -3,6 +3,7 @@
 Active Directory is replaced here by a small list of people.
 """
 
+import json
 import os
 import pathlib
 import sys
@@ -18,7 +19,7 @@ import pytest  # noqa: E402
 from sqlalchemy import select, text  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
-from itfactory import app as web_app, crypto, db, directory, envlines  # noqa: E402
+from itfactory import app as web_app, crypto, db, directory, envlines, vmlists  # noqa: E402
 from itfactory.routes.sign_in import set_emergency  # noqa: E402
 from itfactory.tables import Directory, GroupRight  # noqa: E402
 
@@ -69,7 +70,16 @@ def fresh(monkeypatch):
     monkeypatch.setattr(envlines, "addresses", lambda names: {})  # 2.5c: no test asks a resolver; test_2_5c_envlines.py gives its own answers
     monkeypatch.setattr(envlines, "names", lambda ips, servers: {})
     web_app.redirect_to["https"] = None
+    read, said = vmlists._read, {}
+
+    def seen(s, ids):  # 2.6a: the VM lists are shared by every request: no page may change what it was given
+        out = read(s, ids)
+        said.update({id(x): (x, json.dumps(x.value, sort_keys=True)) for x in out.values()})
+        return out
+    monkeypatch.setattr(vmlists, "_read", seen)
     yield
+    for x, was in said.values():
+        assert json.dumps(x.value, sort_keys=True) == was, "A page changed a VM list that every request shares (itfactory/vmlists.py): copy the VM first."
 
 
 APP = web_app.create()
