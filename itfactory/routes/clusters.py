@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from ..answer import APIRouter
 from .. import config, net
-from ..core import Ctx, Stop, admin, put_setting
+from ..core import Ctx, Stop, admin, get_setting, put_setting
 from ..tables import Dependency, Element, IpAddress, Server, Subnet, new_id
 from . import names as name_lists
 from .components import MODES, VswitchIn, WayIn, check_ports, follow_switches, ways
@@ -609,6 +609,62 @@ def _release(c: Ctx, x: Element, ips: list[str], name: str) -> None:
                 c.s.delete(t)
 
 
+def _drop(c: Ctx, gone: list[Element], mine: set[str]) -> list[str]:
+    """Remove these parts: their addresses released, their place in groups, subnets and networks gone, as Delete does. mine: the cluster, which says its own."""
+    words = []
+    for e in gone:
+        _release(c, e, e.ips, e.name)
+        for n in c.s.scalars(select(Subnet)):
+            if e.id in n.els:
+                n.els = [i for i in n.els if i != e.id]
+            if any(r.get("el") == e.id for r in n.ranges):
+                n.ranges = [r for r in n.ranges if r.get("el") != e.id]
+        for o in c.s.scalars(select(Element).where(Element.id.not_in(mine))):
+            if o.part == e.id:
+                o.part = None
+            if any(e.id in g["ids"] for g in o.groups):
+                o.groups = [{**g, "ids": ids, "need": min(g["need"], len(ids))} for g in o.groups if (ids := [i for i in g["ids"] if i != e.id])]
+            if any(n["sw"] == e.id for v in o.net for n in v["nics"]):
+                o.net = [{**v, "nics": [n for n in v["nics"] if n["sw"] != e.id]} for v in o.net]
+        c.s.delete(e)
+        words.append(f"{e.name} removed")
+    return words
+
+
+def drop_copies(c: Ctx, pc: Element) -> list[str]:
+    """2.6b: the nodes and CVMs a reading put under a Prism Central, which has none of its own (Jerem, 20 December 2026, 20:43).
+
+    It was read once as a Prism Element, while it did not answer its own API. The clusters keep their nodes: an address that only the copy has goes
+    to the node it copies. Gives the names removed.
+    """
+    from .. import adds
+
+    every = list(c.s.scalars(select(Element)))
+    copies = sorted((e for e in every if e.part == pc.id and e.kind in ("Node", "CVM")), key=lambda e: e.name)
+    if not copies:
+        raise Stop(409, f"{pc.name} has no node of its own here: there is nothing to remove.")
+    ids = {e.id for e in copies}
+    tail, again = f"-{pc.name}".lower(), []
+    for e in copies:
+        ext, stem = (e.meta or {}).get("ext"), e.name.lower().replace(tail, "", 1)
+        real = next((x for x in every if x.id not in ids and x.part and x.kind == e.kind and ((ext and (x.meta or {}).get("ext") == ext) or x.name.lower() == stem)), None)
+        if real is None:
+            again += [ext] if ext else []
+            continue
+        for ip in e.ips or []:
+            role = (e.roles or {}).get(ip, "")
+            if role and role not in (real.roles or {}).values():
+                real.ips, real.roles = [*(real.ips or []), ip], {**(real.roles or {}), ip: role}
+    _drop(c, copies, set())
+    pc.meta = {k: v for k, v in (pc.meta or {}).items() if k != "platform"}
+    if again:  # a node its cluster does not have yet: the next reading may add it there
+        kept = get_setting(c.s, adds.key(pc))
+        put_setting(c.s, adds.key(pc), {**kept, "hosts": [i for i in kept.get("hosts") or [] if i not in again]})
+    names = [e.name for e in copies]
+    c.audit("Copies of nodes removed", pc.name, f"{len(names)}: {', '.join(names)}"[:3000])
+    return names
+
+
 @router.put("/clusters/{cluster_id}")
 def edit_cluster(cluster_id: str, body: ClusterIn, c: Ctx = Depends(admin)):
     """Edit cluster: PUT /api/clusters/{cluster_id}. Admins only.
@@ -656,22 +712,7 @@ def change(c: Ctx, cluster_id: str, body: ClusterIn) -> tuple[Element, int, int,
     old_deps = {d.needs_id: d.kind for d in c.s.scalars(select(Dependency).where(Dependency.element_id == cl.id))}
     old_nets = {i: list(x.net or []) for i, x in parts.items()}
     # the parts removed: their addresses released, their place in groups, subnets and networks gone, as Delete does
-    for e in gone:
-        _release(c, e, e.ips, e.name)
-        for n in c.s.scalars(select(Subnet)):
-            if e.id in n.els:
-                n.els = [i for i in n.els if i != e.id]
-            if any(r.get("el") == e.id for r in n.ranges):
-                n.ranges = [r for r in n.ranges if r.get("el") != e.id]
-        for o in c.s.scalars(select(Element).where(Element.id.not_in(mine))):
-            if o.part == e.id:
-                o.part = None
-            if any(e.id in g["ids"] for g in o.groups):
-                o.groups = [{**g, "ids": ids, "need": min(g["need"], len(ids))} for g in o.groups if (ids := [i for i in g["ids"] if i != e.id])]
-            if any(n["sw"] == e.id for v in o.net for n in v["nics"]):
-                o.net = [{**v, "nics": [n for n in v["nics"] if n["sw"] != e.id]} for v in o.net]
-        c.s.delete(e)
-        words.append(f"{e.name} removed")
+    words += _drop(c, gone, mine)
     if gone:
         c.s.flush()
     # the cluster itself

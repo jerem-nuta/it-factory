@@ -291,6 +291,15 @@ def test_a_local_account_of_prism_central_has_no_group(admin, lab, w, monkeypatc
     assert "only reads" in look(admin, picks(admin, *DMZ))["errors"][0]
 
 
+def test_an_answer_of_another_shape_stops_nothing(admin, lab, w):
+    fakepc.roles(w, {READ: "Prism Viewer"})
+    for pc in w.pcs.values():
+        for x in pc.db["acps"].values():
+            x["identities"] = "every one"
+    assert look(admin, picks(admin, *DMZ))["errors"] == []
+    assert choose(admin, lab["read"])["itops"]["acc"] == lab["read"]
+
+
 def test_the_login_is_found_with_or_without_its_domain():
     assert maywrite._short("LAB\\svc-x") == maywrite._short("svc-X@lab.test") == "svc-x"
     assert maywrite._dn("CN=A, OU=B ,DC = c") == "cn=a,ou=b,dc=c"

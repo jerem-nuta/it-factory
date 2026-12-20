@@ -260,8 +260,14 @@ def _reads(r: dict | None) -> bool:
 
 
 def look(s, pc: str, acc: str, get, login: str) -> dict:
-    """Ask the role now, and keep it."""
-    return _keep(pc, acc, at=_now().isoformat(timespec="seconds"), **role(s, get, login))
+    """Ask the role now, and keep it. An answer of another shape than the one expected says nothing: it never stops the page that asks."""
+    try:
+        got = role(s, get, login)
+    except httpx.HTTPError:
+        raise
+    except Exception:  # noqa: BLE001
+        got = {"can": None, "roles": [], "said": "its role could not be read"}
+    return _keep(pc, acc, at=_now().isoformat(timespec="seconds"), **got)
 
 
 def _said(roles: list[str]) -> str:

@@ -230,8 +230,8 @@ export class App extends React.Component<object, AppState> {
       });
     if (p === 'CompPage' && a) S.compId = a;
     // 2.5a (Jerem, 18 December 15:23): a component opened from Administration, Components goes back there, also after Edit and Save
-    if (p === 'CompAdmin') keep('comp.from', p);
-    else if (!['CompPage', 'CompEdit', 'ClusterNew', 'ClusterNet'].includes(p)) keep('comp.from', '');
+    // 2.6b (Jerem, 20 December 2026, 20:42): and any other page it was opened from, with what that page showed
+    if (!['', 'CompPage', 'CompEdit', 'ClusterNew', 'ClusterNet', 'Login', 'Code', 'Notice'].includes(p)) keep('comp.from', location.hash.slice(1));
     if (p === 'CertAdmin' && a) S.trustAddr = a; // 2.4f: opened by "Look at its certificates" of a directory, in a new tab
     if (p === 'DepMap') {
       S.focus = a ? { id: a, lv: ['1', '2', 'all'].includes(b) ? b : '1' } : null;

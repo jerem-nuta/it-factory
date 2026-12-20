@@ -197,11 +197,13 @@ def _ip(x) -> str:
     return str(((x or {}).get("ipv4") or {}).get("value", "")) if isinstance(x, dict) else ""
 
 
-def read(url: str, login: str, password: str, cas: str, deep: bool = False, at: int = pace.AT_ONCE) -> dict:
+def read(url: str, login: str, password: str, cas: str, deep: bool = False, at: int = pace.AT_ONCE, central: bool = False) -> dict:
     """Read one Prism. Gives {"kind": "pc" | "pe", "clusters", "hosts", "entities"} in a shape that does not depend on the API version.
 
     deep: also the network cards of each node and the virtual switches ("vswitches"), from a Prism Central.
     at: the most calls made at the same time (2.6a: Calls at a time, on the page of the Prism).
+    central: it is a Prism Central (2.6b). One that does not answer its own API now, busy or starting, is never read as a Prism Element: it gives that
+    older API too, with the nodes of its clusters, and they were added once more, under the Prism Central (Jerem, 20 December 2026, 20:43).
     """
     web.check_target(url)
     base = url.rstrip("/")
@@ -215,6 +217,9 @@ def read(url: str, login: str, password: str, cas: str, deep: bool = False, at: 
                 raise Refused("Prism refused the user name or the password.")
             if st == 200:
                 return _v4(get, deep) | {"took": round(time.monotonic() - t0, 1), "calls": get.n, "again": get.again, "at": get.at, "low": get.low, "lists": _lists(get)}
+            if central:
+                raise Refused(f"Prism Central answered {st} to its first call: nothing was read, and nothing changed. " + (
+                    "It is busy: the next reading asks again." if st in (429, 503) else "Is it starting, or being updated? The next reading asks again."))
             st, body = get("/PrismGateway/services/rest/v2.0/cluster")
             if st == 401:
                 raise Refused("Prism refused the user name or the password.")
@@ -1279,7 +1284,7 @@ def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[s
     deep = bool(cfg.get("add"))
     try:
         login, password = credentials(s, cfg)
-        got = read(cfg["url"], login, password, web.published_cas(s), deep=deep, at=at_a_time(cfg))
+        got = read(cfg["url"], login, password, web.published_cas(s), deep=deep, at=at_a_time(cfg), central=e.kind == "Prism Central")
     except (Refused, web.Refused) as x:
         e.meta = {**(e.meta or {}), "prism": {**cfg, "err": str(x), "tried": now().isoformat(timespec="minutes")}}
         record(s, who, ip, "Versions not read from Prism", e.name, str(x))

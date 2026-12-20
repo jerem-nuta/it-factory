@@ -10,8 +10,8 @@ import { byName, elOf, isClusterRoot, isCvm, isFabric, treeActs, treeFolders } f
 import { demWhen } from '../core/dates';
 import { LOOK, keep, kept, lookAgain } from '../core/kept';
 import { cidrOf, gib, ip2n, isV4, plainNum, split } from '../core/nets';
-import { BLUE, Base } from '../core/page';
-import { compHref, go, mapHref, openComp } from '../core/router';
+import { BLUE, Base, RED_T } from '../core/page';
+import { RED, TITLES, compHref, go, mapHref, openComp } from '../core/router';
 import { S, nOf, set, tagsOf, uniq, versOf } from '../core/state';
 import { CatMenu, tagStyle, viewName } from '../core/tags';
 import { teamName } from '../core/teams';
@@ -65,7 +65,7 @@ export class CompTags extends React.Component<CompTagsProps, CompTagsState> {
     const c = this.props.c,
       mine = tagsOf(c),
       can = S.role === 'Admin',
-      t = BLUE,
+      t = fromAdmin() ? RED_T : BLUE,
       open = this.state.open,
       path = (d: string) => (
         <svg aria-hidden width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" style={{ flex: 'none' }}>
@@ -224,7 +224,7 @@ export function capacityOf(c: Comp) {
     sto = (c.meta as any)?.sto || {};
   if (!cap.at && !sto.at) return { hasCap: false };
   const pc = (a: any, b: any) => (a != null && b ? Math.min(100, Math.round((100 * a) / b)) : null),
-    col = (p: number) => (p >= 85 ? '#c62828' : p >= 70 ? '#c98a00' : '#2346e8'),
+    col = (p: number) => (p >= 85 ? '#c62828' : p >= 70 ? '#c98a00' : 'var(--accent, #2346e8)'),
     tile = (label: string, value: string, sub: string, p: null | number) => ({ label, value, sub, bar: p != null, pct: (p || 0) + '%', col: col(p || 0), al: label + ': ' + p + '% used' });
   const tiles = [];
   if (cap.cores || cap.hz || cap.cpuPct != null)
@@ -303,6 +303,14 @@ export function capacityOf(c: Comp) {
     },
   };
 }
+
+// 2.6b (Jerem, 20 December 2026, 20:42: "Navigation is not really fine"): the page of a component is in the area it was opened from: the menu and the
+// colours of Administration when it comes from there, and the way back to the page before
+const cameFrom = () => {
+  const at = kept('comp.from', '') || 'DepMap';
+  return { at, page: at.split('/')[0] };
+};
+const fromAdmin = () => S.role === 'Admin' && RED.includes(cameFrom().page);
 
 // 2.5e: where a component is in Components: the view, then its folder; a click on one opens the page there
 export const compCrumbs = (c: Comp) => {
@@ -456,14 +464,14 @@ export class CompPage extends Base<CompPageState> {
         ]
           .filter(Boolean)
           .join(' · '),
-        fg: (vs.length > 1 && verCmp(x.v, vs[0]) < 0) || upd ? '#7a4a00' : '#55607f',
+        fg: (vs.length > 1 && verCmp(x.v, vs[0]) < 0) || upd ? '#7a4a00' : 'var(--muted)',
       };
     });
     const fwRows = ((c.meta as any)?.fw || []).map((f: any) => ({
       p: f.model,
       v: f.version,
       note: f.avail ? f.avail + ' available in LCM' : '',
-      fg: f.avail ? '#7a4a00' : '#55607f',
+      fg: f.avail ? '#7a4a00' : 'var(--muted)',
     }));
     return {
       hasVers: verRows.length > 0,
@@ -541,7 +549,13 @@ export class CompPage extends Base<CompPageState> {
       ndbUrl: isNdb ? (c.meta as any).ndb.url : '',
       nsxOn: isNsx,
       nsxView: isNsx ? <NsxPage key={'nsx' + c.id} comp={c} call={call} go={go} /> : null, // 2.5e: its gateways, its segments, its VLANs
-      chips: isNdb ? this.state.ndbForm && this.state.ndbForm.id === c.id ? ndbChips(this.state.ndbForm.form) : null : said && said.st ? <StateChip st={said.st} t={BLUE} /> : null,
+      chips: isNdb ? (
+        this.state.ndbForm && this.state.ndbForm.id === c.id ? (
+          ndbChips(this.state.ndbForm.form)
+        ) : null
+      ) : said && said.st ? (
+        <StateChip st={said.st} t={fromAdmin() ? RED_T : BLUE} />
+      ) : null,
       // 2.5e: the words of the tree: Manages anna and angharad; AOS 7.3, 4 CVMs
       said: !isNdb && !isApp && said ? [said.a, said.b].filter(Boolean).join(' · ') : '',
       appOn: isApp,
@@ -553,21 +567,25 @@ export class CompPage extends Base<CompPageState> {
           admin={S.role === 'Admin'}
           openVm={(cl: any, id: string) => set({ over: { k: 'vm', cl, id } })}
           href={compHref}
-          openNs={treeActs(BLUE).openNs}
+          openNs={treeActs(fromAdmin() ? RED_T : BLUE).openNs}
         />
       ) : null,
       // 2.5e: an admin sees where it is in Components; the others go back to the map
-      hasCrumbs: S.role === 'Admin',
-      noCrumbs: S.role !== 'Admin',
+      hasCrumbs: fromAdmin() && cameFrom().page === 'CompAdmin',
+      noCrumbs: !fromAdmin() || cameFrom().page !== 'CompAdmin',
       crumbs: compCrumbs(c),
-      backHref: '#DepMap',
-      backText: 'Dependency map',
+      backHref: '#' + cameFrom().at,
+      backText: TITLES[cameFrom().page] || 'Dependency map',
+      red: fromAdmin(),
+      menuAt: cameFrom().page,
+      copies: c.kind === 'Prism Central' && S.role === 'Admin' ? list.filter((x) => x.part === c.id && ['Node', 'CVM'].includes(x.kind)) : [],
+      dropCopies: () => act('POST', `/api/components/${c.id}/copies/remove`, {}, 'The copies are removed: each cluster keeps its own nodes'),
       name: c.name,
       hasIcon: !isNdb,
       icon: icon(c.kind, 28),
-      editBorder: isNdb ? '1px solid #dce1ee' : '0',
-      editBg: isNdb ? '#ffffff' : '#2346e8',
-      editFg: isNdb ? '#101a3a' : '#ffffff',
+      editBorder: isNdb ? '1px solid var(--line)' : '0',
+      editBg: isNdb ? '#ffffff' : 'var(--accent)',
+      editFg: isNdb ? 'var(--ink)' : '#ffffff',
       sub: isNdb
         ? ['NDB', versOf(c).find((x) => x.p === 'NDB')?.v].filter(Boolean).join(' ') +
           ' · it deploys, copies and patches databases. It is in Management; what it deploys is in Application.' +
@@ -656,7 +674,7 @@ export class CompPage extends Base<CompPageState> {
 type Vals = Shown<ReturnType<CompPage['vals']>>;
 function View(v: Vals) {
   return (
-    <Shell area="user" page="DepMap" v={v as any}>
+    <Shell area={v.red ? 'admin' : 'user'} page={v.menuAt || 'DepMap'} banner={!!v.red} v={v as any}>
       <div className="grow border-box col gap-28" style={{ padding: '24px 36px 36px' }}>
         {v.has ? (
           <div className="col gap-28">
@@ -688,7 +706,7 @@ function View(v: Vals) {
             <div className="row wrap top gap-16" style={{ marginTop: '-12px' }}>
               <div className="min-0 row top gap-16" style={{ flex: '1 1 420px' }}>
                 {v.hasIcon ? (
-                  <span className="fixed-size row middle centered accent" style={{ width: '56px', height: '56px', borderRadius: '16px', background: '#e3e9ff' }}>
+                  <span className="fixed-size row middle centered accent" style={{ width: '56px', height: '56px', borderRadius: '16px', background: 'var(--pick)' }}>
                     {v.icon}
                   </span>
                 ) : null}
@@ -752,12 +770,36 @@ function View(v: Vals) {
             {v.ndbOn ? <>{v.ndbView}</> : null}
             {v.nsxOn ? <>{v.nsxView}</> : null}
             {v.appOn ? <>{v.appView}</> : null}
+            {v.copies?.length ? (
+              <section className="col gap-12" style={{ padding: '18px 20px', borderRadius: '16px', border: '1px solid #f0c36d', background: '#fff8e6' }}>
+                <h2 className="m-0 w-600" style={{ fontSize: '20px' }}>
+                  {nOf(v.copies.length, 'copy', 'copies')} of nodes to remove
+                </h2>
+                <p className="m-0" style={{ maxWidth: '90ch' }}>
+                  A Prism Central has no node of its own. A reading put the nodes and the CVMs of its clusters here once more, while it did not answer (before 2.6b). Each cluster keeps its own: only
+                  these copies go, and nothing changes in Prism Central.
+                </p>
+                <p className="m-0 fs-15 muted" style={{ overflowWrap: 'anywhere' }}>
+                  {v.copies.map((x) => x?.name).join(', ')}
+                </p>
+                <div>
+                  <button type="button" onClick={v.dropCopies} className="btn dark">
+                    Remove these copies
+                  </button>
+                </div>
+              </section>
+            ) : null}
             {v.hasRead ? <div className="min-0">{v.readBox}</div> : null}
             {v.hasWays ? (
               <section aria-label="How to access it" className="col gap-8">
                 <div role="list" aria-label="How to access it" className="row wrap gap-8">
                   {v.ways?.map((w, i) => (
-                    <div key={i} role="listitem" className="inline-row" style={{ alignItems: 'stretch', border: '1px solid #dce1ee', borderRadius: '12px', background: '#ffffff', overflow: 'hidden' }}>
+                    <div
+                      key={i}
+                      role="listitem"
+                      className="inline-row"
+                      style={{ alignItems: 'stretch', border: '1px solid var(--line)', borderRadius: '12px', background: '#ffffff', overflow: 'hidden' }}
+                    >
                       <a
                         href={w?.href}
                         onClick={w?.go as any}
@@ -773,7 +815,7 @@ function View(v: Vals) {
                           height="18"
                           viewBox="0 0 24 24"
                           fill="none"
-                          stroke="#2346e8"
+                          style={{ stroke: 'var(--accent)' }}
                           strokeWidth="1.8"
                           strokeLinecap="round"
                           strokeLinejoin="round"
@@ -794,7 +836,7 @@ function View(v: Vals) {
                           onClick={w?.copy}
                           aria-label={w?.cl}
                           className="ink w-600 fs-14"
-                          style={{ border: '0', borderLeft: '1px solid #dce1ee', background: '#eef1f8', padding: '0 12px' }}
+                          style={{ border: '0', borderLeft: '1px solid var(--line)', background: 'var(--soft)', padding: '0 12px' }}
                         >
                           Copy
                         </button>
@@ -807,7 +849,7 @@ function View(v: Vals) {
                               onChange={w?.onAcc}
                               aria-label={w?.selAl}
                               className="ink same-font fs-14"
-                              style={{ border: '0', borderLeft: '1px solid #dce1ee', background: '#ffffff', padding: '0 8px', maxWidth: '180px' }}
+                              style={{ border: '0', borderLeft: '1px solid var(--line)', background: '#ffffff', padding: '0 8px', maxWidth: '180px' }}
                             >
                               {w?.accs?.map((o, i) => (
                                 <option key={i} value={o?.v}>
@@ -822,7 +864,7 @@ function View(v: Vals) {
                             aria-label={w?.cuAl}
                             title={w?.cuAl}
                             className="ink w-600 fs-14"
-                            style={{ border: '0', borderLeft: '1px solid #dce1ee', background: '#eef1f8', padding: '0 12px' }}
+                            style={{ border: '0', borderLeft: '1px solid var(--line)', background: 'var(--soft)', padding: '0 12px' }}
                           >
                             User name
                           </button>
@@ -832,7 +874,7 @@ function View(v: Vals) {
                             aria-label={w?.cpAl}
                             title={w?.cpAl}
                             className="ink w-600 fs-14"
-                            style={{ border: '0', borderLeft: '1px solid #dce1ee', background: '#eef1f8', padding: '0 12px' }}
+                            style={{ border: '0', borderLeft: '1px solid var(--line)', background: 'var(--soft)', padding: '0 12px' }}
                           >
                             Password
                           </button>
@@ -856,7 +898,7 @@ function View(v: Vals) {
                       style={{
                         borderRadius: '12px',
                         textDecoration: 'none',
-                        border: '1px solid #dce1ee',
+                        border: '1px solid var(--line)',
                         background: '#ffffff',
                         minHeight: '36px',
                         padding: '0 12px',
@@ -886,7 +928,7 @@ function View(v: Vals) {
                             minHeight: '60px',
                             padding: '6px 14px',
                             borderRadius: '12px',
-                            background: '#eef1f8',
+                            background: 'var(--soft)',
                             textDecoration: 'none',
                           }}
                         >
@@ -975,7 +1017,7 @@ function View(v: Vals) {
                   <section className="col gap-16 min-0">
                     <h2 className="h2">Redundancy</h2>
                     {v.groups?.map((g, i) => (
-                      <div key={i} className="col gap-8" style={{ padding: '14px 18px', borderRadius: '16px', background: '#eef1f8' }}>
+                      <div key={i} className="col gap-8" style={{ padding: '14px 18px', borderRadius: '16px', background: 'var(--soft)' }}>
                         <p className="m-0">
                           <strong className="w-650">{g?.text}</strong> {g?.what}
                         </p>
@@ -1004,7 +1046,7 @@ function View(v: Vals) {
                           key={i}
                           href={r?.href}
                           className="inline-row middle accent w-600 gap-8"
-                          style={{ minHeight: '40px', padding: '0 14px', borderRadius: '12px', background: '#eef1f8', textDecoration: 'none' }}
+                          style={{ minHeight: '40px', padding: '0 14px', borderRadius: '12px', background: 'var(--soft)', textDecoration: 'none' }}
                         >
                           {r?.name}
                           <span className="w-400 muted fs-14">{r?.kind}</span>
@@ -1018,7 +1060,7 @@ function View(v: Vals) {
                     <h2 className="h2">Network cards</h2>
                     <div className="col gap-6">
                       {v.cards?.map((k: any, i: number) => (
-                        <div key={i} className="row wrap baseline fs-15" style={{ gap: '4px 12px', padding: '10px 14px', borderRadius: '12px', border: '1px solid #dce1ee' }}>
+                        <div key={i} className="row wrap baseline fs-15" style={{ gap: '4px 12px', padding: '10px 14px', borderRadius: '12px', border: '1px solid var(--line)' }}>
                           <span className="mono" style={{ fontSize: '13px', minWidth: '52px' }}>
                             {k?.nic}
                           </span>
@@ -1038,7 +1080,7 @@ function View(v: Vals) {
                         </div>
                       ))}
                       {v.cvmInt ? (
-                        <div className="row wrap baseline fs-15" style={{ gap: '4px 12px', padding: '10px 14px', borderRadius: '12px', border: '1px dashed #dce1ee', background: '#f6f7fb' }}>
+                        <div className="row wrap baseline fs-15" style={{ gap: '4px 12px', padding: '10px 14px', borderRadius: '12px', border: '1px dashed var(--line)', background: '#f6f7fb' }}>
                           <span className="mono" style={{ fontSize: '13px', minWidth: '52px' }}>
                             eth1
                           </span>
@@ -1060,7 +1102,7 @@ function View(v: Vals) {
                     <h2 className="h2">Network</h2>
                     {v.vs?.map((v_, i) =>
                       ((v) => (
-                        <div key={i} className="col gap-10" style={{ padding: '14px 18px', borderRadius: '16px', border: '1px solid #dce1ee' }}>
+                        <div key={i} className="col gap-10" style={{ padding: '14px 18px', borderRadius: '16px', border: '1px solid var(--line)' }}>
                           <div className="row wrap between" style={{ gap: '4px 16px' }}>
                             <strong className="w-650">{v?.name}</strong>
                             <span className="muted fs-15">{v?.without}</span>
@@ -1096,7 +1138,7 @@ function View(v: Vals) {
                     <h2 className="h2">{v.pluggedTitle}</h2>
                     <div className="col">
                       {v.plugged?.map((r, i) => (
-                        <div key={i} className="row wrap middle" style={{ gap: '4px 14px', minHeight: '44px', borderBottom: '1px solid #dce1ee' }}>
+                        <div key={i} className="row wrap middle" style={{ gap: '4px 14px', minHeight: '44px', borderBottom: '1px solid var(--line)' }}>
                           <span className="mono" style={{ fontSize: '13px', minWidth: '110px' }}>
                             {r?.port}
                           </span>
@@ -1114,7 +1156,7 @@ function View(v: Vals) {
                   {v.hasAddrs ? (
                     <div className="col gap-6">
                       {v.addrs?.map((r, i) => (
-                        <div key={i} className="row middle gap-12" style={{ padding: '6px 6px 6px 14px', borderRadius: '12px', background: '#eef1f8' }}>
+                        <div key={i} className="row middle gap-12" style={{ padding: '6px 6px 6px 14px', borderRadius: '12px', background: 'var(--soft)' }}>
                           <div className="grow min-0" style={{ lineHeight: '1.4' }}>
                             <div className="mono fs-15 break">{r?.v}</div>
                             <div className="fs-14 muted">{r?.t}</div>
@@ -1127,7 +1169,7 @@ function View(v: Vals) {
                             style={{
                               borderRadius: '12px',
                               textDecoration: 'none',
-                              border: '1px solid #dce1ee',
+                              border: '1px solid var(--line)',
                               background: '#ffffff',
                               minHeight: '44px',
                               padding: '0 14px',
@@ -1146,7 +1188,7 @@ function View(v: Vals) {
                     <h2 className="h2">Versions</h2>
                     <div className="col gap-6">
                       {v.verRows?.map((r, i) => (
-                        <div key={i} className="row baseline wrap" style={{ gap: '4px 12px', padding: '10px 14px', borderRadius: '12px', background: '#eef1f8' }}>
+                        <div key={i} className="row baseline wrap" style={{ gap: '4px 12px', padding: '10px 14px', borderRadius: '12px', background: 'var(--soft)' }}>
                           <span className="w-600" style={{ minWidth: '140px' }}>
                             {r?.p}
                           </span>
@@ -1160,7 +1202,7 @@ function View(v: Vals) {
                             Firmware, from LCM
                           </h3>
                           {v.fwRows?.map((r: any, i: number) => (
-                            <div key={i} className="row baseline wrap" style={{ gap: '4px 12px', padding: '10px 14px', borderRadius: '12px', background: '#eef1f8' }}>
+                            <div key={i} className="row baseline wrap" style={{ gap: '4px 12px', padding: '10px 14px', borderRadius: '12px', background: 'var(--soft)' }}>
                               <span className="w-600" style={{ minWidth: '140px' }}>
                                 {r?.p}
                               </span>
@@ -1186,7 +1228,7 @@ function View(v: Vals) {
                           onClick={r?.open}
                           href={r?.href}
                           className="row middle gap-12 border-box ink"
-                          style={{ minHeight: '56px', padding: '6px 14px', borderRadius: '12px', background: '#eef1f8', textDecoration: 'none' }}
+                          style={{ minHeight: '56px', padding: '6px 14px', borderRadius: '12px', background: 'var(--soft)', textDecoration: 'none' }}
                         >
                           <span className="min-0" style={{ lineHeight: '1.35' }}>
                             <span className="block w-600 break">{r?.v}</span>
@@ -1207,14 +1249,14 @@ function View(v: Vals) {
                 <p className="m-0 fs-14 muted">{v.capNote}</p>
                 <div className="gap-10" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
                   {v.capTiles?.map((k, i) => (
-                    <div key={i} className="col gap-4 min-0" style={{ padding: '12px 14px', borderRadius: '12px', background: '#eef1f8' }}>
+                    <div key={i} className="col gap-4 min-0" style={{ padding: '12px 14px', borderRadius: '12px', background: 'var(--soft)' }}>
                       <span className="fs-14 muted">{k?.label}</span>
                       <span className="w-650" style={{ fontSize: '20px', lineHeight: '1.25' }}>
                         {k?.value}
                       </span>
                       <span className="fs-14 muted break">{k?.sub}</span>
                       {k?.bar ? (
-                        <div role="img" aria-label={k?.al} style={{ height: '8px', marginTop: '4px', borderRadius: '4px', background: '#dce1ee' }}>
+                        <div role="img" aria-label={k?.al} style={{ height: '8px', marginTop: '4px', borderRadius: '4px', background: 'var(--line)' }}>
                           <div style={{ height: '8px', borderRadius: '4px', background: k?.col, width: k?.pct }} />
                         </div>
                       ) : null}
@@ -1230,19 +1272,19 @@ function View(v: Vals) {
                       <table className="t left" style={{ width: '100%', minWidth: '560px' }}>
                         <thead>
                           <tr>
-                            <th scope="col" className="w-500 fs-14 muted" style={{ width: '34%', padding: '8px 12px', borderBottom: '1px solid #dce1ee' }}>
+                            <th scope="col" className="w-500 fs-14 muted" style={{ width: '34%', padding: '8px 12px', borderBottom: '1px solid var(--line)' }}>
                               Container
                             </th>
-                            <th scope="col" className="w-500 fs-14 muted" style={{ width: '16%', padding: '8px 12px', borderBottom: '1px solid #dce1ee' }}>
+                            <th scope="col" className="w-500 fs-14 muted" style={{ width: '16%', padding: '8px 12px', borderBottom: '1px solid var(--line)' }}>
                               Size
                             </th>
-                            <th scope="col" className="w-500 fs-14 muted" style={{ width: '16%', padding: '8px 12px', borderBottom: '1px solid #dce1ee' }}>
+                            <th scope="col" className="w-500 fs-14 muted" style={{ width: '16%', padding: '8px 12px', borderBottom: '1px solid var(--line)' }}>
                               Used
                             </th>
-                            <th scope="col" className="w-500 fs-14 muted" style={{ width: '12%', padding: '8px 12px', borderBottom: '1px solid #dce1ee' }}>
+                            <th scope="col" className="w-500 fs-14 muted" style={{ width: '12%', padding: '8px 12px', borderBottom: '1px solid var(--line)' }}>
                               Copies
                             </th>
-                            <th scope="col" className="w-500 fs-14 muted" style={{ width: '22%', padding: '8px 12px', borderBottom: '1px solid #dce1ee' }}>
+                            <th scope="col" className="w-500 fs-14 muted" style={{ width: '22%', padding: '8px 12px', borderBottom: '1px solid var(--line)' }}>
                               Space saving
                             </th>
                           </tr>
@@ -1250,7 +1292,7 @@ function View(v: Vals) {
                         <tbody>
                           {v.conts?.map((r: any, i: number) => (
                             <tr key={i}>
-                              <th scope="row" className="fs-15 w-600 break" style={{ padding: '10px 12px', borderBottom: '1px solid #dce1ee' }}>
+                              <th scope="row" className="fs-15 w-600 break" style={{ padding: '10px 12px', borderBottom: '1px solid var(--line)' }}>
                                 {r?.name}
                                 {r?.sys ? (
                                   <span className="w-500 muted" style={{ marginLeft: '8px', fontSize: '13px' }}>
@@ -1258,16 +1300,16 @@ function View(v: Vals) {
                                   </span>
                                 ) : null}
                               </th>
-                              <td className="fs-15" style={{ padding: '10px 12px', borderBottom: '1px solid #dce1ee' }}>
+                              <td className="fs-15" style={{ padding: '10px 12px', borderBottom: '1px solid var(--line)' }}>
                                 {r?.max}
                               </td>
-                              <td className="fs-15" style={{ padding: '10px 12px', borderBottom: '1px solid #dce1ee' }}>
+                              <td className="fs-15" style={{ padding: '10px 12px', borderBottom: '1px solid var(--line)' }}>
                                 {r?.used}
                               </td>
-                              <td className="fs-15" style={{ padding: '10px 12px', borderBottom: '1px solid #dce1ee' }}>
+                              <td className="fs-15" style={{ padding: '10px 12px', borderBottom: '1px solid var(--line)' }}>
                                 {r?.rf}
                               </td>
-                              <td className="fs-15" style={{ padding: '10px 12px', borderBottom: '1px solid #dce1ee' }}>
+                              <td className="fs-15" style={{ padding: '10px 12px', borderBottom: '1px solid var(--line)' }}>
                                 {r?.save}
                               </td>
                             </tr>

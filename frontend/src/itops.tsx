@@ -2941,7 +2941,7 @@ function Change({
                   'red',
                   row(12, icon('warn', 26, C.redInk, 2), h2(x.left === x.n ? 'It failed: nothing was written' : x.left + ' of ' + n_of(x.n, 'step') + ' failed')),
                   <p style={{ margin: 0, overflowWrap: 'anywhere' }}>{(x.steps.find((s: { left: boolean; note: string }) => s.left) || {}).note}</p>,
-                  muted('They are checked again first: what something uses since stays.' + withNow(x)),
+                  muted((x.left === 1 ? 'It is' : 'They are') + ' checked again first: what something uses since stays.' + withNow(x)),
                   row(
                     10,
                     btn('Write ' + (x.left === 1 ? 'it' : 'them') + ' again', () => send('again', 'It is checked, then written again'), { look: 'primary', off: busy }),

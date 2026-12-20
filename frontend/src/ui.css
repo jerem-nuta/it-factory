@@ -28,10 +28,10 @@
 .banner{display:flex;align-items:center;gap:10px;padding:10px 36px;background:#ffe2a3;color:#4a2f00;font-weight:500}
 
 /* The things of a page, then the words that arrange them */
-.area-user{--page:#11161c;--ink:#101a3a;--muted:#55607f;--edge:#8a94b3;--line:#dce1ee;--accent:#2346e8;--soft:#eef1f8}
-.area-admin{--page:#6d1218;--ink:#2a1210;--muted:#6b5552;--edge:#a0827f;--line:#ecd9d7;--accent:#b3161f;--soft:#f8f0ef}
-.area-maint{--page:#0f3d3b;--ink:#2a1210;--muted:#6b5552;--edge:#a0827f;--line:#ecd9d7;--accent:#b3161f;--soft:#f8f0ef}
-.area-business{--page:#2e1065;--ink:#101a3a;--muted:#55607f;--edge:#8a94b3;--line:#dce1ee;--accent:#2346e8;--soft:#eef1f8}
+.area-user{--page:#11161c;--ink:#101a3a;--muted:#55607f;--edge:#8a94b3;--line:#dce1ee;--accent:#2346e8;--soft:#eef1f8;--pick:#e3e9ff}
+.area-admin{--page:#6d1218;--ink:#2a1210;--muted:#6b5552;--edge:#a0827f;--line:#ecd9d7;--accent:#b3161f;--soft:#f8f0ef;--pick:#fde8e6}
+.area-maint{--page:#0f3d3b;--ink:#2a1210;--muted:#6b5552;--edge:#a0827f;--line:#ecd9d7;--accent:#b3161f;--soft:#f8f0ef;--pick:#fde8e6}
+.area-business{--page:#2e1065;--ink:#101a3a;--muted:#55607f;--edge:#8a94b3;--line:#dce1ee;--accent:#2346e8;--soft:#eef1f8;--pick:#e3e9ff}
 .same-font{font:inherit}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 20px;border-radius:12px;font-weight:600;text-decoration:none;box-sizing:border-box;border:1px solid var(--line);background:#ffffff;color:var(--ink)}
 .btn.dark{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:0 20px;border-radius:12px;font-weight:600;text-decoration:none;box-sizing:border-box;border:0;background:var(--ink);color:#ffffff}

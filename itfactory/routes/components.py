@@ -582,6 +582,21 @@ def read_prism(component_id: str, c: Ctx = Depends(admin)):
     return _read_now(c, x)
 
 
+@router.post("/components/{component_id}/copies/remove")
+def remove_copies(component_id: str, c: Ctx = Depends(admin)):
+    """2.6b: remove the nodes and CVMs that a reading put under a Prism Central: POST /api/components/{component_id}/copies/remove. Admins only.
+
+    In IT Factory only: nothing is written in Prism Central. Activity: "Copies of nodes removed".
+    """
+    from .clusters import drop_copies
+
+    x = _component(c, component_id)
+    if x.kind != "Prism Central":
+        raise Stop(400, "Only a Prism Central can have copies of the nodes of its clusters.")
+    tasks.alone(c.s)
+    return c.done(removed=len(drop_copies(c, x)))
+
+
 class PickIn(BaseModel):
     """What the browser sends to POST /api/components/{component_id}/prism/clusters/add: the clusters ticked."""
     keys: list[str] = Field(default_factory=list, max_length=100)
@@ -594,7 +609,7 @@ def _deep(c: Ctx, x: Element) -> dict:
         raise Stop(400, "Choose first how to read this Prism.")
     try:
         login, password = prism.credentials(c.s, cfg)
-        return prism.read(cfg["url"], login, password, web.published_cas(c.s), deep=True, at=prism.at_a_time(cfg))
+        return prism.read(cfg["url"], login, password, web.published_cas(c.s), deep=True, at=prism.at_a_time(cfg), central=x.kind == "Prism Central")
     except (prism.Refused, web.Refused) as e:
         raise Stop(400, str(e)) from None
 

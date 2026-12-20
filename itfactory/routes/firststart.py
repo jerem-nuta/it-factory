@@ -235,7 +235,7 @@ def add_prism(body: PlaceIn, c: Ctx = Depends(admin)):
     fqdn, ip, login = _check(body, "Prism Central")
     url = f"https://{fqdn}:9440"
     try:
-        prism.read(url, login, body.password, web.published_cas(c.s))
+        prism.read(url, login, body.password, web.published_cas(c.s), central=True)
     except (prism.Refused, net.Refused) as e:
         raise Stop(400, f"{fqdn} did not open with this account: {e}") from None
     a = _account(c, login, body.password, f"Read-only, to read {fqdn} (First start)")
