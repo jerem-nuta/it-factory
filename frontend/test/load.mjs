@@ -9,6 +9,15 @@ let n = 0;
 
 export async function load(file) {
   const out = path.join(dir, `m${n++}.mjs`);
-  await build({ entryPoints: [new URL(file, import.meta.url).pathname], bundle: true, format: 'esm', platform: 'neutral', jsx: 'automatic', outfile: out, logLevel: 'silent', mainFields: ['module', 'main'] });
+  await build({
+    entryPoints: [new URL(file, import.meta.url).pathname],
+    bundle: true,
+    format: 'esm',
+    platform: 'neutral',
+    jsx: 'automatic',
+    outfile: out,
+    logLevel: 'silent',
+    mainFields: ['module', 'main'],
+  });
   return import(out);
 }

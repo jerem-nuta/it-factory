@@ -20,7 +20,10 @@ fs.writeFileSync(OUT + 'app.css', css);
 
 // The interface: one file to start, then one for each page, read when it is opened. Their names say what they hold, so a browser keeps them for good.
 const app = await esbuild.build({ ...SAME, entryPoints: ['src/main.tsx'], splitting: true, format: 'esm', outdir: OUT, entryNames: 'app-[hash]', chunkNames: 'p-[name]-[hash]', metafile: true });
-const start = Object.entries(app.metafile.outputs).find(([, x]) => x.entryPoint === 'src/main.tsx')[0].split('/').pop();
+const start = Object.entries(app.metafile.outputs)
+  .find(([, x]) => x.entryPoint === 'src/main.tsx')[0]
+  .split('/')
+  .pop();
 // The demo (Open the demo, in the menu): the same interface, answered in the browser from the recordings of a sample lab, in one file.
 const demo = (await esbuild.build({ ...SAME, entryPoints: ['src/demo.tsx'], format: 'iife', write: false })).outputFiles[0].text;
 fs.writeFileSync(OUT + 'demo.js', demo);
