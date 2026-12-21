@@ -44,7 +44,6 @@ interface Info {
   tags: string[];
   share: Record<string, [string, string]>;
   keys: { id: string; name: string; type: string }[];
-  teams: string[];
   boss: boolean;
   me: string;
 }
@@ -84,7 +83,7 @@ interface Form {
   sshKey: string;
   for: string;
   own: boolean;
-  team: string;
+  group: string;
   proxyCluster: string;
   nodes: Node[];
   more: More;
@@ -95,7 +94,8 @@ interface Plan {
   own: boolean;
   owner: string;
 }
-type St = { f: Form; info: Info | null; ch: Choices | null; err: string; plan: Plan | null; login: string; pw: string; busy: boolean; open: boolean };
+type Ad = { n: string; ou: string };
+type St = { f: Form; info: Info | null; ch: Choices | null; err: string; plan: Plan | null; login: string; pw: string; busy: boolean; open: boolean; gq: string; gl: Ad[] | null; gwhy: string };
 
 const MORE: More = { port: '5432', user: 'postgres', collate: '', ctype: '', writePort: '5000', readPort: '5001', sync: true, patroni: 'patroni', walDays: '2' };
 const FORM: Form = {
@@ -118,7 +118,7 @@ const FORM: Form = {
   sshKey: '',
   for: '',
   own: true,
-  team: '',
+  group: '',
   proxyCluster: '',
   nodes: [
     { vm: '', cluster: '', role: 'Primary' },
@@ -136,7 +136,24 @@ const SEG = { display: 'inline-flex', gap: 2, padding: 3, borderRadius: 12, back
   ALERT = { padding: '12px 14px', borderRadius: 12, background: '#fde8e6', color: '#7a0f15' };
 
 export class NewDatabase extends Base<St> {
-  state: St = { f: FORM, info: null, ch: null, err: '', plan: null, login: '', pw: '', busy: false, open: false };
+  state: St = { f: FORM, info: null, ch: null, err: '', plan: null, login: '', pw: '', busy: false, open: false, gq: '', gl: null, gwhy: '' };
+  private gt = 0;
+  /** The AD groups while the name is typed: any group of AD for who manages Databases, else the person's own. */
+  find(q: string) {
+    this.setState({ gq: q });
+    window.clearTimeout(this.gt);
+    this.gt = window.setTimeout(async () => {
+      try {
+        const r = (await call('GET', `/api/databases/groups?q=${encodeURIComponent(q)}`)) as { groups: Ad[]; why?: string };
+        if (this.state.gq === q) this.setState({ gl: r.groups, gwhy: r.why || '' });
+      } catch (e) {
+        this.setState({ gl: [], gwhy: WHY(e) });
+      }
+    }, 250);
+  }
+  componentWillUnmount() {
+    window.clearTimeout(this.gt);
+  }
   renderVals() {
     return {};
   }
@@ -418,7 +435,32 @@ export class NewDatabase extends Base<St> {
                 <div className="row wrap gap-14">
                   {field('ak', 'SSH key', pick('ak', f.sshKey, (x) => this.set({ sshKey: x }), [{ id: '', name: 'Make a new one (kept in My secrets)' }, ...(info?.keys || []).map((k) => ({ id: k.id, name: `${k.name} · from My secrets` }))]))}
                   {boss ? field('af', 'For', text('af', f.for, (x) => this.set({ for: x, own: x.trim() === info?.me && f.own })), 'Another person: NDB shares it with them') : null}
-                  {field('at', 'Shared with the team', pick('at', f.team, (x) => this.set({ team: x }), [{ id: '', name: 'No team' }, ...(info?.teams || []).map((t) => ({ id: t, name: `${t} · ${lv[1]}` }))]))}
+                  {field('ag', 'Shared with an AD group', f.group ? (
+                    <div className="row middle gap-8" style={{ minHeight: 44, padding: '0 6px 0 14px', border: '1px solid var(--rule)', borderRadius: 12 }}>
+                      <b className="grow">{f.group}</b>
+                      <span className="muted fs-14">{lv[1]}</span>
+                      <button type="button" className="btn" aria-label={`Not shared with ${f.group}`} style={{ minHeight: 36, padding: '0 10px' }} onClick={() => (this.set({ group: '' }), this.setState({ gq: '', gl: null }))}>
+                        ×
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="col gap-6">
+                      <input id="ag" type="text" autoComplete="off" value={this.state.gq} placeholder={boss ? 'Type a part of its name' : 'One of your groups'} className="field"
+                        onFocus={() => this.state.gl === null && this.find(this.state.gq)} onChange={(e) => this.find(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && this.setState({ gl: null })} />
+                      {this.state.gl ? (
+                        <div role="listbox" aria-label="AD groups" className="col" style={{ border: '1px solid var(--rule)', borderRadius: 12, overflow: 'hidden' }}>
+                          {this.state.gl.slice(0, 8).map((g) => (
+                            <button key={g.n} type="button" role="option" aria-selected={false} onClick={() => (this.set({ group: g.n }), this.setState({ gq: g.n, gl: null }))}
+                              style={{ textAlign: 'left', minHeight: 44, padding: '6px 14px', border: 0, borderTop: '1px solid var(--rule)', background: '#ffffff', color: 'var(--ink)' }}>
+                              {g.n}
+                              {g.ou ? <small className="muted" style={{ marginLeft: 8 }}>{g.ou}</small> : null}
+                            </button>
+                          ))}
+                          {!this.state.gl.length ? <p className="muted m-0" style={{ padding: '10px 14px', fontSize: 13 }}>{this.state.gwhy || (boss ? 'No group of AD holds these letters' : 'None of your AD groups holds these letters')}</p> : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  ), boss ? 'Any group of Active Directory, found in NDB by its name' : 'One of the AD groups you are in, found in NDB by its name')}
                 </div>
                 {boss && f.for.trim() === info?.me ? (
                   <label htmlFor="ao" className="row middle gap-12" style={{ minHeight: 44 }}>
@@ -470,7 +512,7 @@ export class NewDatabase extends Base<St> {
                   <li>
                     Tags <b>Owner</b> and <b>Environment: {f.tag}</b>
                   </li>
-                  {f.team ? <li>Shared with {f.team}: {lv[1]}</li> : null}
+                  {f.group ? <li>Shared with the AD group {f.group}: {lv[1]}</li> : null}
                   <li>Its progress in Running tasks</li>
                 </ol>
               )}

@@ -8,7 +8,9 @@ Who runs it (10:11: "when someone can asks with his specific account a database 
 for another person so then the workflow will be to add the request user in ndb and share elements with him"):
 - the person who asks, with their own NDB login, typed at Run and never kept: NDB records them as the owner;
 - someone for another person: the NDB account of IT Factory (the one that reads, Super Admin), then the database is shared with that person
-  and their team, in NDB, at the level of its tag.
+  in NDB, at the level of its tag.
+And with an Active Directory group, in NDB, at the second level of its tag (21 December, 23:04): who manages Databases picks any group of AD,
+anyone else one of the AD groups they are in.
 
 Before anything is sent, the passwords are made and saved: in the vault for admins, and in the owner's My secrets. Each step is shown first
 (Check before running) and kept in a task, as IT operations does.
@@ -30,12 +32,13 @@ from .tables import Account, AccountPassword, Element, PersonalSecret, new_id, n
 ENGINE = "postgres_database"
 KEY = "dbmade"  # the databases IT Factory asked NDB for: {id: {...}}
 TAGS = ("Lab", "Staging", "Production")
-SHARE = {"Lab": ("FULL", "FULL"), "Staging": ("FULL", "VIEW"), "Production": ("VIEW", "VIEW")}  # the owner, their team (13:20, proposed)
+SHARE = {"Lab": ("FULL", "FULL"), "Staging": ("FULL", "VIEW"), "Production": ("VIEW", "VIEW")}  # the owner, an AD group (13:20, proposed)
 KEPT = {"Lab": 0, "Staging": 7, "Production": 7}  # days the backups of a deleted database stay (13:22, 13:24)
 INLINE = False  # tests: run in the request instead of a thread
 WAIT, EVERY = 3 * 3600, 15  # an operation of NDB is followed 3 hours at most, every 15 seconds
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,62}")
-STEPS = ("Passwords made and saved", "NDB creates the database", "Its progress", "Tags", "The owner in NDB", "Shared with the owner", "Shared with the team")
+GROUPS = "/groups"  # the groups of NDB: the address is to confirm on Jerem's NDB 2.12
+STEPS = ("Passwords made and saved", "NDB creates the database", "Its progress", "Tags", "The owner in NDB", "Shared with the owner", "Shared with the AD group")
 
 
 # ---------- calls to NDB
@@ -214,8 +217,8 @@ def check(s, c, f: dict) -> dict:
              {"what": STEPS[3], "how": f"Owner: {owner} · Environment: {f.get('tag', '')} · PATCH /era/v0.9/databases/…"}]
     if not own:
         steps += [{"what": STEPS[4], "how": f"{owner}: found in NDB, else said"}, {"what": STEPS[5], "how": f"{lv[0]} · POST /era/v0.9/policy/access"}]
-    if f.get("team"):
-        steps.append({"what": STEPS[6], "how": f"{f['team']}: {lv[1]}" + ("" if f.get("teamGroup") else ", once the groups of NDB are read (to confirm)")})
+    if f.get("group"):
+        steps.append({"what": STEPS[6], "how": f"{f['group']}: {lv[1]}, found in NDB by its name"})
     return {"steps": steps, "problems": problems, "own": own, "owner": owner}
 
 
@@ -230,7 +233,7 @@ def start(s, c, f: dict, login: str = "", password_: str = "") -> str:
         raise Stop(400, "Type your NDB user name and password: NDB then records you as the owner.")
     did = new_id()
     made = get_setting(s, KEY, {})
-    made[did] = {"ndb": f["ndb"], "name": f["name"], "tag": f["tag"], "owner": plan["owner"], "by": c.me, "team": f.get("team", ""), "ha": bool(f.get("ha")),
+    made[did] = {"ndb": f["ndb"], "name": f["name"], "tag": f["tag"], "owner": plan["owner"], "by": c.me, "group": f.get("group", ""), "ha": bool(f.get("ha")),
                  "state": "asked", "at": now().isoformat(timespec="seconds"), "form": {k: v for k, v in f.items() if k not in ("password",)}}
     put_setting(s, KEY, made)
     tid = tasks.begin(s, "ndb-make", did, f"New database {f['name']}", by=c.me, steps=len(plan["steps"]), see="admin")
@@ -285,6 +288,21 @@ def _user(s, cfg: dict, who: str) -> str:
         if str(u.get("username", "")).split("@")[0].lower() == short:
             return str(u.get("id"))
     return ""
+
+
+def _short(name: str) -> str:
+    """LAB, then a backslash, then Network; Network@lab.example and CN=Network,OU=… are all Network."""
+    n = str(name or "").strip()
+    if n.upper().startswith("CN="):
+        n = n[3:].split(",")[0]
+    return n.split("\\")[-1].split("@")[0].lower()
+
+
+def _group(s, cfg: dict, names: list[str]) -> str:
+    """The id in NDB of the first of these AD groups that NDB knows, or ''."""
+    want = [_short(n) for n in names]
+    found = {_short(g.get("name") or g.get("groupName") or ""): str(g.get("id")) for g in _rows(ask(s, cfg, "GET", GROUPS))}
+    return next((found[w] for w in want if w in found), "")
 
 
 def _share(s, cfg: dict, entity: str, level: str, user: str = "", group: str = "", why: str = "") -> str:
@@ -352,13 +370,17 @@ def run(task_id: str, did: str, auth) -> None:
                 work.step(STEPS[4], 5, len(STEPS))
                 uid = _user(s, cfg, x["owner"])
                 if not uid:
-                    raise Refused(f"{x['owner']} is not a user of NDB: add them in NDB (from the directory), then Write it again shares it with them.")
+                    raise Refused(f"{x['owner']} is not a user of NDB: the database is made but not shared with them. Add them in NDB (from the directory), then share it there.")
                 work.step(STEPS[5], 6, len(STEPS))
                 shared[x["owner"]] = _share(s, cfg, entity, lv[0], user=uid, why=f"IT Factory, for {x['owner']}")
-            if x.get("team") and entity:
+            if x.get("group") and entity:  # the database stays made when NDB cannot share it with the group
                 work.step(STEPS[6], 7, len(STEPS))
-                shared[x["team"]] = (_share(s, cfg, entity, lv[1], group=f["teamGroup"], why=f"IT Factory, the team of {x['owner']}") if f.get("teamGroup")
-                                     else "not yet: the groups of NDB are to confirm")
+                try:
+                    gid = _group(s, cfg, [x["group"]])
+                    shared[x["group"]] = (_share(s, cfg, entity, lv[1], group=gid, why=f"IT Factory, for {x['owner']}") if gid
+                                          else f"not shared: add the AD group {x['group']} in NDB")
+                except Refused as why:
+                    shared[x["group"]] = f"not shared: {why}"
             x |= {"state": "made", "shared": shared, "done": now().isoformat(timespec="seconds")}
             put_setting(s, KEY, {**get_setting(s, KEY, {}), did: x})
             record(s, x["by"], "", "Database made", x["name"], f"{x['tag']}, owner {x['owner']}" + (f", shared: {', '.join(f'{k} {v}' for k, v in shared.items())}" if shared else ""))

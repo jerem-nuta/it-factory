@@ -3,8 +3,8 @@
 import json
 
 import pytest
-from conftest import DIR, audit
-from itfactory import crypto, db, ndbmake, tasks
+from conftest import audit
+from itfactory import crypto, db, directory, ndbmake, tasks
 from itfactory.tables import Element, PersonalSecret
 
 PROFILES = [
@@ -24,6 +24,7 @@ class Ndb:
     def __init__(self):
         self.calls, self.op, self.users = [], {"status": "5", "percentageComplete": "100"}, [{"id": "u-carol", "username": "carol"}, {"id": "u-bob", "username": "bob@lab.test"}]
         self.tags, self.super_groups = [{"id": "t-env", "name": "Environment", "entityType": "DATABASE"}], {"g-admins"}
+        self.groups = [{"id": "g-app", "name": "LAB\\App-Owners-AD"}, {"id": "g-admins", "name": "Domain Admins@lab.test"}]
 
     def __call__(self, c, base, method, path, auth, body=None):
         self.calls.append((method, path, body, getattr(auth, "_auth_header", "")))
@@ -47,6 +48,8 @@ class Ndb:
             return 200, {}
         if (method, p) == ("GET", "/users"):
             return 200, self.users
+        if (method, p) == ("GET", "/groups"):
+            return 200, self.groups
         if (method, p) == ("POST", "/policy/access"):
             if body.get("groupId") in self.super_groups:
                 return 500, {"message": "Cannot create access policy for super admin group"}
@@ -54,8 +57,13 @@ class Ndb:
         return 404, {"message": "Not Found"}
 
 
+AD = ["App-Owners-AD", "Domain Admins", "Network", "VMware-IT"]
+
+
 @pytest.fixture
 def ndb(admin, monkeypatch):
+    monkeypatch.setattr(directory, "find_groups", lambda d, q="", limit=20: [{"n": n, "ou": "Groups"} for n in AD if q.lower() in n.lower()][:limit])
+    monkeypatch.setattr(directory, "group_named", lambda d, name: next((n for n in AD if n.lower() == name.strip().lower()), ""))
     fake = Ndb()
     monkeypatch.setattr(ndbmake, "call", fake)
     monkeypatch.setattr(ndbmake, "INLINE", True)
@@ -116,9 +124,10 @@ def test_high_availability_for_another_person_is_shared_with_them(ndb, admin):
     fake, nid = ndb
     nodes = [{"vm": "orders-ha-1", "cluster": "nx-a", "role": "Primary"}, {"vm": "orders-ha-2", "cluster": "nx-b", "role": "Secondary"},
              {"vm": "orders-ha-3", "cluster": "nx-a", "role": "Secondary"}]
-    f = form(nid, ha=True, name="orders-ha", nodes=nodes, **{"for": "carol@lab.test"}, team="App-Owners", teamGroup="g-app", more={"collate": "C", "ctype": "fr_FR.utf8"})
+    f = form(nid, ha=True, name="orders-ha", nodes=nodes, **{"for": "carol@lab.test"}, group="app-owners-ad", more={"collate": "C", "ctype": "fr_FR.utf8"})
     plan = admin.post("/api/databases/check", json={"form": f}).json()
-    assert not plan["own"] and [s["what"] for s in plan["steps"]][-3:] == ["The owner in NDB", "Shared with the owner", "Shared with the team"]
+    assert not plan["own"] and [s["what"] for s in plan["steps"]][-3:] == ["The owner in NDB", "Shared with the owner", "Shared with the AD group"]
+    assert plan["steps"][-1] == {"what": "Shared with the AD group", "how": "App-Owners-AD: VIEW, found in NDB by its name"}  # as AD writes it
     assert admin.post("/api/databases", json={"form": f}).status_code == 200
     _m, _p, body, header = next(c for c in fake.calls if c[1] == "/era/v0.9/databases/provision")
     assert header == "Basic " + __import__("base64").b64encode(b"svc-itf-ndb:Ndb-Passw0rd-1").decode()  # the NDB account of IT Factory
@@ -132,9 +141,9 @@ def test_high_availability_for_another_person_is_shared_with_them(ndb, admin):
     assert (args["lc_collate"], args["lc_ctype"], args["enable_synchronous_mode"], args["provision_virtual_ip"]) == ("C", "fr_FR.utf8", True, True)
     shares = [c[2] for c in fake.calls if c[1] == "/era/v0.9/policy/access"]
     assert shares == [{"entityType": "DATABASE", "entityId": "db-1", "userId": "u-carol", "groupId": None, "accessLevel": "FULL", "description": "IT Factory, for carol@lab.test"},
-                      {"entityType": "DATABASE", "entityId": "db-1", "userId": None, "groupId": "g-app", "accessLevel": "VIEW", "description": "IT Factory, the team of carol@lab.test"}]
+                      {"entityType": "DATABASE", "entityId": "db-1", "userId": None, "groupId": "g-app", "accessLevel": "VIEW", "description": "IT Factory, for carol@lab.test"}]
     row = admin.get("/api/databases/made").json()["rows"][0]
-    assert (row["state"], row["shared"]) == ("made", {"carol@lab.test": "FULL", "App-Owners": "VIEW"})
+    assert (row["state"], row["shared"]) == ("made", {"carol@lab.test": "FULL", "App-Owners-AD": "VIEW"})
 
 
 def test_what_ndb_refuses_is_said_and_kept(ndb, admin, carol):
@@ -152,10 +161,10 @@ def test_what_ndb_refuses_is_said_and_kept(ndb, admin, carol):
     row = next(r for r in admin.get("/api/databases/made").json()["rows"] if r["name"] == "for-dan")
     assert row["state"] == "failed" and "dan is not a user of NDB" in row["why"]
     # a Super Admin group sees everything already
-    fake.super_groups = {"g-app"}
-    assert admin.post("/api/databases", json={"form": form(nid, name="for-carol", **{"for": "carol@lab.test"}, team="Admins", teamGroup="g-app")}).status_code == 200
+    assert admin.post("/api/databases/check", json={"form": form(nid, group="Nobody-Here")}).json()["error"] == "Active Directory has no group Nobody-Here."
+    assert admin.post("/api/databases", json={"form": form(nid, name="for-carol", **{"for": "carol@lab.test"}, group="Domain Admins")}).status_code == 200
     row = next(r for r in admin.get("/api/databases/made").json()["rows"] if r["name"] == "for-carol")
-    assert row["state"] == "made" and row["shared"]["Admins"] == "sees everything already (Super Admin)"
+    assert row["state"] == "made" and row["shared"]["Domain Admins"] == "sees everything already (Super Admin)"
 
 
 def test_production_is_made_by_an_admin_and_the_form_is_checked(ndb, carol, user):
@@ -168,22 +177,24 @@ def test_production_is_made_by_an_admin_and_the_form_is_checked(ndb, carol, user
     assert json.dumps(ndbmake.SHARE) == '{"Lab": ["FULL", "FULL"], "Staging": ["FULL", "VIEW"], "Production": ["VIEW", "VIEW"]}'
 
 
-def test_an_ssh_key_of_my_secrets_is_used_and_the_team_waits_for_the_groups_of_ndb(ndb, admin, carol):
+def test_an_ssh_key_of_my_secrets_is_used_and_an_ad_group_not_in_ndb_is_said(ndb, admin, carol):
     fake, nid = ndb
-    assert admin.post("/api/teams", json={"name": "App-Owners", "groups": [f"{DIR}|Network"]}).status_code == 200
+    assert carol.get("/api/databases/groups", params={"q": "net"}).json() == {"groups": [{"n": "Network", "ou": ""}], "all": False}  # her own groups only
+    assert carol.get("/api/databases/groups", params={"q": "vm"}).json()["groups"] == []
+    assert [g["n"] for g in admin.get("/api/databases/groups", params={"q": "o"}).json()["groups"]] == ["App-Owners-AD", "Domain Admins", "Network"]  # any group of AD
+    assert carol.post("/api/databases/check", json={"form": form(nid, group="VMware-IT")}).status_code == 403
     key = carol.post("/api/secrets", json={"name": "carol-laptop", "kind": "ed25519"})
     assert key.status_code == 200, key.text
     got = carol.get("/api/databases/ndbs").json()
     mine = next(k for k in got["keys"] if k["name"] == "carol-laptop")
-    assert got["teams"] == ["App-Owners"] and got["boss"] is False
-    f = form(nid, name="keyed", sshKey=mine["id"], team="App-Owners")
-    assert carol.post("/api/databases/check", json={"form": f}).json()["steps"][-1] == {"what": "Shared with the team",
-                                                                                      "how": "App-Owners: VIEW, once the groups of NDB are read (to confirm)"}
+    assert got["boss"] is False
+    f = form(nid, name="keyed", sshKey=mine["id"], group="network")
+    assert carol.post("/api/databases/check", json={"form": f}).json()["steps"][-1] == {"what": "Shared with the AD group",
+                                                                                      "how": "Network: VIEW, found in NDB by its name"}
     assert carol.post("/api/databases", json={"form": f, "login": "carol", "password": "x"}).status_code == 200
     body = next(c[2] for c in fake.calls if c[1] == "/era/v0.9/databases/provision")
     with db.session() as s:
         assert body["sshPublicKey"] == s.get(PersonalSecret, mine["id"]).public
         assert s.query(PersonalSecret).filter(PersonalSecret.name == "keyed SSH key").count() == 0
     row = carol.get("/api/databases/made").json()["rows"][0]
-    assert row["shared"] == {"App-Owners": "not yet: the groups of NDB are to confirm"}
-    assert carol.post("/api/databases/check", json={"form": form(nid, team="Other-Team")}).json()["steps"][-1]["what"] == "Tags"  # not her team
+    assert row["state"] == "made" and row["shared"] == {"Network": "not shared: add the AD group Network in NDB"}
