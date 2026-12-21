@@ -21,7 +21,9 @@ def lines(admin, group, **levels):
 
 
 def test_nothing_changes_until_an_admin_says_so(admin, user):
-    assert set(mine(user).values()) == {"sees"} and set(mine(admin).values()) == {"manages"}
+    new = {"kubernetes", "objects", "files", "ai"}  # 2.6e: new menus start hidden
+    assert {k: v for k, v in mine(user).items() if k not in new} == dict.fromkeys(set(mine(user)) - new, "sees") and set(mine(admin).values()) == {"manages"}
+    assert {mine(user)[k] for k in new} == {"hidden"}
     assert user.get("/api/dr").status_code == 200 and user.get("/api/backups").status_code == 200
     groups = admin.state()["menus"]["groups"]
     assert [g["name"] for g in groups] == ["Users"] and admin.state()["menus"]["admins"] == ["Admins"]  # Admins see everything: no line
@@ -80,7 +82,7 @@ def test_security_managed_is_the_security_right(admin, user):
 def test_someone_asks_for_a_menu(admin, user):
     lines(admin, "Users", recovery="hidden")
     assert user.post("/api/menus/ask", json={"menu": "network", "why": "x"}).status_code == 409  # seen already
-    assert user.post("/api/menus/ask", json={"menu": "databases", "why": "x"}).status_code == 400  # comes with 2.6e
+    assert user.post("/api/menus/ask", json={"menu": "databases", "why": "x"}).status_code == 409  # 2.6e: there, and seen already
     assert user.post("/api/menus/ask", json={"menu": "recovery", "why": "line\nbreak"}).status_code == 400
     assert user.post("/api/menus/ask", json={"menu": "recovery", "why": "I own the plan rp-web"}).status_code == 200
     assert user.post("/api/menus/ask", json={"menu": "recovery", "why": "again"}).status_code == 200  # once only

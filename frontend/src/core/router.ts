@@ -41,6 +41,13 @@ export const TITLES: Record<string, string> = {
   Security: 'Security',
   Menus: 'Menus and groups', // 2.6d
   Hidden: 'Not shown to you',
+  Applications: 'Applications', // 2.6e
+  Databases: 'Databases',
+  Kubernetes: 'Kubernetes',
+  ObjectStores: 'Object storage',
+  FileServers: 'Files',
+  AiServices: 'AI',
+  BizApps: 'Business applications',
   RedTeam: 'Red team',
   RedButton: 'Red button',
   Operations: 'IT operations',

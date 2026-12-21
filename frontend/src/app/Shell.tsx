@@ -49,6 +49,8 @@ const USER: Entry[] = [
   { page: 'Projects', label: 'Projects', icon: 'projects' },
   { page: 'Bookings', label: 'Cluster booking', icon: 'cluster-booking' },
   { page: 'Demands', label: 'IT demands', icon: 'clipboard', count: ['demBadge', 'to answer'] },
+  // 2.6e (Jerem, 21 December 2026, 18:32 and 19:45): Applications, each entry shown by the groups of the person (Menus and groups)
+  { page: 'Applications', label: 'Applications', icon: 'box' },
   { page: 'Environments', label: 'Environments', icon: 'server' },
   { page: 'DepMap', label: 'Dependency map', icon: 'infrastructure' },
   { page: 'Security', label: 'Security', icon: 'security' },
@@ -161,12 +163,43 @@ const Folded = ({ at, g }: { at: string; g: Group }) => {
   );
 };
 
+// 2.6e: the group Applications of the user menu: always open, its title opens the page that lists them
+const Opened = ({ at, g }: { at: string; g: Group }) => (
+  <div className="grp">
+    <a href="#Applications" aria-current={at === 'Applications' ? 'page' : undefined} className="side-item">
+      <Icon name={g.icon} />
+      {g.group}
+    </a>
+    <div className="side-entries">
+      {g.entries.map(([page, label]) => (
+        <a key={page} href={'#' + page} aria-current={at === page ? 'page' : undefined} className="side-entry">
+          {label}
+        </a>
+      ))}
+    </div>
+  </div>
+);
+
 // 2.6d: an admin sees all of Administration; someone whose group manages a menu, that menu's part only
 const adminMenu = (v: ShellVals): (Entry | Group)[] =>
   v.isAdmin ? ADMIN : ADMIN.map((x) => ('group' in x ? { ...x, entries: x.entries.filter(([p]) => managesPage(p)) } : x)).filter((x) => ('group' in x ? x.entries.length > 0 : managesPage(x.page)));
 // 2.6d: the menus given to this person's groups; the Red button first for the red team
 const RED_BUTTON: Entry = { page: 'RedButton', label: 'Red button', icon: 'warning' };
-const userMenu = (v: ShellVals): Entry[] => [...(v.redMember ? [RED_BUTTON] : []), ...USER.filter((x) => seesPage(x.page))];
+export const APPS: [page: string, label: string][] = [
+  ['Databases', 'Databases'],
+  ['Kubernetes', 'Kubernetes'],
+  ['ObjectStores', 'Object storage'],
+  ['FileServers', 'Files'],
+  ['AiServices', 'AI'],
+  ['BizApps', 'Business applications'],
+];
+export const myApps = () => APPS.filter(([p]) => seesPage(p));
+const userMenu = (v: ShellVals): (Entry | Group)[] => [
+  ...(v.redMember ? [RED_BUTTON] : []),
+  ...USER.flatMap((x): (Entry | Group)[] =>
+    x.page === 'Applications' ? (myApps().length ? [{ group: 'Applications', icon: 'box' as IconName, entries: myApps() }] : []) : seesPage(x.page) ? [x] : [],
+  ),
+];
 
 const Menu = ({ v, at, menu }: { v: ShellVals; at: string; menu: Area }) =>
   menu === 'admin' ? (
@@ -175,9 +208,7 @@ const Menu = ({ v, at, menu }: { v: ShellVals; at: string; menu: Area }) =>
     </nav>
   ) : (
     <nav aria-label={menu === 'maint' ? 'Maintenance' : 'Main'} className="col gap-4">
-      {(menu === 'maint' ? MAINT : userMenu(v)).map((x) => (
-        <Item key={x.page} v={v} at={at} e={x} />
-      ))}
+      {(menu === 'maint' ? MAINT : userMenu(v)).map((x) => ('group' in x ? <Opened key={x.group} at={at} g={x} /> : <Item key={x.page} v={v} at={at} e={x} />))}
     </nav>
   );
 

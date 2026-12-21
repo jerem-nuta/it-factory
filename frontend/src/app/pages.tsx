@@ -10,6 +10,13 @@ const FILES = {
   Security: () => import('../pages/Security').then((m) => m.Security),
   Menus: () => import('../pages/Menus').then((m) => m.Menus), // 2.6d
   Hidden: () => import('../pages/Hidden').then((m) => m.Hidden),
+  Applications: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
+  Databases: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
+  Kubernetes: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
+  ObjectStores: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
+  FileServers: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
+  AiServices: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
+  BizApps: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   RedTeam: () => import('../pages/RedTeam').then((m) => m.RedTeam),
   RedButton: () => import('../pages/RedButton').then((m) => m.RedButton),
   Operations: () => import('../pages/Operations').then((m) => m.Operations),

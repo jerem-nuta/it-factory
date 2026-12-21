@@ -13,7 +13,12 @@ export const MENU_PAGES: Record<string, string[]> = {
   booking: ['Bookings'],
   secrets: ['MySecrets'],
   clouds: ['MyClouds'],
-  databases: [],
+  databases: ['Databases'], // 2.6e, Applications
+  kubernetes: ['Kubernetes'],
+  objects: ['ObjectStores'],
+  files: ['FileServers'],
+  ai: ['AiServices'],
+  apps: ['BizApps'],
 };
 export const MENU_ADMIN: Record<string, string[]> = {
   map: ['Places'],

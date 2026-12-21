@@ -34,6 +34,8 @@ class Menu:
     manage: bool = False  # Manages gives something more than Sees it
     later: str = ""  # a menu that comes with a later version
     note: str = field(default="", compare=False)
+    start: str = "sees"  # 2.6e: a group with no line for it; a new menu starts hidden, so that the update shows nobody something new
+    group: str = ""  # 2.6e: Applications, in the menu
 
 
 MENUS: dict[str, Menu] = {
@@ -51,7 +53,14 @@ MENUS: dict[str, Menu] = {
                     manage=True),
     "secrets": Menu("My secrets", ("MySecrets",), ("/secrets",), note="What is inside stays, for its owner"),
     "clouds": Menu("My clouds", ("MyClouds",), ("/my-clouds",), ("Clouds",), ("/clouds",), manage=True),
-    "databases": Menu("Databases", (), manage=True, later="2.6e"),
+    # 2.6e (Jerem, 21 December 2026, 18:32 and 19:45: "an entry with applications ndb, nkp and others catégories mask or not based on the
+    # profile"; "Yes objects files, any new addons, nai"): the group Applications. A new service is a line here, hidden until it is given.
+    "databases": Menu("Databases", ("Databases",), ("/apps/databases",), manage=True, group="Applications"),
+    "kubernetes": Menu("Kubernetes", ("Kubernetes",), ("/apps/kubernetes",), start="hidden", group="Applications"),
+    "objects": Menu("Object storage", ("ObjectStores",), ("/apps/objects",), start="hidden", group="Applications"),
+    "files": Menu("Files", ("FileServers",), ("/apps/files",), start="hidden", group="Applications"),
+    "ai": Menu("AI", ("AiServices",), ("/apps/ai",), start="hidden", group="Applications"),
+    "apps": Menu("Business applications", ("BizApps",), ("/apps/business",), group="Applications"),
 }
 SHARED = {"/vms": ("network", "map")}  # the page of a VM opens from the map and from Network: hidden only when both are
 
@@ -78,12 +87,12 @@ def of_groups(s, dir_id: str, groups: list[str]) -> dict[str, str]:
     for n in sorted(with_right):
         line = lines.get(_group_key(dir_id, n))
         counted = True
-        for k in MENUS:
-            lv = (line or {}).get(k, SEES)
+        for k, m in MENUS.items():
+            lv = (line or {}).get(k, m.start)
             if LEVELS.index(lv) > LEVELS.index(out[k]):
                 out[k] = lv
-    if not counted:  # in a team, or the maintenance group alone: as before 2.6d
-        out = dict.fromkeys(MENUS, SEES)
+    if not counted:  # in a team, or the maintenance group alone: as before 2.6d (2.6e: the new menus stay hidden)
+        out = {k: m.start for k, m in MENUS.items()}
     return out
 
 
@@ -177,11 +186,11 @@ def view(c: Ctx) -> dict:
         dirs = {d.id: d.name for d in c.s.scalars(select(Directory))}
         st = saved(c.s)
         out |= {"groups": [{"key": _group_key(r.dir_id, r.name), "name": r.name, "dir": dirs.get(r.dir_id, ""), "right": r.right,
-                            "line": {k: st["groups"].get(_group_key(r.dir_id, r.name), {}).get(k, SEES) for k in MENUS},
+                            "line": {k: st["groups"].get(_group_key(r.dir_id, r.name), {}).get(k, m.start) for k, m in MENUS.items()},
                             "saved": _group_key(r.dir_id, r.name) in st["groups"]}
                            for r in c.s.scalars(select(GroupRight).order_by(GroupRight.right, GroupRight.name)) if r.right != "Admin"],
                 "admins": [r.name for r in c.s.scalars(select(GroupRight).where(GroupRight.right == "Admin").order_by(GroupRight.name))],
-                "menus": [{"key": k, "label": m.label, "manage": m.manage, "later": m.later, "note": m.note} for k, m in MENUS.items()],
+                "menus": [{"key": k, "label": m.label, "manage": m.manage, "later": m.later, "note": m.note, "group": m.group} for k, m in MENUS.items()],
                 "asks": [a for a in st.get("asks", []) if a.get("open", True)][-50:]}
     else:
         out["asked"] = [{"menu": a["menu"], "at": a["at"], "open": a.get("open", True), "said": a.get("said", "")}
@@ -190,7 +199,7 @@ def view(c: Ctx) -> dict:
 
 
 def change(c: Ctx, lines: dict[str, dict[str, str]]) -> list[str]:
-    """Save the lines of Menus and groups (admins). Gives what changed, for Activity. A line equal to Sees it everywhere is dropped."""
+    """Save the lines of Menus and groups (admins). Gives what changed, for Activity. A line equal to what each menu has by itself is dropped."""
     from sqlalchemy import select
 
     from .tables import GroupRight
@@ -202,10 +211,10 @@ def change(c: Ctx, lines: dict[str, dict[str, str]]) -> list[str]:
             continue
         old = groups.get(g, {})
         new = {k: (lv if lv in LEVELS and (lv != MANAGES or MENUS[k].manage) else SEES) for k, lv in line.items() if k in MENUS}
-        diff = [f"{MENUS[k].label} {_word(old.get(k, SEES))} → {_word(v)}" for k, v in new.items() if old.get(k, SEES) != v]
+        diff = [f"{MENUS[k].label} {_word(old.get(k, MENUS[k].start))} → {_word(v)}" for k, v in new.items() if old.get(k, MENUS[k].start) != v]
         if diff:
             said.append(f"{known[g]}: " + ", ".join(diff))
-        merged = {k: v for k, v in {**old, **new}.items() if v != SEES}
+        merged = {k: v for k, v in {**old, **new}.items() if k in MENUS and v != MENUS[k].start}  # 2.6e: what each menu has by itself is not kept
         if merged:
             groups[g] = merged
         else:
