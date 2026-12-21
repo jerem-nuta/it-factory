@@ -170,7 +170,7 @@ export class CompAdmin extends Base<CompAdminState> {
           open={this.state.open}
           setOpen={(v: any) => (this.setState as any)({ open: v })}
           text={viewText}
-          act={treeActs(RED_T)}
+          act={{ ...treeActs(RED_T), edit: editOf }}
           foot={
             <div>
               <button type="button" onClick={() => (this.setState as any)({ arrange: true })} style={ARRANGE_BTN}>
@@ -1015,7 +1015,12 @@ function View(v: Vals) {
                   {v.rows?.map((r: any, i: number) => (
                     <tr key={i}>
                       <th scope="row" style={{ padding: `4px 12px 4px ${r?.pad ?? ''}`, fontWeight: '400', borderBottom: '1px solid #ecd9d7' }}>
-                        <a onClick={r?.open} href={r?.href} className="row middle gap-12 ink" style={{ minHeight: '60px', borderRadius: '12px', textDecoration: 'none' }}>
+                        <a
+                          onClick={r?.canEdit ? r?.edit : r?.open}
+                          href={r?.canEdit ? r?.editHref : r?.href}
+                          className="row middle gap-12 ink"
+                          style={{ minHeight: '60px', borderRadius: '12px', textDecoration: 'none' }}
+                        >
                           <span className="fixed-size row middle centered accent" style={{ width: '42px', height: '42px', borderRadius: '12px', background: '#fde8e6' }}>
                             {r?.icon}
                           </span>

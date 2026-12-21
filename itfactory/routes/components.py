@@ -206,6 +206,9 @@ def _fill(c: Ctx, x: Element, body: ComponentIn) -> None:
             if x.id in n.els:
                 raise Stop(409, f"People manage the subnet {n.name}, which uses this component. Remove it from that subnet first.")
     x.name, x.kind, x.descr = name, body.kind.strip() or "Other", body.desc.strip()
+    from .. import bypc
+
+    bypc.typed(x, body.env if body.env in config.ENVIRONMENTS else "")  # 2.6c: an environment typed on a cluster stays
     x.env = body.env if body.env in config.ENVIRONMENTS else ""
     x.fqdns, x.ips = list(dict.fromkeys(fqdns)), list(dict.fromkeys(ips))
     x.roles = {ip: role for ip, role in (x.roles or {}).items() if ip in x.ips}  # what each address is for (New cluster): kept while the address stays
@@ -434,6 +437,10 @@ def change_component(component_id: str, body: ComponentIn, c: Ctx = Depends(admi
     linked = _link(c, x, body)  # writes what it needs and what needs it
     sw = follow_switches(c, x.part) + follow_switches(c, x.id)
     c.audit("Component changed", x.name, linked + _words(c, x) + (" Switches: " + ", ".join(sw) + "." if sw else "") + env_row(c, x, body))
+    from .. import bypc
+
+    if env := bypc.give_env(c.s, x):  # 2.6c: a Prism Central gives its environment to its clusters at once
+        c.audit("Environment given", x.name, f"{x.env or 'none'} to {', '.join(env)}")
     return c.done(id=x.id)
 
 

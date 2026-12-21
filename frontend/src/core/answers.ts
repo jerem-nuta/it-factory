@@ -6060,6 +6060,9 @@ export interface Answers {
   'POST /api/first-start/environments': FirstStartEnvironmentsDone;
   'POST /api/first-start/prism': FirstStartPrismDone;
   'POST /api/first-start/vcenter': FirstStartPrismDone;
+  'POST /api/first-start/ndb': FirstStartPrismDone;
+  'POST /api/first-start/central': FirstStartPrismDone;
+  'POST /api/first-start/security': FirstStartPrismDone;
   'PUT /api/flows-settings': Addons;
   'POST /api/forms': AccountsDone;
   'DELETE /api/forms/{}': AccountsGone;
@@ -6997,6 +7000,12 @@ export interface ToPlaceIn {
   password: string;
   add?: boolean;
 }
+export interface ToPartIn {
+  fqdn: string;
+  ip?: string;
+  env?: string;
+  on?: string;
+}
 export interface ToFormsFormIn {
   name: string;
   model: string;
@@ -7497,6 +7506,9 @@ export interface Takes {
   'PUT /api/first-start': ToFirstStartIn;
   'POST /api/first-start/prism': ToPlaceIn;
   'POST /api/first-start/vcenter': ToPlaceIn;
+  'POST /api/first-start/ndb': ToPlaceIn;
+  'POST /api/first-start/central': ToPartIn;
+  'POST /api/first-start/security': ToPartIn;
   'PUT /api/flows-settings': ToFlowsIn;
   'POST /api/forms': ToFormsFormIn;
   'PUT /api/forms/{}': ToFormsFormIn;

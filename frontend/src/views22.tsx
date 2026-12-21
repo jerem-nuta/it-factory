@@ -1414,16 +1414,13 @@ export function VmPage({ cl, id, close, back, backLabel, load, go }: { cl: any; 
       onClose={close}
       label={'VM ' + v.n}
     >
-      {(v.cats || []).length || (v.ost || []).length ? (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {(v.ost || []).map((x: any) => chip(x, false, 'System, as ' + (v.osby === 'declared' ? 'declared in vCenter' : v.osby + ' says') + ': ' + v.os))}
-          {/* 2.5d: given by the reading */}
-          {/* 2.5d: given by the reading */}
-          {(v.cats || []).map((x: any) => chip(x, false, x))}
-        </div>
-      ) : (
-        hint('No category.')
-      )}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {chip('VM', false, 'Given to every VM')}
+        {/* 2.6c: the category VM, given to every VM */}
+        {(v.ost || []).map((x: any) => chip(x, false, 'System, as ' + (v.osby === 'declared' ? 'declared in vCenter' : v.osby + ' says') + ': ' + v.os))}
+        {/* 2.5d: given by the reading */}
+        {(v.cats || []).map((x: any) => chip(x, false, x))}
+      </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
         {chip(d.pc ? 'Prism Central ' + d.pc.name : 'No Prism Central')}
         <span aria-hidden>›</span>

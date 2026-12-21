@@ -28,14 +28,14 @@ ICONS = ("net", "shield", "cube", "hub", "globe", "group", "db", "disk", "server
 TYPE_MAINS = ["Network", "Compute", "Clusters", "Management", "Services", "Databases", "Storage", "Power"]  # Power (a UPS, a PDU): 2.5a, for the start order
 TYPE_MAIN = {"Network": "Network", "Switch": "Network", "Firewall": "Network", "Node": "Compute", "CVM": "Compute", "Nodes": "Compute", "Server": "Compute",
              "AHV cluster": "Clusters", "VMware cluster": "Clusters", "Proxmox cluster": "Clusters", "Kubernetes": "Clusters", "Prism Central": "Management",
-             "Nutanix Central": "Management", "vCenter": "Management", "NSX Manager": "Management", "DNS service": "Services", "Directory": "Services",
+             "Nutanix Central": "Management", "Security Central": "Management", "vCenter": "Management", "NSX Manager": "Management", "DNS service": "Services", "Directory": "Services",
              "Database service": "Services", "Application": "Services",
              "Oracle database": "Databases", "Oracle RAC": "Databases", "SQL Server": "Databases", "PostgreSQL": "Databases", "MySQL": "Databases", "MariaDB": "Databases",
              "MongoDB": "Databases", "Database": "Databases",  # 2.5e: what NDB deploys
              "Storage": "Storage", "Object storage": "Storage", "Backup": "Storage", "Power": "Power"}
 TYPES = [*TYPE_MAIN, OTHER]
-# the types that came with 2.5e: a list that an admin saved before has not heard of them (_newer)
-NEW_25E = ["NSX Manager", "Oracle database", "Oracle RAC", "SQL Server", "PostgreSQL", "MySQL", "MariaDB", "MongoDB", "Database"]
+# the types that came with 2.5e, and Flow Security Central with 2.6c: a list that an admin saved before has not heard of them (_newer)
+NEW_25E = ["NSX Manager", "Oracle database", "Oracle RAC", "SQL Server", "PostgreSQL", "MySQL", "MariaDB", "MongoDB", "Database", "Security Central"]
 USUAL_CATS = {"Directory": "Infrastructure", "DNS": "Infrastructure", "Network": "Infrastructure", "Databases": "Data", "Storage": "Data", "Backup": "Data",
               "Web apps": "Applications", "Virtualization": "Platforms", "Monitoring": "Operations", "Remote access": "Operations"}
 WHAT = {"cat": ("category", "Category"), "type": ("type", "Type")}
@@ -92,7 +92,8 @@ def _newer(L: dict) -> dict:
     there, mains, mp = {t.lower() for t in L["items"]}, list(L["mains"]), dict(L["map"])
     add = [t for t in fresh if t.lower() not in there]
     for t in add:
-        main = (mp.get("vCenter") if t == "NSX Manager" else "") or TYPE_MAIN[t]  # beside the vCenter, under the name an admin gave
+        # beside the vCenter, or the Prism Central (2.6c), under the name an admin gave
+        main = (mp.get("vCenter") if t == "NSX Manager" else mp.get("Prism Central") if t == "Security Central" else "") or TYPE_MAIN[t]
         mp[t] = _find(mains, main) or main
         if mp[t] not in mains:
             mains.append(mp[t])

@@ -43,23 +43,23 @@ def test_each_type_gets_its_categories(admin, user):
     cluster(admin, "nx", "AHV cluster", "nutanix")
     cluster(admin, "esx-nx", "Nutanix ESXi cluster", "nutanix-esxi")
     cluster(admin, "vmw", "VMware cluster", "vmware", node="ESXi host", cvm=False)
-    assert tags_of(admin, "pc01", "vcenter", "esx-alone", "web01", "ndb01") == [["Nutanix"], ["VMware"], ["ESXi"], [], ["Nutanix"]]
-    assert tags_of(admin, "nx", "nx-1", "nx-2-cvm") == [["Nutanix", "AHV"]] * 3
-    assert tags_of(admin, "esx-nx", "esx-nx-2", "esx-nx-1-cvm") == [["Nutanix", "ESXi"]] * 3
+    assert tags_of(admin, "pc01", "vcenter", "esx-alone", "web01", "ndb01") == [["Nutanix", "Prism Central"], ["VMware"], ["ESXi"], [], ["Nutanix"]]
+    assert tags_of(admin, "nx", "nx-1", "nx-2-cvm") == [["Nutanix", "AOS", "AHV"], ["Nutanix", "AHV"], ["Nutanix", "AOS", "AHV"]]  # 2.6c: AOS on the cluster and its CVMs
+    assert tags_of(admin, "esx-nx", "esx-nx-2", "esx-nx-1-cvm") == [["Nutanix", "AOS", "ESXi"], ["Nutanix", "ESXi"], ["Nutanix", "AOS", "ESXi"]]
     assert tags_of(admin, "vmw", "vmw-1") == [["ESXi"]] * 2
     assert tags_of(user, "nx-1") == ["Nutanix", "AHV"]  # everyone sees them
     cat = admin.state()["names"]["cat"]
-    assert {k: cat["map"].get(k) for k in ("Nutanix", "AHV", "ESXi", "VMware")} == dict.fromkeys(("Nutanix", "AHV", "ESXi", "VMware"), "Platforms") and "Platforms" in cat["mains"]
+    assert {k: cat["map"].get(k) for k in ("Nutanix", "Prism Central", "AOS", "AHV", "ESXi", "VMware")} == dict.fromkeys(("Nutanix", "Prism Central", "AOS", "AHV", "ESXi", "VMware"), "Platforms") and "Platforms" in cat["mains"]
 
 
 def test_its_line_in_environments_has_them(admin):
     cluster(admin, "nx", "AHV cluster", "nutanix", servers=["nx", "nx-1", "nx-1-cvm"])  # lines made with the cluster
-    assert [line(admin, f"{n}.lab.test")["cats"] for n in ("nx", "nx-1", "nx-1-cvm")] == [["Nutanix", "AHV"]] * 3
+    assert [line(admin, f"{n}.lab.test")["cats"] for n in ("nx", "nx-1", "nx-1-cvm")] == [["Nutanix", "AOS", "AHV"], ["Nutanix", "AHV"], ["Nutanix", "AOS", "AHV"]]
     # a line that was there first, with a category of its own
     made(admin.post("/api/servers", json={"f": "pc01.lab.test", "ip": "10.1.0.40", "env": "Lab", "cats": ["Operations"]}))
     made(admin.post("/api/servers", json={"f": "web01.lab.test", "ip": "10.1.0.80", "env": "Lab", "cats": []}))
     comp(admin, "pc01", "Prism Central", fqdns=["pc01.lab.test"], ips=["10.1.0.40"])
-    assert line(admin, "pc01.lab.test")["cats"] == ["Operations", "Nutanix"] and line(admin, "web01.lab.test")["cats"] == []
+    assert line(admin, "pc01.lab.test")["cats"] == ["Operations", "Nutanix", "Prism Central"] and line(admin, "web01.lab.test")["cats"] == []
     # a component known by its short name: the same address is needed
     comp(admin, "vc", "vCenter", ips=["10.1.0.41"])
     made(admin.post("/api/servers", json={"f": "vc.lab.test", "ip": "10.1.0.41", "env": "Lab", "cats": []}))
@@ -69,11 +69,11 @@ def test_its_line_in_environments_has_them(admin):
 
 def test_one_taken_off_does_not_come_back(admin, user):
     i = comp(admin, "pc01", "Prism Central", fqdns=["pc01.lab.test"], ips=["10.1.0.40"], envRow=True)
-    assert line(admin, "pc01.lab.test")["cats"] == ["Nutanix"]
+    assert line(admin, "pc01.lab.test")["cats"] == ["Nutanix", "Prism Central"]
     assert user.put(f"/api/components/{i}/tags", json={"tags": []}).status_code == 403
     made(admin.put(f"/api/components/{i}/tags", json={"tags": ["Core"]}))
     assert tags_of(admin, "pc01") == ["Core"] and line(admin, "pc01.lab.test")["cats"] == ["Core"]
-    assert "Categories changed pc01 added: Core; removed: Nutanix" in "\n".join(audit())
+    assert "Categories changed pc01 added: Core; removed: Nutanix, Prism Central" in "\n".join(audit())
     made(admin.put(f"/api/components/{i}", json={"name": "pc01", "kind": "Prism Central", "fqdns": ["pc01.lab.test"], "ips": ["10.1.0.40"], "desc": "changed"}))
     with db.session() as s:
         assert not tags.at_start(s)  # nor at the next start
@@ -86,7 +86,8 @@ def test_an_esxi_cluster_once_read_as_ahv(admin):
     with db.session() as s:
         s.get(Element, i).kind = "Nutanix ESXi cluster"  # what a reading does: only the cluster is touched
         s.commit()
-    assert tags_of(admin, "nx", "nx-1", "nx-1-cvm") == [["Nutanix", "Gold", "ESXi"], ["Nutanix", "ESXi"], ["Nutanix", "ESXi"]]
+    # AOS was taken off the cluster by the admin: it stays off; its CVM keeps it (2.6c)
+    assert tags_of(admin, "nx", "nx-1", "nx-1-cvm") == [["Nutanix", "Gold", "ESXi"], ["Nutanix", "ESXi"], ["Nutanix", "AOS", "ESXi"]]
     assert line(admin, "nx.lab.test")["cats"] == ["Nutanix", "Gold", "ESXi"]
 
 
@@ -98,8 +99,9 @@ def test_what_was_there_before_gets_them_at_the_start(admin):
     with db.session() as s:
         assert tags.at_start(s)
         s.commit()
-    assert tags_of(admin, "nx", "nx-2", "nx-2-cvm") == [["Nutanix", "AHV"]] * 3 and line(admin, "nx-1.lab.test")["cats"] == ["Nutanix", "AHV"]
-    assert any("IT Factory Categories given Components Nutanix on 5, AHV on 5" in x for x in audit())
+    want = [["Nutanix", "AOS", "AHV"], ["Nutanix", "AHV"], ["Nutanix", "AOS", "AHV"]]  # 2.6c: AOS on the cluster and its CVMs, not on nodes
+    assert tags_of(admin, "nx", "nx-2", "nx-2-cvm") == want and line(admin, "nx-1.lab.test")["cats"] == ["Nutanix", "AHV"]
+    assert any("IT Factory Categories given Components Nutanix on 5, AHV on 5, AOS on 3" in x for x in audit())
     with db.session() as s:
         assert not tags.at_start(s)
 
@@ -107,17 +109,17 @@ def test_what_was_there_before_gets_them_at_the_start(admin):
 def test_a_category_renamed_joined_or_deleted(admin):
     comp(admin, "pc01", "Prism Central", fqdns=["pc01.lab.test"], envRow=True, ips=["10.1.0.40"])
     made(admin.put("/api/names/cat/items", json={"orig": "Nutanix", "name": "NTNX", "main": "Platforms"}))
-    assert tags_of(admin, "pc01") == ["NTNX"] and line(admin, "pc01.lab.test")["cats"] == ["NTNX"]
+    assert tags_of(admin, "pc01") == ["NTNX", "Prism Central"] and line(admin, "pc01.lab.test")["cats"] == ["NTNX", "Prism Central"]
     comp(admin, "pc02", "Prism Central")
-    assert tags_of(admin, "pc02") == ["NTNX"]  # given under its new name
+    assert tags_of(admin, "pc02") == ["NTNX", "Prism Central"]  # given under its new name
     assert admin.delete("/api/names/cat/items/NTNX").status_code == 409  # in use, on components too
     made(admin.delete("/api/names/cat/items/NTNX?everywhere=true"))
     comp(admin, "pc03", "Prism Central")
-    assert tags_of(admin, "pc01", "pc02", "pc03") == [[], [], []] and "NTNX" not in admin.state()["names"]["cat"]["items"]
+    assert tags_of(admin, "pc01", "pc02", "pc03") == [["Prism Central"]] * 3 and "NTNX" not in admin.state()["names"]["cat"]["items"]
     assert any("Category deleted NTNX taken off 1 server, 2 components" in x for x in audit())
     made(admin.put("/api/names/cat/items", json={"name": "Nutanix", "main": "Platforms"}))  # made again by hand: given again to what comes
     comp(admin, "pc04", "Prism Central")
-    assert tags_of(admin, "pc04") == ["Nutanix"] and tags_of(admin, "pc03") == []
+    assert tags_of(admin, "pc04") == ["Nutanix", "Prism Central"] and tags_of(admin, "pc03") == ["Prism Central"]
 
 
 @pytest.mark.parametrize("kind,storage,want", [("VMware cluster", "Nutanix (AOS)", ["Nutanix", "ESXi"]), ("VMware cluster", "vSAN", ["ESXi"]), ("Kubernetes", "", []), ("Node", "", [])])

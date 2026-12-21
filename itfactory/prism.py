@@ -86,6 +86,30 @@ def product_of(model: str) -> str:
     return next((p for k, p in PRODUCTS if m == k or m.startswith(k + " ")), "")
 
 
+def lcm_name(model: str) -> str:
+    """The product an LCM entity is: the name IT Factory knows (AOS, NCC...), else its name in LCM, with the letters a version list takes.
+
+    2.6c, Jerem, 20 December 2026, 21:55: "add all the versions listed automticaly like msp, fsm, flow, contrôler and what existe in lcm".
+    """
+    known = product_of(model)
+    if known:
+        return known
+    name = " ".join(re.sub(r"[^A-Za-z0-9 ._+()-]", " ", model or "").split())[:40].strip(" .-")
+    return name if name[:1].isalnum() else ""
+
+
+def _lcm(entities: list[dict], cluster: str, found: dict) -> set[str]:
+    """Every software LCM lists for this cluster (or this Prism Central), added to found when it is not there. Gives the products from LCM."""
+    out = set()
+    for x in entities:
+        p = lcm_name(x["model"])
+        if x["type"] == "SOFTWARE" and x["cluster"] == cluster and p and clean(x["version"]):
+            out.add(p)
+            if p not in found:
+                found[p] = (x["version"], _newest(x["avail"]))
+    return out
+
+
 def hypervisor(full_name: str) -> str:
     """Which product a host's hypervisor is, from its full name: AHV (also "Nutanix 2023..."), ESXi or Hyper-V."""
     n = (full_name or "").lower()
@@ -848,9 +872,10 @@ def _newest(values: list[str]) -> str:
     return max(vs, key=key) if vs else ""
 
 
-def _set(e: Element, found: dict[str, tuple[str, str]], when: str, by: str = "") -> list[str]:
+def _set(e: Element, found: dict[str, tuple[str, str]], when: str, by: str = "", lcm: set[str] | None = None) -> list[str]:
     """Put the versions found in a component. found: product -> (version, newest available, None when LCM was not read). by: who said it, when not Prism.
 
+    lcm: the products of found that LCM gave (2.6c), when LCM was read whole: one LCM gave before and gives no more goes.
     Gives the changes, in words.
     """
     meta = dict(e.meta or {})
@@ -879,6 +904,14 @@ def _set(e: Element, found: dict[str, tuple[str, str]], when: str, by: str = "")
             upd[product] = a
         elif avail is not None or moved:  # None: LCM was not read, what it had found stays
             upd.pop(product, None)
+    if lcm is not None:
+        for product in sorted(set(meta.get("vlcm") or []) - lcm):
+            if product not in found and product in src and not who.get(product):  # one typed by an admin is no longer from Prism: it stays
+                vers = [x for x in vers if x["product"] != product]
+                src.pop(product, None)
+                upd.pop(product, None)
+                words.append(f"{product} gone from LCM")
+        meta["vlcm"] = sorted(lcm)
     meta |= {"vers": vers, "vsrc": src, "upd": upd, "vby": who}
     e.meta = {k: v for k, v in meta.items() if k != "vby" or v}
     return words
@@ -955,7 +988,8 @@ def apply(s, pc: Element, got: dict) -> list[str]:
         if cl["pc"]:
             target = pc if pc.kind == "Prism Central" else match(cl["name"], cl["ip"], ("Prism Central",))
             if target is not None:
-                w = _set(target, {"Prism Central": (cl["pcv"] or cl["aos"], avail.get((cl["id"], "Prism Central"), lcm)), "NCC": (cl["ncc"], avail.get((cl["id"], "NCC"), lcm))}, when)
+                found = {"Prism Central": (cl["pcv"] or cl["aos"], avail.get((cl["id"], "Prism Central"), lcm)), "NCC": (cl["ncc"], avail.get((cl["id"], "NCC"), lcm))}
+                w = _set(target, found, when, lcm=_lcm(got["entities"], cl["id"], found) if lcm is not None else None)  # 2.6c: MSP, FSM, Flow...
                 lines += [f"{target.name}: " + ", ".join(w)] if w else []
             continue
         target = pc if got["kind"] == "pe" else _match(every, cl["name"], cl["ip"], cl["id"])  # 2.5c: as the clusters are added
@@ -967,11 +1001,9 @@ def apply(s, pc: Element, got: dict) -> list[str]:
         if hyps:  # the hypervisor most nodes run: during an upgrade, nodes differ for a while
             product, version = max(set(hyps), key=hyps.count)
             found[product] = (version, avail.get((cl["id"], product), lcm))
-        for x in got["entities"]:  # Foundation, Files, Objects, NKP... on this cluster
-            p = product_of(x["model"])
-            if x["type"] == "SOFTWARE" and x["cluster"] == cl["id"] and p and p not in found and p != "Prism Central":
-                found[p] = (x["version"], _newest(x["avail"]))
-        w = _set(target, found, when)
+        # Foundation, Files, Objects, NKP... on this cluster; 2.6c: everything LCM lists for it, by its name there
+        from_lcm = _lcm([x for x in got["entities"] if lcm_name(x["model"]) != "Prism Central"], cl["id"], found)
+        w = _set(target, found, when, lcm=from_lcm if lcm is not None else None)
         lines += [f"{target.name}: " + ", ".join(w)] if w else []
         parts = [e for e in every if e.part == target.id]
         states(target, parts, cl, [h for h in got["hosts"] if h["cluster"] == cl["id"]])
@@ -1296,6 +1328,10 @@ def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[s
         new.part("its clusters", new.prism_clusters, got)
     vcenter.tie(s)  # 2.5d: a new cluster on ESXi, under the vCenter that has its hosts, which knows the VLANs of its port groups
     lines = apply(s, e, got)
+    from . import bypc
+
+    if env := bypc.give_env(s, e):  # 2.6c: the environment of the Prism Central on its clusters
+        lines.append(f"Environment {e.env} given to {', '.join(env)}")
     record(s, who, ip, "Versions read from Prism", e.name, "; ".join(lines) or "no change")
     for name, detail in s.info.pop("security", []):  # 2.4a: what the Flow rules changed since the last reading
         record(s, who, ip, "Security rules changed", name, detail)

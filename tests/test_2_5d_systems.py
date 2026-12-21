@@ -67,7 +67,7 @@ def test_nutanix_guest_tools_give_the_system_of_a_vm_and_of_its_component(admin,
 
     def tags_of(name):
         return next(x for x in admin.state()["elements"] if x["name"] == name)["meta"].get("tags") or []
-    assert tags_of("web-01") == ["Microsoft", "Windows 2012 R2"] and tags_of("web-02") == []
+    assert tags_of("web-01") == ["VM", "Microsoft", "Windows 2012 R2"] and tags_of("web-02") == ["VM"]  # 2.6c: VM on every VM
     cat = admin.state()["names"]["cat"]
     assert cat["map"]["Windows 2012 R2"] == cat["map"]["Microsoft"] == "Operating systems"
     # the VM is upgraded: the next reading changes the tag; one that an admin took off does not come back
@@ -89,7 +89,7 @@ def test_a_system_renamed_in_categories_is_given_under_its_new_name(admin, monke
         s.add(Element(name="vm-b", kind="VM", meta={"vm": {"cl": "x", "id": "2", "os": ["Linux", "Red Hat 8"]}}))
         s.commit()
         got = {e.name: tags.of(e) for e in s.query(Element).filter(Element.kind == "VM")}
-    assert got == {"vm-a": ["RHEL 8"], "vm-b": ["RHEL 8"]}
+    assert got == {"vm-a": ["VM", "RHEL 8"], "vm-b": ["VM", "RHEL 8"]}
 
 
 def test_vmware_tools_say_the_system_that_runs(admin, monkeypatch):

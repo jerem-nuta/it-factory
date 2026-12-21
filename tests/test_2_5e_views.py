@@ -248,6 +248,7 @@ def test_the_new_types_join_a_list_saved_before(admin):
     t = names()
     assert "had" not in t and t["map"]["NSX Manager"] == "Managers" and t["map"]["Oracle RAC"] == "Databases" and t["mains"] == ["Managers", "Databases"]
     assert "PostgreSQL" not in t["items"] and t["items"].count("MySQL") == 1
+    assert t["map"]["Security Central"] == "Managers"  # 2.6c: beside the Prism Central
     assert admin.delete("/api/names/type/items/MongoDB").status_code == 200
     assert admin.put("/api/names/type/items", json={"orig": "MySQL", "name": "MySQL 8", "main": "Databases"}).status_code == 200
     assert not {"MongoDB", "MySQL"} & set(names()["items"]) and "MySQL 8" in names()["items"]  # deleted or renamed: the usual one stays away

@@ -351,8 +351,23 @@ class World:
             out = self.site_of(self.els[meta["pc"]], depth + 1)
         if not out and e.kind == "Prism Central":
             out = self.by_text(meta.get("region"))
+        if not out and depth < 5:  # 2.6c (Jerem, 21:46): what NDB deployed is where it runs, else where its NDB is; an NDB is where its databases run
+            src = meta.get("src") or {}
+            for i in [*(src.get("on") or []), src.get("ndb"), *self._made_by(e.id)]:
+                if i in self.els and i != e.id and (out := self.site_of(self.els[i], depth + 1)):
+                    break
         self._site[e.id] = out
         return out
+
+    def _made_by(self, ndb: str) -> list[str]:
+        """2.6c: the clusters where the databases an NDB deployed run."""
+        if not hasattr(self, "_ndbs"):
+            self._ndbs: dict[str, list[str]] = {}
+            for x in self.els.values():
+                src = (x.meta or {}).get("src") or {}
+                if src.get("ndb"):
+                    self._ndbs.setdefault(src["ndb"], []).extend(src.get("on") or [])
+        return list(dict.fromkeys(self._ndbs.get(ndb, [])))
 
     def on_map(self, e: Element) -> str:
         """The site the map draws a component on: its own, else Alien world (2.5c). The other pages keep site_of: they say "no site"."""

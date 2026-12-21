@@ -1074,23 +1074,23 @@ function FocusLevel({ d, go, by, onlyMe, openCl }: { d: any; go: any; by: any; o
                     </span>
                   </div>
                 ) : null}
-                {(c.details.cats || []).length || (c.details.ost || []).length ? (
-                  <div className="wm-row" style={{ gap: 5 }}>
-                    {(c.details.ost || []).map((k: any) => (
-                      <span key={'os' + k} className="wm-chip" title={c.details.os + ' (' + c.details.osby + ')'}>
-                        {k}
-                      </span>
-                    ))}
-                    {c.details.cats.slice(0, 6).map((k: any) => (
-                      <span key={k.cat} className="wm-chip" style={{ whiteSpace: 'normal' }}>
-                        {k.cat}
-                      </span>
-                    ))}
-                    {c.details.cats.length > 6 ? <span className="wm-bs">{'+' + (c.details.cats.length - 6)}</span> : null}
-                  </div>
-                ) : (
-                  <span className="wm-bs">No category</span>
-                )}
+                {/* 2.6c: the category VM, given to every VM */}
+                <div className="wm-row" style={{ gap: 5 }}>
+                  <span className="wm-chip" title="Given to every VM">
+                    VM
+                  </span>
+                  {(c.details.ost || []).map((k: any) => (
+                    <span key={'os' + k} className="wm-chip" title={c.details.os + ' (' + c.details.osby + ')'}>
+                      {k}
+                    </span>
+                  ))}
+                  {(c.details.cats || []).slice(0, 6).map((k: any) => (
+                    <span key={k.cat} className="wm-chip" style={{ whiteSpace: 'normal' }}>
+                      {k.cat}
+                    </span>
+                  ))}
+                  {(c.details.cats || []).length > 6 ? <span className="wm-bs">{'+' + ((c.details.cats || []).length - 6)}</span> : null}
+                </div>
                 <span className="wm-bs">
                   {(c.details.cpu || '–') +
                     ' vCPU · ' +

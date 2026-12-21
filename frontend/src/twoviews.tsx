@@ -359,6 +359,8 @@ function Row({ r, t, toggle, act }: { r: any; t: any; toggle: any; act: any }) {
     c = x.c,
     open = c ? { href: act.href(c.id) } : x.vm ? { onClick: () => act.openVm(x.vm.cl, x.vm.id) } : x.k8s && act.openNs ? { onClick: () => act.openNs(x.k8s.sid, x.k8s.ns) } : null,
     tags = c && act.tags ? act.tags(c) : null,
+    // 2.6c: in Administration, the name opens its form; Open keeps its page
+    named: { href?: string; onClick?: (e: React.MouseEvent) => void } = (c && act.edit ? act.edit(c) : open) || {},
     first = x.a ? (
       <>
         {x.a}
@@ -443,8 +445,8 @@ function Row({ r, t, toggle, act }: { r: any; t: any; toggle: any; act: any }) {
         )}
         {!open ? (
           <span style={style as any}>{face}</span>
-        ) : open.href ? (
-          <a href={open.href} style={style as any}>
+        ) : named.href ? (
+          <a href={named.href} onClick={named.onClick} style={style as any}>
             {face}
           </a>
         ) : (

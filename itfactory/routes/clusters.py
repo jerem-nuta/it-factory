@@ -719,6 +719,9 @@ def change(c: Ctx, cluster_id: str, body: ClusterIn) -> tuple[Element, int, int,
     name = body.name.strip().lower()
     if " ".join(body.kind.split()) != cl.kind:  # such as an ESXi cluster once read as AHV (2.0d)
         words.append(f"{cl.kind} → {' '.join(body.kind.split())}")
+    from .. import bypc
+
+    bypc.typed(cl, env)  # 2.6c: an environment typed here stays
     cl.name, cl.kind, cl.env = name, " ".join(body.kind.split()), env
     cl.fqdns = [fq(name)] if "." in fq("x") else []
     cl.ips, cl.roles = [r.ip.strip() for r in body.ips if r.ip.strip()], roles(body.ips)

@@ -7,6 +7,11 @@ and go on later; each one opens the page that does it. Prism Central and vCenter
 through the usual routes (a vault account, a component, its Environments row, its reading). From 2.5a, the reading adds what it finds
 (adds.py): the clusters, their nodes and CVMs or ESXi hosts, the switches, the subnets.
 
+2.6c (Jerem, 20 December 2026, 21:49: "For the init task can we add also ndb, Nutanix central, flow security central and nkp clusters ?"): four
+steps after vCenter. NDB has a short form too (read with the account typed, then added and read as Components, Edit, NDB does); Nutanix
+Central is added on the Prism Central it runs on, and managing the others; Flow Security Central is added to the map and Environments, not
+read (what its API gives is to see on the lab first); the NKP clusters open Security, Add a Kubernetes cluster.
+
 Shown to admins after sign-in until it is hidden (setting "firststart"). Activity is the one of each route used.
 """
 
@@ -18,15 +23,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from ..answer import APIRouter
-from .. import config, crypto, itops, net, prism, vcenter, web
+from .. import config, crypto, itops, ndb, net, prism, vcenter, web
 from ..core import Ctx, Stop, admin, general, get_setting, maint_group, put_setting
-from ..tables import Account, AccountPassword, AccountServer, Directory, Element, GroupRight, LocalAccount, Server, new_id
+from ..tables import Account, AccountPassword, AccountServer, Dependency, Directory, Element, GroupRight, LocalAccount, SecSource, Server, new_id
 from . import components, vault
 from . import vcenter as vcenters
 
 router = APIRouter()
 SETTING = "firststart"  # {"hidden": bool, "skipped": [step ids], "by": who hid it}
-OPTIONAL = ("vcenter", "itops", "extras")  # steps that may stay undone
+OPTIONAL = ("vcenter", "ndb", "central", "security", "nkp", "itops", "extras")  # steps that may stay undone
 FQDN = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*$")
 
 
@@ -42,7 +47,7 @@ def _listed(s, x: Element) -> bool:
 
 def _read_state(x: Element) -> tuple[str, str]:
     """Where the reading of a Prism Central, or of a vCenter (2.5a), stands: (state, words)."""
-    p = (x.meta or {}).get("vc" if x.kind == "vCenter" else "prism") or {}
+    p = (x.meta or {}).get("vc" if x.kind == "vCenter" else "ndb" if x.kind == "Database service" else "prism") or {}
     if not p.get("url"):
         return "todo", "no account to read it yet"
     if p.get("err"):
@@ -53,6 +58,8 @@ def _read_state(x: Element) -> tuple[str, str]:
 
 
 def _list(xs: list[Element], part: str) -> list[dict]:
+    if not part:  # 2.6c: Nutanix Central and Flow Security Central are not read
+        return [{"id": x.id, "name": x.name, "state": "", "words": "in Components and Environments", "at": ""} for x in xs]
     return [{"id": x.id, "name": x.name, "state": _read_state(x)[0], "words": _read_state(x)[1], "at": str(((x.meta or {}).get(part) or {}).get("at") or "")} for x in xs]
 
 
@@ -70,6 +77,8 @@ def steps(c: Ctx) -> list[dict]:
     unlisted = [x.name for x in pcs + vcs if not _listed(s, x)]
     s3, syslog, flows = get_setting(s, "s3"), get_setting(s, "syslog"), get_setting(s, "flows")
     acc = itops.account(s)
+    ndbs, ncs, scs = [x for x in _of(s, "Database service") if (x.meta or {}).get("ndb")], _of(s, "Nutanix Central"), _of(s, SECURITY)
+    k8s = list(s.scalars(select(SecSource).where(SecSource.kind == "k8s")))
     writes = (s.get(Account, acc).name if s.get(Account, acc) else "") if acc else ""
     return [
         {"id": "cas", "title": "Certificate authorities of the lab", "page": "CertAdmin",
@@ -97,6 +106,19 @@ def steps(c: Ctx) -> list[dict]:
         {"id": "vcenter", "title": "vCenters", "form": "vcenter", "optional": True,
          "why": "Each vCenter with a read-only account. IT Factory reads it, then adds what it finds: its clusters, ESXi hosts, switches and subnets. Leave it when there is no VMware.",
          "done": any(_read_state(x)[0] == "ok" for x in vcs), "now": "; ".join(f"{x.name}: {_read_state(x)[1]}" for x in vcs) or "none yet", "list": _list(vcs, "vc")},
+        # 2.6c: NDB, Nutanix Central, Flow Security Central, the NKP clusters
+        {"id": "ndb", "title": "NDB", "form": "ndb", "optional": True,
+         "why": "Each NDB with a read-only account. IT Factory reads its DB servers, databases, time machines and networks; it is placed where its databases run.",
+         "done": bool(ndbs), "now": "; ".join(f"{x.name}: {_read_state(x)[1]}" for x in ndbs) or "none yet", "list": _list(ndbs, "ndb")},
+        {"id": "central", "title": "Nutanix Central", "form": "central", "optional": True,
+         "why": "On the Prism Central it runs on, and above the others it manages, on the map.",
+         "done": bool(ncs), "now": ", ".join(x.name for x in ncs) or "none yet", "list": _list(ncs, "")},
+        {"id": "security", "title": "Flow Security Central", "form": "security", "optional": True,
+         "why": "On the map and in Environments. What its API gives is to check on your lab first: IT Factory does not read it yet.",
+         "done": bool(scs), "now": ", ".join(x.name for x in scs) or "none yet", "list": _list(scs, "")},
+        {"id": "nkp", "title": "NKP clusters", "page": "Security", "optional": True,
+         "why": "Security, Add a Kubernetes cluster: the YAML of a read-only account to apply on each cluster, then its address and token. Its nodes, namespaces and policies come.",
+         "done": bool(k8s), "now": ", ".join(x.name for x in k8s) or "none yet"},
         {"id": "env", "title": "Environments", "action": "env",
          "why": "A row in Environments for each Prism Central and vCenter, so that their accounts open from there.",
          "done": bool(pcs) and not unlisted, "now": ("not listed yet: " + ", ".join(unlisted)) if unlisted else ("all listed" if pcs else "add a Prism Central first")},
@@ -176,7 +198,7 @@ class PlaceIn(BaseModel):
 def _check(body: PlaceIn, what: str) -> tuple[str, str, str]:
     fqdn, ip, login = body.fqdn.strip().rstrip(".").lower(), body.ip.strip(), body.login.strip()
     if not FQDN.match(fqdn):
-        raise Stop(400, f"Give the name of the {what}, such as {'pc-anna' if what == 'Prism Central' else 'vc01'}.emeagso2026.local.")
+        raise Stop(400, f"Give the name of the {what}, such as {'pc-anna' if what == 'Prism Central' else 'ndb01' if what == 'NDB' else 'vc01'}.emeagso2026.local.")
     if ip:
         try:
             ipaddress.IPv4Address(ip)
@@ -263,6 +285,80 @@ def add_vcenter(body: PlaceIn, c: Ctx = Depends(admin)):
     _link(c, a, x)
     out = vcenters.set_vcenter(x.id, vcenters.VcIn(url=url, acc=a.id, env="", on=True, add=body.add), c)
     return {**view(c), "ok": out.get("ok", False), "lines": out.get("lines") or [], "error": out.get("error", ""), "id": x.id}
+
+
+SECURITY = "Security Central"  # the component type of Flow Security Central (2.6c)
+
+
+@router.post("/api/first-start/ndb")
+def add_ndb(body: PlaceIn, c: Ctx = Depends(admin)):
+    """2.6c: add an NDB: POST /api/first-start/ndb. Admins only.
+
+    Read first with the account typed, so that nothing is written when it does not open. Then: the account in the vault (admins only), the
+    component of the type Database service with its Environments row, and its reading set and done, as Components, Edit, NDB does.
+    """
+    fqdn, ip, login = _check(body, "NDB")
+    url = f"https://{fqdn}"
+    try:
+        ndb.read(url, login, body.password, web.published_cas(c.s))
+    except net.Refused as e:
+        raise Stop(400, f"{fqdn} did not open with this account: {e}") from None
+    a = _account(c, login, body.password, f"Read-only, to read {fqdn} (First start)")
+    x = _component(c, "Database service", fqdn, ip, "", body.env)
+    _link(c, a, x)
+    from .ndb import NdbIn, set_ndb
+
+    out = set_ndb(x.id, NdbIn(url=url, acc=a.id, env="", on=True, add=body.add), c)
+    return {**view(c), "ok": not out.get("error"), "lines": out.get("lines") or [], "error": out.get("error", ""), "id": x.id}
+
+
+class PartIn(BaseModel):
+    """2.6c: Nutanix Central or Flow Security Central: its name, its address, its environment; for Nutanix Central, the Prism Central it runs on."""
+    fqdn: str = Field(min_length=1, max_length=253)
+    ip: str = Field("", max_length=45)
+    env: str = Field("", max_length=40)
+    on: str = Field("", max_length=32)
+
+
+def _part(c: Ctx, body: PartIn, kind: str) -> Element:
+    fqdn, ip = body.fqdn.strip().rstrip(".").lower(), body.ip.strip()
+    if not FQDN.match(fqdn):
+        raise Stop(400, f"Give the name of {kind}, such as {kind.lower().replace(' ', '-')}.lab.example.")
+    try:
+        ip and ipaddress.IPv4Address(ip)
+    except ValueError:
+        raise Stop(400, f"{ip[:45]} is not an IPv4 address.") from None
+    if body.env and body.env not in config.ENVIRONMENTS:
+        raise Stop(400, "Choose one of the environments.")
+    return _component(c, kind, fqdn, ip, "", body.env)
+
+
+@router.post("/api/first-start/central")
+def add_central(body: PartIn, c: Ctx = Depends(admin)):
+    """2.6c: add Nutanix Central: POST /api/first-start/central. Admins only.
+
+    It needs the Prism Central it runs on; the other Prism Centrals need it, with limits: on the map it is above them. Activity: "Component added".
+    """
+    host = c.s.get(Element, body.on) if body.on else None
+    if host is None or host.kind != "Prism Central":
+        raise Stop(400, "Choose the Prism Central it runs on.")
+    x = _part(c, body, "Nutanix Central")
+    c.s.add(Dependency(element_id=x.id, needs_id=host.id, kind="stop"))
+    others = [p for p in _of(c.s, "Prism Central") if p.id != host.id]
+    for p in others:
+        if not c.s.get(Dependency, (p.id, x.id)):
+            c.s.add(Dependency(element_id=p.id, needs_id=x.id, kind="limit"))
+    c.audit("Nutanix Central added", x.name, f"on {host.name}" + (f", manages {', '.join(p.name for p in others)}" if others else ""))
+    c.s.commit()
+    return {**view(c), "ok": True, "lines": [f"{x.name} is on {host.name}" + (f", and manages {', '.join(p.name for p in others)}" if others else "")], "error": "", "id": x.id}
+
+
+@router.post("/api/first-start/security")
+def add_security(body: PartIn, c: Ctx = Depends(admin)):
+    """2.6c: add Flow Security Central: POST /api/first-start/security. Admins only. It is not read: Activity: "Component added"."""
+    x = _part(c, body, SECURITY)
+    c.s.commit()
+    return {**view(c), "ok": True, "lines": [f"{x.name} is in Components and Environments. IT Factory does not read it yet."], "error": "", "id": x.id}
 
 
 @router.post("/api/first-start/environments")

@@ -18,7 +18,57 @@ export interface FirstStartState {
   vcNote: string;
   pcLines: any[];
   vcLines: any[];
+  small: Record<string, Record<string, string | boolean>>; // 2.6c: NDB, Nutanix Central, Flow Security Central
+  smallNote: Record<string, string>;
+  smallLines: Record<string, string[]>;
 }
+
+type Change = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void;
+interface SmallField {
+  id: string;
+  name: string;
+  label: string;
+  value: string | boolean;
+  on: Change;
+  mono?: boolean;
+  optional?: boolean;
+  secret?: boolean;
+  check?: boolean;
+  hint?: string;
+  options?: { value: string; label: string }[];
+  none?: string;
+}
+interface SmallForm {
+  id: string;
+  title: string;
+  fields: SmallField[];
+  addText: string;
+  cant: boolean;
+  note: string;
+  lines: string[];
+  add: () => Promise<void>;
+}
+interface SmallRow {
+  name: string;
+  href: string;
+  words: string;
+  bg: string;
+  fg: string;
+}
+type SmallUrl = '/api/first-start/ndb' | '/api/first-start/central' | '/api/first-start/security';
+
+// 2.6c: the fields of the three short forms (Jerem, 20 December 2026, 21:49: "For the init task can we add also ndb, Nutanix central, flow security central and nkp clusters ?")
+const SMALL: Record<string, { what: string; url: SmallUrl; fields: string[]; text: string; login?: string }> = {
+  ndb: {
+    what: 'NDB',
+    url: '/api/first-start/ndb',
+    fields: ['fqdn', 'ip', 'env', 'login', 'password', 'add'],
+    text: 'Read it, then add it',
+    login: 'An account of NDB that may read, such as svc-itf-ro.',
+  },
+  central: { what: 'Nutanix Central', url: '/api/first-start/central', fields: ['fqdn', 'ip', 'env', 'on'], text: 'Add it' },
+  security: { what: 'Flow Security Central', url: '/api/first-start/security', fields: ['fqdn', 'ip', 'env'], text: 'Add it' },
+};
 
 // 2.3b: First start, the assistant of a new IT Factory (Administration). Each step says what is there already; Prism Central and vCenter have a short form.
 export class FirstStart extends Base<FirstStartState> {
@@ -38,6 +88,9 @@ export class FirstStart extends Base<FirstStartState> {
     vcNote: '',
     pcLines: [], // 2.5a: what came with the last one added
     vcLines: [],
+    small: { ndb: { add: true }, central: {}, security: {} },
+    smallNote: {},
+    smallLines: {},
   };
   componentDidMount() {
     this.read();
@@ -104,6 +157,74 @@ export class FirstStart extends Base<FirstStartState> {
           load();
         } catch (e) {
           this.setState({ [k + 'Note']: errorText(e) } as any);
+        }
+        this.setState({ busy: false });
+      },
+    };
+  }
+  small(k: string, d: { envs: string[] }, pcs: { id: string; name: string }[]): SmallForm {
+    const st = this.state,
+      def = SMALL[k],
+      f: Record<string, string | boolean> = { env: '', ...st.small[k] },
+      str = (x: string) => (typeof f[x] === 'string' ? (f[x] as string) : ''),
+      env = str('env') || d.envs[0] || '',
+      on = str('on') || pcs[0]?.id || '',
+      up = (o: Record<string, string | boolean>) => this.setState({ small: { ...st.small, [k]: { ...f, ...o } }, smallNote: { ...st.smallNote, [k]: '' }, smallLines: { ...st.smallLines, [k]: [] } });
+    const box = (name: string, label: string, extra: Partial<SmallField> = {}): SmallField => ({
+      id: 'fs-' + k + '-' + name,
+      name,
+      label,
+      value: str(name),
+      on: (e) => up({ [name]: e.target.value }),
+      ...extra,
+    });
+    const all: Record<string, SmallField> = {
+      fqdn: box('fqdn', 'Name (FQDN)', { mono: true }),
+      ip: box('ip', 'Address', { mono: true, optional: true }),
+      env: box('env', 'Environment', { value: env, options: d.envs.map((x) => ({ value: x, label: x })) }),
+      on: box('on', 'Runs on', { value: on, options: pcs.map((x) => ({ value: x.id, label: x.name })), none: 'Add a Prism Central first, above.' }),
+      login: box('login', 'User name', { mono: true, hint: def.login }),
+      password: box('password', 'Password', { secret: true, hint: 'Kept only in the vault, sealed, for admins.' }),
+      add: {
+        id: 'fs-' + k + '-add',
+        name: 'add',
+        check: true,
+        label: 'Add what the readings find',
+        hint: 'Its DB servers and databases, their time machines, its networks. Then what is new, at each reading.',
+        value: !!f.add,
+        on: (e) => up({ add: (e.target as HTMLInputElement).checked }),
+      },
+    };
+    const need = def.fields.filter((x) => ['fqdn', 'login', 'password', 'on'].includes(x));
+    return {
+      id: 'fs-' + k + '-go',
+      title: 'Add ' + (def.what === 'NDB' ? 'an' : 'a') + ' ' + def.what,
+      fields: def.fields.map((x) => all[x]),
+      addText: def.text,
+      cant: st.busy || need.some((x) => !(x === 'on' ? on : str(x))),
+      note: st.smallNote[k] || '',
+      lines: st.smallLines[k] || [],
+      add: async () => {
+        const body = {
+          fqdn: str('fqdn'),
+          ip: str('ip'),
+          env,
+          ...(k === 'ndb' ? { region: '', login: str('login'), password: str('password'), add: !!f.add } : {}),
+          ...(k === 'central' ? { on } : {}),
+        };
+        this.setState({ busy: true, smallNote: { ...st.smallNote, [k]: (k === 'ndb' ? 'Reading ' : 'Adding ') + body.fqdn + (k === 'ndb' ? ' with this account…' : '…') } });
+        try {
+          const r = await call('POST', def.url, body);
+          const said = r.ok === false ? 'Added, but the reading failed: ' + (r.error || '') : k === 'ndb' ? 'Added and read.' : 'Added.';
+          this.setState({
+            d: r,
+            small: { ...this.state.small, [k]: { ...f, fqdn: '', ip: '', password: '' } },
+            smallNote: { ...this.state.smallNote, [k]: said },
+            smallLines: { ...this.state.smallLines, [k]: (r.lines || []).slice(0, 8) },
+          });
+          load();
+        } catch (e) {
+          this.setState({ smallNote: { ...this.state.smallNote, [k]: errorText(e) } });
         }
         this.setState({ busy: false });
       },
@@ -197,11 +318,18 @@ export class FirstStart extends Base<FirstStartState> {
                 : '',
           isPc: x.form === 'prism',
           isVc: x.form === 'vcenter',
+          isSmall: !!SMALL[x.form],
+          small: SMALL[x.form] ? this.small(x.form, d, pcsOf(d.steps)) : null,
           ...(x.form === 'prism' ? this.form('pc', d) : x.form === 'vcenter' ? this.form('vc', d) : {}),
         };
       }),
     };
   }
+}
+
+// 2.6c: the Prism Centrals of the step above, for Runs on
+function pcsOf(steps: { id: string; list?: { id: string; name: string }[] }[]) {
+  return steps.find((y) => y.id === 'prism')?.list || [];
 }
 
 // ---------- what the page shows
@@ -287,7 +415,7 @@ function View(v: Vals) {
                     </p>
                   ) : null}
                   {s?.isPc ? (
-                    <div className="col gap-14" style={{ padding: '18px', borderRadius: '14px', background: '#fbf6f5' }}>
+                    <div className="col gap-14" style={{ padding: 'clamp(10px, 3vw, 18px)', borderRadius: '14px', background: '#fbf6f5' }}>
                       {s?.hasList ? (
                         <ul className="m-0 col gap-6" style={{ padding: '0', listStyle: 'none' }}>
                           {s?.list?.map((r: any, i: number) => (
@@ -517,6 +645,7 @@ function View(v: Vals) {
                       ) : null}
                     </div>
                   ) : null}
+                  {s?.isSmall ? <SmallAdd f={s.small} list={s.list} hasList={s.hasList} /> : null}
                   <div className="row wrap middle gap-10">
                     {s?.hasPage ? (
                       <a
@@ -597,5 +726,90 @@ function View(v: Vals) {
         </div>
       </div>
     </Shell>
+  );
+}
+
+// 2.6c: the short form of NDB, Nutanix Central and Flow Security Central, in the look of the two above
+function SmallAdd({ f, list, hasList }: { f: SmallForm; list: SmallRow[]; hasList: boolean }) {
+  return (
+    <div className="col gap-14" style={{ padding: '18px', borderRadius: '14px', background: '#fbf6f5' }}>
+      {hasList ? (
+        <ul className="m-0 col gap-6" style={{ padding: '0', listStyle: 'none' }}>
+          {list.map((r, i) => (
+            <li key={i} style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', padding: '8px 12px', borderRadius: '10px', background: r.bg, color: r.fg }}>
+              <a href={r.href} className="w-600" style={{ color: 'inherit' }}>
+                {r.name}
+              </a>
+              <span>{r.words}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <h3 className="m-0" style={{ fontSize: '18px' }}>
+        {f.title}
+      </h3>
+      <div className="row wrap gap-12">
+        {f.fields.map((x) =>
+          x.check ? (
+            <label key={x.id} htmlFor={x.id} className="row top gap-10" style={{ flex: '1 1 100%' }}>
+              <input id={x.id} type="checkbox" checked={!!x.value} onChange={x.on} className="fixed-size" style={{ width: '20px', height: '20px', margin: '2px 0 0', accentColor: '#2a1210' }} />
+              <span>
+                <span className="w-600">{x.label}</span>
+                <span className="block fs-14 muted">{x.hint}</span>
+              </span>
+            </label>
+          ) : (
+            <div key={x.id} className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
+              <label htmlFor={x.id} className="w-500">
+                {x.label}
+                {x.optional ? <span className="w-400 muted">{' (optional)'}</span> : null}
+              </label>
+              {x.options ? (
+                x.options.length ? (
+                  <select id={x.id} value={String(x.value)} onChange={x.on} className="field">
+                    {x.options.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span id={x.id} className="fs-15" style={{ color: '#7a4b00' }}>
+                    {x.none}
+                  </span>
+                )
+              ) : (
+                <input id={x.id} type={x.secret ? 'password' : 'text'} autoComplete="off" value={String(x.value)} onChange={x.on} className={x.mono ? 'field mono' : 'field'} />
+              )}
+              {x.hint ? <span className="fs-14 muted">{x.hint}</span> : null}
+            </div>
+          ),
+        )}
+      </div>
+      <div className="row wrap middle gap-12">
+        <button
+          id={f.id}
+          type="button"
+          onClick={f.add}
+          disabled={f.cant}
+          className="w-600"
+          style={{ minHeight: '46px', padding: '0 22px', borderRadius: '12px', border: '0', background: '#b3161f', color: '#ffffff' }}
+        >
+          {f.addText}
+        </button>
+        <span role="status" className="fs-14 muted">
+          {f.note}
+        </span>
+      </div>
+      {f.lines.length ? (
+        <ul aria-label="What came with it" className="m-0 col gap-4" style={{ paddingLeft: '20px' }}>
+          {f.lines.map((l, i) => (
+            <li key={i} className="break">
+              {l}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
   );
 }

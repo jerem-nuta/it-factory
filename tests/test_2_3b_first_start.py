@@ -11,7 +11,7 @@ from test_2_5a_adds import VC, vc  # noqa: F401  the same
 from itfactory import db, prism
 from itfactory.tables import Account, AccountServer, Element, Server
 
-IDS = ["cas", "name", "dns", "directory", "maint", "prism", "vcenter", "env", "backup", "itops", "extras"]
+IDS = ["cas", "name", "dns", "directory", "maint", "prism", "vcenter", "ndb", "central", "security", "nkp", "env", "backup", "itops", "extras"]
 
 
 def step(view: dict, sid: str) -> dict:

@@ -51,7 +51,7 @@ def test_a_nutanix_cluster_with_its_nodes_and_cvms(admin, user, lab):
     p = parts(admin)
     cl = p["ahv-dr"]
     assert cl["kind"] == "AHV cluster" and cl["fqdns"] == ["ahv-dr.lab.test"] and cl["ips"] == ["10.1.0.110", "10.40.0.90"] and cl["env"] == "Production"
-    assert cl["roles"] == {"10.1.0.110": "Cluster virtual IP", "10.40.0.90": "Data services IP"} and cl["meta"] == {"platform": "nutanix", "tags": ["Nutanix", "AHV"], "tagged": ["Nutanix", "AHV"]}
+    assert cl["roles"] == {"10.1.0.110": "Cluster virtual IP", "10.40.0.90": "Data services IP"} and cl["meta"] == {"platform": "nutanix", "tags": ["Nutanix", "AOS", "AHV"], "tagged": ["Nutanix", "AOS", "AHV"]}
     cvms = [p[f"ahv-dr-cvm{i}"]["id"] for i in (1, 2, 3)]
     assert {"ids": cvms, "need": 2, "k": "stop"} in cl["deps"] and {"id": lab["dns"], "k": "stop"} in cl["deps"]
     n2, c2 = p["ahv-dr-n2"], p["ahv-dr-cvm2"]

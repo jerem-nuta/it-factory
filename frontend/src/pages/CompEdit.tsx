@@ -1246,8 +1246,12 @@ export class CompEdit extends Base<CompEditState> {
           onK: (e: React.ChangeEvent<HTMLSelectElement, HTMLSelectElement>) => put({ [x.id]: e.target.value }),
         };
       });
+    const was: Comp | undefined = (this as any).old;
     return {
-      title: (this as any).old ? 'Edit ' + (this as any).old.name : 'New component',
+      title: was ? 'Edit ' + was.name : 'New component',
+      // 2.6c (Jerem, 20 December 2026, 21:55: "if we select pc on admin view it should open the settings of the pc in admin view"): its page, one link away
+      itsPage: was ? compHref(was.id) : '',
+      envGiven: d.kind === 'Prism Central' ? 'Given to its clusters, unless they have one.' : '',
       name: d.name,
       onName: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => up({ name: e.target.value.slice(0, 80) }),
       taken: taken ? 'Another component already has this name.' : '',
@@ -1505,6 +1509,14 @@ function View(v: Vals) {
     <Shell area="admin" page="CompEdit" banner v={v as any}>
       <div className="body">
         <h1 className="h1">{v.title}</h1>
+        {v.itsPage ? (
+          <p className="m-0 muted" style={{ marginTop: '-8px' }}>
+            <a href={v.itsPage} className="accent w-600">
+              Its page
+            </a>
+            {' shows what it manages and what the last reading gave.'}
+          </p>
+        ) : null}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(440px, 100%), 1fr))', gap: '40px', alignItems: 'start' }}>
           <div className="col gap-36 min-0">
             <section className="col gap-16 min-0">
@@ -1553,6 +1565,7 @@ function View(v: Vals) {
                     <option>Staging</option>
                     <option>Lab</option>
                   </select>
+                  {v.envGiven ? <span className="fs-14 muted">{v.envGiven}</span> : null}
                 </div>
                 {v.hasTeams ? (
                   <div className="min-0 col gap-6" style={{ flex: '1 1 160px' }}>
@@ -1985,7 +1998,7 @@ function View(v: Vals) {
                       ))}
                     </datalist>
                     <span id="lv-rgh" className="fs-14 muted">
-                      Prism Centrals of the same region are framed together on the map. A data centre, a site or a country.
+                      Prism Centrals of the same region are framed together on the map. A data centre, a site or a country. Given to what it manages, and to its NDB.
                     </span>
                   </div>
                 ) : null}

@@ -3,8 +3,10 @@
 Jerem, 18 December 17:22: "if there are some elements like prism central, or prism element or esxi cluster o nutanix (cvm) then tag
 automaticaly as nutanix, ahv cluster tag as ahv and vmware on nutanix as nutanix and esxi".
 
-    Prism Central; NDB (2.5e)                         Nutanix
-    AHV cluster, its nodes and its CVMs               Nutanix, AHV
+    Prism Central                                     Nutanix, Prism Central (2.6c)
+    NDB (2.5e); Nutanix Central; Security Central     Nutanix
+    AHV cluster, its nodes and its CVMs               Nutanix, AHV; and AOS on the cluster and its CVMs (2.6c)
+    a VM that is a component                          VM (2.6c), and its system
     ESXi cluster on Nutanix, its nodes and its CVMs   Nutanix, ESXi
     Hyper-V cluster on Nutanix, its nodes and CVMs    Nutanix, Hyper-V
     VMware cluster, ESXi host                         ESXi
@@ -32,11 +34,13 @@ from .tables import Element, Server
 
 log = logging.getLogger("itfactory")
 NUTANIX, AHV, ESXI, HYPERV, VMWARE, NKP = "Nutanix", "AHV", "ESXi", "Hyper-V", "VMware", "NKP"
-MAIN = {NUTANIX: "Platforms", AHV: "Platforms", ESXI: "Platforms", HYPERV: "Platforms", VMWARE: "Platforms", NKP: "Platforms", "DNS": "Infrastructure", "Directory": "Infrastructure"}
+PC, AOS, VM = "Prism Central", "AOS", "VM"  # 2.6c (Jerem, 20 December 2026, 21:46): "tag ... Nutanix, prism central, aos and so on", "All the vms should go at least to a category vm"
+MAIN = {NUTANIX: "Platforms", PC: "Platforms", AOS: "Platforms", AHV: "Platforms", ESXI: "Platforms", HYPERV: "Platforms", VMWARE: "Platforms", NKP: "Platforms",
+        "DNS": "Infrastructure", "Directory": "Infrastructure", VM: "Infrastructure"}
 GIVEN = tuple(MAIN)  # each one with the main name it is sorted under
-KIND = {"Prism Central": (NUTANIX,), "Nutanix Central": (NUTANIX,), "AHV cluster": (NUTANIX, AHV), "Nutanix ESXi cluster": (NUTANIX, ESXI),
-        "Nutanix Hyper-V cluster": (NUTANIX, HYPERV), "VMware cluster": (ESXI,), "ESXi host": (ESXI,), "Hyper-V host": (HYPERV,), "vCenter": (VMWARE,), "NSX Manager": (VMWARE,),
-        "CVM": (NUTANIX,), "Database service": (NUTANIX,), "DNS service": ("DNS",), "Directory": ("Directory",)}
+KIND = {"Prism Central": (NUTANIX, PC), "Nutanix Central": (NUTANIX,), "AHV cluster": (NUTANIX, AOS, AHV), "Nutanix ESXi cluster": (NUTANIX, AOS, ESXI),
+        "Nutanix Hyper-V cluster": (NUTANIX, AOS, HYPERV), "VMware cluster": (ESXI,), "ESXi host": (ESXI,), "Hyper-V host": (HYPERV,), "vCenter": (VMWARE,), "NSX Manager": (VMWARE,),
+        "CVM": (NUTANIX, AOS), "Database service": (NUTANIX,), "VM": (VM,), "Security Central": (NUTANIX,), "DNS service": ("DNS",), "Directory": ("Directory",)}
 PARTS = ("Node", "Nodes", "CVM", "ESXi host", "Hyper-V host")  # what takes the categories of its cluster
 
 
@@ -46,7 +50,7 @@ def wanted(e: Element, cluster: Element | None) -> list[str]:
     for x in (cluster if e.kind in PARTS else None, e):
         if x is not None and x.kind in KIND and "cluster" in x.kind:
             aos = str(((x.meta or {}).get("vcsrc") or {}).get("storage") or "").startswith("Nutanix")  # a VMware cluster whose storage is AOS
-            out += [*KIND[x.kind], *([NUTANIX] if aos else [])]
+            out += [k for k in KIND[x.kind] if k != AOS or x is e or e.kind == "CVM"] + ([NUTANIX] if aos else [])  # 2.6c: AOS on a cluster and its CVMs, not its nodes
     if is_nkp(e):
         out += [NUTANIX, NKP]
     return [k for k in GIVEN if k in out] + system(e)
