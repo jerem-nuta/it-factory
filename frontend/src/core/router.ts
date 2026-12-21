@@ -43,6 +43,7 @@ export const TITLES: Record<string, string> = {
   Hidden: 'Not shown to you',
   Applications: 'Applications', // 2.6e
   Databases: 'Databases',
+  NewDatabase: 'New database',
   Kubernetes: 'Kubernetes',
   ObjectStores: 'Object storage',
   FileServers: 'Files',

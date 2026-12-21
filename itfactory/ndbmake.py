@@ -1,0 +1,374 @@
+"""2.6e: a PostgreSQL database made by NDB 2.12, single VM or high availability (Patroni).
+
+The requests are those Jerem's NDB 2.12 gave on 21 December 2026 (its API Equivalent: a single VM at 10:20, high availability at 10:23, the
+sharing at 10:45 and 13:20, the delete at 13:22). The addresses are those of Nutanix's own Terraform provider, and POST /policy/access was read
+in his browser (13:20). Samples 1 to 7 of 2.6e, taken as validated by Jerem at 18:32 ("Ok").
+
+Who runs it (10:11: "when someone can asks with his specific account a database it will use his own name, as well as if someone need to do it
+for another person so then the workflow will be to add the request user in ndb and share elements with him"):
+- the person who asks, with their own NDB login, typed at Run and never kept: NDB records them as the owner;
+- someone for another person: the NDB account of IT Factory (the one that reads, Super Admin), then the database is shared with that person
+  and their team, in NDB, at the level of its tag.
+
+Before anything is sent, the passwords are made and saved: in the vault for admins, and in the owner's My secrets. Each step is shown first
+(Check before running) and kept in a task, as IT operations does.
+"""
+
+import re
+import secrets
+import string
+import threading
+import time
+
+import httpx
+
+from . import crypto, db, tasks, web
+from .core import Stop, get_setting, put_setting, record
+from .net import Refused
+from .tables import Account, AccountPassword, Element, PersonalSecret, new_id, now
+
+ENGINE = "postgres_database"
+KEY = "dbmade"  # the databases IT Factory asked NDB for: {id: {...}}
+TAGS = ("Lab", "Staging", "Production")
+SHARE = {"Lab": ("FULL", "FULL"), "Staging": ("FULL", "VIEW"), "Production": ("VIEW", "VIEW")}  # the owner, their team (13:20, proposed)
+KEPT = {"Lab": 0, "Staging": 7, "Production": 7}  # days the backups of a deleted database stay (13:22, 13:24)
+INLINE = False  # tests: run in the request instead of a thread
+WAIT, EVERY = 3 * 3600, 15  # an operation of NDB is followed 3 hours at most, every 15 seconds
+NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,62}")
+STEPS = ("Passwords made and saved", "NDB creates the database", "Its progress", "Tags", "The owner in NDB", "Shared with the owner", "Shared with the team")
+
+
+# ---------- calls to NDB
+
+def call(c: httpx.Client, base: str, method: str, path: str, auth, body=None) -> tuple[int, object]:
+    """One call to NDB. The tests replace this function with a stand-in NDB."""
+    r = c.request(method, base + path, auth=auth, json=body, headers={"Accept": "application/json"})
+    try:
+        return r.status_code, r.json() if r.content else {}
+    except ValueError:
+        return r.status_code, {"message": r.text[:300]}
+
+
+def _ndb(s, ndb_id: str) -> tuple[Element, dict]:
+    e = s.get(Element, ndb_id)
+    cfg = ((e.meta or {}).get("ndb") or {}) if e else {}
+    if e is None or not cfg.get("url"):
+        raise Stop(404, "This NDB is not in Components, or its address is not set.")
+    return e, cfg
+
+
+def reader(s, cfg: dict) -> httpx.BasicAuth:
+    """The NDB account of IT Factory: the vault account that reads this NDB (Super Admin, 10:07 and 10:09)."""
+    from .automation import _account
+    return httpx.BasicAuth(*_account(s, {"acc": cfg.get("acc", ""), "env": cfg.get("env", ""), "name": "NDB"}))
+
+
+def _said(body) -> str:
+    if isinstance(body, dict):
+        return str(body.get("message") or body.get("errorMessage") or body.get("reason") or body.get("error") or "")[:300]
+    return ""
+
+
+def ask(s, cfg: dict, method: str, path: str, auth=None, body=None, ok=(200, 201, 202)) -> object:
+    """One call to this NDB; NDB's own words when it refuses."""
+    web.check_target(cfg["url"])
+    try:
+        with web.client(web.published_cas(s), timeout=60) as c:
+            st, got = call(c, cfg["url"].rstrip("/"), method, "/era/v0.9" + path, auth or reader(s, cfg), body)
+    except httpx.HTTPError as x:
+        raise Refused(f"NDB cannot be reached. {web.why(x)}") from None
+    if st == 401:
+        raise Refused("NDB refused the user name or the password.")
+    if st not in ok:
+        raise Refused(f"NDB answered {st}" + (f": {_said(got)}" if _said(got) else "."))
+    return got
+
+
+def _rows(got) -> list:
+    if isinstance(got, list):
+        return got
+    return next((got[k] for k in ("entities", "data", "profiles") if isinstance(got, dict) and isinstance(got.get(k), list)), [])
+
+
+# ---------- what the form offers
+
+def choices(s, ndb_id: str) -> dict:
+    """The profiles of PostgreSQL on this NDB, its service levels and its Nutanix clusters: the choices of the form, read now."""
+    _e, cfg = _ndb(s, ndb_id)
+    profiles = _rows(ask(s, cfg, "GET", f"/profiles?engine={ENGINE}"))
+    out: dict = {"software": [], "compute": [], "network": [], "params": []}
+    kinds = {"software": "software", "compute": "compute", "network": "network", "database_parameter": "params"}
+    for p in profiles:
+        k = kinds.get(str(p.get("type", "")).lower())
+        eng = str(p.get("engineType") or ENGINE)
+        if not k or (k != "compute" and eng != ENGINE):
+            continue
+        row = {"id": p.get("id"), "name": p.get("name"), "topology": str(p.get("topology") or "ALL").lower(), "status": p.get("status", "")}
+        if k == "software":
+            row["versions"] = [{"id": v.get("id"), "name": v.get("name"), "published": bool(v.get("published")), "deprecated": bool(v.get("deprecated"))}
+                               for v in p.get("versions") or []]
+        if k == "compute":
+            props = {x.get("name"): x.get("value") for v in (p.get("versions") or [{}])[:1] for x in v.get("properties") or []}
+            row |= {"vcpu": props.get("CPUS"), "cores": props.get("CORE_PER_CPU"), "mem": props.get("MEMORY_SIZE")}
+        out[k].append(row)
+    out["slas"] = [{"id": x.get("id"), "name": x.get("name")} for x in _rows(ask(s, cfg, "GET", "/slas"))]
+    out["clusters"] = [{"id": x.get("id"), "name": x.get("name")} for x in _rows(ask(s, cfg, "GET", "/clusters"))]
+    return out
+
+
+def password(n: int = 20) -> str:
+    """A password NDB takes for PostgreSQL: a letter first, and no ^ ' ; (the guide of PostgreSQL 2.12, p. 6)."""
+    more = "-_.!@#%+="
+    pick = string.ascii_letters + string.digits + more
+    while True:
+        p = secrets.choice(string.ascii_letters) + "".join(secrets.choice(pick) for _ in range(n - 1))
+        if any(ch.isdigit() for ch in p) and any(ch in more for ch in p) and any(ch.islower() for ch in p) and any(ch.isupper() for ch in p):
+            return p
+
+
+# ---------- the request NDB takes (as Jerem's NDB 2.12 sends it)
+
+def _snap(at: str) -> dict:
+    h, _, m = (at or "17:00").partition(":")
+    return {"hours": int(h), "minutes": int(m or 0), "seconds": 0}
+
+
+def provision(f: dict, db_password: str, vm_password: str, ssh_key: str) -> dict:
+    """The body of POST /databases/provision for PostgreSQL, single VM or high availability."""
+    ha, more = bool(f.get("ha")), f.get("more") or {}
+    day = str(now().day)
+    sched = {"snapshotTimeOfDay": _snap(f.get("snapshot", "17:00")),
+             "continuousSchedule": {"enabled": True, "logBackupInterval": int(more.get("logEvery", 30)), "snapshotsPerDay": 1},
+             "weeklySchedule": {"enabled": True, "dayOfWeek": "MONDAY"}, "monthlySchedule": {"enabled": True, "dayOfMonth": day},
+             "quartelySchedule": {"enabled": True, "startMonth": "JANUARY", "dayOfMonth": day},  # NDB's own spelling
+             "yearlySchedule": {"enabled": False, "dayOfMonth": 31, "month": "DECEMBER"}}
+    tm = {"name": f"{f['name']}_TM", "description": "", "schedule": sched, "tags": [], "autoTuneLogDrive": True}
+    args = [("listener_port", str(more.get("port", 5432))), ("database_size", str(int(f["size"]))), ("auto_tune_staging_drive", True),
+            ("allocate_pg_hugepage", False), ("cluster_database", False), ("cte_intent", True), ("ensure_vm_host_distribution", False),
+            ("enable_peer_auth", False), ("enable_tde", False), ("db_user", more.get("user", "postgres")), ("db_password", db_password),
+            ("database_names", f.get("db") or f["name"])]
+    if more.get("collate"):
+        args += [("lc_collate", more["collate"]), ("lc_ctype", more.get("ctype") or more["collate"])]
+    body: dict = {"databaseType": ENGINE, "name": f["name"], "softwareProfileId": f["software"], "softwareProfileVersionId": f["version"],
+                  "computeProfileId": f["compute"], "networkProfileId": f["network"], "dbParameterProfileId": f["params"],
+                  "createDbserver": True, "nxClusterId": f["cluster"], "sshPublicKey": ssh_key, "vmPassword": vm_password, "autoTuneStagingDrive": True}
+    if not ha:
+        tm["slaId"] = f["sla"]
+        args.append(("dbserver_description", f.get("desc", "")))
+        body |= {"nodeCount": 1, "clustered": False, "nodes": [{"properties": [], "vmName": f["vm"], "networkProfileId": f["network"]}]}
+    else:
+        nodes = f["nodes"]
+        tm["slaDetails"] = {"primarySla": {"slaId": f["sla"], "nxClusterIds": sorted({n["cluster"] for n in nodes}, key=[n["cluster"] for n in nodes].index)}}
+        args = args[:1] + [("proxy_read_port", str(more.get("readPort", 5001))), ("proxy_write_port", str(more.get("writePort", 5000)))] + args[1:]
+        args += [("deploy_haproxy", True), ("failover_mode", "Automatic"), ("node_type", "database"), ("enable_synchronous_mode", bool(more.get("sync", True))),
+                 ("provision_virtual_ip", True), ("archive_wal_expire_days", str(more.get("walDays", 2))), ("backup_policy", "primary_only"),
+                 ("cluster_name", f["name"]), ("patroni_cluster_name", more.get("patroni", "patroni"))]
+        if more.get("archive"):
+            args.append(("remote_archive_destination", more["archive"]))
+        proxies = [{"properties": [{"name": "node_type", "value": "haproxy"}], "vmName": f"{f['name']}_haproxy{i}", "nxClusterName": None,
+                    "nxClusterId": f.get("proxyCluster") or nodes[0]["cluster"], "ipInfos": None} for i in (1, 2)]
+        dbs = [{"vmName": n["vm"], "properties": [{"name": "role", "value": n.get("role", "Secondary")}, {"name": "failover_mode", "value": "Automatic"},
+                                                    {"name": "node_type", "value": "database"}]
+                + ([{"name": "remote_archive_destination", "value": more["archive"]}] if more.get("archive") else []),
+                "nxClusterName": None, "networkProfileId": f["network"], "computeProfileId": f["compute"], "nxClusterId": n["cluster"]} for n in nodes]
+        body |= {"nodeCount": len(proxies) + len(dbs), "clustered": True, "nodes": proxies + dbs}
+    body["timeMachineInfo"] = tm
+    body["actionArguments"] = [{"name": k, "value": v} for k, v in args]
+    return body
+
+
+# ---------- the check
+
+def check(s, c, f: dict) -> dict:
+    """What would be done, in order, and what stops it. Nothing is written."""
+    problems = []
+    if not NAME.fullmatch(f.get("name", "")):
+        problems.append("A name in NDB starts with a letter, then letters, digits, - and _ (63 at most).")
+    if f.get("tag") not in TAGS:
+        problems.append("Choose the tag: Lab, Staging or Production.")
+    try:
+        if int(f.get("size") or 0) < 1:
+            problems.append("Give the size, in GB.")
+    except ValueError:
+        problems.append("The size is a number of GB.")
+    for k, what in (("software", "a software profile"), ("version", "its version"), ("compute", "a compute profile"), ("network", "a network profile"),
+                    ("params", "a profile of database parameters"), ("sla", "a service level"), ("cluster", "the Nutanix cluster")):
+        if not f.get(k):
+            problems.append(f"Choose {what}.")
+    if f.get("ha"):
+        nodes = f.get("nodes") or []
+        if len(nodes) < 3 or sum(n.get("role") == "Primary" for n in nodes) != 1:
+            problems.append("High availability: three database VMs at least, one of them Primary.")
+    elif not NAME.fullmatch(f.get("vm", "")):
+        problems.append("Give the name of the VM.")
+    _e, _cfg = _ndb(s, f.get("ndb", ""))
+    made = get_setting(s, KEY, {})
+    if any(x.get("ndb") == f.get("ndb") and x.get("name", "").lower() == f.get("name", "").lower() and x.get("state") != "deleted" for x in made.values()):
+        problems.append(f"{f.get('name')} is asked already on this NDB.")
+    owner = (f.get("for") or c.me).strip()
+    own = owner == c.me and bool(f.get("own", True))
+    lv = SHARE.get(f.get("tag", ""), ("VIEW", "VIEW"))
+    steps = [{"what": STEPS[0], "how": f"in the My secrets of {owner}, and in the vault for admins"},
+             {"what": STEPS[1], "how": "POST /era/v0.9/databases/provision, " + ("with your own NDB login" if own else "with the NDB account of IT Factory")},
+             {"what": STEPS[2], "how": "GET /era/v0.9/operations/…"},
+             {"what": STEPS[3], "how": f"Owner: {owner} · Environment: {f.get('tag', '')} · PATCH /era/v0.9/databases/…"}]
+    if not own:
+        steps += [{"what": STEPS[4], "how": f"{owner}: found in NDB, else said"}, {"what": STEPS[5], "how": f"{lv[0]} · POST /era/v0.9/policy/access"}]
+    if f.get("team"):
+        steps.append({"what": STEPS[6], "how": f"{f['team']}: {lv[1]}" + ("" if f.get("teamGroup") else ", once the groups of NDB are read (to confirm)")})
+    return {"steps": steps, "problems": problems, "own": own, "owner": owner}
+
+
+# ---------- the run
+
+def start(s, c, f: dict, login: str = "", password_: str = "") -> str:
+    """Check, keep the ask, begin the task and run it (in a thread). Gives the task id. The person's NDB password lives in memory only."""
+    plan = check(s, c, f)
+    if plan["problems"]:
+        raise Stop(400, plan["problems"][0], problems=plan["problems"])
+    if plan["own"] and not (login and password_):
+        raise Stop(400, "Type your NDB user name and password: NDB then records you as the owner.")
+    did = new_id()
+    made = get_setting(s, KEY, {})
+    made[did] = {"ndb": f["ndb"], "name": f["name"], "tag": f["tag"], "owner": plan["owner"], "by": c.me, "team": f.get("team", ""), "ha": bool(f.get("ha")),
+                 "state": "asked", "at": now().isoformat(timespec="seconds"), "form": {k: v for k, v in f.items() if k not in ("password",)}}
+    put_setting(s, KEY, made)
+    tid = tasks.begin(s, "ndb-make", did, f"New database {f['name']}", by=c.me, steps=len(plan["steps"]), see="admin")
+    c.audit("Database asked", f["name"], f"{f['tag']}, for {plan['owner']}, " + ("with their own NDB login" if plan["own"] else "with the NDB account of IT Factory"))
+    s.commit()
+    auth = httpx.BasicAuth(login, password_) if plan["own"] else None
+    if INLINE:
+        run(tid, did, auth)
+    else:
+        threading.Thread(target=run, args=(tid, did, auth), daemon=True).start()
+    return tid
+
+
+def _save_passwords(s, x: dict, db_pw: str, vm_pw: str) -> str:
+    """The two passwords, in the vault (admins only) and in the owner's My secrets, before NDB has them. Gives the SSH public key to send."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    name = f"{x['name']}-postgres"
+    a = Account(id=new_id(), name=f"{name}@{x['ndb'][:8]}", descr=f"PostgreSQL {x['name']}, made by NDB for {x['owner']}", restricted=True, pw_mode="one", cats=["Database"])
+    s.add(a)
+    s.flush()
+    s.add(AccountPassword(account_id=a.id, env="", secret=crypto.box().seal(db_pw, f"account password:{a.id}:")))
+    for what, value, user in ((f"{x['name']} database", db_pw, "postgres"), (f"{x['name']} VM", vm_pw, "era")):
+        p = PersonalSecret(id=new_id(), owner=x["owner"], name=what[:120], type="Password", public=user)
+        p.secret = crypto.box().seal(value, f"personal secret:{p.id}")
+        s.add(p)
+    mine = s.get(PersonalSecret, x["form"].get("sshKey") or "")
+    if mine is not None and mine.owner == x["owner"] and mine.type.startswith("SSH key") and mine.public.startswith("ssh-"):
+        return mine.public  # an SSH key of the owner's My secrets
+    key = ed25519.Ed25519PrivateKey.generate()
+    pub = key.public_key().public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH).decode() + f" {x['name']}"
+    priv = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH, serialization.NoEncryption()).decode()
+    k = PersonalSecret(id=new_id(), owner=x["owner"], name=f"{x['name']} SSH key"[:120], type="SSH key, Ed25519", public=pub)
+    k.secret = crypto.box().seal(priv, f"personal secret:{k.id}")
+    s.add(k)
+    return pub
+
+
+def _tag(s, cfg: dict, name: str) -> str:
+    """The id of a tag of databases in NDB, made when it is not there (with the NDB account of IT Factory)."""
+    for t in _rows(ask(s, cfg, "GET", "/tags?entityType=DATABASE")):
+        if str(t.get("name", "")).lower() == name.lower():
+            return str(t.get("id"))
+    got = ask(s, cfg, "POST", "/tags", body={"name": name, "description": "Written by IT Factory", "entityType": "DATABASE", "required": False, "status": "ENABLED"})
+    return str((got or {}).get("id", "")) if isinstance(got, dict) else ""
+
+
+def _user(s, cfg: dict, who: str) -> str:
+    """The NDB user of this person (by their user name, without the domain), or ''."""
+    short = who.split("@")[0].lower()
+    for u in _rows(ask(s, cfg, "GET", "/users")):
+        if str(u.get("username", "")).split("@")[0].lower() == short:
+            return str(u.get("id"))
+    return ""
+
+
+def _share(s, cfg: dict, entity: str, level: str, user: str = "", group: str = "", why: str = "") -> str:
+    """POST /policy/access. A Super Admin user or group is refused by NDB: they see everything already."""
+    body = {"entityType": "DATABASE", "entityId": entity, "userId": user or None, "groupId": group or None, "accessLevel": level, "description": why}
+    try:
+        ask(s, cfg, "POST", "/policy/access", body=body)
+    except Refused as x:
+        if "super admin" in str(x).lower():
+            return "sees everything already (Super Admin)"
+        raise
+    return level
+
+
+def _follow(s, cfg: dict, op: str, auth, work) -> None:
+    """GET /operations/{id} until it ends; the steps of NDB said in the task."""
+    end = time.monotonic() + WAIT
+    while time.monotonic() < end:
+        got = ask(s, cfg, "GET", f"/operations/{op}", auth)
+        st = str((got or {}).get("status", "")).upper() if isinstance(got, dict) else ""
+        pct = (got or {}).get("percentageComplete") if isinstance(got, dict) else None
+        if st in ("5", "SUCCESS", "COMPLETED") or str(pct) == "100":
+            return
+        if st in ("4", "FAILED", "FAILURE", "ABORTED", "STOPPED"):
+            raise Refused("NDB stopped the operation" + (f": {_said(got)}" if _said(got) else "") + ". Its VMs are where NDB left them.")
+        work.step(f"NDB: {pct or 0} %", 3, len(STEPS))
+        if not INLINE:
+            time.sleep(EVERY)
+    raise Refused("NDB did not end the operation in 3 hours: it goes on in NDB, IT Factory stopped following it.")
+
+
+def run(task_id: str, did: str, auth) -> None:
+    """The steps of one ask, in order. A step that fails ends the task with NDB's own words; what was done stays."""
+    work = tasks.Work(task_id)
+    work.start()
+    with db.session() as s:
+        made = get_setting(s, KEY, {})
+        x = made.get(did)
+        if x is None:
+            work.end("failed", "This ask is not kept any more.")
+            return
+        f = x["form"]
+        try:
+            _e, cfg = _ndb(s, x["ndb"])
+            work.step(STEPS[0], 1, len(STEPS))
+            db_pw, vm_pw = password(), password()
+            key = _save_passwords(s, x, db_pw, vm_pw)
+            s.commit()
+            work.step(STEPS[1], 2, len(STEPS))
+            got = ask(s, cfg, "POST", "/databases/provision", auth, provision(f, db_pw, vm_pw, key))
+            op = str((got or {}).get("operationId", "")) if isinstance(got, dict) else ""
+            entity = str((got or {}).get("entityId") or (got or {}).get("id") or "") if isinstance(got, dict) else ""
+            x |= {"state": "being made", "op": op, "entity": entity}
+            put_setting(s, KEY, {**get_setting(s, KEY, {}), did: x})
+            s.commit()
+            if op:
+                _follow(s, cfg, op, auth, work)
+            work.step(STEPS[3], 4, len(STEPS))
+            tags = [{"tagId": _tag(s, cfg, "Owner"), "tagName": "Owner", "value": x["owner"]}, {"tagId": _tag(s, cfg, "Environment"), "tagName": "Environment", "value": x["tag"]}]
+            if entity:
+                ask(s, cfg, "PATCH", f"/databases/{entity}", body={"tags": tags})
+            shared = {}
+            lv = SHARE.get(x["tag"], ("VIEW", "VIEW"))
+            if auth is None and entity:  # for another person: they see it in NDB under their own name
+                work.step(STEPS[4], 5, len(STEPS))
+                uid = _user(s, cfg, x["owner"])
+                if not uid:
+                    raise Refused(f"{x['owner']} is not a user of NDB: add them in NDB (from the directory), then Write it again shares it with them.")
+                work.step(STEPS[5], 6, len(STEPS))
+                shared[x["owner"]] = _share(s, cfg, entity, lv[0], user=uid, why=f"IT Factory, for {x['owner']}")
+            if x.get("team") and entity:
+                work.step(STEPS[6], 7, len(STEPS))
+                shared[x["team"]] = (_share(s, cfg, entity, lv[1], group=f["teamGroup"], why=f"IT Factory, the team of {x['owner']}") if f.get("teamGroup")
+                                     else "not yet: the groups of NDB are to confirm")
+            x |= {"state": "made", "shared": shared, "done": now().isoformat(timespec="seconds")}
+            put_setting(s, KEY, {**get_setting(s, KEY, {}), did: x})
+            record(s, x["by"], "", "Database made", x["name"], f"{x['tag']}, owner {x['owner']}" + (f", shared: {', '.join(f'{k} {v}' for k, v in shared.items())}" if shared else ""))
+            s.commit()
+            work.end("done", f"{x['name']} is made, owner {x['owner']}")
+        except (Refused, Stop) as why:
+            s.rollback()
+            words = str(getattr(why, "message", "") or why)[:500]
+            x = get_setting(s, KEY, {}).get(did, x) | {"state": "failed", "why": words}
+            put_setting(s, KEY, {**get_setting(s, KEY, {}), did: x})
+            record(s, x["by"], "", "Database not made", x["name"], words)
+            s.commit()
+            work.end("failed", words)

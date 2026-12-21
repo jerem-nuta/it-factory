@@ -12,6 +12,7 @@ const FILES = {
   Hidden: () => import('../pages/Hidden').then((m) => m.Hidden),
   Applications: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   Databases: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
+  NewDatabase: () => import('../pages/NewDatabase').then((m) => m.NewDatabase), // 2.6e
   Kubernetes: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   ObjectStores: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   FileServers: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e

@@ -24,10 +24,22 @@ const KIND: Record<string, [kind: string, title: string, lead: string]> = {
   AiServices: ['ai', 'AI', 'Nutanix Enterprise AI: the versions each Prism Central and cluster runs, and what is typed in Components.'],
   BizApps: ['business', 'Business applications', 'The applications, from the category AppType and the Business view: open one for what it needs and its start order.'],
 };
-type St = { rows: Row[] | null; until: string; err: string; n: Record<string, number> };
+interface Made {
+  id: string;
+  name: string;
+  tag: string;
+  owner: string;
+  by: string;
+  state: string;
+  why: string;
+  at: string;
+  ha: boolean;
+  shared: Record<string, string>;
+}
+type St = { rows: Row[] | null; until: string; err: string; n: Record<string, number>; made: Made[] };
 
 export class AppList extends Base<St> {
-  state: St = { rows: null, until: '', err: '', n: {} };
+  state: St = { rows: null, until: '', err: '', n: {}, made: [] };
   renderVals() {
     return {};
   }
@@ -42,7 +54,8 @@ export class AppList extends Base<St> {
     try {
       if (k) {
         const r = await call('GET', `/api/apps/${k[0]}`);
-        this.setState({ rows: r.rows as Row[], until: r.until, err: '' });
+        const made = this.props.page === 'Databases' ? ((await call('GET', '/api/databases/made')).rows as Made[]) : [];
+        this.setState({ rows: r.rows as Row[], until: r.until, err: '', made });
       } else {
         const got = await Promise.all(myApps().map(async ([p]) => [p, ((await call('GET', `/api/apps/${KIND[p][0]}`)).rows as Row[]).length] as const));
         this.setState({ n: Object.fromEntries(got), rows: [], err: '' });
@@ -65,7 +78,12 @@ export class AppList extends Base<St> {
               {k ? k[2] : 'What your groups see under Applications. An admin gives each one in Menus and groups.'}
             </p>
           </div>
-          {s.err ? <p className="err">{s.err}</p> : null}
+          {s.err ? (
+            <p role="alert" className="m-0" style={{ padding: '12px 14px', borderRadius: '12px', background: '#fde8e6', color: '#7a0f15' }}>
+              {s.err}
+            </p>
+          ) : null}
+          {page === 'Databases' ? <Made made={s.made} /> : null}
           {s.rows === null ? <p className="muted">Reading…</p> : k ? <Rows rows={s.rows} page={page} until={s.until} /> : <Tiles n={s.n} />}
         </div>
       </Shell>
@@ -81,8 +99,8 @@ function Tiles({ n }: { n: Record<string, number> }) {
       {mine.map(([p, label]) => (
         <a key={p} href={'#' + p} className="card col gap-6" style={{ flex: '1 1 260px', textDecoration: 'none', color: 'inherit', padding: '16px 18px' }}>
           <span className="row between">
-            <b className="fs-17">{label}</b>
-            <b className="fs-20">{n[p] ?? '…'}</b>
+            <b style={{ fontSize: 17 }}>{label}</b>
+            <b style={{ fontSize: 20 }}>{n[p] ?? '…'}</b>
           </span>
           <span className="muted fs-14">{KIND[p][2]}</span>
         </a>
@@ -104,7 +122,7 @@ function Rows({ rows, page, until }: { rows: Row[]; page: string; until: string 
         <thead>
           <tr>
             {[product ? 'What' : 'Name', product ? 'On' : 'Runs on', 'Version', 'Environment', page === 'Kubernetes' ? 'Manages' : 'Team'].map((h) => (
-              <th key={h} scope="col" className="fs-13 muted w-500" style={TH}>
+              <th key={h} scope="col" className="muted w-500" style={{ ...TH, fontSize: 13 }}>
                 {h}
               </th>
             ))}
@@ -116,7 +134,7 @@ function Rows({ rows, page, until }: { rows: Row[]; page: string; until: string 
               <td style={TD}>
                 <b>{product ? r.product : r.name}</b>
                 {page === 'Kubernetes' && r.nkp ? (
-                  <span className="fs-12 w-600" style={{ marginLeft: 8, padding: '2px 8px', borderRadius: 7, background: 'var(--soft)' }}>
+                  <span className="w-600" style={{ fontSize: 12, marginLeft: 8, padding: '2px 8px', borderRadius: 7, background: 'var(--soft)' }}>
                     NKP
                   </span>
                 ) : null}
@@ -130,6 +148,44 @@ function Rows({ rows, page, until }: { rows: Row[]; page: string; until: string 
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+// 2.6e: the databases asked to NDB from IT Factory, and the button that asks one
+const STATE: Record<string, [string, string]> = { asked: ['Asked', '#55607f'], 'being made': ['Being made', '#2346e8'], made: ['Made', '#0b6b4a'], failed: ['Not made', '#9b1219'] };
+
+function Made({ made }: { made: Made[] }) {
+  return (
+    <div className="col gap-12">
+      <div className="row wrap middle between gap-12">
+        <h2 className="h2">Asked from IT Factory</h2>
+        <a href="#NewDatabase" className="btn main" style={{ textDecoration: 'none' }}>
+          New database
+        </a>
+      </div>
+      {made.length ? (
+        <div className="col gap-8">
+          {made.map((m) => {
+            const [word, colour] = STATE[m.state] || [m.state, '#55607f'];
+            return (
+              <div key={m.id} className="row wrap middle gap-12" style={{ padding: '12px 14px', border: '1px solid var(--rule)', borderRadius: 14 }}>
+                <b>{m.name}</b>
+                <span className="muted fs-14">
+                  {m.tag} · {m.ha ? 'high availability' : 'single VM'} · owner {m.owner}
+                  {Object.keys(m.shared || {}).length ? ` · shared: ${Object.entries(m.shared).map(([w, l]) => `${w} ${l}`).join(', ')}` : ''}
+                </span>
+                <span className="w-600 fs-14" style={{ marginLeft: 'auto', color: colour }}>
+                  {word}
+                </span>
+                {m.why ? <small className="block muted" style={{ flex: '1 1 100%' }}>{m.why}</small> : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="muted m-0">None yet: New database asks NDB for a PostgreSQL database, single VM or high availability.</p>
+      )}
     </div>
   );
 }
