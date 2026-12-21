@@ -46,6 +46,8 @@ interface Info {
   keys: { id: string; name: string; type: string }[];
   boss: boolean;
   me: string;
+  engines: { id: string; name: string; ready: boolean; on: boolean }[];
+  snapshot: string;
 }
 interface Node {
   vm: string;
@@ -66,6 +68,7 @@ interface More {
 interface Form {
   tag: string;
   ndb: string;
+  engine: string;
   ha: boolean;
   name: string;
   db: string;
@@ -101,6 +104,7 @@ const MORE: More = { port: '5432', user: 'postgres', collate: '', ctype: '', wri
 const FORM: Form = {
   tag: 'Staging',
   ndb: '',
+  engine: 'postgres_database',
   ha: false,
   name: '',
   db: '',
@@ -161,16 +165,17 @@ export class NewDatabase extends Base<St> {
     try {
       const info = (await call('GET', '/api/databases/ndbs')) as Info;
       const ndb = info.ndbs[0]?.id || '';
-      this.setState({ info, login: info.me.split('@')[0], f: { ...this.state.f, ndb, for: info.me } });
-      if (ndb) await this.read(ndb);
+      const engine = info.engines.find((e) => e.on)?.id || '';
+      this.setState({ info, login: info.me.split('@')[0], f: { ...this.state.f, ndb, engine, for: info.me, snapshot: info.snapshot || this.state.f.snapshot } });
+      if (ndb && engine) await this.read(ndb, engine);
     } catch (e) {
       this.setState({ err: WHY(e) });
     }
   }
-  async read(ndb: string) {
+  async read(ndb: string, engine = this.state.f.engine) {
     this.setState({ ch: null, err: '' });
     try {
-      const ch = (await call('GET', `/api/databases/choices?ndb=${encodeURIComponent(ndb)}`)) as Choices;
+      const ch = (await call('GET', `/api/databases/choices?ndb=${encodeURIComponent(ndb)}&engine=${encodeURIComponent(engine)}`)) as Choices;
       this.setState({ ch }, () => this.pick());
     } catch (e) {
       this.setState({ err: WHY(e) });
@@ -306,9 +311,13 @@ export class NewDatabase extends Base<St> {
             </div>
             {field('dn', 'NDB', pick('dn', f.ndb, (x) => (this.set({ ndb: x }), void this.read(x)), (info?.ndbs || []).map((x) => ({ id: x.id, name: x.version ? `${x.name} · NDB ${x.version}` : x.name })), 'No NDB'))}
             {field('de', 'Engine', (
-              <select id="de" className="field" value="postgres" onChange={() => undefined}>
-                <option value="postgres">PostgreSQL</option>
-                <option disabled>Oracle, SQL Server, MySQL, MariaDB, MongoDB: later</option>
+              <select id="de" className="field" value={f.engine} onChange={(e) => (this.set({ engine: e.target.value }), void this.read(f.ndb, e.target.value))}>
+                {(info?.engines || []).map((e) => (
+                  <option key={e.id} value={e.id} disabled={!e.on}>
+                    {e.name}
+                    {e.on ? '' : e.ready ? ' · not offered' : ' · later'}
+                  </option>
+                ))}
               </select>
             ))}
             <div className="col gap-6">

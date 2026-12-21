@@ -31,10 +31,54 @@ from .net import Refused
 from .tables import Account, AccountPassword, Element, PersonalSecret, new_id, now
 
 ENGINE = "postgres_database"
+# 2.6e (21 December, 23:24: "prepare for other databases next"): the engines of NDB. PostgreSQL is ready; each other one waits for the requests of
+# its forms on Jerem's NDB 2.12 (their API Equivalent), then gets its own BUILD and its own part of the form. Its databaseType is its key.
+ENGINES = {
+    "postgres_database": {"name": "PostgreSQL", "ready": True, "port": 5432, "ha": "Patroni, HAProxy and a virtual IP"},
+    "oracle_database": {"name": "Oracle", "ready": False, "port": 1521, "ha": "RAC, or Data Guard (add-on)"},
+    "sqlserver_database": {"name": "SQL Server", "ready": False, "port": 1433, "ha": "Always On availability group"},
+    "mysql_database": {"name": "MySQL", "ready": False, "port": 3306, "ha": ""},
+    "mariadb_database": {"name": "MariaDB", "ready": False, "port": 3306, "ha": ""},
+    "mongodb_database": {"name": "MongoDB", "ready": False, "port": 27017, "ha": "replica set"},
+}
+RULES = "dbrules"  # Administration, Databases: the setting; what it does not say is DEFAULTS
 KEY = "dbmade"  # the databases IT Factory asked NDB for: {id: {...}}
 TAGS = ("Lab", "Staging", "Production")
 SHARE = {"Lab": ("FULL", "FULL"), "Staging": ("FULL", "VIEW"), "Production": ("VIEW", "VIEW")}  # the owner, an AD group (13:20, proposed)
 KEPT = {"Lab": 0, "Staging": 7, "Production": 7}  # days the backups of a deleted database stay (13:22, 13:24)
+LEVELS = ("VIEW", "MANAGE", "FULL")  # of an entity sharing in NDB 2.11 and later
+DEFAULTS = {"share": {k: list(v) for k, v in SHARE.items()}, "kept": dict(KEPT), "longest": {"Lab": 0, "Staging": 90, "Production": 90},
+            "engines": {ENGINE: True}, "maxSize": {"Lab": 0, "Staging": 0, "Production": 0}, "maxAdd": 0, "snapshot": "17:00"}  # 0: no limit
+
+
+def rules(s) -> dict:
+    """The rules of Administration, Databases, over the defaults."""
+    got = get_setting(s, RULES, {}) or {}
+    out = {k: (dict(v) | (got.get(k) or {}) if isinstance(v, dict) else got.get(k, v)) for k, v in DEFAULTS.items()}
+    return out
+
+
+def check_rules(r: dict) -> list[str]:
+    """What is wrong in rules an admin sends."""
+    bad = []
+    for tag in TAGS:
+        lv = (r.get("share") or {}).get(tag) or []
+        if len(lv) != 2 or any(x not in LEVELS for x in lv):
+            bad.append(f"{tag}: the owner and the AD group get VIEW, MANAGE or FULL.")
+        kept, longest = (r.get("kept") or {}).get(tag), (r.get("longest") or {}).get(tag)
+        if not isinstance(kept, int) or not 0 <= kept <= 365 or not isinstance(longest, int) or not 0 <= longest <= 365 or (kept and longest < kept):
+            bad.append(f"{tag}: the backups are kept 0 to 365 days, and longer at most at least as long.")
+        size = (r.get("maxSize") or {}).get(tag)
+        if not isinstance(size, int) or not 0 <= size <= 65536:
+            bad.append(f"{tag}: the largest size is 0 (no limit) to 65536 GB.")
+    if not isinstance(r.get("maxAdd"), int) or not 0 <= r["maxAdd"] <= 16384:
+        bad.append("Added at once: 0 (no limit) to 16384 GB.")
+    for k, on in (r.get("engines") or {}).items():
+        if k not in ENGINES or not isinstance(on, bool) or (on and not ENGINES[k]["ready"]):
+            bad.append(f"{ENGINES.get(k, {}).get('name', k)} is not ready in IT Factory yet.")
+    if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", str(r.get("snapshot", ""))):
+        bad.append("The snapshot time is HH:MM.")
+    return bad
 INLINE = False  # tests: run in the request instead of a thread
 WAIT, EVERY = 3 * 3600, 15  # an operation of NDB is followed 3 hours at most, every 15 seconds
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,62}")
@@ -96,16 +140,18 @@ def _rows(got) -> list:
 
 # ---------- what the form offers
 
-def choices(s, ndb_id: str) -> dict:
+def choices(s, ndb_id: str, engine: str = ENGINE) -> dict:
     """The profiles of PostgreSQL on this NDB, its service levels and its Nutanix clusters: the choices of the form, read now."""
     _e, cfg = _ndb(s, ndb_id)
-    profiles = _rows(ask(s, cfg, "GET", f"/profiles?engine={ENGINE}"))
+    if engine not in ENGINES or not ENGINES[engine]["ready"]:
+        raise Stop(400, f"{ENGINES.get(engine, {}).get('name', engine)} is not ready in IT Factory yet.")
+    profiles = _rows(ask(s, cfg, "GET", f"/profiles?engine={engine}"))
     out: dict = {"software": [], "compute": [], "network": [], "params": []}
     kinds = {"software": "software", "compute": "compute", "network": "network", "database_parameter": "params"}
     for p in profiles:
         k = kinds.get(str(p.get("type", "")).lower())
-        eng = str(p.get("engineType") or ENGINE)
-        if not k or (k != "compute" and eng != ENGINE):
+        eng = str(p.get("engineType") or engine)
+        if not k or (k != "compute" and eng != engine):
             continue
         row = {"id": p.get("id"), "name": p.get("name"), "topology": str(p.get("topology") or "ALL").lower(), "status": p.get("status", "")}
         if k == "software":
@@ -181,6 +227,9 @@ def provision(f: dict, db_password: str, vm_password: str, ssh_key: str) -> dict
     return body
 
 
+BUILD = {ENGINE: provision}  # the request of each ready engine; the others come with the requests of their forms
+
+
 # ---------- the check
 
 def check(s, c, f: dict) -> dict:
@@ -211,7 +260,14 @@ def check(s, c, f: dict) -> dict:
         problems.append(f"{f.get('name')} is asked already on this NDB.")
     owner = (f.get("for") or c.me).strip()
     own = owner == c.me and bool(f.get("own", True))
-    lv = SHARE.get(f.get("tag", ""), ("VIEW", "VIEW"))
+    r = rules(s)
+    lv = r["share"].get(f.get("tag", ""), ["VIEW", "VIEW"])
+    engine = f.get("engine") or ENGINE
+    if engine not in ENGINES or not ENGINES[engine]["ready"] or not r["engines"].get(engine):
+        problems.append(f"{ENGINES.get(engine, {}).get('name', engine)} is not offered: Administration, Databases.")
+    top = r["maxSize"].get(f.get("tag", ""), 0)
+    if top and str(f.get("size") or "0").isdigit() and int(f.get("size") or 0) > top:
+        problems.append(f"In {f.get('tag')}, a database is {top} GB at most.")
     steps = [{"what": STEPS[0], "how": f"in the My secrets of {owner}, and in the vault for admins"},
              {"what": STEPS[1], "how": "POST /era/v0.9/databases/provision, " + ("with your own NDB login" if own else "with the NDB account of IT Factory")},
              {"what": STEPS[2], "how": "GET /era/v0.9/operations/…"},
@@ -234,7 +290,7 @@ def start(s, c, f: dict, login: str = "", password_: str = "") -> str:
         raise Stop(400, "Type your NDB user name and password: NDB then records you as the owner.")
     did = new_id()
     made = get_setting(s, KEY, {})
-    made[did] = {"ndb": f["ndb"], "name": f["name"], "tag": f["tag"], "owner": plan["owner"], "by": c.me, "group": f.get("group", ""), "ha": bool(f.get("ha")),
+    made[did] = {"ndb": f["ndb"], "name": f["name"], "tag": f["tag"], "owner": plan["owner"], "by": c.me, "group": f.get("group", ""), "engine": f.get("engine") or ENGINE, "ha": bool(f.get("ha")),
                  "state": "asked", "at": now().isoformat(timespec="seconds"), "form": {k: v for k, v in f.items() if k not in ("password",)}}
     put_setting(s, KEY, made)
     tid = tasks.begin(s, "ndb-make", did, f"New database {f['name']}", by=c.me, steps=len(plan["steps"]), see="admin")
@@ -353,7 +409,7 @@ def run(task_id: str, did: str, auth) -> None:
             key = _save_passwords(s, x, db_pw, vm_pw)
             s.commit()
             work.step(STEPS[1], 2, len(STEPS))
-            got = ask(s, cfg, "POST", "/databases/provision", auth, provision(f, db_pw, vm_pw, key))
+            got = ask(s, cfg, "POST", "/databases/provision", auth, BUILD[f.get("engine") or ENGINE](f, db_pw, vm_pw, key))
             op = str((got or {}).get("operationId", "")) if isinstance(got, dict) else ""
             entity = str((got or {}).get("entityId") or (got or {}).get("id") or "") if isinstance(got, dict) else ""
             x |= {"state": "being made", "op": op, "entity": entity}
@@ -366,7 +422,7 @@ def run(task_id: str, did: str, auth) -> None:
             if entity:
                 ask(s, cfg, "PATCH", f"/databases/{entity}", body={"tags": tags})
             shared = {}
-            lv = SHARE.get(x["tag"], ("VIEW", "VIEW"))
+            lv = rules(s)["share"].get(x["tag"], ["VIEW", "VIEW"])
             if auth is None and entity:  # for another person: they see it in NDB under their own name
                 work.step(STEPS[4], 5, len(STEPS))
                 uid = _user(s, cfg, x["owner"])
@@ -443,7 +499,7 @@ def _detail(s, cfg: dict, entity: str, auth=None) -> dict:
 
 def delete_plan(s, x: dict) -> dict:
     """What Delete does, in order, and how long its backups stay (by its tag)."""
-    kept = KEPT.get(x.get("tag", ""), 0)
+    kept = rules(s)["kept"].get(x.get("tag", ""), 0)
     until = (now() + dt.timedelta(days=kept)).date().isoformat() if kept else ""
     steps = [{"what": DEL_STEPS[0], "how": "GET /era/v0.9/databases/…: its time machine and its VMs"},
              {"what": DEL_STEPS[1], "how": "DELETE /era/v0.9/databases/… · " + (f"its backups kept until {until}" if kept else "its backups too")},
@@ -489,7 +545,7 @@ def run_delete(task_id: str, did: str, auth) -> None:
         x = row(s, did)
         try:
             _e, cfg = _ndb(s, x["ndb"])
-            kept = KEPT.get(x["tag"], 0)
+            kept = rules(s)["kept"].get(x["tag"], 0)
             work.step(DEL_STEPS[0], 1, n)
             d = _detail(s, cfg, x["entity"], auth)
             vms = _vms(s, cfg, d, x)
@@ -536,9 +592,10 @@ def keep_longer(s, c, did: str, until: str) -> dict:
         day = dt.date.fromisoformat(until)
     except ValueError:
         raise Stop(400, "Give a date.") from None
-    last = (dt.datetime.fromisoformat(x["deleted"]) + dt.timedelta(days=KEEP_MAX)).date()
+    most = rules(s)["longest"].get(x.get("tag", ""), KEEP_MAX)
+    last = (dt.datetime.fromisoformat(x["deleted"]) + dt.timedelta(days=most)).date()
     if day <= now().date() or day > last:
-        raise Stop(400, f"A date after today, until {last.isoformat()} at most ({KEEP_MAX} days after the delete).")
+        raise Stop(400, f"A date after today, until {last.isoformat()} at most ({most} days after the delete).")
     x |= {"until": day.isoformat(), "told": 0}
     _keep(s, did, x)
     c.audit("Database backups kept longer", x["name"], f"until {x['until']}")
@@ -599,14 +656,19 @@ def storage(s, c, did: str, add: int, auth, pre: str = "", post: str = "") -> st
     x = row(s, did)
     if x.get("state") != "made":
         raise Stop(400, f"{x.get('name')} is {x.get('state')}.")
-    if not 1 <= add <= 16384:
-        raise Stop(400, "Give the GB to add, from 1 to 16384.")
+    top = rules(s)["maxAdd"] or 16384
+    if not 1 <= add <= top:
+        raise Stop(400, f"Give the GB to add, from 1 to {top}.")
+    most = rules(s)["maxSize"].get(x.get("tag", ""), 0)
+    now_ = int((x.get("form") or {}).get("size") or 0) + int(x.get("added") or 0)
+    if most and now_ + add > most:
+        raise Stop(400, f"In {x.get('tag')}, a database is {most} GB at most: {now_} GB now.")
     tid = tasks.begin(s, "ndb-storage", did, f"More storage for {x['name']}", by=c.me, steps=len(STORAGE_STEPS), see="admin")
     c.audit("Database storage asked", x["name"], f"+{add} GB")
     s.commit()
     work_dir = "/tmp"  # noqa: S108  on the database VM, as NDB sends it
     body = {"actionArguments": [{"name": "working_dir", "value": work_dir}, {"name": "pre_script_cmd", "value": pre}, {"name": "post_script_cmd", "value": post},
-                                {"name": "data_storage_size", "value": add}, {"name": "skip_dr_check", "value": "false"}], "applicationType": ENGINE}
+                                {"name": "data_storage_size", "value": add}, {"name": "skip_dr_check", "value": "false"}], "applicationType": x.get("engine") or ENGINE}
 
     def go():
         work = tasks.Work(tid)

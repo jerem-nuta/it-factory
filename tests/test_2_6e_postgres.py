@@ -292,3 +292,31 @@ def test_more_storage_as_ndb_sends_it(ndb, admin, carol):
     assert carol.get("/api/databases/made").json()["rows"][0]["size"] == 250
     assert admin.post(f"/api/databases/{r['id']}/storage", json={"add": 10, "pre": "df -h"}).status_code == 200
     assert carol.get("/api/databases/made").json()["rows"][0]["size"] == 260 and any("Database storage added orders +10 GB" in x for x in audit())
+
+
+def test_administration_databases_sets_what_is_shared_and_how_long_backups_stay(ndb, admin, carol):
+    fake, nid = ndb
+    assert carol.get("/api/admin/databases").status_code == 403
+    v = admin.get("/api/admin/databases").json()
+    assert v["servers"][0]["name"] == "ndb-01" and v["servers"][0]["account"] == "svc-itf-ndb" and v["servers"][0]["version"] == "2.12"
+    assert [e["name"] for e in v["engines"] if e["ready"]] == ["PostgreSQL"] and len(v["engines"]) == 6
+    r = v["rules"]
+    assert r["share"]["Staging"] == ["FULL", "VIEW"] and r["kept"] == {"Lab": 0, "Staging": 7, "Production": 7} and r["longest"]["Production"] == 90
+    bad = admin.put("/api/admin/databases", json=r | {"engines": {"oracle_database": True}})
+    assert bad.status_code == 400 and bad.json()["error"] == "Oracle is not ready in IT Factory yet."
+    assert admin.put("/api/admin/databases", json=r | {"share": r["share"] | {"Lab": ["FULL", "ROOT"]}}).status_code == 400
+    new = r | {"share": r["share"] | {"Staging": ["MANAGE", "VIEW"]}, "kept": r["kept"] | {"Staging": 14}, "longest": r["longest"] | {"Staging": 30},
+               "maxSize": r["maxSize"] | {"Staging": 150}, "maxAdd": 40}
+    assert admin.put("/api/admin/databases", json=new).status_code == 200
+    assert any("Databases changed every NDB share, kept, longest, maxSize, maxAdd" in x for x in audit())
+    assert carol.post("/api/databases/check", json={"form": form(nid, size=150)}).json()["problems"] == []
+    assert carol.post("/api/databases/check", json={"form": form(nid, size=200)}).json()["problems"] == ["In Staging, a database is 150 GB at most."]
+    got = carol.get("/api/databases/ndbs").json()
+    assert got["share"]["Staging"] == ["MANAGE", "VIEW"] and got["kept"]["Staging"] == 14 and [e["id"] for e in got["engines"] if e["on"]] == ["postgres_database"]
+    r2 = made(carol, nid, size=100)
+    assert carol.post(f"/api/databases/{r2['id']}/storage", json={"add": 41, "login": "carol", "password": "x"}).json()["error"] == "Give the GB to add, from 1 to 40."
+    assert carol.post(f"/api/databases/{r2['id']}/storage", json={"add": 40, "login": "carol", "password": "x"}).status_code == 200
+    assert carol.post(f"/api/databases/{r2['id']}/storage", json={"add": 20, "login": "carol", "password": "x"}).json()["error"] == "In Staging, a database is 150 GB at most: 140 GB now."
+    assert carol.get(f"/api/databases/{r2['id']}/delete").json()["kept"] == 14
+    assert admin.put("/api/admin/databases", json=new | {"engines": {"postgres_database": False}}).status_code == 200
+    assert carol.post("/api/databases/check", json={"form": form(nid, name="other", size=100)}).json()["problems"] == ["PostgreSQL is not offered: Administration, Databases."]

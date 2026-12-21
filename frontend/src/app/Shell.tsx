@@ -83,6 +83,7 @@ const ADMIN: (Entry | Group)[] = [
     icon: 'infrastructure',
     entries: [
       ['CompAdmin', 'Components'],
+      ['DbAdmin', 'Databases'], // 2.6e
       ['Types', 'Component types'],
       ['Categories', 'Categories'],
       ['Places', 'Places and links'],

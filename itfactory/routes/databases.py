@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from .. import directory, menus, ndbmake
 from ..answer import APIRouter
-from ..core import Ctx, Stop, get_setting, signed_in
+from ..core import Ctx, Stop, admin, get_setting, put_setting, signed_in
 from ..net import Refused
 from ..tables import Directory, Element, PersonalSecret
 from .sign_in import open_directory
@@ -82,7 +82,10 @@ def ndbs(c: Ctx = Depends(signed_in)):
         if cfg.get("url"):
             out.append({"id": e.id, "name": e.name, "env": e.env or "", "version": next((x.get("version", "") for x in (e.meta or {}).get("vers") or [] if x.get("product") == "NDB"), "")})
     keys = [{"id": p.id, "name": p.name, "type": p.type} for p in c.s.scalars(select(PersonalSecret).where(PersonalSecret.owner == c.me, PersonalSecret.type.like("SSH key%")))]
-    return {"ndbs": sorted(out, key=lambda x: x["name"].lower()), "tags": list(ndbmake.TAGS), "share": ndbmake.SHARE, "kept": ndbmake.KEPT, "keys": keys,
+    r = ndbmake.rules(c.s)
+    engines = [{"id": k, "name": v["name"], "ready": v["ready"], "on": bool(r["engines"].get(k)) and v["ready"]} for k, v in ndbmake.ENGINES.items()]
+    return {"ndbs": sorted(out, key=lambda x: x["name"].lower()), "tags": list(ndbmake.TAGS), "share": r["share"], "kept": r["kept"], "keys": keys,
+            "engines": engines, "snapshot": r["snapshot"], "maxSize": r["maxSize"],
             "boss": menus.manages(c, "databases"), "me": c.me}
 
 
@@ -107,10 +110,10 @@ def groups(q: str = "", c: Ctx = Depends(signed_in)):
 
 
 @router.get("/api/databases/choices")
-def choices(ndb: str, c: Ctx = Depends(signed_in)):
+def choices(ndb: str, engine: str = ndbmake.ENGINE, c: Ctx = Depends(signed_in)):
     """GET /api/databases/choices?ndb=ID: the profiles of PostgreSQL, the service levels and the clusters of that NDB, read now (GET only)."""
     try:
-        return ndbmake.choices(c.s, ndb)
+        return ndbmake.choices(c.s, ndb, engine)
     except Refused as x:
         raise Stop(502, str(x)) from None
 
@@ -209,3 +212,46 @@ def add_storage(did: str, body: StorageIn, c: Ctx = Depends(signed_in)):
         raise Stop(403, "The scripts before and after run on the database VM: admins only.")
     auth = ndbmake._login(c, x, boss, body.login.strip(), body.password)
     return c.done(task=ndbmake.storage(c.s, c, did, body.add, auth, body.pre.strip(), body.post.strip()))
+
+
+# ---------- Administration, Databases (sample 7 of 2.6e)
+
+class RulesIn(BaseModel):
+    """The rules of every NDB: what is shared, by tag; how long the backups of a deleted database stay; the engines offered; sizes."""
+    share: dict = Field(default_factory=dict)
+    kept: dict = Field(default_factory=dict)
+    longest: dict = Field(default_factory=dict)
+    engines: dict = Field(default_factory=dict)
+    maxSize: dict = Field(default_factory=dict)
+    maxAdd: int = 0
+    snapshot: str = Field("17:00", max_length=5)
+
+
+@router.get("/api/admin/databases")
+def admin_view(c: Ctx = Depends(admin)):
+    """GET /api/admin/databases: the NDB servers and how IT Factory works with them, the rules, the engines. Admins."""
+    from ..tables import Account
+    servers = []
+    for e in c.s.scalars(select(Element).where(Element.meta.op("?")("ndb"))):
+        cfg = (e.meta or {}).get("ndb") or {}
+        acc = c.s.get(Account, cfg.get("acc") or "") if cfg.get("acc") else None
+        servers.append({"id": e.id, "name": e.name, "env": e.env or "", "url": bool(cfg.get("url")), "account": acc.name if acc else "",
+                        "version": next((x.get("version", "") for x in (e.meta or {}).get("vers") or [] if x.get("product") == "NDB"), "")})
+    made = list(get_setting(c.s, ndbmake.KEY, {}).values())
+    return {"servers": sorted(servers, key=lambda x: x["name"].lower()), "rules": ndbmake.rules(c.s), "defaults": ndbmake.DEFAULTS, "tags": list(ndbmake.TAGS),
+            "levels": list(ndbmake.LEVELS), "engines": [{"id": k, **v} for k, v in ndbmake.ENGINES.items()],
+            "counts": {s: sum(x.get("state") == s for x in made) for s in ("made", "backups kept", "deleted", "failed")}}
+
+
+@router.put("/api/admin/databases")
+def admin_save(body: RulesIn, c: Ctx = Depends(admin)):
+    """PUT /api/admin/databases: the rules. Activity: "Databases changed", with what changed."""
+    r = body.model_dump()
+    bad = ndbmake.check_rules(r)
+    if bad:
+        raise Stop(400, bad[0], problems=bad)
+    before = ndbmake.rules(c.s)
+    put_setting(c.s, ndbmake.RULES, r)
+    said = [k for k in r if r[k] != before.get(k)]
+    c.audit("Databases changed", "every NDB", ", ".join(said) or "nothing")
+    return c.done(rules=ndbmake.rules(c.s))

@@ -13,6 +13,7 @@ const FILES = {
   Applications: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   Databases: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   NewDatabase: () => import('../pages/NewDatabase').then((m) => m.NewDatabase), // 2.6e
+  DbAdmin: () => import('../pages/DbAdmin').then((m) => m.DbAdmin), // 2.6e
   Kubernetes: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   ObjectStores: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   FileServers: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
