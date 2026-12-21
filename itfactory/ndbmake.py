@@ -448,7 +448,7 @@ def delete_plan(s, x: dict) -> dict:
     steps = [{"what": DEL_STEPS[0], "how": "GET /era/v0.9/databases/…: its time machine and its VMs"},
              {"what": DEL_STEPS[1], "how": "DELETE /era/v0.9/databases/… · " + (f"its backups kept until {until}" if kept else "its backups too")},
              {"what": DEL_STEPS[2], "how": "GET /era/v0.9/operations/…"},
-             {"what": DEL_STEPS[3], "how": ("the 3 database VMs and the 2 HAProxy VMs" if x.get("ha") else "its VM") + ", with their disks and snapshots"}]
+             {"what": DEL_STEPS[3], "how": ("the 3 database VMs and the 2 HAProxy VMs, with their disks and snapshots" if x.get("ha") else "its VM, with its disks and snapshots")}]
     problems = [] if x.get("state") == "made" else [f"{x.get('name')} is {x.get('state')}: only a made database is deleted."]
     return {"steps": steps, "problems": problems, "kept": kept, "until": until}
 

@@ -1,6 +1,8 @@
 import { Shell, type ShellVals, myApps } from '../app/Shell';
 import { call } from '../core/api';
 import { Base } from '../core/page';
+import { S, me } from '../core/state';
+import { type Made, MadeDbs } from './MadeDbs';
 
 // 2.6e (Jerem, 21 December 2026, 18:32 and 19:45): the menus of Applications. One page for the six lists; the overview lists the ones the person sees.
 interface Row {
@@ -24,22 +26,10 @@ const KIND: Record<string, [kind: string, title: string, lead: string]> = {
   AiServices: ['ai', 'AI', 'Nutanix Enterprise AI: the versions each Prism Central and cluster runs, and what is typed in Components.'],
   BizApps: ['business', 'Business applications', 'The applications, from the category AppType and the Business view: open one for what it needs and its start order.'],
 };
-interface Made {
-  id: string;
-  name: string;
-  tag: string;
-  owner: string;
-  by: string;
-  state: string;
-  why: string;
-  at: string;
-  ha: boolean;
-  shared: Record<string, string>;
-}
-type St = { rows: Row[] | null; until: string; err: string; n: Record<string, number>; made: Made[] };
+type St = { rows: Row[] | null; until: string; err: string; n: Record<string, number>; made: Made[]; boss: boolean };
 
 export class AppList extends Base<St> {
-  state: St = { rows: null, until: '', err: '', n: {}, made: [] };
+  state: St = { rows: null, until: '', err: '', n: {}, made: [], boss: false };
   renderVals() {
     return {};
   }
@@ -54,8 +44,8 @@ export class AppList extends Base<St> {
     try {
       if (k) {
         const r = await call('GET', `/api/apps/${k[0]}`);
-        const made = this.props.page === 'Databases' ? ((await call('GET', '/api/databases/made')).rows as Made[]) : [];
-        this.setState({ rows: r.rows as Row[], until: r.until, err: '', made });
+        const got = this.props.page === 'Databases' ? ((await call('GET', '/api/databases/made')) as { rows: Made[]; boss: boolean }) : { rows: [], boss: false };
+        this.setState({ rows: r.rows as Row[], until: r.until, err: '', made: got.rows, boss: got.boss });
       } else {
         const got = await Promise.all(myApps().map(async ([p]) => [p, ((await call('GET', `/api/apps/${KIND[p][0]}`)).rows as Row[]).length] as const));
         this.setState({ n: Object.fromEntries(got), rows: [], err: '' });
@@ -83,7 +73,7 @@ export class AppList extends Base<St> {
               {s.err}
             </p>
           ) : null}
-          {page === 'Databases' ? <Made made={s.made} /> : null}
+          {page === 'Databases' ? <MadeDbs made={s.made} boss={s.boss} me={me()} admin={S.role === 'Admin'} onDone={() => void this.load()} /> : null}
           {s.rows === null ? <p className="muted">Reading…</p> : k ? <Rows rows={s.rows} page={page} until={s.until} /> : <Tiles n={s.n} />}
         </div>
       </Shell>
@@ -148,44 +138,6 @@ function Rows({ rows, page, until }: { rows: Row[]; page: string; until: string 
           ))}
         </tbody>
       </table>
-    </div>
-  );
-}
-
-// 2.6e: the databases asked to NDB from IT Factory, and the button that asks one
-const STATE: Record<string, [string, string]> = { asked: ['Asked', '#55607f'], 'being made': ['Being made', '#2346e8'], made: ['Made', '#0b6b4a'], failed: ['Not made', '#9b1219'] };
-
-function Made({ made }: { made: Made[] }) {
-  return (
-    <div className="col gap-12">
-      <div className="row wrap middle between gap-12">
-        <h2 className="h2">Asked from IT Factory</h2>
-        <a href="#NewDatabase" className="btn main" style={{ textDecoration: 'none' }}>
-          New database
-        </a>
-      </div>
-      {made.length ? (
-        <div className="col gap-8">
-          {made.map((m) => {
-            const [word, colour] = STATE[m.state] || [m.state, '#55607f'];
-            return (
-              <div key={m.id} className="row wrap middle gap-12" style={{ padding: '12px 14px', border: '1px solid var(--rule)', borderRadius: 14 }}>
-                <b>{m.name}</b>
-                <span className="muted fs-14">
-                  {m.tag} · {m.ha ? 'high availability' : 'single VM'} · owner {m.owner}
-                  {Object.keys(m.shared || {}).length ? ` · shared: ${Object.entries(m.shared).map(([w, l]) => `${w} ${l}`).join(', ')}` : ''}
-                </span>
-                <span className="w-600 fs-14" style={{ marginLeft: 'auto', color: colour }}>
-                  {word}
-                </span>
-                {m.why ? <small className="block muted" style={{ flex: '1 1 100%' }}>{m.why}</small> : null}
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <p className="muted m-0">None yet: New database asks NDB for a PostgreSQL database, single VM or high availability.</p>
-      )}
     </div>
   );
 }
