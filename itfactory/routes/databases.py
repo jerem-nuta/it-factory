@@ -131,6 +131,81 @@ def make(body: MakeIn, c: Ctx = Depends(signed_in)):
 @router.get("/api/databases/made")
 def made(c: Ctx = Depends(signed_in)):
     """GET /api/databases/made: what IT Factory asked NDB for: mine, or every one for admins."""
-    rows = [{"id": k, **{x: v.get(x, "") for x in ("name", "tag", "owner", "by", "state", "why", "at", "done", "ndb")}, "ha": bool(v.get("ha")), "shared": v.get("shared") or {}}
+    boss = menus.manages(c, "databases")
+    rows = [{"id": k, **{x: v.get(x, "") for x in ("name", "tag", "owner", "by", "state", "why", "at", "done", "ndb", "until", "deleted")}, "ha": bool(v.get("ha")),
+             "shared": v.get("shared") or {}, "size": int((v.get("form") or {}).get("size") or 0) + int(v.get("added") or 0),
+             "left": ndbmake.days_left(v) if v.get("state") == "backups kept" else None,
+             "mine": boss or (c.me in (v.get("owner"), v.get("by")) and v.get("tag") != "Production")}
             for k, v in get_setting(c.s, ndbmake.KEY, {}).items() if menus.manages(c, "databases") or c.me in (v.get("owner"), v.get("by"))]
-    return {"rows": sorted(rows, key=lambda r: r["at"], reverse=True)}
+    return {"rows": sorted(rows, key=lambda r: r["at"], reverse=True), "boss": boss}
+
+
+
+class LoginIn(BaseModel):
+    """One's own NDB login, typed for this operation and never kept. Who manages Databases works with the NDB account of IT Factory."""
+    login: str = Field("", max_length=200)
+    password: str = Field("", max_length=300)
+
+
+class StorageIn(LoginIn):
+    """The GB to add, and for admins the commands run on the VM before and after."""
+    add: int = Field(..., ge=1, le=16384)
+    pre: str = Field("", max_length=500)
+    post: str = Field("", max_length=500)
+
+
+class KeepIn(BaseModel):
+    """The new date of the end of its backups (YYYY-MM-DD)."""
+    until: str = Field(..., max_length=10)
+
+
+def _change(c: Ctx, did: str) -> tuple[dict, bool]:
+    boss = menus.manages(c, "databases")
+    x = ndbmake.row(c.s, did)
+    ndbmake.may_change(c, x, boss)
+    return x, boss
+
+
+@router.get("/api/databases/{did}/delete")
+def delete_check(did: str, c: Ctx = Depends(signed_in)):
+    """GET /api/databases/{did}/delete: what Delete does, and until when its backups stay. Nothing is written."""
+    x, boss = _change(c, did)
+    return ndbmake.delete_plan(c.s, x) | {"login": not boss}
+
+
+@router.post("/api/databases/{did}/delete")
+def delete(did: str, body: LoginIn, c: Ctx = Depends(signed_in)):
+    """POST /api/databases/{did}/delete. Activity: "Database delete asked", then "Database deleted" or "Database not deleted"."""
+    x, boss = _change(c, did)
+    return c.done(task=ndbmake.delete_start(c.s, c, did, ndbmake._login(c, x, boss, body.login.strip(), body.password)))
+
+
+@router.post("/api/databases/{did}/keep")
+def keep(did: str, body: KeepIn, c: Ctx = Depends(signed_in)):
+    """POST /api/databases/{did}/keep: Keep longer, its backups until a later date. Activity: "Database backups kept longer"."""
+    _change(c, did)
+    x = ndbmake.keep_longer(c.s, c, did, body.until)
+    return {"until": x["until"]}
+
+
+@router.post("/api/databases/{did}/backups/delete")
+def backups_delete(did: str, c: Ctx = Depends(signed_in)):
+    """POST /api/databases/{did}/backups/delete: Delete now, the backups of a deleted database. Activity: "Database backups deleted"."""
+    x, _boss = _change(c, did)
+    if x.get("state") != "backups kept":
+        raise Stop(400, "Its backups are not kept now.")
+    try:
+        ndbmake.forget_backups(c.s, did, c.me)
+    except Refused as why:
+        raise Stop(502, str(why)) from None
+    return c.done()
+
+
+@router.post("/api/databases/{did}/storage")
+def add_storage(did: str, body: StorageIn, c: Ctx = Depends(signed_in)):
+    """POST /api/databases/{did}/storage: more GB for it. The scripts before and after run on its VM: admins only."""
+    x, boss = _change(c, did)
+    if (body.pre or body.post) and not c.is_admin:
+        raise Stop(403, "The scripts before and after run on the database VM: admins only.")
+    auth = ndbmake._login(c, x, boss, body.login.strip(), body.password)
+    return c.done(task=ndbmake.storage(c.s, c, did, body.add, auth, body.pre.strip(), body.post.strip()))

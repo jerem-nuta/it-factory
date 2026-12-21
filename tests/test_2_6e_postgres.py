@@ -24,6 +24,7 @@ class Ndb:
     def __init__(self):
         self.calls, self.op, self.users = [], {"status": "5", "percentageComplete": "100"}, [{"id": "u-carol", "username": "carol"}, {"id": "u-bob", "username": "bob@lab.test"}]
         self.tags, self.super_groups = [{"id": "t-env", "name": "Environment", "entityType": "DATABASE"}], {"g-admins"}
+        self.ha, self.no_tms = False, False
         self.groups = [{"id": "g-app", "name": "LAB\\App-Owners-AD"}, {"id": "g-admins", "name": "Domain Admins@lab.test"}]
 
     def __call__(self, c, base, method, path, auth, body=None):
@@ -37,8 +38,21 @@ class Ndb:
             return 200, [{"id": "nx-a", "name": "cluster-a"}, {"id": "nx-b", "name": "cluster-b"}]
         if (method, p) == ("POST", "/databases/provision"):
             return 202, {"name": body["name"], "operationId": "op-1", "entityId": "db-1"}
-        if (method, p) == ("GET", "/operations/op-1"):
+        if method == "GET" and p.startswith("/operations/"):
             return 200, self.op
+        if (method, p) == ("GET", "/databases/db-1"):
+            nodes = [{"dbserverId": f"vm-{i}"} for i in (1, 2, 3)] if self.ha else [{"dbserverId": "vm-1"}]
+            return 200, {"id": "db-1", "timeMachineId": "tm-1", "databaseNodes": nodes}
+        if (method, p) == ("DELETE", "/databases/db-1"):
+            return 202, {"operationId": "op-2"}
+        if (method, p) == ("GET", "/dbservers"):
+            return 200, [{"id": "vm-1", "name": "orders-db"}, {"id": "px-1", "name": "orders-ha_haproxy1"}, {"id": "px-2", "name": "Orders-HA_haproxy2"}, {"id": "other", "name": "x"}]
+        if method == "DELETE" and p.startswith("/dbservers/"):
+            return 202, {"operationId": "op-3"}
+        if (method, p) == ("DELETE", "/tms/tm-1"):
+            return (404, {"message": "Not Found"}) if self.no_tms else (200, {})
+        if (method, p) == ("POST", "/databases/db-1/update/extend-storage"):
+            return 202, {"operationId": "op-4"}
         if (method, p) == ("GET", "/tags"):
             return 200, self.tags
         if (method, p) == ("POST", "/tags"):
@@ -198,3 +212,83 @@ def test_an_ssh_key_of_my_secrets_is_used_and_an_ad_group_not_in_ndb_is_said(ndb
         assert s.query(PersonalSecret).filter(PersonalSecret.name == "keyed SSH key").count() == 0
     row = carol.get("/api/databases/made").json()["rows"][0]
     assert row["state"] == "made" and row["shared"] == {"Network": "not shared: add the AD group Network in NDB"}
+
+
+
+def made(client, nid, **more):
+    login = {} if more.pop("boss", False) else {"login": "carol", "password": "Carol-Ndb-1"}
+    assert client.post("/api/databases", json={"form": form(nid, **more)} | login).status_code == 200
+    return next(r for r in client.get("/api/databases/made").json()["rows"] if r["name"] == more.get("name", "orders"))
+
+
+def test_a_deleted_database_keeps_its_backups_7_days_in_staging_with_alarms(ndb, admin, carol):
+    import datetime as dt
+
+    from itfactory.routes import monitor
+    fake, nid = ndb
+    r = made(carol, nid)
+    today = dt.date.today()
+    plan = carol.get(f"/api/databases/{r['id']}/delete").json()
+    assert (plan["kept"], plan["until"], plan["login"]) == (7, (today + dt.timedelta(days=7)).isoformat(), True)
+    assert [s["what"] for s in plan["steps"]] == ["Read in NDB", "NDB deletes the database", "Its progress", "Its VMs"]
+    assert carol.post(f"/api/databases/{r['id']}/delete", json={}).status_code == 400  # her NDB login, typed
+    fake.calls.clear()
+    assert carol.post(f"/api/databases/{r['id']}/delete", json={"login": "carol", "password": "Carol-Ndb-1"}).status_code == 200
+    gone = next(c for c in fake.calls if c[0] == "DELETE" and c[1] == "/era/v0.9/databases/db-1")
+    assert gone[2] == {"delete": True, "remove": False, "softRemove": False, "forced": False, "deleteTimeMachine": False, "deleteLogicalCluster": True}  # its backups kept
+    assert [c[1] for c in fake.calls if c[0] == "DELETE"] == ["/era/v0.9/databases/db-1", "/era/v0.9/dbservers/vm-1"]
+    row = carol.get("/api/databases/made").json()["rows"][0]
+    assert (row["state"], row["until"], row["left"]) == ("backups kept", (today + dt.timedelta(days=7)).isoformat(), 7)
+    # Keep longer: a later date, 90 days after the delete at most
+    assert carol.post(f"/api/databases/{r['id']}/keep", json={"until": (today + dt.timedelta(days=91)).isoformat()}).status_code == 400
+    assert carol.post(f"/api/databases/{r['id']}/keep", json={"until": (today + dt.timedelta(days=30)).isoformat()}).json() == {"until": (today + dt.timedelta(days=30)).isoformat()}
+    with db.session() as s:
+        assert 'itfactory_database_backups_days_left{name="orders",tag="Staging",owner="carol@lab.test"' in monitor.numbers(s)
+    end = dt.datetime.combine(today + dt.timedelta(days=30), dt.time(9))
+    for days in (5, 3, 3, 2, 1, 1):  # told once from 3 days before, once the day before
+        ndbmake.tick(end - dt.timedelta(days=days))
+    assert sum("Database backups end soon orders" in x for x in audit()) == 2
+    assert not any(c[0] == "DELETE" and "/tms/" in c[1] for c in fake.calls)
+    ndbmake.tick(end)  # at the date: its time machine is deleted
+    assert ("DELETE", "/era/v0.9/tms/tm-1", {"delete": True, "forced": False}) in [c[:3] for c in fake.calls]
+    assert carol.get("/api/databases/made").json()["rows"][0]["state"] == "deleted" and any("Database backups deleted orders at their date" in x for x in audit())
+
+
+def test_lab_deletes_all_production_is_for_who_manages_and_delete_now(ndb, admin, carol, user):
+    fake, nid = ndb
+    lab = made(carol, nid, name="labdb", tag="Lab")
+    assert carol.post(f"/api/databases/{lab['id']}/delete", json={"login": "carol", "password": "x"}).status_code == 200
+    gone = [c[2] for c in fake.calls if c[0] == "DELETE" and c[1] == "/era/v0.9/databases/db-1"]
+    assert gone[-1]["deleteTimeMachine"] is True and carol.get("/api/databases/made").json()["rows"][0]["state"] == "deleted"
+    prod = made(admin, nid, name="proddb", tag="Production", boss=True, own=False)
+    assert carol.get(f"/api/databases/{prod['id']}/delete").status_code == 403  # Production: who manages Databases
+    assert user.get(f"/api/databases/{prod["id"]}/delete").status_code == 403
+    fake.ha = True
+    ha = made(admin, nid, name="orders-ha", boss=True, own=False, **{"for": "carol@lab.test"}, ha=True, nodes=[{"vm": f"orders-ha-{i}", "cluster": "nx-a", "role": "Primary" if i == 1 else "Secondary"} for i in (1, 2, 3)])
+    fake.calls.clear()
+    r = admin.post(f"/api/databases/{ha["id"]}/delete", json={})
+    assert r.status_code == 200, (r.text, ha)  # the NDB account of IT Factory
+    assert [c[1] for c in fake.calls if c[0] == "DELETE"][1:] == [f"/era/v0.9/dbservers/{v}" for v in ("vm-1", "vm-2", "vm-3", "px-1", "px-2")]
+    fake.no_tms = True  # Delete now, refused by NDB: said, and kept
+    r = admin.post(f"/api/databases/{ha['id']}/backups/delete")
+    assert r.status_code == 502 and "NDB answered 404" in r.json()["error"]
+    row = next(x for x in admin.get("/api/databases/made").json()["rows"] if x["name"] == "orders-ha")
+    assert row["state"] == "backups kept" and row["why"].startswith("Backups not deleted")
+    fake.no_tms = False
+    assert admin.post(f"/api/databases/{ha['id']}/backups/delete").status_code == 200
+    assert next(x for x in admin.get("/api/databases/made").json()["rows"] if x["name"] == "orders-ha")["state"] == "deleted"
+    assert any("Database backups deleted orders-ha Delete now" in x for x in audit())
+
+
+def test_more_storage_as_ndb_sends_it(ndb, admin, carol):
+    fake, nid = ndb
+    r = made(carol, nid)
+    assert carol.post(f"/api/databases/{r['id']}/storage", json={"add": 50, "pre": "rm -rf /"}).status_code == 403  # scripts: admins only
+    assert carol.post(f"/api/databases/{r['id']}/storage", json={"add": 50}).status_code == 400  # her NDB login
+    assert carol.post(f"/api/databases/{r['id']}/storage", json={"add": 50, "login": "carol", "password": "x"}).status_code == 200
+    body = next(c[2] for c in fake.calls if c[1] == "/era/v0.9/databases/db-1/update/extend-storage")
+    assert body == {"actionArguments": [{"name": "working_dir", "value": "/tmp"}, {"name": "pre_script_cmd", "value": ""}, {"name": "post_script_cmd", "value": ""},
+                                        {"name": "data_storage_size", "value": 50}, {"name": "skip_dr_check", "value": "false"}], "applicationType": "postgres_database"}
+    assert carol.get("/api/databases/made").json()["rows"][0]["size"] == 250
+    assert admin.post(f"/api/databases/{r['id']}/storage", json={"add": 10, "pre": "df -h"}).status_code == 200
+    assert carol.get("/api/databases/made").json()["rows"][0]["size"] == 260 and any("Database storage added orders +10 GB" in x for x in audit())

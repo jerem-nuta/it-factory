@@ -16,6 +16,7 @@ Before anything is sent, the passwords are made and saved: in the vault for admi
 (Check before running) and kept in a task, as IT operations does.
 """
 
+import datetime as dt
 import re
 import secrets
 import string
@@ -317,7 +318,7 @@ def _share(s, cfg: dict, entity: str, level: str, user: str = "", group: str = "
     return level
 
 
-def _follow(s, cfg: dict, op: str, auth, work) -> None:
+def _follow(s, cfg: dict, op: str, auth, work, i: int = 3, n: int = len(STEPS)) -> None:
     """GET /operations/{id} until it ends; the steps of NDB said in the task."""
     end = time.monotonic() + WAIT
     while time.monotonic() < end:
@@ -328,7 +329,7 @@ def _follow(s, cfg: dict, op: str, auth, work) -> None:
             return
         if st in ("4", "FAILED", "FAILURE", "ABORTED", "STOPPED"):
             raise Refused("NDB stopped the operation" + (f": {_said(got)}" if _said(got) else "") + ". Its VMs are where NDB left them.")
-        work.step(f"NDB: {pct or 0} %", 3, len(STEPS))
+        work.step(f"NDB: {pct or 0} %", i, n)
         if not INLINE:
             time.sleep(EVERY)
     raise Refused("NDB did not end the operation in 3 hours: it goes on in NDB, IT Factory stopped following it.")
@@ -394,3 +395,244 @@ def run(task_id: str, did: str, auth) -> None:
             record(s, x["by"], "", "Database not made", x["name"], words)
             s.commit()
             work.end("failed", words)
+
+
+# ---------- 2.6e: after it is made: more storage, delete with its backups kept, keep longer, delete them now
+
+TM_DELETE = "/tms/{tm}"  # the time machine of a deleted database: the address is to confirm on Jerem's NDB 2.12
+KEEP_MAX = 90  # days after the delete, at most, that its backups may be kept
+WARN = 3  # the owner is told from 3 days before; the day before in red
+DEL_STEPS = ("Read in NDB", "NDB deletes the database", "Its progress", "Its VMs")
+
+
+def row(s, did: str) -> dict:
+    """One database IT Factory asked NDB for."""
+    x = get_setting(s, KEY, {}).get(did)
+    if x is None:
+        raise Stop(404, "IT Factory did not ask NDB for this database.")
+    return x
+
+
+def _keep(s, did: str, x: dict) -> None:
+    put_setting(s, KEY, {**get_setting(s, KEY, {}), did: x})
+
+
+def may_change(c, x: dict, boss: bool) -> None:
+    """Its owner (or who asked for it) in Lab and Staging; who manages Databases everywhere."""
+    if boss:
+        return
+    if c.me not in (x.get("owner"), x.get("by")):
+        raise Stop(403, "Only its owner, or who manages Databases, changes this database.")
+    if x.get("tag") == "Production":
+        raise Stop(403, "In Production, who manages Databases changes it: ask it in IT demands.")
+
+
+def _login(c, x: dict, boss: bool, login: str, pw: str):
+    """The person's own NDB login (typed, never kept); who manages Databases works with the NDB account of IT Factory."""
+    if boss:
+        return None
+    if not (login and pw):
+        raise Stop(400, "Type your NDB user name and password.")
+    return httpx.BasicAuth(login, pw)
+
+
+def _detail(s, cfg: dict, entity: str, auth=None) -> dict:
+    got = ask(s, cfg, "GET", f"/databases/{entity}?detailed=true", auth)
+    return got if isinstance(got, dict) else {}
+
+
+def delete_plan(s, x: dict) -> dict:
+    """What Delete does, in order, and how long its backups stay (by its tag)."""
+    kept = KEPT.get(x.get("tag", ""), 0)
+    until = (now() + dt.timedelta(days=kept)).date().isoformat() if kept else ""
+    steps = [{"what": DEL_STEPS[0], "how": "GET /era/v0.9/databases/…: its time machine and its VMs"},
+             {"what": DEL_STEPS[1], "how": "DELETE /era/v0.9/databases/… · " + (f"its backups kept until {until}" if kept else "its backups too")},
+             {"what": DEL_STEPS[2], "how": "GET /era/v0.9/operations/…"},
+             {"what": DEL_STEPS[3], "how": ("the 3 database VMs and the 2 HAProxy VMs" if x.get("ha") else "its VM") + ", with their disks and snapshots"}]
+    problems = [] if x.get("state") == "made" else [f"{x.get('name')} is {x.get('state')}: only a made database is deleted."]
+    return {"steps": steps, "problems": problems, "kept": kept, "until": until}
+
+
+def delete_start(s, c, did: str, auth) -> str:
+    """Begin the delete as a task, and run it (in a thread). Gives the task id."""
+    x = row(s, did)
+    plan = delete_plan(s, x)
+    if plan["problems"]:
+        raise Stop(400, plan["problems"][0])
+    x |= {"state": "being deleted", "deletedBy": c.me}
+    _keep(s, did, x)
+    tid = tasks.begin(s, "ndb-delete", did, f"Delete database {x['name']}", by=c.me, steps=len(DEL_STEPS), see="admin")
+    c.audit("Database delete asked", x["name"], f"{x['tag']}, " + (f"backups kept until {plan['until']}" if plan["kept"] else "backups deleted too"))
+    s.commit()
+    if INLINE:
+        run_delete(tid, did, auth)
+    else:
+        threading.Thread(target=run_delete, args=(tid, did, auth), daemon=True).start()
+    return tid
+
+
+def _vms(s, cfg: dict, d: dict, x: dict) -> list[str]:
+    """The DB server VMs of this database: its nodes, and for high availability its HAProxy VMs (found by their names)."""
+    ids = [str(n.get("dbserverId")) for n in d.get("databaseNodes") or [] if n.get("dbserverId")]
+    if x.get("ha"):
+        names = {f"{x['name']}_haproxy1".lower(), f"{x['name']}_haproxy2".lower()}
+        ids += [str(v.get("id")) for v in _rows(ask(s, cfg, "GET", "/dbservers")) if str(v.get("name", "")).lower() in names]
+    return list(dict.fromkeys(ids))
+
+
+def run_delete(task_id: str, did: str, auth) -> None:
+    """The steps of a delete. When NDB refuses, the database stays made, with NDB's words on its row."""
+    work = tasks.Work(task_id)
+    work.start()
+    n = len(DEL_STEPS)
+    with db.session() as s:
+        x = row(s, did)
+        try:
+            _e, cfg = _ndb(s, x["ndb"])
+            kept = KEPT.get(x["tag"], 0)
+            work.step(DEL_STEPS[0], 1, n)
+            d = _detail(s, cfg, x["entity"], auth)
+            vms = _vms(s, cfg, d, x)
+            work.step(DEL_STEPS[1], 2, n)
+            got = ask(s, cfg, "DELETE", f"/databases/{x['entity']}", auth, {"delete": True, "remove": False, "softRemove": False, "forced": False,
+                                                                           "deleteTimeMachine": not kept, "deleteLogicalCluster": True})
+            op = str((got or {}).get("operationId", "")) if isinstance(got, dict) else ""
+            if op:
+                _follow(s, cfg, op, auth, work, 3, n)
+            work.step(DEL_STEPS[3], 4, n)
+            left = []
+            for vm in vms:  # with the NDB account of IT Factory: a VM is removed whoever asked
+                try:
+                    v = ask(s, cfg, "DELETE", f"/dbservers/{vm}", body={"delete": True, "remove": False, "softRemove": False, "deleteVgs": True, "deleteVmSnapshots": True})
+                    vop = str((v or {}).get("operationId", "")) if isinstance(v, dict) else ""
+                    if vop:
+                        _follow(s, cfg, vop, None, work, 4, n)
+                except Refused as why:
+                    left.append(f"{vm}: {why}")
+            day = now()
+            x |= {"state": "backups kept" if kept else "deleted", "deleted": day.isoformat(timespec="seconds"), "tm": str(d.get("timeMachineId") or ""),
+                  "until": (day + dt.timedelta(days=kept)).date().isoformat() if kept else "", "told": 0, "why": "; ".join(left)}
+            _keep(s, did, x)
+            record(s, x.get("deletedBy", ""), "", "Database deleted", x["name"], (f"backups kept until {x['until']}" if kept else "with its backups")
+                   + (f"; VMs left in NDB: {len(left)}" if left else ""))
+            s.commit()
+            work.end("done", f"{x['name']} is deleted" + (f", its backups kept until {x['until']}" if kept else ""))
+        except (Refused, Stop) as why:
+            s.rollback()
+            words = str(getattr(why, "message", "") or why)[:500]
+            x = row(s, did) | {"state": "made", "why": f"Not deleted: {words}"}
+            _keep(s, did, x)
+            record(s, x.get("deletedBy", ""), "", "Database not deleted", x["name"], words)
+            s.commit()
+            work.end("failed", words)
+
+
+def keep_longer(s, c, did: str, until: str) -> dict:
+    """Keep longer: a later date, 90 days after the delete at most."""
+    x = row(s, did)
+    if x.get("state") != "backups kept":
+        raise Stop(400, "Its backups are not kept now.")
+    try:
+        day = dt.date.fromisoformat(until)
+    except ValueError:
+        raise Stop(400, "Give a date.") from None
+    last = (dt.datetime.fromisoformat(x["deleted"]) + dt.timedelta(days=KEEP_MAX)).date()
+    if day <= now().date() or day > last:
+        raise Stop(400, f"A date after today, until {last.isoformat()} at most ({KEEP_MAX} days after the delete).")
+    x |= {"until": day.isoformat(), "told": 0}
+    _keep(s, did, x)
+    c.audit("Database backups kept longer", x["name"], f"until {x['until']}")
+    s.commit()
+    return x
+
+
+def forget_backups(s, did: str, who: str) -> None:
+    """Delete the time machine of a deleted database (with the NDB account of IT Factory): at its date, or at once (Delete now)."""
+    x = row(s, did)
+    _e, cfg = _ndb(s, x["ndb"])
+    try:
+        if x.get("tm"):
+            ask(s, cfg, "DELETE", TM_DELETE.format(tm=x["tm"]), body={"delete": True, "forced": False})
+    except Refused as why:
+        x |= {"why": f"Backups not deleted: {why}"}
+        _keep(s, did, x)
+        record(s, who, "", "Database backups not deleted", x["name"], str(why))
+        s.commit()
+        raise
+    x |= {"state": "deleted", "until": "", "why": "", "gone": now().isoformat(timespec="seconds")}
+    _keep(s, did, x)
+    record(s, who, "", "Database backups deleted", x["name"], "at their date" if who == "IT Factory" else "Delete now")
+    s.commit()
+
+
+def days_left(x: dict, today: dt.date | None = None) -> int:
+    """Days until its backups are deleted."""
+    return (dt.date.fromisoformat(x["until"]) - (today or now().date())).days if x.get("until") else 0
+
+
+def tick(t: dt.datetime | None = None) -> None:
+    """Each minute: tell from 3 days before, then the day before (Activity and syslog, once each); at the date, delete the backups."""
+    today = (t or now()).date()
+    with db.session() as s:
+        for did, x in get_setting(s, KEY, {}).items():
+            if x.get("state") != "backups kept" or not x.get("until"):
+                continue
+            left = days_left(x, today)
+            if left <= 0:
+                try:
+                    forget_backups(s, did, "IT Factory")
+                except (Refused, Stop):
+                    pass  # said in Activity and on the row; tried again the next minute only after Keep longer or Delete now
+                continue
+            stage = 2 if left <= 1 else 1 if left <= WARN else 0
+            if stage > x.get("told", 0):
+                record(s, "IT Factory", "", "Database backups end soon", x["name"], f"{x['until']}, in {left} day{'s' if left > 1 else ''}, owner {x['owner']}")
+                _keep(s, did, x | {"told": stage})
+                s.commit()
+
+
+STORAGE_STEPS = ("NDB adds the storage", "Its progress")
+
+
+def storage(s, c, did: str, add: int, auth, pre: str = "", post: str = "") -> str:
+    """POST /databases/{id}/update/extend-storage, as Jerem's NDB 2.12 sends it (11:48)."""
+    x = row(s, did)
+    if x.get("state") != "made":
+        raise Stop(400, f"{x.get('name')} is {x.get('state')}.")
+    if not 1 <= add <= 16384:
+        raise Stop(400, "Give the GB to add, from 1 to 16384.")
+    tid = tasks.begin(s, "ndb-storage", did, f"More storage for {x['name']}", by=c.me, steps=len(STORAGE_STEPS), see="admin")
+    c.audit("Database storage asked", x["name"], f"+{add} GB")
+    s.commit()
+    work_dir = "/tmp"  # noqa: S108  on the database VM, as NDB sends it
+    body = {"actionArguments": [{"name": "working_dir", "value": work_dir}, {"name": "pre_script_cmd", "value": pre}, {"name": "post_script_cmd", "value": post},
+                                {"name": "data_storage_size", "value": add}, {"name": "skip_dr_check", "value": "false"}], "applicationType": ENGINE}
+
+    def go():
+        work = tasks.Work(tid)
+        work.start()
+        with db.session() as s2:
+            y = row(s2, did)
+            try:
+                _e, cfg = _ndb(s2, y["ndb"])
+                work.step(STORAGE_STEPS[0], 1, 2)
+                got = ask(s2, cfg, "POST", f"/databases/{y['entity']}/update/extend-storage", auth, body)
+                op = str((got or {}).get("operationId", "")) if isinstance(got, dict) else ""
+                if op:
+                    _follow(s2, cfg, op, auth, work, 2, 2)
+                y |= {"added": int(y.get("added") or 0) + add}
+                _keep(s2, did, y)
+                record(s2, c.me, "", "Database storage added", y["name"], f"+{add} GB")
+                s2.commit()
+                work.end("done", f"{y['name']}: +{add} GB")
+            except (Refused, Stop) as why:
+                s2.rollback()
+                words = str(getattr(why, "message", "") or why)[:500]
+                record(s2, c.me, "", "Database storage not added", y["name"], words)
+                s2.commit()
+                work.end("failed", words)
+    if INLINE:
+        go()
+    else:
+        threading.Thread(target=go, daemon=True).start()
+    return tid

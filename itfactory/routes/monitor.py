@@ -275,6 +275,10 @@ def numbers(s) -> str:
         key = (r.person if r.person in known else "(other names)", r.result)
         per[key] = per.get(key, 0) + r.n
     metric("itfactory_info", "gauge", "Version of IT Factory.", [({"version": __version__}, 1)])
+    from .. import ndbmake  # 2.6e
+    kept = [v for v in get_setting(s, ndbmake.KEY, {}).values() if v.get("state") == "backups kept"]
+    metric("itfactory_database_backups_days_left", "gauge", "Days until the backups of a deleted database are deleted.",
+           [({"name": v["name"], "tag": v.get("tag", ""), "owner": v.get("owner", ""), "until": v.get("until", "")}, ndbmake.days_left(v)) for v in kept])
     metric("itfactory_signins_total", "counter", "Sign-ins, by result and way.", [({"result": k[0], "way": k[1]}, v) for k, v in sorted(total.items())])
     metric("itfactory_person_signins_total", "counter", "Sign-ins of each person, by result. Names nobody uses are counted together.",
            [({"person": k[0], "result": k[1]}, v) for k, v in sorted(per.items())])
