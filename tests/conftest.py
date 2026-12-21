@@ -69,6 +69,7 @@ def fresh(monkeypatch):
     monkeypatch.setattr(directory, "sign_in", fake_sign_in)
     monkeypatch.setattr(envlines, "addresses", lambda names: {})  # 2.5c: no test asks a resolver; test_2_5c_envlines.py gives its own answers
     monkeypatch.setattr(envlines, "names", lambda ips, servers: {})
+    monkeypatch.setattr(envlines, "serves", lambda ips, domains: dict.fromkeys(ips))  # 2.6d: no DNS server answers in the tests
     web_app.redirect_to["https"] = None
     read, said = vmlists._read, {}
 

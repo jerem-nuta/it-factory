@@ -137,7 +137,7 @@ export class Environments extends Base<EnvironmentsState> {
       cf: this.combo('cf', names.filter((n) => !s.fc.includes(n)).map(catOpt), (c) => this.setState({ fc: s.fc.concat(c), add: null })),
       cc: {
         ...this.combo('cc', names.filter((n) => !cur!.cats.includes(n)).map(catOpt), addCat, addCat),
-        menu: <CatMenu taken={cur!.cats} pick={addCat} create={addCat as any} />,
+        menu: <CatMenu taken={cur!.cats} pick={addCat} create={addCat as any} done={() => this.setState({ add: null, aq: '' })} />,
       },
       catChips: (cur!.cats || []).map((name: any) => ({
         name,

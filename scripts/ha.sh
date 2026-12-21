@@ -40,6 +40,16 @@ where() {
   echo "$dev $src ${pfx:-24}"
 }
 
+# 2.6d: true when two IPv4 addresses are in the same subnet of this prefix length (Jerem's lab, 21 December 2026: a moving address
+# of another subnet was taken, held by Keepalived on the card, and reached from the server only)
+same_net() {
+  local a b p=$3 x m=0
+  IFS=. read -r -a x <<< "$1"; a=$(( (x[0] << 24) + (x[1] << 16) + (x[2] << 8) + x[3] ))
+  IFS=. read -r -a x <<< "$2"; b=$(( (x[0] << 24) + (x[1] << 16) + (x[2] << 8) + x[3] ))
+  [ "$p" -gt 0 ] && m=$(( (0xFFFFFFFF << (32 - p)) & 0xFFFFFFFF ))
+  [ $(( a & m )) -eq $(( b & m )) ]
+}
+
 # keepalived.conf for: ADDRESS PREFIX DEV SRC PRIORITY PASSWORD HTTP_PORT [PEER ...]. Printed, so that it can be checked.
 conf() {
   local vip=$1 pfx=$2 dev=$3 src=$4 prio=$5 pass=$6 port=$7; shift 7
@@ -119,6 +129,7 @@ vip() {
   w=$(where "$vip") || die "This server has no route to $vip."
   read -r dev src pfx <<< "$w"
   [ "$src" != "$vip" ] || die "$vip is the address of this server. The moving address must be a free address of the same subnet."
+  same_net "$vip" "$src" "$pfx" || die "$vip is not in the subnet of this server ($src/$pfx): other machines could not reach it here. Choose a free address of $src/$pfx."
   if [ "${HA_JOIN:-}" != 1 ] && ! held "$vip" && ping -c 1 -W 1 "$vip" >/dev/null 2>&1; then
     die "$vip answers on the network already. Choose a free address of the subnet of $src."
   fi

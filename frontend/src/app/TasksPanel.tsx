@@ -34,6 +34,7 @@ export function taskText(t: any) {
   if (t.stepName) parts.push(t.steps ? 'Step ' + t.step + ' of ' + t.steps + ': ' + t.stepName : t.stepName);
   if (t.pct != null) parts.push(t.pct + ' %');
   if (t.left != null) parts.push(leftText(t.left));
+  else if (t.late != null) parts.push('longer than usual (usually ' + leftText(t.late).replace(' left', '') + ')');
   if (t.stop) parts.push('stops after this step');
   return parts.join(' · ');
 }

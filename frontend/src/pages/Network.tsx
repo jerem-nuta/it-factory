@@ -230,7 +230,9 @@ export class Network extends Base<NetworkState> {
       cats: a.cats.map((name: string) => ({ name, label: 'Remove the category ' + name, remove: () => up({ cats: a.cats.filter((c: any) => c !== name) } as any) })),
       catOpen: !!a.catOpen,
       toggleCat: () => up({ catOpen: !a.catOpen }),
-      menu: a.catOpen ? <CatMenu id="as-cm" taken={a.cats} pick={(c: any) => up({ cats: uniq(a.cats.concat(c)), catOpen: false } as any)} create={() => {}} /> : null,
+      menu: a.catOpen ? (
+        <CatMenu id="as-cm" taken={a.cats} pick={(c: any) => up({ cats: uniq(a.cats.concat(c)), catOpen: false } as any)} create={() => {}} done={() => up({ catOpen: false })} />
+      ) : null,
       guessed: a.cats.length ? 'Guessed from the ports that answered. Change them if needed.' : 'Nothing to guess from: choose at least one, or it is filed under Other.',
       take: a.take,
       onTake: () => up({ take: !a.take }),

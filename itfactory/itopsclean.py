@@ -18,6 +18,7 @@ Its approval is the one of IT operations: an option of each environment.
 
 import bisect
 import ipaddress
+import re
 
 from sqlalchemy import select
 
@@ -29,6 +30,10 @@ from .tables import Element, IpAddress, Setting, Subnet
 
 AHV = prism.NX["AHV"][0]
 OWN_BOXES = ("selfservicecontainer", "nutanixmanagementshare")  # Prism's own containers, whatever they hold
+# 2.6d: what a platform made for itself, whose disks are no VM's, so that they look empty here: msp-... for the Kubernetes under Objects and
+# objects<hex> for the data of an object store (Jerem, 21 December 2026, 08:21 and 08:22: Prism Central refused to delete both, "referenced by a
+# resource group"); Nutanix_<file server>_ctr for Nutanix Files; and what Prism says is internal.
+OWN_NAMES = re.compile(r"msp-.*|objects[0-9a-f]{16,}|nutanix_.+_ctr")
 MOST = 60  # deletes in one change
 ANYWAY = "Take it off the list anyway"
 KIND = WHAT | {"vg": "volume group", "group": "port group"}  # group, in vCenter: never listed by unused(), offered by the Delete of a subnet
@@ -101,13 +106,18 @@ def unused(c: Ctx) -> dict:
                 " · ".join(x for x in (f"VLAN {n['vlan']}" if n.get("vlan") else "no VLAN", n.get("cidr", "")) if x), lab.net_envs(n), e.id)
     # storage containers
     held = {(e.id, d[2]) for _k, e, v in vms for d in v.get("d") or [] if d[2]}
+    # 2.6d (Jerem, 21 December 2026, 08:23: "can you check better if it used or not then ?"): a container is offered only when its size was read
+    # and it holds nothing, and no volume group has a disk in it: the disks of Objects, NKP and NDB are in volume groups, not in VMs
+    in_vgs = {(e.id, c) for e in lab.cls for g in lab.volumes.kept(e).get("rows") or [] for c in g.get("ctrs") or []}
     for e in lab.cls:
         pc = lab.pc_of(e)
         for x in lab.boxes(e) if pc is not None and e.kind == AHV and e.id in read else []:
-            if not x.get("id") or x["name"].lower() in OWN_BOXES or {(e.id, x["name"])} & (held | arrive) or (x.get("used") or 0) >= itopsplan.GIB or lab.by_name(e, "box", x["name"]):
+            own = x["name"].lower() in OWN_BOXES or OWN_NAMES.fullmatch(x["name"].lower()) or x.get("internal")
+            if not x.get("id") or own or {(e.id, x["name"])} & (held | arrive) or (e.id, x["id"]) in in_vgs or lab.by_name(e, "box", x["name"]):
                 continue
-            add("container", pc, x["id"], x["name"], e.name, "No VM has a disk in it, and no copy arrives in it", "empty" if x.get("used") is not None else "its size is not read",
-                [lab.env(e)], e.id)
+            if x.get("used") is None or x["used"] >= itopsplan.MIB:
+                continue
+            add("container", pc, x["id"], x["name"], e.name, "Nothing in it: no VM disk, no volume group, no copy arriving", "empty", [lab.env(e)], e.id)
     # volume groups (2.5d): their data goes with them. Those IT Factory cannot be sure of are counted, and not offered
     unsure = []
     for e in lab.cls:

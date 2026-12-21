@@ -16,6 +16,8 @@ export interface Local {
   started: boolean;
   ready: boolean;
   closed: { msg: string; until?: string | null } | null;
+  redShut: { on: boolean; at?: string } | null; // 2.6d: closed by the red team: the red page
+  redLogin?: boolean; // 2.6d: a member of the red team asked for the sign-in page
   pub: Answers['GET /api/public'];
   pending: Partial<Answers['POST /api/login']> | null; // a sign-in that waits for a phone code, or for the notice
   loginMsg: string;

@@ -481,3 +481,36 @@ def test_the_keepalived_file_of_the_moving_address():
     assert "virtual_router_id 201" in vr
     r = subprocess.run([BASH, f"{root}/scripts/ha.sh"], capture_output=True, text=True)
     assert r.returncode == 1 and "sudo bash scripts/ha.sh vip 10.68.40.70" in r.stdout
+
+
+def test_a_moving_address_of_another_subnet_is_refused():
+    """2.6d: on Jerem's lab (21 December 2026) a moving address of another subnet was held on the card and reached from the server only."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    text = open(f"{root}/scripts/ha.sh").read()
+    fn = text[text.index("same_net() {"):text.index("\n}\n", text.index("same_net() {")) + 3]
+    for a, b, p, same in (("10.68.216.9", "10.68.216.10", 27, True), ("10.68.230.19", "10.68.216.10", 27, False), ("10.68.216.40", "10.68.216.10", 27, False),
+                          ("192.168.1.200", "192.168.1.10", 24, True), ("10.1.2.3", "10.9.9.9", 8, True), ("10.1.2.3", "11.1.2.3", 8, False)):
+        r = subprocess.run([BASH, "-c", f"{fn}\nsame_net {a} {b} {p}"], capture_output=True, text=True)
+        assert (r.returncode == 0) == same, (a, b, p)
+    assert 'same_net "$vip" "$src" "$pfx" || die' in open(f"{root}/scripts/ha.sh").read()
+
+
+def test_a_reading_of_vcenter_says_its_steps_and_a_task_past_its_usual_length_says_so(monkeypatch):
+    """2.6d (Jerem, 21 December 2026, 07:28): "vcenter reading issue", a bar with no step and "0 s left" while it went on."""
+    from itfactory import tasks, vcenter
+    from itfactory.tables import Task
+
+    monkeypatch.setattr(vcenter.web, "check_target", lambda url: None)
+    monkeypatch.setattr(vcenter, "fetch", lambda c, base, path, token="", method="GET", auth=None: (201, "tok") if method == "POST" else (200, []))
+    monkeypatch.setattr(vcenter, "ws_read", lambda *a: (_ for _ in ()).throw(vcenter.Refused("no Web Services")))
+    seen: list[int] = []
+    got = vcenter.read("https://vc.lab.test", "a", "b", "", step=seen.append)
+    assert seen == [1, 2, 3] and got["wsErr"] == "no Web Services" and len(vcenter.STEPS) == 4
+    t = dt.datetime(2026, 12, 21, 6, 28, tzinfo=dt.UTC)
+    x = Task(kind="vcenter", ref="vc", started=t - dt.timedelta(seconds=50), step=0, steps=0, done=0, total=0)
+    usual = {("vcenter", ""): 40}
+    assert tasks.left(x, usual, t) is None and tasks.late(x, usual, t) == 40  # was "0 s left"
+    x.started = t - dt.timedelta(seconds=10)
+    assert tasks.left(x, usual, t) == 30 and tasks.late(x, usual, t) is None
+    x.step, x.steps = 3, 4  # from its steps: half done in 10 s
+    assert tasks.left(x, usual, t) == 10 and tasks.late(x, usual, t) is None

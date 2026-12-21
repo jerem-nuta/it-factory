@@ -4,9 +4,11 @@ import { act, call, cookieMessage, load } from '../core/api';
 import { adDate, daysUntil, endText } from '../core/dates';
 import { keep, look } from '../core/kept';
 import { MAINT_PAGES, RED, TITLES, compHref, go, keepAfter, takeAfter } from '../core/router';
+import { hiddenMenu, managesPage } from '../core/menus';
 import { S, nOf, set, setRoot, toast } from '../core/state';
 import { LockedPage, roBanner } from '../keys';
 import { Closed } from '../pages/Closed';
+import { RedClosed } from '../pages/RedClosed';
 import { ClusterPage, VmPage } from '../views22';
 import { TasksPanel } from './TasksPanel';
 import { isOpen, isPage, openPage, readAhead, thePage } from './pages';
@@ -245,7 +247,9 @@ export class App extends React.Component<object, AppState> {
     }
     if (S.ready && MAINT_PAGES.includes(p) && isPage(p) && !(S.mv && S.mv.on)) return 'MaintLocked';
     if (S.ready && S.role === 'Business' && !['Business', 'MyText', 'MyCode', 'MyAdPassword', 'Code', 'Login'].includes(p)) return 'Business'; // 2.3c: the Business view only
-    return !S.ready ? before(p) : !isPage(p) || p === 'Login' || p === 'Notice' || (S.role === 'User' && RED.includes(p)) ? 'Main' : p;
+    if (S.ready && hiddenMenu(p)) return 'Hidden'; // 2.6d: a menu not given to this person's groups
+    if (S.ready && p === 'RedButton' && !(S.red && S.red.member)) return 'Main';
+    return !S.ready ? before(p) : !isPage(p) || p === 'Login' || p === 'Notice' || (S.role === 'User' && RED.includes(p) && !managesPage(p)) ? 'Main' : p;
   }
   async componentDidMount() {
     let pend = 0;
@@ -394,7 +398,9 @@ export class App extends React.Component<object, AppState> {
             </button>
           </div>
         )}
-        {S.closed ? (
+        {S.redShut || (!S.ready && S.pub && S.pub.red && S.pub.red.on && !S.redLogin) ? (
+          <RedClosed at={(S.redShut && S.redShut.at) || (S.pub.red && S.pub.red.at) || ''} />
+        ) : S.closed ? (
           <Closed page="Closed" key="closed" />
         ) : !S.ready && S.pub && S.pub.readonly && !S.pub.readonly.open ? ( // 2.4b: a read-only server waits for its keys
           <LockedPage key="locked" pub={S.pub} call={call} />

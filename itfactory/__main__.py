@@ -436,6 +436,25 @@ def take_work(_):
           "IT Factory starts here within a minute, and the moving address comes back with it. If the other server comes back, it steps aside.")
 
 
+def red_open(_):
+    """2.6d: the last way, when no member of the red team can sign in any more: on the console of the server, as root (scripts/red.sh open)."""
+    from . import red
+    db.connect()
+    with db.session() as s:
+        was = red.console_open(s)
+        s.commit()
+    print("IT Factory is open again. Activity and syslog say: Opened again on the console." if was else "IT Factory is not closed by the red team: nothing to do.")
+
+
+def red_status(_):
+    """2.6d: closed by the red team or not, for scripts/red.sh status. Never the reason."""
+    from . import red
+    db.connect()
+    with db.session() as s:
+        st = red.state(s)
+    print(f"Closed by the red team since {st.get('at', '')}: {red.menu_label(st.get('menu', ''))}, by {st.get('byName', '')}." if st.get("on") else "Open.")
+
+
 def tasks_me() -> str:
     """The name of this server."""
     from . import tasks
@@ -507,6 +526,8 @@ def main():
     add("copies", copies, "list the copies of IT Factory that use this database")
     add("ha-status", ha_status, "used by scripts/check.sh: the checks of several servers on one database")
     add("version-check", version_check, "check that this version can open the database (exit 3 when the database is newer)")
+    add("red-open", red_open, "2.6d: open IT Factory again after the red button, from the console of the server (scripts/red.sh open)")
+    add("red-status", red_status, "2.6d: closed by the red team or not (scripts/red.sh status)")
     add("take-work", take_work, "2.5f: on a server that stepped aside, when the other one is lost for good: the work comes back here")
     x = add("forget-server", forget_server, "2.5f: used by scripts/ha.sh remove: a server that was removed is not missing")
     x.add_argument("name", help="its name")

@@ -180,7 +180,7 @@ export class EditAccount extends Base<EditAccountState> {
           addCat,
           addCat,
         ),
-        menu: <CatMenu taken={d!.cats} pick={addCat} create={addCat as any} t={RED_T} />,
+        menu: <CatMenu taken={d!.cats} pick={addCat} create={addCat as any} t={RED_T} done={() => this.setState({ add: null, aq: '' })} />,
       },
       cs: this.combo('cs', S.servers.filter((x) => !d!.srv.includes(x.id)).map(srvOpt), (id) => up({ srv: d!.srv.concat(id) } as any), null, 'Add new servers in Environments.'),
       envs: envs.map((env) => ({

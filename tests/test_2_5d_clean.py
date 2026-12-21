@@ -61,7 +61,7 @@ def test_what_nothing_uses_on_the_two_prism_centrals(lab, admin, user, w):
     assert rows[("subnet", "payroll", "vortirgen")]["why"] == "No VM has a card on it there (the same VLAN has 4 VMs on anna)"
     assert ("subnet", "payroll", "anna") not in rows and ("subnet", "prod-web", "anna") not in rows
     assert ("container", "old-ctr", "blanchefleur") in rows and ("container", "prod-ctr", "anna") not in rows
-    assert not [k for k in rows if k[1] == "SelfServiceContainer"]
+    assert not [k for k in rows if k[1] == "SelfServiceContainer" or k[1].startswith(("msp-", "objects"))]  # 2.6d: made for Objects
     # pp-web and rp-web are used; the Monitor policy on Unclassified is the product's own
     assert not [k for k in rows if k[1] in ("pp-web", "pp-kafka", "rp-web", "unclassified-monitor", "app-crm", "app-web")]
     cats = {r["name"] for r in got["rows"] if r["what"] == "category"}
@@ -336,3 +336,19 @@ def test_the_storage_class_of_a_reading_names_its_container():
     raw = {"classes": [{"metadata": {"name": "nutanix-volume"}, "provisioner": "csi.nutanix.com", "parameters": {"storageContainer": "nkp-data", "csi.storage.k8s.io/fstype": "xfs"}},
                        {"metadata": {"name": "local"}, "provisioner": "kubernetes.io/no-provisioner"}]}
     assert [(x["name"], x["ctr"]) for x in k8sinv.inventory(raw)["classes"]] == [("nutanix-volume", "nkp-data"), ("local", "")]
+
+
+def test_a_container_is_offered_only_when_it_is_seen_empty(lab, admin, w):
+    """2.6d (Jerem, 21 December 2026, 08:21 to 08:23): Prism Central refused to delete the containers of Objects, "referenced by a resource group",
+    "contains VDisk(s) not marked for removal"; "can you check better if it used or not then ?"."""
+    b = w.pcs[fakepc.P2]
+    b.put("vgs", {"extId": u("vg pvc-1"), "name": "pvc-1", "description": "", "clusterReference": u("blanchefleur"), "sharingStatus": "NOT_SHARED", "targetName": "pvc-1",
+                  "usageType": "USER", "isHidden": False, "storageFeatures": {}, "_disks": [10], "_ctr": u("ctr blanchefleur old-ctr"), "_cats": []})
+    reads(admin, lab)
+    rows = {(r["what"], r["name"], r["on"]) for r in unused(admin)["rows"]}
+    assert ("container", "old-ctr", "blanchefleur") not in rows  # a volume group has a disk in it
+    assert not [k for k in rows if k[1].startswith(("msp-", "objects"))]  # made by Objects, though no VM has a disk in them
+    errors = look(admin, items=[{"what": "container", "pc": lab["pc-vortirgen"], "id": u("ctr blanchefleur old-ctr")}])["errors"]
+    assert any("the volume group pvc-1 has disks in old-ctr" in x for x in errors), errors
+    errors = look(admin, items=[{"what": "container", "pc": lab["pc-vortirgen"], "id": u("ctr blanchefleur objectsd8317067b371b41a96a98004b9b4fd130")}])["errors"]
+    assert any("is made by Objects, Nutanix Files or Prism itself" in x for x in errors), errors

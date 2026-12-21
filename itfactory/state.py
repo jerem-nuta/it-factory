@@ -8,7 +8,7 @@ import zoneinfo
 
 from sqlalchemy import func, select
 
-from . import __version__, access, breakglass, config, db, dr, itops, itopsask, memo, ndb, net, replication, scanner
+from . import __version__, access, breakglass, config, db, dr, itops, itopsask, memo, menus, ndb, net, red, replication, scanner
 from .core import EMERGENCY, Ctx, general, get_setting, in_maint_group, is_local, maintenance, rules, settings_at_once
 from .routes import names as name_lists
 from .routes import adpasswords, bookings, demands, firststart, freesubnets, licences, network, places, vpcs
@@ -197,7 +197,7 @@ def subnets(c: Ctx) -> list[dict]:
     """The subnets this person may use, with their right on each. 2.6a: the rest of each is made once for all those who see the same components."""
     unseen = hidden(c)
     rows = memo.once(c.s, "subnets", frozenset(unseen), ("subnet", "ip_address", "element"), lambda: _subnets(c, unseen), ("ndb:%", "underlay"))
-    if not c.is_admin:
+    if not (c.is_admin or menus.manages(c, "network")):  # 2.6d: a group that manages Network sees every subnet, as in Subnets and VLANs
         rows = [(x, who) for x, who in rows if net.right_on(who, c.me, c.role, c.groups)]
     return [x | {"my": net.right_on(who, c.me, c.role, c.groups)} for x, who in rows]
 
@@ -297,9 +297,18 @@ def _build(c: Ctx) -> dict:
                   for x in s.scalars((select(ApiCall) if mine else select(ApiCall).where(ApiCall.by == c.me)).order_by(ApiCall.at.desc()).limit(200))],
     }
     out["biz"] = c.is_business  # 2.3c: the Business view in the menu
+    out["menus"] = menus.view(c)  # 2.6d: the menus of this person, and Menus and groups for admins
+    out["red"] = red.view(c)  # 2.6d: the red button
     out["bgChanged"] = breakglass.changed(c) if c.is_maint else 0  # 2.3c: the break-glass file is out of date (Maintenance menu)
     out["opsN"] = itops.to_approve(c)  # 2.5a: changes of Prism Central this admin can approve (Administration, IT operations)
     out["drN"] = dr.to_answer(c)  # 2.5c: requests of Disaster recovery this admin can answer
+    if not menus.sees(c, "secrets"):  # 2.6d: My secrets not given to this person's groups: what is inside stays, unseen
+        out["secrets"] = []
+    if not mine:  # 2.6d: what the part of Administration of a menu needs, for a group that manages it
+        if menus.manages(c, "network"):
+            out |= {"vpc": vpcs.everything(s), "autoscan": network.autoscan_view(s)}
+        if menus.manages(c, "map"):
+            out["places"] = places.view(s)
     if c.role == "Business":  # 2.3c: someone with only the Business right: the shape of the page, nothing of the lab
         out |= {"servers": [], "accounts": [], "secrets": [], "certs": [], "reqs": [], "elements": [], "subnets": [], "vlans": [], "vpcFlows": None, "calls": [],
                 "forms": [], "apiEnvs": [], "models": [], "people": []}
@@ -342,4 +351,5 @@ def public(s) -> dict:
     return {"app": general(s)["name"], "version": __version__, "maint": {"on": m["on"], "mode": m["mode"], "msg": m["msg"], "until": m["until"]}, "readonly": ro,
             "dirs": [{"id": d.id, "name": d.name, "type": d.type} for d in s.scalars(select(Directory).where(Directory.on).order_by(Directory.created))],
             # 2.3: the sign-in page offers the local accounts when the emergency account is on, or a named local account exists
-            "emergency": bool(e.get("on")) or bool(s.scalar(select(func.count()).select_from(LocalAccount).where(LocalAccount.on))), "look": look(s)}
+            "emergency": bool(e.get("on")) or bool(s.scalar(select(func.count()).select_from(LocalAccount).where(LocalAccount.on))), "look": look(s),
+            "red": {"on": red.closed_all(s), "at": red.state(s).get("at", "") if red.closed_all(s) else ""}}  # 2.6d: the red page, before signing in

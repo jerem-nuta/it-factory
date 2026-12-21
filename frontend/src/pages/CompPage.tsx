@@ -129,7 +129,7 @@ export class CompTags extends React.Component<CompTagsProps, CompTagsState> {
         </div>
         {open ? (
           <div style={{ width: 'min(640px, 100%)' }}>
-            <CatMenu id="ct" taken={mine} pick={add} create={add as any} />
+            <CatMenu id="ct" taken={mine} pick={add} create={add as any} done={() => this.setState({ open: false })} />
           </div>
         ) : null}
       </div>

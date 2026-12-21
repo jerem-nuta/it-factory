@@ -33,6 +33,8 @@ USERS = {
     "GET /api/clusters/{cluster_id}/vms/{vm_id}", "GET /api/vms", "GET /api/vms/find", "GET /api/traffic",  # 2.2: the page of a VM, Open a VM, VM traffic
     "GET /api/tasks", "GET /api/tasks/{task_id}", "POST /api/tasks/{task_id}/stop",  # 2.3: Running tasks, each person's own (admins: the admin ones)
     "GET /api/demo",  # 2.2: the sample answers of the demo; the admin view only for admins, checked inside
+    "POST /api/menus/ask",  # 2.6d: a person asks for a menu their groups do not see
+    "POST /api/red/close", "POST /api/red/open",  # 2.6d: the red button, for the members of the red team (checked inside)
     # 2.2, Ask for a subnet: anyone signed in asks when admins offer it; who sees and gives the subnets is checked inside
     "GET /api/ops-ask/{kind}", "POST /api/ops-ask/{kind}", "POST /api/ops-ask/policy/seen",  # 2.5a: their own VMs only
     "POST /api/subnet-requests", "GET /api/demands/{demand_id}/subnets", "POST /api/demands/{demand_id}/subnet", "POST /api/demands/{demand_id}/subnet/prism",
@@ -97,7 +99,7 @@ def test_every_address_is_in_one_list():
     managers = {k for k, r in API.items() if needs(r, workflows.manager)}
     maints = {k for k, r in API.items() if needs(r, core.maint)}  # 2.3: the Maintenance view
     assert managers == MANAGERS
-    assert {k.split(" ")[1].split("/")[2] for k in maints} == {"updates", "addons", "flows-settings", "replication", "db", "maintenance", "maint-admins", "local-accounts", "ha", "logs", "break-glass", "keys", "readonly", "pitr"}  # ha, logs: 2.3b; break-glass: 2.3c; keys, readonly: 2.4b; pitr: 2.5f
+    assert {k.split(" ")[1].split("/")[2] for k in maints} == {"updates", "addons", "flows-settings", "replication", "db", "maintenance", "maint-admins", "local-accounts", "ha", "logs", "break-glass", "keys", "readonly", "pitr", "red"}  # ha, logs: 2.3b; break-glass: 2.3c; keys, readonly: 2.4b; pitr: 2.5f; red: 2.6d
     assert set(API) - admins - managers - maints - OPEN == USERS
 
 

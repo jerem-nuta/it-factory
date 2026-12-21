@@ -6,6 +6,7 @@ six nodes and six CVMs of its own, copies of those of its cluster blanchefleur."
 import pytest
 import test_1_9_prism as base
 from conftest import audit, sql
+from test_2_5a_adds import first, pc  # noqa: F401  the stand-in, by name
 
 from itfactory import db, prism, web
 from itfactory.tables import Dependency, Element
@@ -84,3 +85,19 @@ def test_the_copies_are_removed_and_the_cluster_keeps_its_nodes(admin, user):
     assert admin.post("/api/components/pc/copies/remove").status_code == 409
 
 
+
+
+def test_a_cluster_that_answers_as_a_prism_central_becomes_one(admin, pc):  # noqa: F811
+    """2.6d (Jerem, 21 December 2026, 07:11): "still issue on pc-blanchefleur seen as a nutanix ahv cluster after the update"."""
+    pc["/api/prism/v4.0/config/domain-managers"] = {"data": [{"extId": "pc-uuid-9", "config": {"name": "pc01", "buildInfo": {"version": "pc.7.6.0.10"}}}]}
+    i = first(admin)["id"]
+    with db.session() as s:
+        e = s.get(Element, i)
+        e.kind = "AHV cluster"
+        s.commit()
+    assert sql(f"select meta->'tags' from element where id = '{i}'") == [(["Nutanix", "AOS", "AHV"],)]  # as his
+    r = admin.post(f"/api/components/{i}/prism/read").json()
+    assert r["ok"] and "pc01: AHV cluster → Prism Central (it answers as a Prism Central)" in r["lines"], r
+    assert sql(f"select kind, meta->'tags' from element where id = '{i}'") == [("Prism Central", ["Nutanix", "Prism Central"])]
+    assert not sql(f"select name from element where part = '{i}'")  # its clusters keep their own nodes
+    assert admin.post(f"/api/components/{i}/prism/read").json()["lines"].count("pc01: AHV cluster → Prism Central (it answers as a Prism Central)") == 0

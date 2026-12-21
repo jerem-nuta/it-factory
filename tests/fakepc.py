@@ -267,7 +267,7 @@ class Prisms:
 
     def group(self, pc: PC, x: dict, part: str, key: str):
         """2.5d: what is under a volume group: its disks, what is connected to it, its categories."""
-        rows = {"disks": [{"extId": u(f"{x['name']} {i}"), "index": i, "diskSizeBytes": n * GIB} for i, n in enumerate(x.get("_disks") or [])],
+        rows = {"disks": [{"extId": u(f"{x['name']} {i}"), "index": i, "diskSizeBytes": n * GIB} | ({"storageContainerId": x["_ctr"]} if x.get("_ctr") else {}) for i, n in enumerate(x.get("_disks") or [])],
                 "vm-attachments": [{"extId": v} for v in self.linked(pc, x)[0]], "external-iscsi-attachments": [{"extId": c, "clusterReference": x["clusterReference"]} for c in self.linked(pc, x)[1]],
                 "category-associations": [{"extId": c, "entityType": "CATEGORY"} for c in x.get("_cats") or []]}
         return self.listed(rows[part], "", key)
@@ -491,6 +491,8 @@ def fill(w: Prisms) -> None:
     ctr(b, "vortirgen", "default-container-90210")
     ctr(b, "blanchefleur", "prod-ctr")
     ctr(b, "blanchefleur", "old-ctr", erasureCode="ON")
+    ctr(b, "blanchefleur", "msp-00063ff0-76d3-4436-1ab9-7cc255904d14")  # 2.6d: the Kubernetes under Objects, whose disks are no VM's
+    ctr(b, "blanchefleur", "objectsd8317067b371b41a96a98004b9b4fd130")  # and the data of its object store
 
     def vm(pc, cl, name, ip, vlan, cats, gib=100, box="prod-ctr", owner="alice", project="", on=True, tid=None):
         pc.put("vms", {"extId": u(f"vm {name}"), "name": name, "cluster": {"extId": u(cl)}, "powerState": "ON" if on else "OFF", "numSockets": 2, "numCoresPerSocket": 1,

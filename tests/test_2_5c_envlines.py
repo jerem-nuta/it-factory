@@ -4,6 +4,8 @@ directory, add automaticaly it in environment", "this can be know during a scan"
 import pytest
 from conftest import DIR, audit, sql
 from itfactory import db, envlines, scanner, tasks
+from itfactory.core import put_setting
+from itfactory.tables import Server
 
 
 def made(r):
@@ -31,9 +33,10 @@ def ad(admin, *servers, i="", name="corp.test", kind="Active Directory"):
 @pytest.fixture
 def network(monkeypatch):
     """What the resolver and the DNS servers say."""
-    said = {"names": {}, "at": {}, "asked": []}
+    said = {"names": {}, "at": {}, "asked": [], "serves": {}}  # 2.6d: serves: an address -> True (with authority), False (without), absent: no answer
     monkeypatch.setattr(envlines, "names", lambda ips, servers: said["asked"].append((tuple(ips), tuple(servers))) or {a: said["names"][a] for a in ips if a in said["names"]})
     monkeypatch.setattr(envlines, "addresses", lambda names: {n: said["at"][n] for n in names if n in said["at"]})
+    monkeypatch.setattr(envlines, "serves", lambda ips, domains: {a: said["serves"].get(a) for a in ips})
     return said
 
 
@@ -106,6 +109,7 @@ def test_what_a_scan_finds(admin, network):
     i = admin.state()["subnets"][0]["id"]
     row = lambda a, *ports, name="": {"ip": a, "ping": True, "ports": list(ports), "name": name}  # noqa: E731
     found = [row("10.0.0.10", 53, 88, 389, 636, name="dc1.corp.test"), row("10.0.0.11", 88, 636), row("10.0.0.12", 389, name="ldap.corp.test"), row("10.0.0.53", 53), row("10.0.0.80", 22, 443)]
+    network["serves"] = {"10.0.0.10": True, "10.0.0.53": True}
     assert scan(i, found) == 5
     assert lines(admin) == {"dc1.corp.test": ("10.0.0.10", "Staging", ["DNS", "Directory"]), "dc-10-0-0-11": ("10.0.0.11", "Staging", ["Directory"]),
                             "dns-10-0-0-53": ("10.0.0.53", "Staging", ["DNS"])}  # 389 alone is a printer as often as a directory
@@ -157,3 +161,31 @@ def test_the_lookups_never_hold_a_save(monkeypatch):
     t0 = time.monotonic()
     assert real.addresses(["dc1.lab.test", "slow.lab.test", "no.lab.test"]) == {"dc1.lab.test": "10.0.0.9"} and real.addresses([]) == {}
     assert real.names(["192.0.2.1"], ["127.0.0.1"]) == {} and real.names([], ["127.0.0.1"]) == {} and time.monotonic() - t0 < 1.5
+
+
+def test_an_address_on_53_with_no_authority_is_not_a_dns_server(admin, network):
+    """2.6d (Jerem, 21 December 2026, 07:43): "VMs are categories as DNS": the VMs of Kubernetes and of Objects answer on 53 too."""
+    subnet(admin)
+    i = admin.state()["subnets"][0]["id"]
+    row = lambda a, *ports, name="": {"ip": a, "ping": True, "ports": list(ports), "name": name}  # noqa: E731
+    network["serves"] = {"10.0.0.53": True, "10.0.0.60": False}  # 10.0.0.61 does not answer at all
+    assert scan(i, [row("10.0.0.53", 53), row("10.0.0.60", 53, name="s3-default-0"), row("10.0.0.61", 53, 443)]) == 3
+    assert lines(admin) == {"dns-10-0-0-53": ("10.0.0.53", "Staging", ["DNS"])}
+
+
+def test_what_a_scan_made_dns_wrongly_is_undone_once(admin, network):
+    sql("insert into setting (key, value) values ('dns', '{\"namespaces\": [{\"id\": \"n1\", \"name\": \"Lab\", \"domain\": \"lab.test\", \"servers\": [\"10.0.0.53\"], \"subnets\": []}]}')")
+    with db.session() as s:
+        s.add_all([Server(id="a", f="s3-default-0", ip="10.0.0.60", env="Production", cats=["DNS", "Objects"]),
+                   Server(id="b", f="dns-10-0-0-61", ip="10.0.0.61", env="Production", cats=["DNS"]),
+                   Server(id="c", f="dns-10-0-0-62", ip="10.0.0.62", env="Production", cats=["DNS"]),
+                   Server(id="d", f="ns1.lab.test", ip="10.0.0.53", env="Production", cats=["DNS"])])
+        put_setting(s, "envlines", {"seen": {"10.0.0.53": ["DNS"], "10.0.0.60": ["DNS"], "10.0.0.61": ["DNS"], "10.0.0.62": ["DNS"]}})
+        s.commit()
+        assert envlines.undo_wrong_dns(s) == []  # the network does not answer: the next start tries again
+        network["serves"] = {"10.0.0.53": True, "10.0.0.60": False, "10.0.0.61": False, "10.0.0.62": True}
+        assert sorted(envlines.undo_wrong_dns(s)) == ["dns-10-0-0-61", "s3-default-0"]
+        s.commit()
+        assert envlines.undo_wrong_dns(s) == []  # once
+    assert lines(admin) == {"s3-default-0": ("10.0.0.60", "Production", ["Objects"]), "dns-10-0-0-62": ("10.0.0.62", "Production", ["DNS"]), "ns1.lab.test": ("10.0.0.53", "Production", ["DNS"])}
+    assert any("Server deleted dns-10-0-0-61" in x and "with authority for none of the namespaces" in x for x in audit())

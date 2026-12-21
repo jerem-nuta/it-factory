@@ -5,7 +5,7 @@ import { Icon } from '../core/icons';
 import { act, call, load } from '../core/api';
 import { copyLater, copyText, saveFrom } from '../core/browser';
 import { HOURS, clock, howLong, sinceWhen } from '../core/dates';
-import { Base, catOpt, color, srvOpt } from '../core/page';
+import { Base, catOpt, color, here, srvOpt } from '../core/page';
 import { S, readOnly, roToast, toast, uniq } from '../core/state';
 import { CatMenu } from '../core/tags';
 import { teamName, whoAnswers } from '../core/teams';
@@ -93,7 +93,10 @@ export class Main extends Base<MainState> {
       .filter((x) => x.ok);
     const cur = found.find((x) => x.a.name === S.sel) || found[0];
     const add = (o: { server: string }, t: string) => act('POST', `/api/accounts/${cur.a.id}/add`, o, t),
-      addCat = (c: any) => add({ category: c } as any, 'Category added');
+      addCat = (c: any) => add({ category: c } as any, 'Category added'),
+      // 2.6d (Jerem, 21 December 2026, 07:41): "add a save button to leave it because you can't or need to change"
+      dropCat = (c: string) => act('POST', `/api/accounts/${cur.a.id}/remove`, { category: c }, 'Category removed'),
+      dropSrv = (x: { id: string }) => act('DELETE', `/api/accounts/${cur.a.id}/servers/${x.id}`, undefined, 'Server removed');
     const rows = found.map(({ a, mine, hosts, hit, cats }) => {
       const x = (q && hit) || hosts[0],
         more = hosts.length - 1,
@@ -177,9 +180,14 @@ export class Main extends Base<MainState> {
       cf: this.combo('cf', names.filter((n) => !s.fc.includes(n)).map(catOpt), (c) => go_({ fc: s.fc.concat(c) } as any)),
       cc: {
         ...this.combo('cc', names.filter((n) => !sel.cats.includes(n as any)).map(catOpt), addCat, addCat),
-        menu: <CatMenu taken={sel.cats} pick={addCat} create={addCat as any} />,
+        menu: <CatMenu taken={sel.cats} pick={addCat} create={addCat as any} done={() => this.setState({ add: null, aq: '' })} />,
       },
-      cs: this.combo('cs', S.servers.filter((x) => !sel.srv.includes(x.id as any)).map(srvOpt), (id) => add({ server: id }, 'Server added'), null, 'Add new servers in Environments.'),
+      cs: {
+        ...this.combo('cs', S.servers.filter((x) => !sel.srv.includes(x.id as any)).map(srvOpt), (id) => add({ server: id }, 'Server added'), null, 'Add new servers in Environments.'),
+        here: here(S.servers.filter((x) => sel.srv.includes(x.id as any)).map(srvOpt), s.add === 'cs' ? s.aq : ''),
+      },
+      dropCat,
+      dropSrv,
       rows,
       hasRows: rows.length > 0,
       noRows: rows.length === 0,
@@ -610,6 +618,11 @@ function View(v: Vals) {
                 {v.sel?.cats?.map((k: any, i: any) => (
                   <span key={i} className="inline-row middle gap-8 border-box ink fs-15" style={{ minHeight: '36px', padding: '0 12px', borderRadius: '10px', background: '#e3e9ff' }}>
                     {k}
+                    {v.isAdmin ? (
+                      <button type="button" aria-label={'Remove ' + k} onClick={() => v.dropCat(k)} className="icon-btn" style={{ width: 28, height: 28 }}>
+                        <Icon name="close" size={16} />
+                      </button>
+                    ) : null}
                   </span>
                 ))}
               </div>
@@ -644,12 +657,13 @@ function View(v: Vals) {
                         </span>
                       </button>
                     ))}
-                    {v.cs?.none ? (
+                    {v.cs?.none && !v.cs?.here ? (
                       <p className="m-0 muted fs-15">
                         {'Nothing matches. '}
                         {v.cs?.hint}
                       </p>
                     ) : null}
+                    {v.cs?.here ? <p className="m-0 muted fs-15">{v.cs?.here}</p> : null}
                     {v.cs?.canCreate ? (
                       <button
                         type="button"
@@ -661,6 +675,11 @@ function View(v: Vals) {
                       </button>
                     ) : null}
                   </div>
+                  <div className="row">
+                    <button type="button" id="cs-done" onClick={v.cs?.done} className="btn main">
+                      Done
+                    </button>
+                  </div>
                 </div>
               ) : null}
               {v.sel?.envs?.map((v_: any, i: any) =>
@@ -668,9 +687,14 @@ function View(v: Vals) {
                   <div key={i} className="col gap-4">
                     <span className="fs-14 muted">{v?.env}</span>
                     {v?.hosts?.map((h: any, i: any) => (
-                      <div key={i} className="row wrap between mono" style={{ gap: '0 16px', fontSize: '13px' }}>
-                        <span className="break">{h?.f}</span>
+                      <div key={i} className="row wrap between middle mono" style={{ gap: '0 16px', fontSize: '13px' }}>
+                        <span className="break grow">{h?.f}</span>
                         <span>{h?.ip}</span>
+                        {v.isAdmin ? (
+                          <button type="button" aria-label={'Remove ' + h?.f} onClick={() => v.dropSrv(h)} className="icon-btn" style={{ width: 28, height: 28 }}>
+                            <Icon name="close" size={16} />
+                          </button>
+                        ) : null}
                       </div>
                     ))}
                   </div>

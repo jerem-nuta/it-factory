@@ -319,6 +319,9 @@ def tick(t: dt.datetime | None = None) -> int:
     from .routes.network import families
     t = t or now()
     with LOCK, db.session() as s:
+        from . import red
+        if red.closed_all(s):  # 2.6d: no scan and no reading while the red team has closed IT Factory
+            return 0
         subs = due(s, t)
         ports = [p for f in families(s) for p in f["ports"]]
         cfg = {**AUTO, **get_setting(s, "autoscan")}

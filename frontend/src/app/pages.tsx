@@ -8,6 +8,10 @@ type Page = ComponentType<PageProps>;
 
 const FILES = {
   Security: () => import('../pages/Security').then((m) => m.Security),
+  Menus: () => import('../pages/Menus').then((m) => m.Menus), // 2.6d
+  Hidden: () => import('../pages/Hidden').then((m) => m.Hidden),
+  RedTeam: () => import('../pages/RedTeam').then((m) => m.RedTeam),
+  RedButton: () => import('../pages/RedButton').then((m) => m.RedButton),
   Operations: () => import('../pages/Operations').then((m) => m.Operations),
   Places: () => import('../pages/Places').then((m) => m.Places),
   Clouds: () => import('../pages/Clouds').then((m) => m.Clouds),

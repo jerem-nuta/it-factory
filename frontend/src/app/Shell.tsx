@@ -1,4 +1,5 @@
 // The frame of every page: the menu of its area on the left, the page on the right. The menu is written here, once (until 2.5f: in each page).
+import { managesPage, seesPage } from '../core/menus';
 import type { MouseEvent, ReactNode } from 'react';
 import { Icon, type IconName } from '../core/icons';
 
@@ -26,6 +27,8 @@ export interface ShellVals {
   bgChanged: number | '';
   openDemo: (e: MouseEvent) => void;
   signOut: (e: MouseEvent) => void;
+  adminHome?: string; // 2.6d: the first page of Administration of someone whose group manages a menu, else ''
+  redMember?: boolean; // 2.6d: in the red team: the Red button first in the menu
 }
 type Count = 'toAnswer' | 'demBadge' | 'drN' | 'waiting' | 'opsN' | 'bgChanged';
 interface Entry {
@@ -69,6 +72,7 @@ const ADMIN: (Entry | Group)[] = [
     entries: [
       ['Settings', 'Directories'],
       ['Groups', 'Groups and rights'],
+      ['Menus', 'Menus and groups'], // 2.6d
       ['Teams', 'Teams'],
     ],
   },
@@ -110,6 +114,7 @@ const ADMIN: (Entry | Group)[] = [
 const MAINT: Entry[] = [
   { page: 'Deployment', label: 'Deployment and recovery', icon: 'deployment-and-recovery' },
   { page: 'MaintAdmins', label: 'Maintenance admins', icon: 'maintenance' },
+  { page: 'RedTeam', label: 'Red team', icon: 'warning' }, // 2.6d
   { page: 'Updates', label: 'Updates', icon: 'updates' },
   { page: 'Addons', label: 'Add-ons', icon: 'add-ons' },
   { page: 'Replication', label: 'Replication', icon: 'replication' },
@@ -156,14 +161,21 @@ const Folded = ({ at, g }: { at: string; g: Group }) => {
   );
 };
 
+// 2.6d: an admin sees all of Administration; someone whose group manages a menu, that menu's part only
+const adminMenu = (v: ShellVals): (Entry | Group)[] =>
+  v.isAdmin ? ADMIN : ADMIN.map((x) => ('group' in x ? { ...x, entries: x.entries.filter(([p]) => managesPage(p)) } : x)).filter((x) => ('group' in x ? x.entries.length > 0 : managesPage(x.page)));
+// 2.6d: the menus given to this person's groups; the Red button first for the red team
+const RED_BUTTON: Entry = { page: 'RedButton', label: 'Red button', icon: 'warning' };
+const userMenu = (v: ShellVals): Entry[] => [...(v.redMember ? [RED_BUTTON] : []), ...USER.filter((x) => seesPage(x.page))];
+
 const Menu = ({ v, at, menu }: { v: ShellVals; at: string; menu: Area }) =>
   menu === 'admin' ? (
     <nav aria-label="Administration" className="col gap-4">
-      {ADMIN.map((x) => ('group' in x ? <Folded key={x.group} at={at} g={x} /> : <Item key={x.page} v={v} at={at} e={x} />))}
+      {adminMenu(v).map((x) => ('group' in x ? <Folded key={x.group} at={at} g={x} /> : <Item key={x.page} v={v} at={at} e={x} />))}
     </nav>
   ) : (
     <nav aria-label={menu === 'maint' ? 'Maintenance' : 'Main'} className="col gap-4">
-      {(menu === 'maint' ? MAINT : USER).map((x) => (
+      {(menu === 'maint' ? MAINT : userMenu(v)).map((x) => (
         <Item key={x.page} v={v} at={at} e={x} />
       ))}
     </nav>
@@ -233,6 +245,10 @@ export function Shell({ area, page, menu = area, banner = false, v, children }: 
             <Link page="Settings" icon="settings">
               Administration
               <Badge v={v} count={['opsN', 'to approve']} />
+            </Link>
+          ) : (menu === 'user' || menu === 'maint') && area !== 'business' && v.adminHome ? (
+            <Link page={v.adminHome} icon="settings">
+              Administration
             </Link>
           ) : null}
           {(menu === 'user' || menu === 'admin') && area !== 'business' && v.mvOn ? (

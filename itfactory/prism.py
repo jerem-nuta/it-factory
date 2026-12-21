@@ -652,6 +652,7 @@ def _vgs(get) -> list[dict]:
         if v["id"] in had:
             v["disks"] = len(had[v["id"]])
             v["size"] = sum(_num(d.get("diskSizeBytes")) or 0 for d in had[v["id"]])
+            v["ctrs"] = sorted({str(d.get("storageContainerId") or "") for d in had[v["id"]]} - {""})  # 2.6d: the containers its disks are in
     clients = _try(_iscsi, get)
     if clients is not None and not get.lists["/api/volumes/v4.0/config/iscsi-clients"]["cut"]:  # half of them would make a volume group look not used
         _connect(out, clients)
@@ -980,6 +981,11 @@ def apply(s, pc: Element, got: dict) -> list[str]:
         return next((x for x in every if x.kind in kinds and ip and (ip in (x.ips or []) or ip in [v.get("ip") for v in (x.roles or {}).values() if isinstance(v, dict)])), None)
 
     lines = []
+    if pc.kind in NX_KINDS and got["kind"] == "pc" and (got.get("own") or {}).get("id"):
+        # 2.6d: a component typed as a cluster that answers as a Prism Central is one (Jerem, 21 December 2026, 07:11: "pc-blanchefleur seen as a
+        # nutanix ahv cluster"). Only a Prism Central lists itself as a domain manager; its categories follow its type (tags.py).
+        lines.append(f"{pc.name}: {pc.kind} → Prism Central (it answers as a Prism Central)")
+        pc.kind = "Prism Central"
     targets: dict[str, Element] = {}  # 2.1: the cluster of Prism -> its component, for the inventory
     avail = {(x["cluster"], product_of(x["model"])): _newest(x["avail"]) for x in got["entities"] if x["type"] == "SOFTWARE" and product_of(x["model"])}
     lcm = None if any(x["k"] == "entities" and (x.get("no") or x.get("old")) for x in told) else ""  # 2.5d: LCM not read: the newer versions it had found stay
@@ -1127,7 +1133,7 @@ def _kept_vgs(mine: list[dict], was: dict) -> dict:
     had = {} if known else {r["id"]: r.get("cl") for r in was.get("rows") or []}
     rows = []
     for x in mine:
-        r = {k: x[k] for k in ("id", "name", "size", "disks", "share")}
+        r = {k: x[k] for k in ("id", "name", "size", "disks", "share")} | ({"ctrs": x["ctrs"]} if x.get("ctrs") else {})
         r |= {k: x[k] for k in ("descr", "hid", "at") if x[k]} | ({"use": x["use"]} if x["use"] not in ("", "USER") else {})
         cl = x["cl"] if known else had.get(x["id"])
         rows.append(r | ({"cl": cl} if cl else {}))

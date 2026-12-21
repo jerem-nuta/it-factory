@@ -59,15 +59,22 @@ def settings_at_once(s: DbSession):
         s.info.pop("settings", None)
 
 
+def preload(s: DbSession, keys: tuple[str, ...]) -> None:
+    """2.6d: these settings in one question, for each request; those not saved are known to be missing until put_setting."""
+    found = {x.key for x in s.scalars(select(Setting).where(Setting.key.in_(keys)))}  # held: the session then finds them by itself
+    s.info.setdefault("missing", set()).update(set(keys) - found)
+
+
 def get_setting(s: DbSession, key: str, default: dict | None = None) -> dict:
     known = s.info.get("settings")
-    if known is not None and key not in known and ":" not in key:
+    if (known is not None and key not in known and ":" not in key) or key in s.info.get("missing", ()):
         return dict(default or {})
     row = s.get(Setting, key)
     return {**(default or {}), **(row.value if row else {})}
 
 
 def put_setting(s: DbSession, key: str, value: dict, secret: str | None = None) -> None:
+    s.info.get("missing", set()).discard(key)
     row = s.get(Setting, key)
     if row is None:
         row = Setting(key=key, value={})
@@ -144,8 +151,15 @@ class Ctx:
     def is_security(self) -> bool:
         """2.4a: in a directory group with the Security right: every rule in Security, without being admin (decision 10, agreed 17 December).
 
-        It comes on top of User; a group with only this right gives the User right to sign in.
+        It comes on top of User; a group with only this right gives the User right to sign in. 2.6d: also a group that manages the menu
+        Security (Administration, People, Menus and groups).
         """
+        from . import menus
+        return self.security_right or menus.manages(self, "security")
+
+    @property
+    def security_right(self) -> bool:
+        """2.4a: the Security right of a directory group."""
         if not hasattr(self, "_security"):
             names = [g.partition("|")[2].lower() for g in self.groups if g.startswith(self.row.dir_id + "|")]
             self._security = bool(names) and bool(self.s.scalar(select(func.count()).select_from(GroupRight).where(
@@ -304,15 +318,27 @@ def signed_in(request: Request):
             raise Stop(403, "This page is not part of the Business view.")
         # 2.3: the Running tasks panel reads by itself; that is not someone working, so it does not keep the session open
         background = request.headers.get("X-It-Factory-Background") == "1" and request.method == "GET"
+        c = Ctx(s, request, row, role)
+        from . import menus, red
+        preload(s, (red.KEY, red.TEAM, menus.KEY))  # one question for the three, at each request
+        red.check(c)  # 2.6d: closed by the red team
+        shut = menus.hidden_call(c)  # 2.6d: the calls of a menu this person does not see
+        if shut:
+            closed = red.closed_menu(s) == shut
+            raise Stop(423 if closed else 403, f"{menus.MENUS[shut].label} is closed by the red team." if closed else f"{menus.MENUS[shut].label} is not shown to you.", menu=shut)
         if now() - row.used > dt.timedelta(minutes=1) and not moving.on and not background:
             row.used = now()
             s.commit()
-        yield Ctx(s, request, row, role)
+            red.seen(c)
+        yield c
 
 
 def admin(c: Ctx = Depends(signed_in)) -> Ctx:
+    """An admin; 2.6d: or someone whose group manages the menu of this call (Administration, People, Menus and groups)."""
     if not c.is_admin:
-        raise Stop(403, "Only an admin can do this.")
+        from . import menus
+        if not menus.managed_call(c, c.request.url.path):
+            raise Stop(403, "Only an admin can do this.")
     return c
 
 

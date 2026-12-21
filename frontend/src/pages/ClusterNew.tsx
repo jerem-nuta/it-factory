@@ -1801,6 +1801,7 @@ export class ClusterNew extends Base<ClusterNewState> {
           taken={s.envCats}
           pick={(c: any) => this.setState({ envCats: uniq(s.envCats.concat(c)), catOpen: false })}
           create={((c: any) => this.setState({ envCats: uniq(s.envCats.concat(c)), catOpen: false })) as any}
+          done={() => this.setState({ catOpen: false })}
         />
       ),
       envNote: [

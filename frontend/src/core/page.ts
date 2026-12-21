@@ -1,9 +1,17 @@
 import React from 'react';
+import { MENU_ADMIN, managed } from './menus';
 import { signOut } from './api';
 import { picVals } from './browser';
 import { CFG, DEMO, S, me, openDemo } from './state';
 import type { CertAsk, Server } from './answers';
 import type { Cert } from './answers';
+
+// 2.6d: Esc closes the list that is open, on every page that uses combo()
+let lastOpen: { state: unknown; setState: (x: object) => void } | null = null;
+if (typeof document !== 'undefined')
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && lastOpen && (lastOpen.state as { add?: string | null }).add) lastOpen.setState({ add: null, aq: '' });
+  });
 export interface Colours {
   ink: string;
   soft: string;
@@ -51,6 +59,8 @@ export abstract class Base<S = any> extends React.Component<{ page: string }, S>
       bgChanged: (S.mv && S.mv.on && S.bgChanged) || 0, // 2.3c: the break-glass file is out of date
       backToApp: S.role !== 'Business',
       bizOnly: S.role === 'Business', // 2.3c: someone with only the Business right: their own pages lead back to the Business view
+      adminHome: adminHome(), // 2.6d: Administration, for a group that manages a menu
+      redMember: !!(S.red && S.red.member), // 2.6d: the Red button
       userName: S.me.name,
       version: S.pub.version ? 'Version ' + S.pub.version : '',
       waiting: (S.role === 'Admin' && n) || '',
@@ -81,12 +91,18 @@ export abstract class Base<S = any> extends React.Component<{ page: string }, S>
       canCreate,
       createLabel: verb + ' “' + s.aq.trim() + '”',
       none: hit.length === 0 && !canCreate && all.length > 0,
-      toggle: () => me.setState({ add: open ? null : id, aq: '' }),
+      toggle: () => {
+        lastOpen = open ? null : me;
+        me.setState({ add: open ? null : id, aq: '' });
+      },
+      done: () => me.setState({ add: null, aq: '' }),
       opts: hit.map((o) => ({
         ...o,
         pick: () => {
-          // 2.2: the words typed stay after a pick, so the other matches are still there ("pc" with several Prism Centrals)
           pick(o.id);
+          // 2.6d: the list closes after a pick (Jerem, 21 December 2026, 07:46: "the list still opens"); 2.2: it stays while the words
+          // typed still find others ("pc" with several Prism Centrals). Done, or Esc, closes it then.
+          if (!q || hit.length <= 1) me.setState({ add: null, aq: '' });
         },
       })),
       create: () => {
@@ -101,6 +117,13 @@ export const catOpt = (n: string): Choice => ({ id: n, name: n, sub: '' });
 
 export const srvOpt = (x: Server): Choice => ({ id: x.id, name: x.f, sub: x.ip + ', ' + x.env + ', ' + x.cats.join(', ') });
 
+/** 2.6d: what a search finds among the ones already there, so that "Nothing matches" does not hide them ("prism" with every Prism Central added). */
+export const here = (all: Choice[], typed: string): string => {
+  const q = typed.trim().toLowerCase();
+  const hit = q ? all.filter((o) => (o.name + ' ' + o.sub).toLowerCase().includes(q)).map((o) => o.name) : [];
+  return hit.length ? 'Already here: ' + hit.slice(0, 5).join(', ') + (hit.length > 5 ? ' and ' + (hit.length - 5) + ' more.' : '.') : '';
+};
+
 // ---------- certificates
 export const KIND = { CA: 'Everyone', Windows: 'Windows', Linux: 'Linux', Other: 'Other' },
   USE = { Linux: 'Linux', Windows: 'Windows', Other: 'Other equipment' };
@@ -113,3 +136,9 @@ export const facts = (r: Cert | CertAsk) =>
 
 // ---------- directories
 export const STATUS: Record<string, { ok?: boolean; text: string; at?: string } | undefined> = {};
+
+// 2.6d: the first page of Administration for someone who is not admin but whose group manages a menu, else ''
+function adminHome(): string {
+  const k = managed()[0];
+  return k ? MENU_ADMIN[k][0] : '';
+}

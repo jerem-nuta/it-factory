@@ -142,6 +142,12 @@ def _go_on(s, request: Request, response: Response, found: dict, dir_id: str, d,
         raise Stop(403, NO_RIGHT)
     if d is not None and d.type == directory.AD and "ends" in found:
         adpasswords.remember_end(s, found["id"], found["ends"])  # 2.2: for the banner before the password ends
+    from .. import red
+    if red.closed_all(s) and not (red.in_group(s, dir_id, groups) or red.is_member(s, found["id"], dir_id, groups, True)):  # 2.6d
+        succeeded(s, name)
+        record(s, found["id"], ip, "Sign-in refused", where, "IT Factory is closed by the red team")
+        s.commit()
+        raise Stop(423, "IT Factory is closed by the red team.", red={"on": True, "at": red.state(s).get("at", "")})
     notice = look.to_accept(s, found["id"])
     if notice and not accepted:  # 2.5d: read and accepted on its own page, then POST /api/login/accept comes back here
         _wait(s, request, response, PendingSignIn(person=found["id"], name=found["name"][:200], attempt=name, dir_id=dir_id, groups=groups, way=way))
@@ -149,7 +155,7 @@ def _go_on(s, request: Request, response: Response, found: dict, dir_id: str, d,
     if notice:
         look.accept(s, found["id"])
         record(s, found["id"], ip, "Notice accepted", where, "the notice of the sign-in page, as it is today")
-    need = code_needed(s, found["id"], role, way, in_maint_group(s, dir_id, groups))
+    need = code_needed(s, found["id"], role, way, in_maint_group(s, dir_id, groups) or red.in_group(s, dir_id, groups))  # 2.6d: the red team too
     if need:
         # The password was right; the name stays counted until the code is right too.
         p = PendingSignIn(person=found["id"], name=found["name"][:200], attempt=name, dir_id=dir_id, groups=groups, way=way)

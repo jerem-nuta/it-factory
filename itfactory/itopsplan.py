@@ -23,7 +23,7 @@ POLICY_NAME = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9_ .-]{0,61}[A-Za-z0-9])?$")
 VALUE = dr.VALUE
 RPO = (0, 60, 120, 180, 240, 300, 360, 600, 720, 900, 3600, 7200, 10800, 14400, 21600, 28800, 43200, 86400, 604800, 1209600)
 UNCLASSIFIED = "AppType: Unclassified"
-GIB, TIB = 1 << 30, 1 << 40
+MIB, GIB, TIB = 1 << 20, 1 << 30, 1 << 40
 DAYS = 14  # of Flow logs
 # 2.5d, Jerem, 18 December 19:51: "for some environments, renaming is not possible or possible but not supported (example nkp use subnet names and
 # not UUID)". The Nutanix provider of Cluster API finds a subnet by name or by UUID (https://opendocs.nutanix.com/capx/latest/types/nutanix_machine_template/)
@@ -1441,6 +1441,9 @@ def _del_box(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
     if e is None:
         raise Stop(409, "This container is not in the last reading any more.")
     p.envs.add(lab.env(e))
+    from .itopsclean import OWN_NAMES
+    if x.get("internal") or OWN_NAMES.fullmatch(x["name"].lower()):  # 2.6d: made by Objects, Files or Prism itself (Jerem, 21 December 2026, 08:21)
+        p.bad(f"{x['name']} on {e.name} is made by Objects, Nutanix Files or Prism itself, for its own data: it goes when what made it is deleted there.")
     if lab.by_name(e, "box", x["name"]):
         p.bad(f"On {e.name}, {finds(lab.by_name(e, 'box', x['name']))}.")
     here = [v["n"] for _k, _e, v in lab.vms_of(cl=e) if any(d[2] == x["name"] and not d[3] for d in v.get("d") or [])]
@@ -1448,8 +1451,13 @@ def _del_box(p: Plan, lab: Lab, pc: Element, i: str) -> tuple[str, str]:
         p.bad(f"On {e.name}, {n_of(len(here), 'VM')} {'has' if len(here) == 1 else 'have'} disks in {x['name']}: {words(here[:5])}{' and others' if len(here) > 5 else ''}.")
     else:
         p.ok(f"No VM has a disk in it on {e.name}")
-    if x.get("used"):
-        p.warn(f"It still holds {size(x['used'])} on {e.name}: an image, a volume group or a recovery point. Prism Central refuses the delete while one is in it.")
+    vg = [g["name"] for g in lab.volumes.kept(e).get("rows") or [] if x["id"] in (g.get("ctrs") or [])]
+    if vg:  # 2.6d: Objects, NKP and NDB keep their disks in volume groups
+        p.bad(f"On {e.name}, the volume group{'s' * (len(vg) > 1)} {words(vg[:5])} {'have' if len(vg) > 1 else 'has'} disks in {x['name']}.")
+    if x.get("used") is None:
+        p.bad(f"The size of {x['name']} on {e.name} is not read: IT Factory deletes a container only once it is seen empty. Read {pc.name} again.")
+    elif x["used"] >= MIB:
+        p.bad(f"It still holds {size(x['used'])} on {e.name}: a disk, an image, a volume group or a recovery point. Empty it first.")
     if p.ask(pc, lambda get: prismwrite.read(get, "container", i)) is not None:
         p.ok(f"{pc.name} answers, and it is still there")
     p.step(

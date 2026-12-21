@@ -1,7 +1,7 @@
 import { S } from './state';
 
 // 2.3: the pages of the Maintenance view: for maintenance admins only (S.mv.on), whatever their role
-export const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'Updates', 'Addons', 'Replication', 'Database', 'Minute', 'BreakGlass', 'Keys', 'Maintenance', 'Logs'];
+export const MAINT_PAGES = ['Deployment', 'MaintAdmins', 'RedTeam', 'Updates', 'Addons', 'Replication', 'Database', 'Minute', 'BreakGlass', 'Keys', 'Maintenance', 'Logs'];
 // 2.4b: Keys; 2.5f: Minute
 export const RED = [
   'FirstStart',
@@ -31,6 +31,7 @@ export const RED = [
   'Settings',
   'Connection',
   'Groups',
+  'Menus', // 2.6d
   'CertAdmin',
   'EditAccount',
   'Activity',
@@ -38,6 +39,10 @@ export const RED = [
 
 export const TITLES: Record<string, string> = {
   Security: 'Security',
+  Menus: 'Menus and groups', // 2.6d
+  Hidden: 'Not shown to you',
+  RedTeam: 'Red team',
+  RedButton: 'Red button',
   Operations: 'IT operations',
   Places: 'Places and links',
   Clouds: 'Clouds',

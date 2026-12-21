@@ -309,9 +309,17 @@ def storage_kind(dss: list[dict]) -> str:
     return "local" if dss else ""
 
 
-def read(url: str, login: str, password: str, cas: str) -> dict:
-    """Read one vCenter. Gives the inventory in a shape that does not depend on the API, with how long it took and how many calls."""
+STEPS = ("Signs in", "Reads clusters, hosts, networks and VMs", "Reads hosts, switches and port groups", "Keeps what it read")
+
+
+def read(url: str, login: str, password: str, cas: str, step=None) -> dict:
+    """Read one vCenter. Gives the inventory in a shape that does not depend on the API, with how long it took and how many calls.
+
+    step: called with the number of each part of STEPS (2.6d), for the panel of running tasks.
+    """
+    step = step or (lambda i: None)
     web.check_target(url)
+    step(1)
     base = url.rstrip("/")
     t0 = time.monotonic()
     try:
@@ -323,12 +331,14 @@ def read(url: str, login: str, password: str, cas: str) -> dict:
                 raise Refused(f"This does not answer like vCenter 7 or 8 (/api/session): {st}.")
 
             get = pace.Calls(lambda path, _body: fetch(c, base, path, tok))
+            step(2)
             try:
                 got = _rest(get)
             finally:
                 fetch(c, base, "/api/session", tok, method="DELETE")
     except httpx.HTTPError as e:
         raise Refused(f"vCenter cannot be reached. {web.why(e)}") from None
+    step(3)
     try:
         got["ws"], got["wsErr"] = ws_read(url, login, password, cas), ""
     except Refused as e:
@@ -580,16 +590,18 @@ def switches(inv: dict, cl: dict) -> list[dict]:
     return sorted(out.values(), key=lambda x: (x["kind"], x["name"].lower()))
 
 
-def run_one(s, vc: Element, who: str, ip: str = "", auto: bool = False) -> list[str]:
-    """Read one vCenter now and keep what it says. Errors are kept on the component, to be shown on its page."""
+def run_one(s, vc: Element, who: str, ip: str = "", auto: bool = False, step=None) -> list[str]:
+    """Read one vCenter now and keep what it says. Errors are kept on the component, to be shown on its page. step: as in read()."""
     cfg = (vc.meta or {}).get("vc") or {}
     try:
         login, password = credentials(s, cfg)
-        got = read(cfg["url"], login, password, web.published_cas(s))
+        got = read(cfg["url"], login, password, web.published_cas(s), step=step)
     except (Refused, web.Refused) as x:
         vc.meta = {**(vc.meta or {}), "vc": {**cfg, "err": str(x), "tried": now().isoformat(timespec="minutes")}}
         record(s, who, ip, "vCenter not read", vc.name, str(x))
         raise Refused(str(x)) from None
+    if step:
+        step(4)
     tasks.alone(s)  # 2.6a
     cfg = (vc.meta or {}).get("vc") or cfg
     when = now().isoformat(timespec="minutes")
@@ -628,7 +640,7 @@ def run_task(task_id: str, element_id: str, who: str, ip: str = "", auto: bool =
             work.end("failed", "This vCenter is not in Components any more.")
             return False
         try:
-            lines = run_one(s, e, who, ip, auto=auto)
+            lines = run_one(s, e, who, ip, auto=auto, step=lambda i: work.step(STEPS[i - 1], i, len(STEPS)))
         except Refused as x:
             s.commit()
             work.end("failed", str(x))

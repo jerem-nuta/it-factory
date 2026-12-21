@@ -50,6 +50,7 @@ export async function call<M extends Method, P extends string>(method: M, path: 
     throw Error(d.error);
   }
   if (d.closed) set({ closed: d.closed, ready: true, role: 'User' });
+  if (d.red && d.red.on && !(S.red && S.red.member)) set({ redShut: d.red, ready: true }); // 2.6d: closed by the red team
   throw new Refused(d.error || 'Something went wrong.', r.status, d); // 2.3c: the status, for a confirmation (409)
 }
 
@@ -69,7 +70,7 @@ export async function act<M extends Method, P extends string>(method: M, path: P
 export async function load() {
   try {
     const d = await call('GET', '/api/state');
-    set({ ...d, ready: true, closed: null });
+    set({ ...d, ready: true, closed: null, redShut: null });
     return true;
   } catch (e) {
     return false;

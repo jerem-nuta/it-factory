@@ -165,6 +165,17 @@ def add_to_account(account_id: str, body: Add, c: Ctx = Depends(admin)):
     return c.done()
 
 
+@router.post("/accounts/{account_id}/remove")
+def remove_from_account(account_id: str, body: Add, c: Ctx = Depends(admin)):
+    """2.6d: take one category off, with its x on the account (Jerem, 21 December 2026, 07:41: "you can't or need to change")."""
+    a = _seen(c, account_id)
+    k = body.category.strip()
+    if k and k in a.cats:
+        a.cats = [x for x in a.cats if x != k]
+        c.audit("Account changed", a.name, f"category {k} removed")
+    return c.done()
+
+
 @router.delete("/accounts/{account_id}/servers/{server_id}")
 def remove_server(account_id: str, server_id: str, c: Ctx = Depends(admin)):
     """The account no longer works on this server. Only the link goes: the account and the server stay."""

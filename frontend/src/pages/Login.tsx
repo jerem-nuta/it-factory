@@ -96,6 +96,7 @@ export class Login extends Base<LoginState> {
     const lk = S.pub.look || {};
     return {
       logo: lk.logo ? '/look/logo?v=' + lk.logo : '',
+      redOn: !!(S.pub.red && S.pub.red.on), // 2.6d: closed by the red team: only its members sign in
       welcome: lk.welcome || '',
       notice: lk.accept ? '' : lk.notice || '',
       again: lk.accept ? lk.notice : '', // asked once, after the password: here for who wants to read it again
@@ -216,6 +217,11 @@ function View(v: Vals) {
               {'Sign in to '}
               {v.app}
             </h1>
+            {v.redOn ? (
+              <p role="alert" className="m-0 w-600" style={{ padding: '12px 14px', borderRadius: '12px', background: '#fde2e2', color: '#7a0b12' }}>
+                Closed by the red team. Only its members sign in, with their phone code.
+              </p>
+            ) : null}
             {v.welcome ? (
               <p className="m-0 pre-line break" style={{ fontSize: '18px' }}>
                 {v.welcome}

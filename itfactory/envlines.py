@@ -5,6 +5,8 @@ Jerem, 18 December 17:23: "if we add the dns or active directory, add automatica
     Administration, DNS, at Save         the servers of each namespace: category DNS
     Administration, Directories, Save    the servers of an Active Directory or an LDAP: category Directory
     a scan of a subnet                   an address that answers on 53: DNS; on 88 with 389 or 636, a domain controller: Directory
+                                         2.6d: on 53 and with authority for a namespace of Administration, DNS (the VMs of
+                                         Kubernetes and of Objects answer on 53 too: Jerem, 21 December 2026, 07:43, "VMs are categories as DNS")
 
 A line has its name, its address, its category, and the environment of its subnet (else of its component, else the first one). A server that
 is both has one line with both categories; a line that is there already gets the category. The name is the one Components or Network has,
@@ -22,7 +24,7 @@ from sqlalchemy import select
 
 from . import config, dnsq, net, tags
 from .core import get_setting, put_setting, record
-from .tables import Directory, Element, IpAddress, Server, Subnet, new_id
+from .tables import AccountServer, Directory, Element, IpAddress, Server, Subnet, new_id, now
 
 log = logging.getLogger("itfactory")
 KEY, DNS, DIRECTORY, SYSTEM = "envlines", "DNS", "Directory", "IT Factory"
@@ -116,16 +118,81 @@ def from_directory(s, d: Directory, who: str, ip: str = "") -> list[str]:
     return add(s, who, [x for x in found if x["ip"]], f"a server of the directory {d.name}", ip)
 
 
+def zones(s) -> tuple[list[str], set[str]]:
+    """2.6d: the domains of Administration, DNS, and their servers."""
+    ns = get_setting(s, "dns", {}).get("namespaces") or []
+    return [str(n["domain"]).strip().lower() for n in ns if n.get("domain")], {a for n in ns for a in n.get("servers") or []}
+
+
+def serves(ips: list[str], domains: list[str]) -> dict[str, bool | None]:
+    """2.6d: whether each address answers with authority for one of these domains; None when it does not answer at all."""
+    async def one(a: str) -> bool | None:
+        said = None
+        for d in domains:
+            try:
+                x = await dnsq.ask(a, d, "SOA", WAIT / 2)
+            except (OSError, asyncio.TimeoutError, ValueError):
+                continue
+            if x.rcode == 0 and x.aa:
+                return True
+            said = False
+        return said
+
+    async def every() -> list[bool | None]:
+        return await asyncio.gather(*(one(a) for a in ips))
+    try:
+        got = asyncio.run(asyncio.wait_for(every(), WAIT)) if ips and domains else [None] * len(ips)
+    except (TimeoutError, OSError):
+        got = [None] * len(ips)
+    return dict(zip(ips, got, strict=False))
+
+
 def from_scan(s, x: Subnet, results: list[dict], who: str, ip: str = "") -> list[str]:
-    """What answered in a scan as a DNS server or a domain controller does."""
+    """What answered in a scan as a DNS server or a domain controller does. A DNS server is one with authority for a namespace (2.6d)."""
+    domains, known = zones(s)
+    on53 = [r["ip"] for r in results if 53 in set(r.get("ports") or []) and r["ip"] not in known]
+    real = known | {a for a, y in serves(on53, domains).items() if y}
     found = []
     for r in results:
         ports = set(r.get("ports") or [])
-        if 53 in ports:
+        if 53 in ports and r["ip"] in real:
             found.append({"ip": r["ip"], "name": r.get("name", ""), "cat": DNS})
         if 88 in ports and ports & {389, 636}:
             found.append({"ip": r["ip"], "name": r.get("name", ""), "cat": DIRECTORY})
     return add(s, who, found, f"it answered the scan of {x.name}", ip)
+
+
+def undo_wrong_dns(s) -> list[str]:
+    """2.6d, once: DNS that a scan gave to an address with no authority for any namespace goes, and a line it made for it alone too.
+
+    Only once the network answers: one server of a namespace answers with authority, else the next start tries again.
+    """
+    if get_setting(s, KEY + "26d").get("at"):
+        return []
+    domains, known = zones(s)
+    seen = offered(s)
+    maybe = [a for a, cats in seen.items() if DNS in cats and a not in known]
+    if not maybe:
+        put_setting(s, KEY + "26d", {"at": now().isoformat(timespec="seconds"), "taken": 0})
+        return []
+    if not any(serves(sorted(known)[:3], domains).values()):
+        return []
+    said, called = [], tags.called(s).get(DNS, DNS)
+    wrong = {a for a, y in serves(maybe, domains).items() if not y}
+    for row in list(s.scalars(select(Server))):
+        mine = {p.strip() for p in (row.ip or "").split(",")} & wrong
+        if not mine or called not in (row.cats or []):
+            continue
+        row.cats = [c for c in row.cats if c != called]
+        why = f"{', '.join(sorted(mine))} answered on port 53, but with authority for none of the namespaces of Administration, DNS"
+        if MADE.fullmatch(row.f) and not row.cats and s.scalar(select(AccountServer).where(AccountServer.server_id == row.id).limit(1)) is None:
+            record(s, SYSTEM, "", "Server deleted", row.f, f"{row.ip}, {row.env}: {why}")
+            s.delete(row)
+        else:
+            record(s, SYSTEM, "", "Server changed", row.f, f"{row.ip}, {row.env}; category {called} taken off: {why}")
+        said.append(row.f)
+    put_setting(s, KEY + "26d", {"at": now().isoformat(timespec="seconds"), "taken": len(said)})
+    return said
 
 
 def catch_up() -> list[str]:
@@ -134,6 +201,7 @@ def catch_up() -> list[str]:
 
     with db.session() as s:
         said = from_dns(s, get_setting(s, "dns", {}).get("namespaces") or [], SYSTEM)
+        undo_wrong_dns(s)
         for d in s.scalars(select(Directory).where(Directory.type.in_(("Active Directory", "LDAP")))):
             said += from_directory(s, d, SYSTEM)
         s.commit()

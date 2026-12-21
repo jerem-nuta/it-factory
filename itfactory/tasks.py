@@ -48,7 +48,12 @@ def me() -> str:
 
 def begin(s, kind: str, ref: str, title: str, by: str = "", by_name: str = "", steps: int = 0, total: int = 0, args: dict | None = None,
           see: str = "admin", state: str = "running") -> str:
-    """A new job on this server, in the session of the caller (it is saved with the caller's commit). Gives its id."""
+    """A new job on this server, in the session of the caller (it is saved with the caller's commit). Gives its id.
+
+    2.6d: none while all of IT Factory is closed by the red team.
+    """
+    from . import red
+    red.starts_nothing(s)
     t = now()
     x = Task(id=new_id(), kind=kind, ref=ref[:64], title=title[:200], server=me(), state=state, steps=steps, total=total, by=by, by_name=by_name,
              see=see, args=args or {}, started=t, beat=t)
@@ -241,7 +246,13 @@ def left(x: Task, usual: dict, t: dt.datetime) -> int | None:
     if p is not None and p >= 5:
         return max(0, int(spent * (100 - p) / p))
     u = usual.get((x.kind, x.ref)) or usual.get((x.kind, ""))
-    return max(0, int(u - spent)) if u else None
+    return int(u - spent) if u and spent < u else None  # 2.6d: past its usual length, "late" says it instead of "0 s left"
+
+
+def late(x: Task, usual: dict, t: dt.datetime) -> int | None:
+    """2.6d: the usual length of a job that runs longer, in seconds (Jerem, 21 December 2026, 07:28: "0 s left" on a reading of vCenter that went on)."""
+    p, u = percent(x), usual.get((x.kind, x.ref)) or usual.get((x.kind, ""))
+    return int(u) if u and (p is None or p < 5) and _secs(x.started, t) >= u else None
 
 
 FAILED = ("failed", "lost")
@@ -271,7 +282,7 @@ def view(x: Task, usual: dict, t: dt.datetime) -> dict:
     alive = x.state in LIVE
     return {"id": x.id, "kind": x.kind, "what": WORDS.get(x.kind, x.kind), "ref": x.ref, "title": x.title, "server": x.server, "state": x.state,
             "step": x.step, "steps": x.steps, "stepName": x.step_name, "done": x.done, "total": x.total, "pct": percent(x),
-            "left": left(x, usual, t) if alive else None, "by": x.by_name or "", "detail": x.detail, "started": x.started.isoformat(timespec="seconds"),
+            "left": left(x, usual, t) if alive else None, "late": late(x, usual, t) if alive else None, "by": x.by_name or "", "detail": x.detail, "started": x.started.isoformat(timespec="seconds"),
             "ended": x.ended.isoformat(timespec="seconds") if x.ended else "", "stop": x.stop, "canStop": alive and x.kind in STOPPABLE and not x.stop}
 
 

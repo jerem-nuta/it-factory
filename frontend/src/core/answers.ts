@@ -4345,6 +4345,7 @@ export interface Public {
   dirs: MyCloudsKey[];
   emergency: boolean;
   look: PublicLook;
+  red?: { on: boolean; at: string }; // 2.6d
 }
 export interface PublicLook {
   side: string;
@@ -4863,6 +4864,69 @@ export interface State {
   copies?: StateCopy[];
   firstStart?: boolean;
   places?: StatePlace;
+  menus: MenusView; // 2.6d
+  red: RedView; // 2.6d
+}
+// 2.6d: the menus by group
+export type MenuLevel = 'hidden' | 'sees' | 'manages';
+export interface MenuDef {
+  key: string;
+  label: string;
+  manage: boolean;
+  later: string;
+  note: string;
+}
+export interface MenuGroup {
+  key: string;
+  name: string;
+  dir: string;
+  right: string;
+  line: Record<string, MenuLevel>;
+  saved: boolean;
+}
+export interface MenuAsk {
+  id: string;
+  who: string;
+  name: string;
+  menu: string;
+  why: string;
+  at: string;
+  open: boolean;
+  groups: string[];
+}
+export interface MenusView {
+  mine: Record<string, MenuLevel>;
+  keys: string[];
+  labels: Record<string, string>;
+  groups?: MenuGroup[];
+  admins?: string[];
+  menus?: MenuDef[];
+  asks?: MenuAsk[];
+  asked?: { menu: string; at: string; open: boolean; said: string }[];
+}
+// 2.6d: the red button
+export interface RedTeam {
+  dir: string;
+  name: string;
+  locals: string[];
+  by: string;
+  at: string;
+  seen: string[];
+}
+export interface RedView {
+  on: boolean;
+  menu: string;
+  at: string;
+  member: boolean;
+  needCode: boolean;
+  by?: string;
+  why?: string;
+  ask?: { by: string; name: string; at: string } | null;
+  out?: number;
+  stopped?: string[];
+  refused?: number;
+  last?: { closed: string; by: string; menu: string; opened: string; who: string[] } | null;
+  team?: RedTeam;
 }
 export interface StateAccess {
   host?: string;
@@ -5735,6 +5799,7 @@ export interface TasksRunning {
   total: number;
   pct: number | null;
   left: number | null;
+  late: number | null;
   by: string;
   detail: string;
   started: string;
@@ -5910,6 +5975,7 @@ export interface Answers {
   'DELETE /api/accounts/{}': AccountsGone;
   'PUT /api/accounts/{}': AccountsGone;
   'POST /api/accounts/{}/add': AccountsGone;
+  'POST /api/accounts/{}/remove': AccountsGone;
   'POST /api/accounts/{}/key': AccountsKeyDone;
   'POST /api/accounts/{}/reveal': AccountsRevealDone;
   'DELETE /api/accounts/{}/servers/{}': AccountsGone;
@@ -6200,6 +6266,12 @@ export interface Answers {
   'PUT /api/projects/{}/objective': AccountsGone;
   'PUT /api/projects/{}/status': AccountsGone;
   'GET /api/public': Public;
+  'PUT /api/menus': { state: State; changed: number };
+  'POST /api/menus/ask': { state: State };
+  'POST /api/menus/asks/{}/answer': { state: State };
+  'PUT /api/red/team': { state: State };
+  'POST /api/red/close': { state: State };
+  'POST /api/red/open': { state: State; open: boolean };
   'POST /api/readings/add-all': ReadingsAddAllDone;
   'POST /api/readonly/ask': AccountsDone;
   'POST /api/readonly/asks/{}/open': { ok: boolean; until: string };
@@ -7427,9 +7499,16 @@ export interface ToDemandsWhenIn {
 }
 
 export interface Takes {
+  'PUT /api/menus': { lines: Record<string, Record<string, string>> };
+  'POST /api/menus/ask': { menu: string; why?: string };
+  'POST /api/menus/asks/{}/answer': { said?: string };
+  'PUT /api/red/team': { dir?: string; name?: string; locals?: string[]; code?: string };
+  'POST /api/red/close': { menu?: string; why: string; code?: string };
+  'POST /api/red/open': { code?: string };
   'POST /api/accounts': ToAccountIn;
   'PUT /api/accounts/{}': ToAccountIn;
   'POST /api/accounts/{}/add': ToAdd;
+  'POST /api/accounts/{}/remove': ToAdd;
   'POST /api/accounts/{}/reveal': ToReveal;
   'POST /api/addons/{}': ToTurnIn;
   'PUT /api/adpw': ToAdpwIn;

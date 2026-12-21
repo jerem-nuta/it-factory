@@ -17,6 +17,8 @@ export interface CatMenuProps {
   taken: string[];
   pick: any;
   create: () => void;
+  /** 2.6d: closes the menu: after a pick, with Done, Esc or a click outside (Jerem, 21 December 2026, 07:46: "the list still opens") */
+  done?: () => void;
   id?: any;
   cfg?: NameKind;
   t?: { ink: string; soft: string; line: string; accent: string; muted: string; pick: string; rule: string };
@@ -74,6 +76,18 @@ export interface TagStyleO2 {
 
 export class CatMenu extends React.Component<CatMenuProps, CatMenuState> {
   state: CatMenuState = { q: '', main: null, into: null };
+  box = React.createRef<HTMLDivElement>();
+  outside = (e: MouseEvent) => {
+    const at = e.target as Element | null;
+    if (!this.props.done || !at || !at.isConnected || this.box.current?.contains(at) || at.closest('[aria-expanded="true"]')) return;
+    this.props.done();
+  };
+  componentDidMount() {
+    document.addEventListener('mousedown', this.outside);
+  }
+  componentWillUnmount() {
+    document.removeEventListener('mousedown', this.outside);
+  }
   move(e: React.KeyboardEvent<HTMLDivElement>) {
     const col = (e.target as any).dataset && (e.target as any).dataset.col;
     if (!col) return;
@@ -159,6 +173,7 @@ export class CatMenu extends React.Component<CatMenuProps, CatMenuState> {
     const choose = (c: string) => {
       pick(c);
       this.setState({ q: '' });
+      if (this.props.done) this.props.done();
     };
     const hits = ql ? free.filter((c: any) => c.toLowerCase().includes(ql) || mo(c).toLowerCase().includes(ql)).slice(0, 8) : [];
     const own = cfg.L().mains || [],
@@ -170,7 +185,18 @@ export class CatMenu extends React.Component<CatMenuProps, CatMenuState> {
       choose(q);
     };
     return (
-      <div onKeyDown={(e) => this.move(e)} style={{ padding: 14, borderRadius: 16, background: t.soft, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div
+        ref={this.box}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && this.props.done) {
+            e.preventDefault();
+            this.props.done();
+            return;
+          }
+          this.move(e);
+        }}
+        style={{ padding: 14, borderRadius: 16, background: t.soft, display: 'flex', flexDirection: 'column', gap: 10 }}
+      >
         <label htmlFor={id + '-q'} style={{ fontWeight: 500, fontSize: 15 }}>
           {(create as any) ? 'Find or create a ' + cfg.noun : 'Find a ' + cfg.noun}
         </label>
@@ -307,6 +333,13 @@ export class CatMenu extends React.Component<CatMenuProps, CatMenuState> {
             </div>
           </div>
         )}
+        {this.props.done ? (
+          <div style={{ display: 'flex' }}>
+            <button type="button" id={id + '-done'} onClick={this.props.done} className="btn main">
+              Done
+            </button>
+          </div>
+        ) : null}
       </div>
     );
   }

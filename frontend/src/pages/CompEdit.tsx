@@ -1275,6 +1275,7 @@ export class CompEdit extends Base<CompEditState> {
             });
           }}
           create={() => {}}
+          done={() => this.setState({ kindOpen: false })}
         />
       ) : null,
       env: d.env,

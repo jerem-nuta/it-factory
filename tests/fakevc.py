@@ -198,7 +198,7 @@ class World:
         monkeypatch.setattr(prismnet, "sleep", lambda s: None)
         return self
 
-    def read(self, url, login, password, cas) -> dict:
+    def read(self, url, login, password, cas, step=None) -> dict:
         """vcenter.read: the part REST gives is written here, the rest is read from this stand-in by the code that reads a real one."""
         from itfactory import vcenter
         of = {h._moId: c for c in self.clusters for h in c.host}

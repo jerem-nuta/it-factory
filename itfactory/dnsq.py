@@ -18,9 +18,9 @@ RCODES = {0: "answered", 1: "format error", 2: "server failure", 3: "no such nam
 class Answer:
     """What one server said: rcode, the answers of the type asked, and how long it took."""
 
-    def __init__(self, rcode: int, values: list[str], ms: int):
-        """Keep what the server said."""
-        self.rcode, self.values, self.ms = rcode, values, ms
+    def __init__(self, rcode: int, values: list[str], ms: int, aa: bool = False):
+        """Keep what the server said. aa: it answered with authority (2.6d), as the servers of a zone do and a forwarder does not."""
+        self.rcode, self.values, self.ms, self.aa = rcode, values, ms, aa
 
 
 def question(name: str, qtype: int, qid: int) -> bytes:
@@ -101,7 +101,7 @@ async def ask(server: str, name: str, qtype: str = "A", timeout: float = 2.0, po
             data = await asyncio.wait_for(asyncio.shield(fut), max(0.05, timeout - (time.monotonic() - t0)))
             try:
                 rcode, values = parse(data, qid, TYPES[qtype])
-                return Answer(rcode, values, round((time.monotonic() - t0) * 1000))
+                return Answer(rcode, values, round((time.monotonic() - t0) * 1000), bool(struct.unpack(">H", data[2:4])[0] & 0x0400))
             except ValueError:  # another packet: keep waiting for ours
                 fut = loop.create_future()
                 tr.get_protocol().fut = fut
