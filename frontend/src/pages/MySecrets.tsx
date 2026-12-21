@@ -13,6 +13,9 @@ export interface MySecretsState {
   sym: boolean;
   pw: string;
   pn: string;
+  pu: string;
+  uEdit: string;
+  uVal: string;
   kt: string;
   kn: string;
   kc: string;
@@ -40,7 +43,7 @@ export class MySecrets extends Base<MySecretsState> {
     const v = this.vals();
     return View(v);
   }
-  state: MySecretsState = { len: 24, sym: true, pw: genPw(), pn: '', kt: 'ed', kn: '', kc: me(), open: {}, del: '', busy: false, tab: 'all', kubePick: '', kubeAdd: 0 };
+  state: MySecretsState = { len: 24, sym: true, pw: genPw(), pn: '', pu: '', uEdit: '', uVal: '', kt: 'ed', kn: '', kc: me(), open: {}, del: '', busy: false, tab: 'all', kubePick: '', kubeAdd: 0 };
   async get(r: Secret, how: string) {
     try {
       return (await call('POST', `/api/secrets/${r.id}/reveal`, { how })).value;
@@ -134,6 +137,15 @@ export class MySecrets extends Base<MySecretsState> {
           return {
             ...r,
             type: 'Kubeconfig',
+            isPw: false,
+            hasUser: false,
+            copyUser: () => {},
+            editing: false,
+            uVal: '',
+            onU: () => {},
+            editUser: () => {},
+            userLabel: '',
+            saveUser: async () => {},
             isKey: false,
             open: false,
             val: '',
@@ -147,8 +159,23 @@ export class MySecrets extends Base<MySecretsState> {
               act('DELETE', `/api/secrets/${r.id}`, undefined, r.name + ' deleted');
             },
           };
+        // 2.6d (Jerem, 21 December 2026, 09:44: "add the copy username also with the account"): the user name of a password
+        const pwd = r.type === 'Password',
+          editing = s.uEdit === r.id;
         return {
           ...r,
+          isPw: pwd,
+          hasUser: pwd && !!r.user,
+          copyUser: () => copyText(r.user, 'User name'),
+          editing,
+          uVal: s.uVal,
+          onU: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => this.setState({ uVal: e.target.value }),
+          editUser: () => this.setState({ uEdit: editing ? '' : r.id, uVal: r.user || '' }),
+          userLabel: r.user ? 'Change user name' : 'Add a user name',
+          saveUser: async () => {
+            if (readOnly()) return roToast();
+            if (await act('PUT', `/api/secrets/${r.id}/user`, { user: s.uVal.trim() }, s.uVal.trim() ? 'User name saved' : 'User name taken off')) this.setState({ uEdit: '', uVal: '' });
+          },
           isKey: /key/i.test(r.type),
           open,
           val: s.open[r.id] || '',
@@ -195,14 +222,16 @@ export class MySecrets extends Base<MySecretsState> {
       },
       again: () => this.setState({ pw: genPw(s.len, s.sym) }),
       onPn: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => this.setState({ pn: e.target.value }),
+      onPu: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => this.setState({ pu: e.target.value }),
+      pu: s.pu,
       onKn: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => this.setState({ kn: e.target.value }),
       onKc: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => this.setState({ kc: e.target.value }),
       setEd: () => this.setState({ kt: 'ed' }),
       setRsa: () => this.setState({ kt: 'rsa' }),
       savePw: async () => {
         this.setState({ busy: true });
-        const r = await act('POST', '/api/secrets', { kind: 'password', name: s.pn.trim(), value: s.pw }, 'Password saved');
-        this.setState((r ? { busy: false, pn: '', pw: genPw(s.len, s.sym) } : { busy: false }) as any);
+        const r = await act('POST', '/api/secrets', { kind: 'password', name: s.pn.trim(), value: s.pw, user: s.pu.trim() }, 'Password saved');
+        this.setState((r ? { busy: false, pn: '', pu: '', pw: genPw(s.len, s.sym) } : { busy: false }) as any);
       },
       saveKey: async () => {
         this.setState({ busy: true });
@@ -251,15 +280,37 @@ function View(v: Vals) {
                   <tr key={i}>
                     <th scope="row" className="w-600 break" style={{ padding: '12px', borderBottom: '1px solid #dce1ee' }}>
                       {r?.name}
+                      {r?.hasUser ? <div className="mono fs-14 w-400 muted break">{r?.user}</div> : null}
                       {r?.open ? <div className="mono fs-14 w-400 break">{r?.val}</div> : null}
+                      {r?.editing ? (
+                        <div className="row wrap middle gap-8 w-400" style={{ marginTop: 8 }}>
+                          <label htmlFor={'u-' + r?.id} className="fs-14">
+                            User name
+                          </label>
+                          <input id={'u-' + r?.id} type="text" value={r?.uVal} onChange={r?.onU} className="field fs-14" style={{ maxWidth: 260 }} />
+                          <button type="button" onClick={r?.saveUser} className="btn main">
+                            Save
+                          </button>
+                        </div>
+                      ) : null}
                     </th>
                     <td style={{ padding: '12px', borderBottom: '1px solid #dce1ee' }}>{r?.type}</td>
                     <td style={{ padding: '12px', borderBottom: '1px solid #dce1ee' }}>{r?.added}</td>
                     <td style={{ padding: '12px', borderBottom: '1px solid #dce1ee' }}>
                       <div className="row wrap gap-8">
                         <button type="button" onClick={r?.copy} className="btn" style={{ textDecoration: 'none' }}>
-                          Copy
+                          {r?.isPw ? 'Copy password' : 'Copy'}
                         </button>
+                        {r?.hasUser ? (
+                          <button type="button" onClick={r?.copyUser} className="btn" style={{ textDecoration: 'none' }}>
+                            Copy user name
+                          </button>
+                        ) : null}
+                        {r?.isPw ? (
+                          <button type="button" onClick={r?.editUser} className="btn" style={{ textDecoration: 'none' }}>
+                            {r?.userLabel}
+                          </button>
+                        ) : null}
                         <button type="button" onClick={r?.show} className="btn" style={{ textDecoration: 'none' }}>
                           {r?.showLabel}
                         </button>
@@ -319,6 +370,12 @@ function View(v: Vals) {
                   Name
                 </label>
                 <input id="pn" type="text" value={v.pn} onChange={v.onPn} className="field" />
+              </div>
+              <div className="min-0 col gap-6" style={{ flex: '0 0 auto' }}>
+                <label htmlFor="pu" className="w-500">
+                  User name <span className="muted fs-14">(optional)</span>
+                </label>
+                <input id="pu" type="text" autoComplete="off" value={v.pu} onChange={v.onPu} className="field" />
               </div>
               <div className="row wrap middle gap-8">
                 <button type="button" onClick={v.savePw} disabled={v.noPn} className="btn main" style={{ textDecoration: 'none' }}>

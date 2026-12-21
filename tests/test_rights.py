@@ -12,7 +12,7 @@ OPEN = {"GET /api/public", "POST /api/login", "POST /api/login/code", "POST /api
 USERS = {
     "GET /api/cleanup/asks", "GET /api/cleanup/asks/{ask_id}", "PUT /api/cleanup/asks/{ask_id}",  # 2.5g: the owners answer Clean up
     "GET /api/state", "PUT /api/emergency", "POST /api/accounts/{account_id}/reveal", "POST /api/accounts/{account_id}/key", "POST /api/secrets",
-    "POST /api/secrets/{secret_id}/reveal", "DELETE /api/secrets/{secret_id}", "POST /api/requests", "POST /api/requests/{request_id}/csr",
+    "POST /api/secrets/{secret_id}/reveal", "PUT /api/secrets/{secret_id}/user", "DELETE /api/secrets/{secret_id}", "POST /api/requests", "POST /api/requests/{request_id}/csr",
     "POST /api/requests/{request_id}/key", "GET /api/certs/{cert_id}/files/{part}", "PUT /api/subnets/{subnet_id}", "PUT /api/subnets/{subnet_id}/ips",
     "DELETE /api/subnets/{subnet_id}/ips/{ip}", "GET /api/models/{model_id}", "POST /api/envs", "DELETE /api/envs/{env_id}", "POST /api/forms",
     "PUT /api/forms/{form_id}", "DELETE /api/forms/{form_id}", "POST /api/calls",

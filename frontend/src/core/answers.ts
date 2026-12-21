@@ -4458,6 +4458,7 @@ export interface Secret {
   pub: string;
   keyOf: string | null;
   added: string;
+  user: string;
   expires: string;
 }
 export interface SecurityFindItem {
@@ -6299,6 +6300,7 @@ export interface Answers {
   'PUT /api/secrets/{}/kubeconfig': AccountsGone;
   'POST /api/secrets/{}/kubeconfig/get': { text: string; name?: string };
   'POST /api/secrets/{}/reveal': AccountsRevealDone;
+  'PUT /api/secrets/{}/user': AccountsGone;
   'GET /api/security/find': { items: SecurityFindItem[]; more: number };
   'POST /api/security/k8s': SecurityK8sDone;
   'POST /api/security/k8s/test': SecurityK8sTestDone;
@@ -6808,6 +6810,7 @@ export interface ToSecretIn {
   name: string;
   value?: string;
   comment?: string;
+  user?: string;
 }
 export interface ToSeenIn {
   vms?: Record<string, any>[];
@@ -7669,6 +7672,7 @@ export interface Takes {
   'PUT /api/secrets/{}/kubeconfig': ToKubeIn;
   'POST /api/secrets/{}/kubeconfig/get': ToKubeGet;
   'POST /api/secrets/{}/reveal': ToReveal;
+  'PUT /api/secrets/{}/user': { user: string };
   'POST /api/security/k8s': ToK8sIn;
   'POST /api/security/k8s/test': ToK8sIn;
   'POST /api/servers': ToVaultServerIn;

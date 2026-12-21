@@ -334,6 +334,20 @@ class SecretIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     value: str = Field("", max_length=1000)
     comment: str = Field("", max_length=120)
+    user: str = Field("", max_length=200)  # 2.6d: the user name that goes with a password
+
+
+class UserIn(BaseModel):
+    """2.6d: the user name of a personal password (Jerem, 21 December 2026, 09:44: "add the copy username also with the account")."""
+    user: str = Field("", max_length=200)
+
+
+def _user(text: str) -> str:
+    """A user name as kept: one line. Kept like the name of the secret; the password stays sealed."""
+    u = text.strip()
+    if any(ch in u for ch in "\r\n\t"):
+        raise Stop(400, "A user name is one line.")
+    return u
 
 
 def _mine(c: Ctx, secret_id: str) -> PersonalSecret:
@@ -364,11 +378,25 @@ def create_secret(body: SecretIn, c: Ctx = Depends(signed_in)):
     if body.kind == "password":
         if not body.value:
             raise Stop(400, "Enter a password.")
-        store(c, name, "Password", body.value)
+        store(c, name, "Password", body.value, public=_user(body.user))
     else:
         private, public = pki.ssh_key(body.kind, re.sub(r"[^\w@.+-]+", "-", body.comment.strip()))
         store(c, name, "SSH key, Ed25519" if body.kind == "ed25519" else "SSH key, RSA 4096", private, public)
     c.audit("Personal secret saved", "", body.kind)  # admins read the activity, so never the name
+    return c.done()
+
+
+@router.put("/secrets/{secret_id}/user")
+def secret_user(secret_id: str, body: UserIn, c: Ctx = Depends(signed_in)):
+    """2.6d: set or take off the user name of a personal password: PUT /api/secrets/{secret_id}/user. Its owner only.
+
+    Activity: "Personal secret changed" (never its name nor the user name).
+    """
+    x = _mine(c, secret_id)
+    if x.type != "Password":
+        raise Stop(400, "Only a password has a user name.")
+    x.public = _user(body.user)
+    c.audit("Personal secret changed", "", "user name")
     return c.done()
 
 

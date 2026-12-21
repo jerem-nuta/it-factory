@@ -210,6 +210,8 @@ export class Main extends Base<MainState> {
         setTimeout(() => this.setState({ copied: false }), 2000);
       },
       copyLabel: s.copied ? 'Copied' : 'Copy password',
+      // 2.6d (Jerem, 21 December 2026, 09:44): the user name of the account is its name
+      copyUser: () => copyText(sel.name, 'User name'),
       copyKey: () => copyText(sel.key, 'Public key'),
       dlKey: () => saveFrom('POST', `/api/accounts/${sel.id}/key`),
       goNew: () => {
@@ -568,6 +570,9 @@ function View(v: Vals) {
                   <div className="row wrap middle gap-8">
                     <button type="button" onClick={v.copy} className="btn main" style={{ textDecoration: 'none' }}>
                       {v.copyLabel}
+                    </button>
+                    <button type="button" onClick={v.copyUser} className="btn" style={{ textDecoration: 'none' }}>
+                      Copy user name
                     </button>
                     <button type="button" onClick={v.toggle} className="btn" style={{ textDecoration: 'none' }}>
                       {v.toggleLabel}

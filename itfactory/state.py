@@ -266,6 +266,7 @@ def _build(c: Ctx) -> dict:
         "servers": servers(c),
         "accounts": accounts(c),
         "secrets": [{"id": x.id, "name": x.name, "type": x.type, "pub": x.public, "keyOf": x.key_of, "added": day(x.added),
+                     "user": x.public if x.type == "Password" else "",  # 2.6d: the user name of a password
                      "expires": x.expires.isoformat(timespec="minutes") if x.expires else ""}  # 2.4c: a kubeconfig's nearest expiry
                     for x in s.scalars(select(PersonalSecret).where(PersonalSecret.owner == c.me).order_by(PersonalSecret.added.desc()))],
         "certs": [certificate(x, who) for x in s.scalars(select(Certificate).order_by(Certificate.kind != "CA", Certificate.is_root.desc(), func.lower(Certificate.name)))

@@ -108,3 +108,20 @@ def test_a_category_of_an_account_is_taken_off_with_its_x(admin, user):
     assert admin.post(f"/api/accounts/{i}/remove", json={"category": "DNS"}).status_code == 200
     assert next(x["cats"] for x in admin.state()["accounts"] if x["id"] == i) == ["Prism Central"]
     assert any("Account changed svc-x category DNS removed" in x for x in audit())
+
+
+def test_a_personal_password_keeps_its_user_name(admin, user):
+    """2.6d (Jerem, 21 December 2026, 09:44): "at the vault add the copy username also with the account (for both global and personal vault)"."""
+    assert user.post("/api/secrets", json={"kind": "password", "name": "lab ndb", "value": "Pw-1234567890", "user": "admin"}).status_code == 200
+    x = next(s for s in user.state()["secrets"] if s["name"] == "lab ndb")
+    assert x["user"] == "admin"
+    assert user.put(f"/api/secrets/{x['id']}/user", json={"user": "ndb\nro"}).status_code == 400  # one line
+    assert user.put(f"/api/secrets/{x['id']}/user", json={"user": " ndb-ro "}).status_code == 200
+    assert next(s for s in user.state()["secrets"] if s["id"] == x["id"])["user"] == "ndb-ro"
+    assert admin.put(f"/api/secrets/{x['id']}/user", json={"user": "x"}).status_code == 404  # its owner only, admins included
+    assert any("Personal secret changed" in a and "user name" in a and "ndb-ro" not in a for a in audit())
+    assert user.post(f"/api/secrets/{x['id']}/reveal", json={"how": "copy"}).json()["value"] == "Pw-1234567890"
+    k = user.post("/api/secrets", json={"kind": "ed25519", "name": "key", "comment": "me"})
+    assert k.status_code == 200
+    kid = next(s["id"] for s in user.state()["secrets"] if s["name"] == "key")
+    assert user.put(f"/api/secrets/{kid}/user", json={"user": "root"}).status_code == 400  # only a password has one
