@@ -269,14 +269,14 @@ git log --oneline -1 v2.3b
 
 It holds the versions you pushed. A newer one comes as a bundle: pull it as in [Install a new version](#install-a-new-version).
 
-**If it is a new, empty project, or your repository is several versions behind** (from 2.4e): start from the full package of the version, `it-factory-2.6f-full.bundle`. It holds the whole history and needs nothing from your folder. Close any editor open on `C:\Users\jerem\Documents\NUTANIX\it-factory\it-factory` first. These lines make a new copy beside your folder, keep your folder as `it-factory-before-2.6f`, and send everything to GitHub:
+**If it is a new, empty project, or your repository is several versions behind** (from 2.4e): start from the full package of the version, `it-factory-2.6g-full.bundle`. It holds the whole history and needs nothing from your folder. Close any editor open on `C:\Users\jerem\Documents\NUTANIX\it-factory\it-factory` first. These lines make a new copy beside your folder, keep your folder as `it-factory-before-2.6g`, and send everything to GitHub:
 
 ```bash
 cd /c/Users/jerem
-git clone -c core.autocrlf=false -c core.filemode=false -b main /c/Users/jerem/Downloads/it-factory-2.6f-full.bundle /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory-2.6f
+git clone -c core.autocrlf=false -c core.filemode=false -b main /c/Users/jerem/Downloads/it-factory-2.6g-full.bundle /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory-2.6g
 cd /c/Users/jerem/Documents/NUTANIX/it-factory
-{ [ ! -e it-factory ] || mv -T it-factory it-factory-before-2.6f; } && mv -T it-factory-2.6f it-factory && cd it-factory
-git bundle verify /c/Users/jerem/Downloads/it-factory-2.6f-full.bundle
+{ [ ! -e it-factory ] || mv -T it-factory it-factory-before-2.6g; } && mv -T it-factory-2.6g it-factory && cd it-factory
+git bundle verify /c/Users/jerem/Downloads/it-factory-2.6g-full.bundle
 git remote set-url origin git@github.com:jerem-nuta/it-factory.git
 git config core.sshCommand "ssh -i /c/Users/jerem/.ssh/id_ed25519"
 git config user.name "admin"
@@ -285,7 +285,7 @@ git describe --tags
 git push origin main 'refs/tags/v*'
 ```
 
-**Check:** `git bundle verify` ends with `is okay`, `git describe --tags` says `v2.6f`, and the push ends without `rejected`. Your old folder stays as it was, in `it-factory-before-2.6f`: copy from it what you changed by hand, if anything. The first line is `cd /c/Users/jerem` on purpose: Git refuses to work in a folder that holds a broken `.git` (`cannot chdir to '../sources'`). If the fourth line says `Permission denied` or `Directory not empty`, a window still uses the folder, or `it-factory-before-2.6f` already exists: close that window or rename that folder, then run the lines again from the third. They go on from where they stopped.
+**Check:** `git bundle verify` ends with `is okay`, `git describe --tags` says `v2.6g`, and the push ends without `rejected`. Your old folder stays as it was, in `it-factory-before-2.6g`: copy from it what you changed by hand, if anything. The first line is `cd /c/Users/jerem` on purpose: Git refuses to work in a folder that holds a broken `.git` (`cannot chdir to '../sources'`). If the fourth line says `Permission denied` or `Directory not empty`, a window still uses the folder, or `it-factory-before-2.6g` already exists: close that window or rename that folder, then run the lines again from the third. They go on from where they stopped.
 
 **Until 2.4d,** a new project started from the `it-factory` folder of the handover, which holds the whole history too. Unzip the handover first (Windows has `tar`, MSYS2 has no `unzip` by default):
 
@@ -369,7 +369,7 @@ sudo git config core.sshCommand 'ssh -i /root/.ssh/it-factory'
 sudo git describe --tags
 ```
 
-It says `v2.6f`. An older version, such as `v2.4e`: your last push went somewhere else, or did not go (Jerem, 18 December: GitLab had 2.5a, GitHub still 2.4e). On your PC, `git remote -v` must show the address the server clones from, and `git push origin main v2.6f` must end without an error. Then on the server: `sudo git pull --ff-only --tags`.
+It says `v2.6g`. An older version, such as `v2.4e`: your last push went somewhere else, or did not go (Jerem, 18 December: GitLab had 2.5a, GitHub still 2.4e). On your PC, `git remote -v` must show the address the server clones from, and `git push origin main v2.6g` must end without an error. Then on the server: `sudo git pull --ff-only --tags`.
 
 ## Step 4. Create the key and the settings
 
@@ -1982,7 +1982,7 @@ Then in NDB, by hand until 2.8: part 6 of the runbook.
 
 Activity and syslog: `Build VM read`, `Build started`, `Build good`, `Build failed`, `Build stopped`, `Build went on`, `Build left`, `Build file downloaded`.
 
-**Tried in my workspace:** Ubuntu 24.04, both sets, over SSH, with the restart. **Not tried there:** Rocky Linux 9.7 and 10 (no image of them there), the format of the disks (no LVM there), HAProxy 2.9.16 and 3.4.6 (haproxy.org not reached: 2.9.0 took its place), and NDB. So make the first build of each system on a test VM.
+**Tried in my workspace:** Ubuntu 24.04, both sets from start to end, over SSH, with the restart and the final tests (pg18-ha in 26 minutes, pg18 as a server to use in 21), **Stop** then **Go on from this step**, **Leave this VM**, and the sources taken from the library. **Not tried there:** Rocky Linux 9.7 and 10 (no image of them there), the format of the disks (no LVM there), HAProxy 2.9.16 and 3.4.6 (haproxy.org not reached: 2.9.0 took its place), and NDB. So make the first build of each system on a test VM.
 
 **Check:** the build says **Built and tested**, and on the VM `systemctl is-enabled patroni etcd haproxy keepalived postgresql` says `enabled` for none.
 
@@ -2312,20 +2312,20 @@ A backup that was never restored is only a hope.
 
 There are two ways. **From the browser**, once the updater is set up ([below](#install-updates-from-the-browser)): you sign the update on your PC and choose it in **Maintenance, Updates**. **With `git pull`**, as here: it always works, also when the updater is not installed. Version 1.0f, which brings the updater, is installed this way.
 
-From 2.4e, **each version comes as two files** (Jerem, 18 December): **`it-factory-2.6f.update`**, its new commits, pulled into your repository ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)), and **`it-factory-2.6f-full.bundle`**, the full package, for a new install or a repository several versions behind ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)). From 2.3c to 2.4d the update was called `it-factory-X.bundle`: the same kind of file. Your `.git/config`, your remote and your signed tags stay as they are.
+From 2.4e, **each version comes as two files** (Jerem, 18 December): **`it-factory-2.6g.update`**, its new commits, pulled into your repository ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)), and **`it-factory-2.6g-full.bundle`**, the full package, for a new install or a repository several versions behind ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)). From 2.3c to 2.4d the update was called `it-factory-X.bundle`: the same kind of file. Your `.git/config`, your remote and your signed tags stay as they are.
 
 **1. On your PC.** Leave the file in your Downloads folder. These lines check it, put it in, and send it to GitHub. From 2.5a, the file holds every commit since 2.2, so it works on a repository several versions behind. For version 2.5e:
 
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
 git checkout main
-git bundle verify /c/Users/jerem/Downloads/it-factory-2.6f.update
-git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.6f.update main
-git fetch /c/Users/jerem/Downloads/it-factory-2.6f.update refs/tags/v2.6f:refs/tags/v2.6f
-git push origin main v2.6f
+git bundle verify /c/Users/jerem/Downloads/it-factory-2.6g.update
+git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.6g.update main
+git fetch /c/Users/jerem/Downloads/it-factory-2.6g.update refs/tags/v2.6g:refs/tags/v2.6g
+git push origin main v2.6g
 ```
 
-**Check:** `git bundle verify` ends with `is okay`, and `git log --oneline -1` shows the commit of `v2.6f`. To install it from the browser instead of with `git pull`, sign it first ([Each new version](#each-new-version)).
+**Check:** `git bundle verify` ends with `is okay`, and `git log --oneline -1` shows the commit of `v2.6g`. To install it from the browser instead of with `git pull`, sign it first ([Each new version](#each-new-version)).
 
 | If it says | Then |
 |---|---|
@@ -2345,7 +2345,7 @@ sudo docker compose up -d --build
 sudo bash scripts/check.sh
 ```
 
-`git describe` says `v2.6f`. An older version: your push did not reach the place the server pulls from ([step 3](#step-3-copy-the-code-to-the-server), **Check**). From 2.5c, `check.sh` begins with the version of the folder, and says when the app still runs another one.
+`git describe` says `v2.6g`. An older version: your push did not reach the place the server pulls from ([step 3](#step-3-copy-the-code-to-the-server), **Check**). From 2.5c, `check.sh` begins with the version of the folder, and says when the app still runs another one.
 
 The tables of the database are upgraded automatically when IT Factory starts. What people entered is kept.
 
@@ -2396,11 +2396,11 @@ sudo docker compose up -d
 
 ### Each new version
 
-**1. On your PC, one command signs it** when your repository holds 2.5a or later: give the script the file itself. It takes the version out of it, signs it, and writes `it-factory-2.6f-signed.bundle` beside it. Your own files are not touched, changed by hand or not. Then it prints two lines to paste: one for GitHub, one that brings your folder to the new version.
+**1. On your PC, one command signs it** when your repository holds 2.5a or later: give the script the file itself. It takes the version out of it, signs it, and writes `it-factory-2.6g-signed.bundle` beside it. Your own files are not touched, changed by hand or not. Then it prints two lines to paste: one for GitHub, one that brings your folder to the new version.
 
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
-bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.6f.update
+bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.6g.update
 ```
 
 **Or step by step,** as before 2.5a: pull the `.update` file, sign it, and keep GitHub in step.
@@ -2408,13 +2408,13 @@ bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.6f.update
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
 git checkout main
-git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.6f.update main
-git fetch /c/Users/jerem/Downloads/it-factory-2.6f.update refs/tags/v2.6f:refs/tags/v2.6f
+git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.6g.update main
+git fetch /c/Users/jerem/Downloads/it-factory-2.6g.update refs/tags/v2.6g:refs/tags/v2.6g
 ITFACTORY_OUT=/c/Users/jerem/Downloads bash scripts/sign-update.sh 2.6g
-git push origin main v2.6f release-2.6f
+git push origin main v2.6g release-2.6g
 ```
 
-Both ask for the passphrase of your signing key, and write `it-factory-2.6f-signed.bundle` in `C:\Users\jerem\Downloads`. That is the file to upload: the `.update` file I send you is not signed, and the server refuses it. Sign in the same shell where you made the key (`~/.ssh/it-factory-release` is not the same folder in Git Bash and in MSYS2).
+Both ask for the passphrase of your signing key, and write `it-factory-2.6g-signed.bundle` in `C:\Users\jerem\Downloads`. That is the file to upload: the `.update` file I send you is not signed, and the server refuses it. Sign in the same shell where you made the key (`~/.ssh/it-factory-release` is not the same folder in Git Bash and in MSYS2).
 
 **When the server is several versions behind:** from 2.5a, the same signed file works on a server on 2.2 or on any version after it, in one step. For a smaller file, give the version the server has now:
 
@@ -2424,7 +2424,7 @@ bash scripts/sign-update.sh 2.6g --from 2.6f
 
 A server on 2.2 to 2.4c needs the Python packages of the versions in between on your mirror first (the top of this guide lists them). The version in use is in **Maintenance, Updates**, under **This server**. The migrations in between run when IT Factory starts, in order.
 
-**2. In IT Factory:** **Maintenance, Updates**, **Update file**, choose `it-factory-2.6f-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
+**2. In IT Factory:** **Maintenance, Updates**, **Update file**, choose `it-factory-2.6g-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
 
 | Check | Refused when |
 |---|---|
@@ -2438,7 +2438,7 @@ A server on 2.2 to 2.4c needs the Python packages of the versions in between on 
 
 **A small file is safer than a big one.** For servers that are all on the version just before, `--from` makes a file of about 1 MB instead of more than 60 (`sign-update.sh` prints the line).
 
-When all four pass, the page shows what is new. Press **Install 2.6f**. The updater makes a backup, moves the code to the signed version, builds it, restarts IT Factory and runs `check.sh`. The page follows each step, and goes on by itself while IT Factory restarts. Then press **Open the new version**.
+When all four pass, the page shows what is new. Press **Install 2.6g**. The updater makes a backup, moves the code to the signed version, builds it, restarts IT Factory and runs `check.sh`. The page follows each step, and goes on by itself while IT Factory restarts. Then press **Open the new version**.
 
 **If the new version fails its checks,** the updater goes back by itself: the code of before, and the backup made just before. The page says which check, and nothing is lost. From 2.5e, only what worked just before the update counts: a line that was a `PROBLEM` in `sudo bash scripts/check.sh` before (a DNS name to set, a certificate near its end) does not undo an update. On 2.5d and older every line counts: if `check.sh` shows a `PROBLEM`, settle it before you update from the page.
 
@@ -3160,7 +3160,7 @@ sudo docker compose logs --tail 50 app
 | Clean up: `Prism Central answered 500 when asked to delete msp-…` or `objects…`: `referenced by a resource group` (before 2.6d) | These containers are your Objects store's: nothing was deleted. 2.6d does not offer them any more, nor a container whose size is not read |
 | VMs with the category DNS in Environments (2.6d) | Given by a scan before 2.6d: the first start of 2.6d takes it off, once your DNS servers answer. Is your domain in **Administration, DNS**? |
 | IT operations: `Prism Central refused to delete …: the account that writes may not do it` | The role of that account in this Prism Central. Give it **Prism Admin** there (**Admin Center, IAM, Authorization Policies**), **Test it**, then **Write it again** on the change |
-| `sign-update.sh`: `Your folder has no version 2.5f` | Give it the file: `bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.6f.update` |
+| `sign-update.sh`: `Your folder has no version 2.5f` | Give it the file: `bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.6g.update` |
 | `sign-update.sh`: `error: Load key … incorrect passphrase` | The passphrase of your signing key. If it is lost, make a new key ([Your signing key](#your-signing-key)) |
 | `the database cannot connect out` is a PROBLEM in check.sh | Docker is too old to remove the server's address from the internal network. Update Docker, then `sudo docker compose down` and `sudo docker compose up -d` |
 | `standby.sh send`: `Not sent: Permission denied (publickey)` | On server B, `standby.sh receiver` was not run with the line of this server A, or it was run again since. Run it again on B and paste the line of `sudo cat /root/.ssh/it-factory-standby.pub` |
