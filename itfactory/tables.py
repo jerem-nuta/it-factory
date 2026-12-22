@@ -471,8 +471,25 @@ class DueRequest(Base):
     at: Mapped[dt.datetime] = When()
 
 
+class ProjectNote(Base):
+    """2.6k, the journal of a project (Jerem, 22 December 2026, 22:13): what people write themselves. ProjectLog is what IT Factory writes."""
+    __tablename__ = "project_note"
+    id: Mapped[str] = Id()
+    project_id: Mapped[str] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"), index=True)
+    at: Mapped[dt.datetime] = When()
+    by: Mapped[str] = mapped_column(Name())
+    kind: Mapped[str] = mapped_column(String(7), default="done", server_default="done")  # done, ticket, works, problem, plan
+    text: Mapped[str] = mapped_column(Sealed("project_note.text"))
+    party: Mapped[str] = mapped_column(Sealed("project_note.party"), default="")  # a ticket: with whom
+    num: Mapped[str] = mapped_column(String(60), default="", server_default="")  # its number there
+    url: Mapped[str] = mapped_column(Sealed("project_note.url"), default="")
+    day: Mapped[dt.date | None] = mapped_column(Date)  # planned: for when
+    closed: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # a ticket closed, a planned line done
+    closed_by: Mapped[str] = mapped_column(Name(), default="", server_default="")
+
+
 # Teams, approvals and projects, in the copies and backups too.
-CONTENT += [Team, AccessRequest, Project, ProjectLog, ProjectRequest, ProjectLink, ProjectFile, ProjectRequestFile, DueRequest]
+CONTENT += [Team, AccessRequest, Project, ProjectLog, ProjectRequest, ProjectLink, ProjectFile, ProjectRequestFile, DueRequest, ProjectNote]
 
 
 # ---------- phone codes and sign-in numbers
@@ -565,6 +582,35 @@ class Vpc(Base):
     fips: Mapped[list] = mapped_column(Json, default=list)  # [{"ext", "int", "vm"}]
     bgp: Mapped[dict] = mapped_column(Json, default=dict)  # {"asn", "gws": [{"name", "ip"}], "peers": [{"name", "ip", "asn"}]}
     changed: Mapped[dt.datetime] = When()
+
+
+class AdDns(Base):
+    """2.6k: what the last reading found in the DNS of one Active Directory (addns.py). Read again every night: neither in the backups nor in the moves."""
+    __tablename__ = "ad_dns"
+    dir_id: Mapped[str] = mapped_column(ForeignKey("directory.id", ondelete="CASCADE"), primary_key=True)
+    at: Mapped[dt.datetime] = When()
+    doc: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
+
+
+class DnsChange(Base):
+    """2.6k: one change of the DNS of an Active Directory: its steps, what each record was (for Undo), and what the DNS servers answer since."""
+    __tablename__ = "dns_change"
+    id: Mapped[str] = Id()
+    num: Mapped[int] = mapped_column(Integer, unique=True)  # DNS-0001
+    dir_id: Mapped[str] = mapped_column(String(32), index=True)
+    kind: Mapped[str] = mapped_column(String(6))  # add, change, remove, undo
+    title: Mapped[str] = mapped_column(String(200))
+    why: Mapped[str] = mapped_column(Sealed("dns_change.why"), default="")
+    by: Mapped[str] = mapped_column(Name())
+    at: Mapped[dt.datetime] = When()
+    state: Mapped[str] = mapped_column(String(7), default="wait", server_default="wait")  # wait, refused, written, failed, undone
+    answered: Mapped[str] = mapped_column(Name(), default="", server_default="")  # the other admin, where an approval is needed
+    note: Mapped[str] = mapped_column(String(300), default="", server_default="")  # why it was refused, or why it failed
+    body: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))  # what was asked
+    doc: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))  # steps, nodes (before and after), net, ask
+
+
+CONTENT += [DnsChange]
 
 
 class DevopsTool(Base):

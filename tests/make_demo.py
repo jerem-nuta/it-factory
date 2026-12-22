@@ -819,6 +819,73 @@ def two_six_j(admin, monkeypatch) -> list[str]:
     return [*vs, "/api/devops", "/api/icons"] + [f"/api/devops/demo-{k}" for k, *_ in tools]
 
 
+def two_six_k(admin, user, monkeypatch) -> tuple[dict, dict]:
+    """2.6k: the DNS records of the sample Active Directory, compared with Network; and the journal of two projects."""
+    from fakedns import play
+
+    from itfactory import adrecords
+    from itfactory.tables import Directory, ProjectNote, Subnet
+    dom, net = "emeagso2026.local", "10.68.40"
+    ad = play(monkeypatch, adrecords, domain=dom, net=net)
+    monkeypatch.setattr(adrecords, "_alive", lambda ips: {i: i == f"{net}.63" for i in ips})
+    monkeypatch.setattr(adrecords, "servers", lambda s, d, n: [("dc1", f"{net}.10"), ("dc2", f"{net}.12")])
+    for n, ip, back in (("gitlab", "20", ""), ("harbor", "21", ""), ("web01", "61", ""), ("web02", "62", None), ("wiki", "63", ""), ("db01", "31", f"db-old.{dom}"), ("old-print", "50", ""), ("test-k8s-04", "77", ""),
+                        ("app11", "90", ""), ("app12", "91", ""), ("mon01", "35", "")):
+        ad.host(n, f"{net}.{ip}", back)
+    ad.host("pve", "10.68.50.60")
+    ad.host("app07", "198.51.100.7")
+    ad.site("10.68.80.0/24", "Lyon", "Lyon offices")
+    ad.site("10.68.50.0/24", "Paris")
+    ad.computer("old-print", last=134_067_000_000_000_000)
+    now = dt.datetime.now(dt.timezone.utc)
+    with db.session() as s:
+        d = s.get(Directory, DIR)
+        was = d.config
+        d.config = {"servers": [f"dc1.{dom}"], "enc": "LDAPS"}
+        sub = next(x for x in s.query(Subnet) if x.cidr == f"{net}.0/24")
+        sid, seen = sub.id, sub.scan
+        sub.scan = {"at": (now - dt.timedelta(days=41)).isoformat(), "results": [{"ip": f"{net}.50"}]}
+        s.commit()
+    for ip, host, fn in ((f"{net}.31", "db-01", "Database"), (f"{net}.61", "web01", "Web"), (f"{net}.62", "web02", "Web")):
+        ok(admin.put(f"/api/subnets/{sid}/ips", json={"ip": ip, "fqdn": f"{host}.{dom}", "fn": fn}))
+    ok(admin.post(f"/api/addns/{DIR}/read"))
+    with db.session() as s:
+        s.get(Subnet, sid).scan = {"at": now.isoformat(), "results": [{"ip": f"{net}.{x}"} for x in (10, 20, 21, 61, 62, 63, 31, 35, 77, 90, 91)]}
+        s.commit()
+    acc = ok(admin.post("/api/accounts", json={"name": "svc-dns", "desc": "Writes the DNS records of the lab", "passwords": {"": "Demo-Dns-Passw0rd-1"}}))["id"]
+    ok(admin.put(f"/api/addns/{DIR}", json={"form": {"acc": acc, "auto": False}}))
+    base = {"dir": DIR, "back": True, "net": True}
+    look = lambda **f: ok(admin.post("/api/addns/look", json={"form": base | f}))  # noqa: E731
+    out = {"change": look(kind="change", rows=[f"web02.{dom}|{net}.62"], fqdn=f"web02.{dom}", ip=f"{net}.70"), "add": look(kind="add", fqdn=f"web03.{dom}", ip=f"{net}.71"),
+           "remove": look(kind="remove", rows=[f"old-print.{dom}|{net}.50", f"test-k8s-04.{dom}|{net}.77", f"wiki.{dom}|{net}.63"])}
+    x = ok(admin.post("/api/addns/changes", json={"form": base | {"kind": "change", "rows": [f"harbor.{dom}|{net}.21"], "fqdn": f"registry.{dom}", "ip": f"{net}.21", "net": False, "why": "The registry has its own name"}}))
+    with db.session() as s:
+        from itfactory.tables import DnsChange
+        c = s.get(DnsChange, x["id"])
+        c.doc = c.doc | {"ask": [{"n": "dc1", "ok": True, "say": "up to date"}, {"n": "dc2", "ok": True, "say": "up to date"}]}
+        s.commit()
+    out["written"], out["check"] = ok(admin.get(f"/api/addns/changes/{x['id']}")), ok(admin.post(f"/api/addns/{DIR}/check"))
+    got = record(admin, ["/api/addns", f"/api/addns/{DIR}/network", f"/api/addns/changes/{x['id']}"])
+    with db.session() as s:
+        s.get(Directory, DIR).config = was
+        s.get(Subnet, sid).scan = seen
+        ps = {p["title"]: p["id"] for p in admin.state()["projects"]}
+        first, more = ps["Renew the Harbor certificate"], next(v for k, v in ps.items() if k != "Renew the Harbor certificate") if len(ps) > 1 else None
+        today = dt.date.today()
+        day = lambda n: today + dt.timedelta(days=n)  # noqa: E731
+        ago = lambda d, h: now - dt.timedelta(days=d, hours=h)  # noqa: E731
+        alice, bob = "alice@lab.test", "bob@lab.test"
+        for pid, by, kind, text, at, extra in (
+            (first, alice, "done", "New certificate asked, signed by the lab CA", ago(0, 0), {}), (first, alice, "plan", "Install the certificate at 08:00", ago(0, 0), {"day": day(1)}),
+            (first, alice, "plan", "Pull an image from each cluster, to check", ago(0, 0), {"day": day(1)}), (first, bob, "ticket", "Port 12 of the switch goes down during the copy.", ago(3, 1), {"party": "Network team", "num": "4711", "url": "https://tickets.lab.example/4711"}),
+            (first, alice, "works", "The pulls work from both clusters again", ago(1, 2), {}), (first, bob, "problem", "One worker still trusts the old certificate", ago(2, 3), {}),
+            (more, bob, "problem", "Waiting for the approval of the change board", ago(9, 1), {})):
+            if pid:
+                s.add(ProjectNote(project_id=pid, by=by, kind=kind, text=text, at=at, party=extra.get("party", ""), num=extra.get("num", ""), url=extra.get("url", ""), day=extra.get("day")))
+        s.commit()
+    return got, out
+
+
 def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "me", lambda: "it-factory-1")  # the server of the sample lab, whatever the name of this machine
     monkeypatch.setattr(prismnet, "INLINE", True)
@@ -853,6 +920,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     two_five_f(monkeypatch, tmp_path)
     adm += two_six_g(monkeypatch)
     adm += two_six_j(admin, monkeypatch)
+    dns, dns_looks = two_six_k(admin, user, monkeypatch)
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
             "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + ["/api/map/apps"] + map_pages(user)) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}
@@ -860,6 +928,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     for role in ("admin", "maint"):
         data[role]["LOOKNET"] = {"status": 200, "body": nets}
+        data[role] |= dns | {"ADDNS": {"status": 200, "body": dns_looks}}  # 2.6k
     for role, rec in data.items():
         body = rec.get("GET /api/state", {}).get("body") or {}
         if body.get("db"):  # the database of the tests, whatever its name here: the demo shows the built-in one of a server

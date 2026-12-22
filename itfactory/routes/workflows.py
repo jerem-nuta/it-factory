@@ -626,7 +626,7 @@ class ColsIn(BaseModel):
 
 class PrefsIn(BaseModel):
     """What the browser sends to PUT /api/me/prefs."""
-    projects: str | None = Field(None, pattern="^(v|h)$")
+    projects: str | None = Field(None, pattern="^(v|h|d)$")
     text: TextIn | None = None
     cols: ColsIn | None = None
 

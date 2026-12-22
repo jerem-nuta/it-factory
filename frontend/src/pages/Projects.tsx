@@ -10,6 +10,8 @@ import { gName } from '../core/nets';
 import { Base } from '../core/page';
 import { S, me, readOnly, roToast, set, short, toast } from '../core/state';
 import { linkName, teamName } from '../core/teams';
+import type { Note } from '../core/journal';
+import { CardNews, Journal, JournalFacts, MyDay } from '../journal';
 import type { AccountsGone, StateFile, StateLog, StateUrl } from '../core/answers';
 import type { ChangeEvent } from 'react';
 import type { Project } from '../core/answers';
@@ -59,6 +61,8 @@ export interface EndIsoX {
   log: StateLog[];
   urls: StateUrl[];
   files: StateFile[];
+  notes: Note[];
+  older: number;
   canChange: boolean;
 }
 
@@ -84,6 +88,8 @@ export interface IsLateX {
   log: StateLog[];
   urls: StateUrl[];
   files: StateFile[];
+  notes: Note[];
+  older: number;
   canChange: boolean;
 }
 
@@ -109,6 +115,8 @@ export interface StOfX {
   log: StateLog[];
   urls: StateUrl[];
   files: StateFile[];
+  notes: Note[];
+  older: number;
   canChange: boolean;
 }
 
@@ -134,6 +142,8 @@ export interface IsMineX {
   log: StateLog[];
   urls: StateUrl[];
   files: StateFile[];
+  notes: Note[];
+  older: number;
   canChange: boolean;
 }
 
@@ -250,6 +260,7 @@ export class Projects extends Base<ProjectsState> {
       ini: initials(ownerName(x)),
       st: stOf(x),
       crit: !!x.critical,
+      news: { notes: x.notes, done: x.status === 'done' },
       links: x.links.map(linkName),
       al: x.title + ', ' + ownerName(x) + ', ' + stOf(x).name + (x.critical ? ', critical' : '') + ', ' + projEnd(x).toLowerCase(),
       open: openP(x),
@@ -305,6 +316,7 @@ export class Projects extends Base<ProjectsState> {
       views: [
         ['v', 'Vertical'],
         ['h', 'Horizontal'],
+        ['d', 'My day'],
       ].map(([k, name]) => ({
         name,
         on: view === k,
@@ -331,13 +343,15 @@ export class Projects extends Base<ProjectsState> {
         }),
       ),
       myWait: mineWait ? 'You asked for ' + (mineWait === 1 ? 'a project' : mineWait + ' projects') + '. An admin answers in Approvals.' : '',
+      myday: view === 'd',
+      dayOf: all.map((x) => ({ id: x.id, title: x.title, notes: x.notes, mine: isMine(x), can: x.canChange })),
       vertical: view === 'v' && shown.length > 0,
       horizontal: view === 'h' && shown.length > 0,
       days,
       ticks,
       bars,
       todayLeft: dayN(0) >= lo && dayN(0) <= hi ? pct(dayN(0)) : '',
-      none: shown.length ? '' : S.projects.length ? 'No project matches these filters.' : admin ? 'No project yet. Create the first one.' : 'No project yet. Ask for the first one.',
+      none: shown.length || view === 'd' ? '' : S.projects.length ? 'No project matches these filters.' : admin ? 'No project yet. Create the first one.' : 'No project yet. Ask for the first one.',
     };
     const x = s.open && all.find((v) => v.id === s.open);
     if (s.open && !x) setTimeout(() => this.setState({ open: null }));
@@ -472,6 +486,9 @@ export class Projects extends Base<ProjectsState> {
       })();
       p = {
         ...dt,
+        id: x.id,
+        notes: x.notes,
+        older: x.older,
         title: x.title,
         why: x.why,
         st: stOf(x),
@@ -522,6 +539,7 @@ export class Projects extends Base<ProjectsState> {
           .reverse()
           .map((l) => ({ when: pClock(l.at), text: l.text })),
         canDel: admin,
+        admin_: admin,
         urls: (x.urls || []).map((l) => {
           const host = hostText(l.url);
           return {
@@ -671,7 +689,7 @@ function View(v: any) {
                 </p>
               </div>
               <div className="row wrap middle gap-8">
-                <div role="group" aria-label="View" className="inline-row gap-4" style={{ padding: '4px', borderRadius: '14px', background: '#eef1f8' }}>
+                <div role="group" aria-label="View" className="inline-row gap-4" style={{ padding: '4px', borderRadius: '14px', background: '#eef1f8', flexWrap: 'wrap' }}>
                   {v.views?.map((v_: any, i: any) =>
                     ((v) => (
                       <button
@@ -687,6 +705,7 @@ function View(v: any) {
                           background: v?.bg,
                           color: '#101a3a',
                           fontWeight: v?.fw,
+                          whiteSpace: 'nowrap',
                         }}
                       >
                         {v?.name}
@@ -708,7 +727,8 @@ function View(v: any) {
                 </div>
               </div>
             ) : null}
-            <div className="row wrap gap-12">
+            {v.myday ? <MyDay projects={v.dayOf} /> : null}
+            <div className="row wrap gap-12" hidden={v.myday} style={v.myday ? { display: 'none' } : undefined}>
               <div className="min-0 col gap-6" style={{ flex: '1 1 200px' }}>
                 <label htmlFor="pf1" className="w-500">
                   Show
@@ -795,6 +815,7 @@ function View(v: any) {
                               <span className="block fs-14 muted">{c?.sub}</span>
                             </span>
                           </span>
+                          <CardNews {...c.news} />
                           <span className="row wrap gap-6">
                             {c?.crit ? (
                               <span className="inline-row middle gap-4 fs-14 w-700" style={{ minHeight: '28px', padding: '0 10px', borderRadius: '8px', background: '#fde0dd', color: '#7c0d14' }}>
@@ -933,6 +954,8 @@ function View(v: any) {
                 <div className="min-0 break">{v.p?.away}</div>
               </div>
             ) : null}
+            <JournalFacts notes={v.p?.notes || []} />
+            <Journal key={v.p?.id} pid={v.p?.id} notes={v.p?.notes || []} older={v.p?.older || 0} can={!!v.p?.can} admin={!!v.p?.admin_} />
             <div
               style={{
                 display: 'grid',

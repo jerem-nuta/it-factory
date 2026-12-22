@@ -1,6 +1,8 @@
 // What the server answers and takes, route by route ({} is an id). Written by frontend/tools/answers.py: the answers from what the tests and the
 // demo get, what a route takes from its Pydantic model. A key that some answers do not have has a question mark.
 
+import type { AdDnsAnswer, AdDnsChange, AdDnsCheck, AdDnsFill, AdDnsForm, AdDnsLook } from './addns';
+import type { Note, NoteForm } from './journal';
 import type { DevIcon, DevOne, DevTools } from './devops';
 import type { Lib, LibBuildOne, LibCheck, LibForm, LibKit, LibRules, LibVersions } from './library';
 export interface Account {
@@ -4323,6 +4325,8 @@ export interface Project {
   log: StateLog[];
   urls: StateUrl[];
   files: StateFile[];
+  notes: Note[];
+  older: number;
   canChange: boolean;
 }
 export interface ProjectAsk {
@@ -5979,6 +5983,16 @@ export interface VpcsPrismRow {
 
 export interface Answers {
   // 2.6j: the DevOps tools and the icons
+  'GET /api/addns': AdDnsAnswer;
+  'POST /api/addns/look': AdDnsLook;
+  'POST /api/addns/changes': AdDnsChange;
+  'GET /api/addns/changes/{}': AdDnsChange;
+  'POST /api/addns/changes/{}/{}': AdDnsChange;
+  'POST /api/addns/{}/read': AdDnsAnswer;
+  'PUT /api/addns/{}': { ok: boolean };
+  'POST /api/addns/{}/check': AdDnsCheck;
+  'GET /api/addns/{}/network': AdDnsFill;
+  'POST /api/addns/{}/network': { nets: number; ips: number };
   'GET /api/devops': DevTools;
   'POST /api/devops': DevOne;
   'GET /api/devops/{}': DevOne;
@@ -6311,6 +6325,10 @@ export interface Answers {
   'PUT /api/projects/{}/firm': AccountsGone;
   'POST /api/projects/{}/give': AccountsGone;
   'POST /api/projects/{}/links': AccountsGone;
+  'GET /api/projects/{}/notes': { notes: Note[] };
+  'POST /api/projects/{}/notes': AccountsGone;
+  'PUT /api/projects/{}/notes/{}': AccountsGone;
+  'DELETE /api/projects/{}/notes/{}': AccountsGone;
   'DELETE /api/projects/{}/links/{}': AccountsGone;
   'PUT /api/projects/{}/objective': AccountsGone;
   'PUT /api/projects/{}/status': AccountsGone;
@@ -7551,6 +7569,11 @@ export interface ToDemandsWhenIn {
 
 export interface Takes {
   // 2.6j: as the forms of the library
+  'POST /api/addns/look': AdDnsForm;
+  'POST /api/addns/changes': AdDnsForm;
+  'POST /api/addns/changes/{}/{}': { reason?: string };
+  'PUT /api/addns/{}': AdDnsForm;
+  'POST /api/addns/{}/network': { keys: string[]; cidrs: string[] };
   'POST /api/devops': LibForm;
   'PUT /api/devops/{}': LibForm;
   'PUT /api/devops-every': { every: number };
@@ -7721,6 +7744,8 @@ export interface Takes {
   'PUT /api/projects/{}/firm': ToFirmIn;
   'POST /api/projects/{}/give': ToWorkflowsGiveIn;
   'POST /api/projects/{}/links': ToLinkIn;
+  'POST /api/projects/{}/notes': NoteForm;
+  'PUT /api/projects/{}/notes/{}': { done: boolean };
   'PUT /api/projects/{}/objective': ToObjectiveIn;
   'PUT /api/projects/{}/status': ToStatusIn;
   'POST /api/readings/add-all': ToAllIn;

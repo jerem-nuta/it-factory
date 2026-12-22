@@ -20,7 +20,8 @@ function moved(x: any, ms: number, days: number): any {
     return isNaN(t) ? x : new Date(t + ms).toISOString().replace('.000Z', x.endsWith('Z') ? 'Z' : '+00:00');
   }
   if (Array.isArray(x)) return x.map((y: any): any => moved(y, ms, days));
-  if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, y]): any => [k, moved(y, ms, days)]));
+  if (x && typeof x === 'object')
+    return Object.fromEntries(Object.entries(x).map(([k, y]): any => [k, typeof y === 'number' && y > 1.6e12 && (k === 'at' || k === 'closed') ? y + ms : moved(y, ms, days)]));
   return x;
 }
 const REC = Promise.all([DATA, ROLE]).then(([d, role]: any) => {
@@ -69,6 +70,16 @@ function read(rec: any, path: string, query: string) {
       return answer(200, { ...d, found: once.length, on: on(once), rows: vms.length, page: 1, pages: 1, groups, vms });
     }
     if (of) return answer(200, of.body);
+  }
+  const dns = rec['GET /api/addns'];
+  if (path === '/api/addns' && dns) {
+    // 2.6k: the DNS records, searched here as the server does
+    const p = new URLSearchParams(query),
+      q = (p.get('q') || '').trim().toLowerCase(),
+      show = p.get('show') || 'all',
+      d: import('./core/addns').AdDnsAnswer = dns.body,
+      rows = d.rows.filter((r) => (show === 'look' ? r.look : show === 'net' ? r.net.st !== 'same' : true) && [`${r.n}.${r.z}`, r.ip, r.net.say.toLowerCase()].some((x) => x.includes(q)));
+    return answer(200, { ...d, rows, found: rows.length });
   }
   const vms = rec['GET /api/itops/vms?q='];
   if (path === '/api/itops/vms' && vms) {
@@ -242,6 +253,19 @@ window.fetch = async (input: any, o = {}) => {
     const hit = rec['POST ' + path];
     note('Demo: a sample kubeconfig, its keys hidden.');
     return answer(200, hit ? hit.body : { text: '# Demo: no kubeconfig here', name: 'demo-kubeconfig.yaml' });
+  }
+  if (path === '/api/addns/look' && rec.ADDNS) {
+    note('Demo: an example recorded from the sample lab.');
+    return answer(200, rec.ADDNS.body[JSON.parse((o.body || '{}') as string).form?.kind]);
+  }
+  if (path === '/api/addns/changes' && rec.ADDNS) {
+    note('Demo: another change, already written in the sample lab. Nothing leaves this window.');
+    return answer(200, rec.ADDNS.body.written);
+  }
+  if (/^\/api\/addns\/[^/]+\/check$/.test(path) && rec.ADDNS) return answer(200, rec.ADDNS.body.check);
+  if (/^\/api\/addns\/[^/]+\/(read|network)$/.test(path) && rec.ADDNS) {
+    note('Demo: nothing is read and nothing is saved.');
+    return answer(200, { ...rec['GET /api/addns'].body, nets: 0, ips: 0 });
   }
   if (path === '/api/itops/look') return look(rec, JSON.parse((o.body || '{}') as any));
   if (path === '/api/itops/settings/test' && rec.TESTED) return answer(200, (JSON.parse((o.body || '{}') as any).vc && rec.TRIED ? rec.TRIED : rec.TESTED).body);

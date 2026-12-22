@@ -2,9 +2,11 @@
 
 Jerem, 22 December 2026: from source, "The compiler is in the golden images" (10:46); PostgreSQL alone and with high availability, "2 different"
 profiles (14:07), both built on one VM, "Pg ha is just a single vm with ndb" (14:10); Rocky Linux 9.7, Rocky Linux 10 and Ubuntu 24.04 (13:34 to
-13:36); after a build "attach a md file and script documented with orders , commands and validation test" (14:12).
+13:36); after a build "attach a md file and script documented with orders , commands and validation test" (14:12). MySQL, MariaDB and MongoDB since
+2.6k (22:16: "yes and add mysql, mariadb, mongodb").
 
-One script holds everything (buildkit/postgresql.sh). The words between @ are filled here for a set and a system. The runbook is made from the
+One script holds everything: buildkit/postgresql.sh, or buildkit/frame.sh with the parts of mysql.sh, mariadb.sh or mongodb.sh; what they share (the
+disks, the run) is written once, in postgresql.sh. The words between @ are filled here for a set and a system. The runbook is made from the
 script that ran and from what it answered, so the two never differ. What NDB lists is from the release notes of NDB 2.12: it warns, never blocks.
 """
 
@@ -52,7 +54,14 @@ KITS = {
         "holds": "PostgreSQL 18.6, pgBackRest, pgvector, PostGIS",
         "note": "Single instance",
         "file": "postgresql.sh",
+        "engine": "PostgreSQL",
+        "product": "postgresql",
         "products": ["postgresql", "pgvector", "postgis", "pgbackrest"],
+        "home": "/opt/pgsql",
+        "data": "/pgdata",
+        "logs": "/pgwal",
+        "port": 5432,
+        "server": True,
     },
     "pg18-ha": {
         "label": "PostgreSQL 18 with high availability",
@@ -60,7 +69,81 @@ KITS = {
         "holds": "The set pg18, with Patroni, etcd, HAProxy and Keepalived",
         "note": "Built on one VM too: NDB makes the cluster from it",
         "file": "postgresql.sh",
+        "engine": "PostgreSQL",
+        "product": "postgresql",
         "products": ["postgresql", "pgvector", "postgis", "pgbackrest", "patroni", "etcd", "haproxy", "keepalived"],
+        "home": "/opt/pgsql",
+        "data": "/pgdata",
+        "logs": "/pgwal",
+        "port": 5432,
+        "server": False,
+    },
+}
+MORE = {  # 2.6k: the sets of frame.sh, on each system: the version built, its commit, and what NDB 2.12 says of it
+    "mysql": {
+        "rocky97": ("8.4.5", "c4fab44baa42499d548b898c6fbdd27e72a48009", True, "8.4.5, and 8.0.36 to 8.0.43"),
+        "rocky10": ("8.4.11", "99960bf74fa919347e4f4e3ca47672f333d6e91f", False, "NDB lists RHEL 10.2 with 8.4.10 and 8.4.11, not Rocky Linux 10"),
+        "ubuntu2404": ("8.0.45", "666701570c392a6052341b6ddb9c21869bb1d733", True, "8.0.36 to 8.0.45, not 8.4"),
+    },
+    "mariadb": {
+        "rocky97": ("10.11.20", "520b19798e0efd2424f71e504aef0eab4e238a4a", True, "10.11 only, for a single instance"),
+        "rocky10": ("11.8.4", "c21d462e6adb8dfb5925b8a85900550ce1b3f2b6", False, "NDB lists RHEL 10.2 with 11.8.4, not Rocky Linux 10"),
+        "ubuntu2404": ("11.8.4", "c21d462e6adb8dfb5925b8a85900550ce1b3f2b6", True, "11.8.4, for a single instance"),
+    },
+    "mongodb": {
+        "rocky97": ("8.0.34", "", True, "8.0.0 to 8.0.34"),
+        "rocky10": ("8.0.34", "", False, "NDB lists no MongoDB on version 10"),
+        "ubuntu2404": ("8.0.34", "", False, "NDB lists 8.0 on Ubuntu 22.04, not on 24.04"),
+    },
+}
+KITS |= {
+    "mysql": {
+        "label": "MySQL, single instance or high availability",
+        "profile": "MySQL",
+        "holds": "MySQL Community, Group Replication, Clone, MySQL Router",
+        "note": "One image for both: NDB makes the group from it",
+        "file": "mysql.sh",
+        "engine": "MySQL",
+        "product": "mysql",
+        "products": ["mysql"],
+        "home": "/opt/mysql",
+        "data": "/mysqldata",
+        "logs": "/mysqllogs",
+        "port": 3306,
+        "server": True,
+        "says": [],
+    },
+    "mariadb": {
+        "label": "MariaDB, single instance",
+        "profile": "MariaDB",
+        "holds": "MariaDB Community, with mariadb-backup",
+        "note": "Single instance: NDB has no high availability for it",
+        "file": "mariadb.sh",
+        "engine": "MariaDB",
+        "product": "mariadb",
+        "products": ["mariadb"],
+        "home": "/opt/mariadb",
+        "data": "/mariadata",
+        "logs": "/marialogs",
+        "port": 3306,
+        "server": True,
+        "says": [],
+    },
+    "mongodb": {
+        "label": "MongoDB, single instance or replica set",
+        "profile": "MongoDB",
+        "holds": "MongoDB Community, mongosh, the database tools",
+        "note": "One image for both. The official release files, not compiled",
+        "file": "mongodb.sh",
+        "engine": "MongoDB",
+        "product": "mongodb",
+        "products": ["mongodb"],
+        "home": "/opt/ndb/mongodb",
+        "data": "/mongodata",
+        "logs": "/mongologs",
+        "port": 27017,
+        "server": True,
+        "says": [],
     },
 }
 SAYS: dict[tuple[str, str], tuple[bool, str]] = {  # set, system: listed by NDB, and what it says
@@ -70,13 +153,15 @@ SAYS: dict[tuple[str, str], tuple[bool, str]] = {  # set, system: listed by NDB,
     ("pg18-ha", "rocky97"): (True, "18.0 to 18.6 for high availability"),
     ("pg18-ha", "rocky10"): (False, "NDB lists no high availability on version 10"),
     ("pg18-ha", "ubuntu2404"): (True, "18.0 to 18.6 for high availability"),
-}
+} | {(k, y): (ok, why) for k, on in MORE.items() for y, (_, _, ok, why) in on.items()}
 QUALIFIED = "pgvector and PostGIS: with PostgreSQL 18, NDB qualifies them on RHEL 10.2 only. They work here, without the word of Nutanix."
 
 
 def says(kit: str, system: str) -> list[dict]:
     """What NDB 2.12 says of this set on this system, line by line."""
     y, (ok, why) = SYSTEMS[system], SAYS[(kit, system)]
+    if kit in MORE:
+        return [{"t": f"{KITS[kit]['engine']} {MORE[kit][system][0]} on {y['label']}", "ok": ok, "note": why}, *KITS[kit]["says"]]
     out = [{"t": f"{KITS[kit]['label']} on {y['label']}", "ok": ok, "note": why}, {"t": "pgBackRest 2.59", "ok": True, "note": "2.56 to 2.59"}]
     if kit == "pg18-ha":
         out += [
@@ -120,18 +205,76 @@ def script(kit: str, system: str) -> str:
         "KEEPALIVED_COMMIT": y["commit"],
         "FOR_LINE": "#   FOR      image (default): every service stopped, for NDB; server: a first database, started, to use now\n" if kit == "pg18" else "",
     }
-    text = (HERE / k["file"]).read_text()
+    text = _framed(kit, system) if kit in MORE else (HERE / k["file"]).read_text()
     for w, v in words.items():
         text = text.replace(f"@{w}@", v)
     left = re.search(r"@[A-Z_]{2,}@", text)
     if left:
         raise ValueError(f"{left.group(0)} is not filled")
+    if kit in MORE:
+        return text
     if kit == "pg18":  # nothing of the high availability in the script of the single instance: shorter to read, nothing to get wrong
         text = _without_ha(text)
     else:
         i, j = text.index("#@ server |"), text.index("#@ clean |")
         text = (text[:i] + text[j:]).replace('FOR="${FOR:-image}"', "FOR=image")
     return text
+
+
+def _cut(text: str, a: str, b: str) -> str:
+    """What is between two lines of a script, the first one with it."""
+    i = text.index("\n" + a) + 1
+    return text[i : text.index("\n" + b, i) + 1]
+
+
+def _framed(kit: str, system: str) -> str:
+    """frame.sh with the parts of an engine in it, and with what it shares with PostgreSQL: the disks, the settings, the way it runs."""
+    k, (db, commit, _, _) = KITS[kit], MORE[kit][system]
+    text, pg = (HERE / "frame.sh").read_text(), (HERE / "postgresql.sh").read_text()
+    parts = {m[1]: m[2].strip("\n") for m in re.finditer(r"^#: (\w+)\n(.*?)(?=^#: |\Z)", (HERE / k["file"]).read_text(), re.S | re.M)}
+    shared = {
+        "helpers": _cut(pg, "say(){", "data_at(){") + _cut(pg, "is(){", "\n"),
+        "disks": _cut(pg, "disks_empty(){", "#@ disks |"),
+        "pack": _cut(pg, "pack(){", "\n"),
+        "settings": _cut(pg, "#@ settings |", "#@ test |").replace("/opt/pgsql /opt/patroni /usr/local", "$SOFT /usr/local"),
+        "look": _cut(pg, "look(){", "# ----"),
+        "run": pg[pg.index("\nrun(){") + 1 :],
+    }
+    for what, texts in (("PART", parts), ("SHARED", shared)):
+        text = re.sub(rf"^@{what} (\w+)@$", lambda m, texts=texts: texts[m[1]].rstrip("\n"), text, flags=re.M)
+    for w, v in {"HOME": k["home"], "DATA": k["data"], "LOGS": k["logs"], "ENGINE": k["engine"], "DB": db, "COMMIT": commit, **_engine(kit, system, db)}.items():
+        text = text.replace(f"@{w}@", v)
+    return text
+
+
+def _engine(kit: str, system: str, db: str) -> dict[str, str]:
+    """What changes in the parts of an engine with its version and the system."""
+    if kit == "mysql":
+        old = db.startswith("8.0.")
+        boost = "https://archives.boost.io/release/1.77.0/source/boost_1_77_0.tar.bz2"  # 8.4 has its own in its source
+        return {
+            "SOURCES_WHY": "From the project's own GitHub, at a fixed version.",
+            "BOOST": f"boost_1_77_0.tar.bz2  {boost}  fc9f85fc030e233142908241af7a846e60630aa7388de9a5fafb1f3a26840854" if old else "",
+            "BOOST_SITE": boost if old else "",
+            "STATUS": "show master status" if old else "show binary log status",
+            "RECOVERY": "change replication source to source_user='repl', source_password='Try-Only-1'",
+        }
+    if kit == "mariadb":
+        return {
+            "SOURCES_WHY": "From the project's own GitHub, at a fixed version, with the connector it needs.",
+            "FMT": "11.0.2            0c9fce2ffefecfdce794e1859584e25877b7b592" if db.startswith("10.") else "12.0.0            e424e3f2e607da02742f73db84873b8084fc714c",
+        }
+    platform, sha = {
+        "rocky97": ("rhel93", "6caa90892d5b3693789d1955761237ac686ac0a8b7bede201aacc25dc20be677"),
+        "rocky10": ("rhel10", "e35cc984522d24b922b0c7d3d1c81bee99060a72adf5e1820b312e9cbb23bdd8"),
+        "ubuntu2404": ("ubuntu2404", "3e55cdcf7013fbc805d29d8195230df4b23c7688733ee15ad58ac6bc2a416611"),
+    }[system]
+    return {
+        "SOURCES_WHY": "The release files of MongoDB and of mongosh, and the source of the database tools, each from its own project.",
+        "PLATFORM": platform,
+        "SHA": sha,
+        "DBUSER": "mongodb" if SYSTEMS[system]["id"] == "ubuntu" else "mongod",
+    }
 
 
 def _without_ha(text: str) -> str:

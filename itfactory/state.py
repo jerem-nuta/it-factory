@@ -86,13 +86,15 @@ def workflows(c: Ctx) -> dict:
         plinks.setdefault(x.project_id, []).append({"id": x.id, "name": x.name, "url": x.url})
     for x in s.execute(select(ProjectFile.id, ProjectFile.project_id, ProjectFile.name, ProjectFile.size, ProjectFile.by, ProjectFile.at).order_by(ProjectFile.at)):
         pfiles.setdefault(x.project_id, []).append({"id": x.id, "name": x.name, "size": x.size, "byName": nm(x.by), "at": access.ms(x.at)})
+    from .routes import journal  # 2.6k: what people write themselves
+    notes = journal.lines(s, c.me, nm)
     for p in s.scalars(select(Project).order_by(Project.due, Project.start)):
         projects.append({"id": p.id, "title": p.title, "why": p.why, "owner": {"t": p.owner_team} if p.owner_team else {"u": p.owner_user},
                          "ownerName": nm(p.owner_user) if p.owner_user else "",
                          "admin": p.admin, "adminName": nm(p.admin), "start": p.start.isoformat(), "due": p.due.isoformat(), "status": p.status,
                          "objective": p.objective, "critical": p.critical, "firm": p.firm.isoformat() if p.firm else "",
                          "links": [k for k in p.links if seen(k)], "past": p.past, "log": logs.get(p.id, []), "urls": plinks.get(p.id, []), "files": pfiles.get(p.id, []),
-                         "canChange": bool(access.can_change(c, p))})
+                         **(notes.get(p.id) or {"notes": [], "older": 0}), "canChange": bool(access.can_change(c, p))})
     rfiles: dict[str, list] = {}
     for x in s.execute(select(ProjectRequestFile.id, ProjectRequestFile.request_id, ProjectRequestFile.name, ProjectRequestFile.size).order_by(ProjectRequestFile.at)):
         rfiles.setdefault(x.request_id, []).append({"id": x.id, "name": x.name, "size": x.size})

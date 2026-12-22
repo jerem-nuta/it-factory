@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
 from ..answer import APIRouter
-from .. import adpw, automation, crypto, directory, sso
+from .. import adpw, automation, crypto, directory, net, sso
 from ..core import EMERGENCY, Ctx, Stop, admin, client_ip, failed, get_setting, put_setting, signed_in, succeeded, wait_before
 from ..tables import Account, Directory, Person, Session, Team
 from . import demands
@@ -75,7 +75,7 @@ def reset_login(s, d: directory.Directory, dirs: dict) -> tuple[str, str]:
         raise Stop(409, f"No account that resets passwords is set for {d.name}: Administration, Directories, Passwords.")
     try:
         name, password = automation._account(s, {"acc": acc, "env": "", "name": "AD passwords"})
-    except automation.StepProblem as e:
+    except net.Refused as e:
         raise Stop(409, str(e)) from None
     return (name if "@" in name or "\\" in name else f"{name}@{d.name}"), password
 

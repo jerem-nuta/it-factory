@@ -15,6 +15,7 @@ import { persons, whoText } from '../core/teams';
 import { NX_KINDS } from '../core/ways';
 import { Values } from '../values';
 import { PortGroupsView } from '../vcenter';
+import { DnsRecords, FromAd } from '../dnsrecords';
 import type { Comp, StateResult, StateVlan, Subnet } from '../core/answers';
 import type { ChangeEvent, MouseEvent } from 'react';
 
@@ -41,6 +42,7 @@ interface NetworkState {
   pr?: any;
   fl?: any;
   vm?: VmState;
+  full?: boolean; // 2.6k: a DNS change takes the whole page
 }
 
 export const rrNames = (cl: Comp) => uniq((cl.fqdns || []).concat([cl.name]).map((x) => x.toLowerCase()));
@@ -558,6 +560,9 @@ export class Network extends Base<NetworkState> {
       this.setState((st: any) => ({ pr: { ...st.pr, busy: false } }));
     }
   }
+  full = (on: boolean) => {
+    if (!!this.state.full !== on) this.setState({ full: on });
+  };
   fromPrism() {
     const p = this.state.pr || {},
       can = S.role === 'Admin' && S.elements.some((e) => e.kind === 'Prism Central');
@@ -1016,8 +1021,9 @@ export class Network extends Base<NetworkState> {
           ['vms', 'VMs'],
           ['flows', 'VPC traffic'],
           ['pgs', 'Port groups'], // 2.4a: from vCenter, admins only
+          ['dns', 'DNS records'], // 2.6k: of Active Directory, admins only
         ]
-          .filter(([id]) => (id !== 'flows' || vpcFlowsShown()) && (id !== 'pgs' || S.role === 'Admin'))
+          .filter(([id]) => (id !== 'flows' || vpcFlowsShown()) && ((id !== 'pgs' && id !== 'dns') || S.role === 'Admin'))
           .map(([id, name]) => ({
             name,
             on: nview === id,
@@ -1032,6 +1038,9 @@ export class Network extends Base<NetworkState> {
         vmView: nview === 'vms',
         flowView: nview === 'flows' && vpcFlowsShown(),
         pgView: nview === 'pgs' && S.role === 'Admin',
+        full: nview === 'dns' && !!this.state.full,
+        dnsBox: nview === 'dns' && S.role === 'Admin' ? <DnsRecords key="dns" full={this.full} /> : null,
+        adBox: S.role === 'Admin' ? <FromAd key="fad" /> : null,
         pgBox: nview === 'pgs' && S.role === 'Admin' ? <PortGroupsView key="pgs" call={call} /> : null,
         vsum:
           nOf(groups.filter((g) => g.vlan).length, 'VLAN', 'VLANs') +
@@ -1410,8 +1419,14 @@ function View(v: Vals) {
       <div className="grow border-box row wrap" style={{ alignItems: 'stretch' }}>
         {v.listing ? (
           <section aria-label="Subnets" className="min-0 border-box col gap-24" style={{ flex: '1 1 520px', padding: '36px' }}>
-            <h1 className="h1">Network</h1>
-            <div role="group" aria-label="Network views" className="row wrap gap-4" style={{ padding: '4px', borderRadius: '14px', background: '#eef1f8', alignSelf: 'flex-start' }}>
+            {v.full ? null : <h1 className="h1">Network</h1>}
+            <div
+              role="group"
+              aria-label="Network views"
+              className="row wrap gap-4"
+              hidden={v.full}
+              style={{ padding: '4px', borderRadius: '14px', background: '#eef1f8', alignSelf: 'flex-start', ...(v.full ? { display: 'none' } : {}) }}
+            >
               {v.nviews?.map((e, i) => (
                 <button
                   key={i}
@@ -1497,6 +1512,7 @@ function View(v: Vals) {
                     ) : null}
                   </section>
                 ) : null}
+                {v.adBox}
                 <div className="row wrap middle" style={{ gap: '8px 12px' }}>
                   <button type="button" onClick={v.openAll} className="btn" style={{ textDecoration: 'none' }}>
                     Open all
@@ -1861,6 +1877,7 @@ function View(v: Vals) {
               </>
             ) : null}
             {v.pgView ? <div className="min-0">{v.pgBox}</div> : null}
+            {v.dnsBox}
             {v.flowView ? (
               <>
                 {(v.flows as any)?.none ? <p className="m-0 muted">{(v.flows as any)?.none}</p> : null}
