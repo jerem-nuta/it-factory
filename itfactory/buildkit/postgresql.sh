@@ -169,7 +169,9 @@ do_packages(){
       libsqlite3-dev sqlite3 libtiff-dev libcurl4-openssl-dev libjson-c-dev libprotobuf-c-dev protobuf-c-compiler \
       libpcre2-dev libnl-3-dev libnl-genl-3-dev python3.12-venv lvm2 xfsprogs sshpass iproute2
   else
-    dnf install -y -q dnf-plugins-core epel-release && dnf config-manager --set-enabled crb
+    # a VM on your own mirror may name these two otherwise: what is missing is then said by the install below, by its name
+    rpm -q epel-release >/dev/null || dnf install -y -q epel-release || warn "no epel-release here: libssh2-devel must come from your mirror"
+    dnf install -y -q dnf-plugins-core && dnf config-manager --set-enabled crb || warn "no repository named crb here: the -devel packages must come from your mirror"
     dnf install -y -q gcc gcc-c++ make bison flex perl pkgconf-pkg-config cmake ninja-build meson autoconf automake libtool gettext-devel git curl ca-certificates \
       libicu-devel lz4-devel libzstd-devel openssl-devel systemd-devel readline-devel zlib-devel libxml2-devel bzip2-devel libyaml-devel libssh2-devel \
       sqlite-devel sqlite libtiff-devel libcurl-devel json-c-devel protobuf-c-devel protobuf-c-compiler \
@@ -179,7 +181,7 @@ do_packages(){
   printf '/usr/local/lib\n/usr/local/lib64\n' > /etc/ld.so.conf.d/usr-local.conf && ldconfig
 }
 ok_packages(){
-  ok "gcc $(gcc -dumpfullversion)"
+  ok "gcc $(gcc -dumpfullversion), $(. /etc/os-release; echo "$PRETTY_NAME")"
   is "python3.12" "3.12" "$(python3.12 --version)"
   command -v sshpass >/dev/null && ok "sshpass, for the clones, patches and restores of NDB"
 }

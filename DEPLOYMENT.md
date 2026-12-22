@@ -1967,6 +1967,8 @@ Two sets, one for each profile of NDB: **pg18** (PostgreSQL, single instance) an
 
 **What the VM needs:** Rocky Linux 9.7, Rocky Linux 10 or Ubuntu 24.04, x86_64, 2 vCPU and 4 GB at least, 12 GB free on its first disk, SSH, a user with `sudo`, and **an empty disk for the software** (10 GB or more). With 4 + 2 more empty disks: the data striped over 4, the logs over 2.
 
+**Rocky Linux 9 is at 9.9 now** (November 2026), and NDB 2.12 lists 9.7. A VM on 9.7 whose repositories say only `9` takes the new packages from 9.9. If the image must stay on 9.7, first point the repositories of the VM to your mirror of 9.7 (BaseOS, AppStream and CRB), with EPEL 9. The step **The packages** writes the release that the VM has. When a package is missing on your mirror, that step stops and names it.
+
 1. **Open** a set on its system: its steps, with their commands, and **What NDB 2.12 says**. **Build it on my VM**.
 2. **Read its SSH key**, compare it with the console of the VM, tick **It is this VM**. Nothing was sent to the VM yet.
 3. The user and the password (used now, never kept), or its private key. The proxy if the VM needs one. **Check the VM** only reads: the system, the disks, the network.

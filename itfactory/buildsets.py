@@ -184,7 +184,7 @@ def runbook(kit: str, system: str, text: str, out: str, after: str, took: dict[s
     listed, why = SAYS[(kit, system)]
     before = "\n".join(x for x in out.split("\n\n== disks,")[0].strip().split("\n") if re.match(r"  (OK|LOOK|KO) |==|Ready", x))
     env = "FOR=server " if server else ""
-    names = {"rocky": "`dl.rockylinux.org` or your Rocky Linux mirror, and EPEL", "ubuntu": "the Ubuntu packages"}[y["id"]]
+    names = {"rocky": "`dl.rockylinux.org` or your Rocky Linux mirror (its CRB repository too), and EPEL", "ubuntu": "the Ubuntu packages"}[y["id"]]
     sites = "`github.com`" + (", `pypi.org`, `files.pythonhosted.org`, `www.haproxy.org`" if ha else "")
     build = "PostgreSQL 18.6, pgvector 0.8.1, PostGIS 3.6.1, pgBackRest 2.59" + (
         f", etcd 3.6.14, Patroni 4.1.5, HAProxy {m.get('haproxy') or y['haproxy']} and Keepalived {y['keepalived']}" if ha else ""

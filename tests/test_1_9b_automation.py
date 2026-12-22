@@ -268,6 +268,6 @@ def test_a_1_9a_database_is_upgraded_without_losing_anything(admin, user, carol,
         command.downgrade(db._alembic(c), "0012")
     assert db.revision(engine) == "0012" and "runs" not in {x["name"] for x in inspect(engine).get_columns("demand")}
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0028"
+    assert db.revision(engine) == db.newest_revision() == "0029"
     assert admin.state() == before and user.state() == before_user
     assert demand(carol, did)["auto"] is False
