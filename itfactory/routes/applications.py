@@ -62,4 +62,4 @@ def app_list(kind: str, c: Ctx = Depends(signed_in)):
     if kind not in KINDS:
         raise Stop(404, "No such menu.")
     got = sorted(rows(c, kind), key=lambda r: (r.get("on", "").lower(), r["name"].lower(), r.get("product", "")))
-    return {"kind": kind, "rows": got, "until": "" if kind in ("databases", "kubernetes", "business") else "2.6f"}
+    return {"kind": kind, "rows": got, "until": "" if kind in ("databases", "kubernetes", "business") else "a later version"}

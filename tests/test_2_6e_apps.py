@@ -46,5 +46,5 @@ def test_what_each_list_holds(admin):
     assert [(r["product"], r["version"]) for r in rows("ai")] == [("Nutanix Enterprise AI", "2.9")]
     k = {r["name"]: r for r in rows("kubernetes")}
     assert k["nkp-mgmt"]["manages"] == ["nkp-prod"] and k["nkp-mgmt"]["version"] == "1.33" and k["nkp-mgmt"]["nkp"] and k["nkp-prod"]["on"] == "nkp-mgmt"
-    assert admin.get("/api/apps/objects").json()["until"] == "2.6f" and admin.get("/api/apps/kubernetes").json()["until"] == ""
+    assert admin.get("/api/apps/objects").json()["until"] == "a later version" and admin.get("/api/apps/kubernetes").json()["until"] == ""
     assert pc

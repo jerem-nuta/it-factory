@@ -732,6 +732,46 @@ def map_pages(b: Browser) -> list[str]:
     return [x for x in out if b.get(x).status_code == 200]  # what is not this person's is not on their map
 
 
+def two_six_g(monkeypatch) -> list[str]:
+    """2.6g: a Software library with its files and two builds. Gives the addresses to record."""
+    from hashlib import sha256
+
+    from itfactory import buildsets, library
+    from itfactory.core import put_setting
+    from itfactory.tables import LibraryBuild, LibraryFile
+    monkeypatch.setattr(library, "disk", lambda: {"ok": True, "why": "", "total": 1000 * 10**9, "free": 588 * 10**9, "used": 412 * 10**9})
+    monkeypatch.setattr(library, "there", lambda x: "")
+    monkeypatch.setattr(library, "folder", lambda: pathlib.PurePosixPath("/library"))
+    at = dt.datetime.now(dt.timezone.utc)
+    files = [("oracle", "19c", "LINUX.X64_193000_db_home.zip", 3.06, "Installer", 40, {}), ("oracle", "19c", "p37960098_190000_Linux-x86-64.zip", 1.7, "Release update", 2, {"release": "19.33", "patch": "37960098"}),
+             ("oracle", "19c", "p37641958_190000_Linux-x86-64.zip", 1.7, "Release update", 60, {"release": "19.32", "patch": "37641958"}), ("sqlserver", "2022", "SQLServer2022-KB5041321-x64.exe", .4, "Cumulative update", 9, {"patch": "5041321"}),
+             ("windows", "2025", "en-us_windows_server_2025_x64_dvd.iso", 5.6, "ISO", 30, {}), ("virtio", "1.2.4", "Nutanix-VirtIO-1.2.4.iso", .5, "ISO", 30, {}),
+             ("postgresql", "18.6", "postgresql-18.6.tar.bz2", .022, "Source", 12, {"sum": "published on ftp.postgresql.org"}), ("mariadb", "11.8.4", "mariadb-11.8.4.tar.gz", .12, "Source", 12, {"sum": "published on archive.mariadb.org"}),
+             ("pgvector", "0.8.1", "pgvector-0.8.1.tar.gz", .001, "Source", 12, {"sum": "as first seen on github.com: this project publishes no SHA-256", "first": True}),
+             ("etcd", "3.6.14", "etcd-v3.6.14-linux-amd64.tar.gz", .023, "Release file", 12, {"sum": "published on github.com"}), ("rocky", "9.7", "Rocky-9.7-x86_64-dvd.iso", 11.8, "ISO", 20, {"sum": "published on download.rockylinux.org"}),
+             ("golden", "rocky97-build v3", "rocky97-build-v3.qcow2", 6.2, "Disk image", 1, {})]
+    with db.session() as s:
+        s.add_all([LibraryFile(product=p, version=v, name=n, size=int(gb * 10**9), kind=k, sha=sha256(n.encode()).hexdigest(), state="kept", server="it-factory-1", way="fetch" if "sum" in m else "upload", by="alice@lab.test", at=at - dt.timedelta(days=d),
+                               platform="Linux x86-64" if p == "oracle" else "", meta={"sum": "typed by who uploaded it"} | m) for p, v, n, gb, k, d, m in files])
+        put_setting(s, library.KEY, {"proxy": "http://proxy.lab.example:3128", "products": {"oracle": {"groups": ["DB-Admins", "Oracle-DBAs"], "note": library.ORACLE}, "sqlserver": {"groups": ["DB-Admins"], "note": library.MICROSOFT}}})
+        ids = []
+        for kit, system, vm, state in (("pg18-ha", "ubuntu2404", "pg-build-01.lab.example", "good"), ("pg18", "rocky97", "pg-build-02.lab.example", "failed")):
+            text = buildsets.script(kit, system)
+            steps = buildsets.steps(text)
+            took = {x["k"]: 7 * (i + 1) for i, x in enumerate(steps)} if state == "good" else {x["k"]: 9 for x in steps[:3]}
+            out = "== The VM\n  OK    " + buildsets.SYSTEMS[system]["label"] + "\nReady. Nothing was changed.\n\n" + "\n\n".join(f"== {k}, 14:0{i % 10}:00\n  OK    this step is good\n   done in {t} s" for i, (k, t) in enumerate(took.items()))
+            after = f"== The final tests of {kit}\n  OK    PostgreSQL: 18.6\n  OK    no database or HA service starts with the VM\nALL GOOD: 18 groups of tests\n"
+            m = {"steps": steps, "done": took, "cur": "" if state == "good" else "geo", "phase": "done" if state == "good" else "build", "for": "image", "os": buildsets.SYSTEMS[system]["label"], "cpu": 4, "byName": "Alice Admin"}
+            m |= {"after": after, "packed": "x"} if state == "good" else {"why": "Stopped at the step GEOS, PROJ and GDAL. Its log says why.", "key": "x"}
+            x = LibraryBuild(kit=kit, system=system, vm=vm, state=state, by="alice@lab.test", at=at - dt.timedelta(hours=3), done=at, script=text, log=out, meta=m,
+                             runbook=buildsets.runbook(kit, system, text, out, after, took, {"day": f"{at:%-d %B %Y}", "host": vm, "system": m["os"], "by": "Alice Admin", "cpu": 4, "for": "image"}) if state == "good" else "")
+            s.add(x)
+            s.flush()
+            ids.append(x.id)
+        s.commit()
+    return ["/api/library", "/api/admin/library"] + [f"/api/library/sets/{k}/{y}" for k in buildsets.KITS for y in buildsets.SYSTEMS] + [f"/api/library/builds/{i}" for i in ids]
+
+
 def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "me", lambda: "it-factory-1")  # the server of the sample lab, whatever the name of this machine
     monkeypatch.setattr(prismnet, "INLINE", True)
@@ -764,6 +804,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     places, nets = gone_nets(admin)  # 2.5d
     adm += places + [f"/api/components/{e['id']}/ndb" for e in admin.state()["elements"] if e["name"] == "ndb-prod"] + ["/api/map/find?q=orders", "/api/map/find?q=invoices"]
     two_five_f(monkeypatch, tmp_path)
+    adm += two_six_g(monkeypatch)
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
             "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + ["/api/map/apps"] + map_pages(user)) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}
