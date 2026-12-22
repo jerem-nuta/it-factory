@@ -138,9 +138,10 @@ export class Updates extends Base<UpdatesState> {
         this.watch(r.id, 'back');
       }
     };
-    // 2.6j: an install that ended badly says why, also when the page is opened later; the version in use is another one
+    // 2.6j: an install that ended badly says why, also when the page is opened later, until that version or a newer one is in use
+    const newer = (a: string) => a.localeCompare(v, 'en', { numeric: true }) > 0;
     const last = info.last,
-      bad = !st && last && !['done', 'running', 'waiting'].includes(last.state) && last.version !== v ? last : null;
+      bad = !st && last && !['done', 'running', 'waiting'].includes(last.state) && (!last.version || newer(last.version)) ? last : null;
     const fin = st && ['done', 'rolledback', 'broken', 'failed', 'refused'].includes(st.state);
     const titleOf = () =>
       !st
