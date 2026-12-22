@@ -10,6 +10,7 @@ import { me } from '../core/state';
 // #Library: the products. #Library/<product>: its files. #Library/upload, fetch, copy: how a file comes in. #Library/prism/<file>: how an image goes out.
 type St = { lib: Lib | null; err: string; at: string; id: string };
 const MB = 1024 * 1024;
+const byLabel = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label); // 2.6j: by alphabet
 const here = (): { at: string; id: string } => {
   const [, at, id] = location.hash.slice(1).split('/').map(decodeURIComponent);
   return { at: at || '', id: id || '' };
@@ -197,6 +198,7 @@ function Products({ lib }: { lib: Lib }) {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 14 }}>
                 {lib.products
                   .filter((p) => p.group === k)
+                  .sort(byLabel)
                   .map((p) => {
                     const mine = kept.filter((f) => f.product === p.key),
                       versions = [...new Set(mine.map((f) => f.version))].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })).slice(0, 4);
@@ -649,7 +651,7 @@ function Upload({ lib, onDone }: { lib: Lib; onDone: () => void }) {
           <div className="row wrap gap-14">
             <F label="Product">
               <select className="field" value={f.product} onChange={(e) => put({ product: e.target.value, kind: lib.products.find((x) => x.key === e.target.value)?.kinds[0] || '' })}>
-                {lib.products.map((x) => (
+                {[...lib.products].sort(byLabel).map((x) => (
                   <option key={x.key} value={x.key}>
                     {x.label}
                   </option>
@@ -815,7 +817,7 @@ function Versions({ p, what, onPick }: { p?: LibProduct; what: string; onPick: (
 }
 
 function Fetch({ lib, first, onDone }: { lib: Lib; first: string; onDone: () => void }) {
-  const some = lib.products.filter((p) => p.fetch.length);
+  const some = lib.products.filter((p) => p.fetch.length).sort(byLabel);
   const [key, setKey] = useState(first || some[0]?.key || ''),
     [what, setWhat] = useState(''),
     [version, setVersion] = useState(''),

@@ -123,8 +123,9 @@ function List({ all, onDone }: { all: DevTools; onDone: () => void }) {
   const text = q.trim().toLowerCase(),
     kind = (t: DevTool) => all.kinds.find((k) => k.key === t.key),
     fits = (...x: string[]) => !text || text.split(/\s+/).every((w) => x.join(' ').toLowerCase().includes(w));
-  const tools = all.tools.filter((t) => fits(t.name, t.url, t.ver, t.about, t.env, kind(t)?.label || '')),
-    cli = all.cli.filter((c) => fits(c.label, c.ver, c.about, 'command line')),
+  const byLabel = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label),
+    tools = all.tools.filter((t) => fits(t.name, t.url, t.ver, t.about, t.env, kind(t)?.label || '')),
+    cli = all.cli.filter((c) => fits(c.label, c.ver, c.about, 'command line')).sort(byLabel),
     groups = Object.entries(all.groups).filter(([k]) => all.tools.some((t) => kind(t)?.group === k)),
     shown = [...groups, ...(all.cli.length ? [['cli', 'Command line'] as [string, string]] : [])];
   return (
@@ -521,6 +522,7 @@ function Form({ all, was }: { all: DevTools; was: DevOne | null }) {
                 <optgroup key={g} label={l}>
                   {all.kinds
                     .filter((k) => k.group === g)
+                    .sort((a, b) => a.label.localeCompare(b.label))
                     .map((k) => (
                       <option key={k.key} value={k.key}>
                         {k.label}

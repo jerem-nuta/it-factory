@@ -22,7 +22,7 @@ export class IconAdmin extends Base<St> {
   }
   load = async () => {
     try {
-      const { icons } = await call('GET', '/api/icons');
+      const icons = (await call('GET', '/api/icons')).icons.sort((a, b) => a.label.localeCompare(b.label)); // by alphabet, in each part
       this.setState({ icons, err: '' });
       set({ icons: Object.fromEntries(icons.filter((x) => x.hash).map((x) => [x.key, x.hash])) }); // every page shows them at once
     } catch (e) {
@@ -62,7 +62,7 @@ function Icons({ icons, onDone }: { icons: DevIcon[]; onDone: () => Promise<void
     [g, setG] = useState('all');
   const many = useRef<HTMLInputElement>(null),
     text = q.trim().toLowerCase(),
-    groups = [...new Set(icons.map((x) => x.group))];
+    groups = ['DevOps tools', 'One tool', 'Databases', 'Command line tools', 'Software library'].filter((x) => icons.some((y) => y.group === x));
   const choose = async (files: FileList | null, key = '') => {
     setErr('');
     const got = await Promise.all(

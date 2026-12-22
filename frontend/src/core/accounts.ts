@@ -4,6 +4,9 @@ import { S } from './state';
 /** The account as people read it, as Account.label on the server: admin · Prism Central pc-1. */
 export const accName = (a: { name: string; use?: string }): string => (a.use ? a.name + ' · ' + a.use : a.name);
 
+/** A user that each system has for itself, as accfor.OWN on the server: without its For, nobody knows which one it is. */
+export const OWN = /^(admin|administrator|root|nutanix)$|@vsphere\.local$/i;
+
 /** What an account opens, from a component, as accfor.words on the server. */
 export const useOf = (kind: string, name: string): string => ((kind === 'Database service' ? 'NDB' : kind) + ' ' + name).trim();
 

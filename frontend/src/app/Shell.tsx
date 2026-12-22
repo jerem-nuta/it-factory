@@ -188,14 +188,15 @@ const adminMenu = (v: ShellVals): (Entry | Group)[] =>
   v.isAdmin ? ADMIN : ADMIN.map((x) => ('group' in x ? { ...x, entries: x.entries.filter(([p]) => managesPage(p)) } : x)).filter((x) => ('group' in x ? x.entries.length > 0 : managesPage(x.page)));
 // 2.6d: the menus given to this person's groups; the Red button first for the red team
 const RED_BUTTON: Entry = { page: 'RedButton', label: 'Red button', icon: 'warning' };
+// 2.6j (Jerem, 22 December 2026, 19:23): by alphabet
 export const APPS: [page: string, label: string][] = [
-  ['Databases', 'Databases'],
-  ['Kubernetes', 'Kubernetes'],
-  ['ObjectStores', 'Object storage'],
-  ['FileServers', 'Files'],
   ['AiServices', 'AI'],
   ['BizApps', 'Business applications'],
+  ['Databases', 'Databases'],
   ['DevOps', 'DevOps tools'], // 2.6j
+  ['FileServers', 'Files'],
+  ['Kubernetes', 'Kubernetes'],
+  ['ObjectStores', 'Object storage'],
   ['Library', 'Software library'], // 2.6g
 ];
 export const myApps = () => APPS.filter(([p]) => seesPage(p));

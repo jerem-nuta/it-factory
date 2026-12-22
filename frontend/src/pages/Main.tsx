@@ -1,3 +1,4 @@
+import { OWN } from '../core/accounts';
 import { errorText } from '../core/words';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
@@ -17,6 +18,7 @@ export interface MainState {
   left: number;
   pw: string;
   copied: boolean;
+  by: 'name' | 'use'; // 2.6j: what the list is sorted by
   add: any;
   aq: string;
   pe: string;
@@ -34,7 +36,7 @@ export class Main extends Base<MainState> {
     const v = this.vals();
     return View(v);
   }
-  state: MainState = { q: '', env: 'All environments', fc: [], left: 0, pw: '', copied: false, add: null, aq: '', pe: '', apForm: false, apWhy: '', apTime: 1 };
+  state: MainState = { q: '', env: 'All environments', fc: [], left: 0, pw: '', copied: false, by: 'name', add: null, aq: '', pe: '', apForm: false, apWhy: '', apTime: 1 };
   componentDidMount() {
     (this as any).tick = setInterval(() => {
       if (S.asks.some((x) => x.mine && x.status === 'open' && x.until! <= Date.now())) {
@@ -93,6 +95,8 @@ export class Main extends Base<MainState> {
         return { a, mine, hosts, hit, cats, ok };
       })
       .filter((x) => x.ok);
+    // 2.6j (Jerem, 22 December 2026, 19:23): what an account is for has its own column, and sorts the list; the ones that do not say it come last
+    if (s.by === 'use') found.sort((x, y) => Number(!x.a.use) - Number(!y.a.use) || x.a.use.localeCompare(y.a.use) || x.a.name.localeCompare(y.a.name));
     const cur = found.find((x) => x.a.id === S.sel) || found[0];
     const add = (o: { server: string }, t: string) => act('POST', `/api/accounts/${cur.a.id}/add`, o, t),
       addCat = (c: any) => add({ category: c } as any, 'Category added'),
@@ -106,6 +110,7 @@ export class Main extends Base<MainState> {
       return {
         name: a.name,
         use: a.use,
+        fill: !a.use && OWN.test(a.name), // admin, root: which one is it?
         restricted: !!a.restricted,
         host: x ? x.f : 'No server yet',
         sub: x ? x.ip + (more ? ', plus ' + more + ' more' : '') : '',
@@ -113,6 +118,9 @@ export class Main extends Base<MainState> {
         catText: cats.join(', '),
         on,
         bg: on ? '#e3e9ff' : '#ffffff',
+        edit: () => {
+          S.editId = a.id;
+        },
         pick: () => {
           S.sel = a.id;
           go_({ pe: '', apForm: false, apWhy: '' });
@@ -221,6 +229,8 @@ export class Main extends Base<MainState> {
       goNew: () => {
         S.editId = null;
       },
+      by: s.by,
+      sort: (by: 'name' | 'use') => this.setState({ by }),
       goEdit: () => {
         S.editId = sel.id;
       },
@@ -351,16 +361,31 @@ function View(v: Vals) {
           ) : null}
           {v.hasRows ? (
             <div className="scroll-x">
-              <table className="t left" style={{ width: '100%', minWidth: '560px' }}>
+              <table className="t left" aria-label="Service accounts" style={{ width: '100%', minWidth: '640px' }}>
                 <thead>
                   <tr>
-                    <th scope="col" className="th" style={{ width: '40%' }}>
-                      Account
-                    </th>
-                    <th scope="col" className="th" style={{ width: '37%' }}>
+                    {(
+                      [
+                        ['name', 'Account'],
+                        ['use', 'For'],
+                      ] as const
+                    ).map(([k, l]) => (
+                      <th key={k} scope="col" className="th" aria-sort={v.by === k ? 'ascending' : 'none'} style={{ width: '29%' }}>
+                        <button
+                          type="button"
+                          onClick={() => v.sort(k)}
+                          className="inline-row middle gap-6"
+                          style={{ border: 0, background: 'none', padding: 0, font: 'inherit', color: 'inherit', minHeight: '32px' }}
+                        >
+                          {l}
+                          <span aria-hidden>{v.by === k ? '↓' : ''}</span>
+                        </button>
+                      </th>
+                    ))}
+                    <th scope="col" className="th" style={{ width: '26%' }}>
                       Server
                     </th>
-                    <th scope="col" className="th" style={{ width: '23%' }}>
+                    <th scope="col" className="th" style={{ width: '16%' }}>
                       Environments
                     </th>
                   </tr>
@@ -381,7 +406,6 @@ function View(v: Vals) {
                           </span>
                           <span className="col top gap-2">
                             <span className="w-600">{r?.name}</span>
-                            {r?.use ? <span className="fs-14 muted break">{r.use}</span> : null}
                             {r?.restricted ? (
                               <span className="w-600" style={{ background: '#ffd9a8', color: '#5a3300', fontSize: '13px', padding: '0 8px', borderRadius: '6px' }}>
                                 Admins only
@@ -390,6 +414,20 @@ function View(v: Vals) {
                           </span>
                         </button>
                       </th>
+                      <td style={{ padding: '12px', borderBottom: '1px solid #dce1ee', background: r?.bg }}>
+                        {r.use ? (
+                          <span className="w-600 break">{r.use}</span>
+                        ) : r.fill ? (
+                          <span className="fs-14">
+                            <span style={{ background: '#fff0c2', color: '#5c3d00', padding: '2px 9px', borderRadius: '7px', fontWeight: 600 }}>Not filled yet</span>
+                            {v.isAdmin ? (
+                              <a href="#EditAccount" onClick={r.edit} className="block" style={{ marginTop: '4px' }}>
+                                Say what it opens
+                              </a>
+                            ) : null}
+                          </span>
+                        ) : null}
+                      </td>
                       <td style={{ padding: '12px', borderBottom: '1px solid #dce1ee', background: r?.bg }}>
                         <div className="mono break" style={{ fontSize: '13px' }}>
                           {r?.host}
@@ -426,9 +464,8 @@ function View(v: Vals) {
                   {(v.sel as any)?.name}
                 </h2>
                 {v.selUse ? (
-                  <p className="m-0 muted">
-                    {'For '}
-                    <span className="w-600 ink">{v.selUse}</span>
+                  <p className="m-0 w-600" style={{ fontSize: '18px' }}>
+                    {v.selUse}
                   </p>
                 ) : null}
                 <p className="m-0 muted">{(v.sel as any)?.desc}</p>
