@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from ..answer import APIRouter
 from .. import __version__, config, crypto, db, flows, hoststats, syslog, tasks, web
 from ..core import EMERGENCY, MFA_RULES, Ctx, Stop, admin, get_setting, paused_names, put_setting, rules, secret_setting
-from ..tables import Audit, Directory, Person, PersonCode, Session, SignInCount, now
+from ..tables import Audit, Directory, LibraryFile, Person, PersonCode, Session, SignInCount, now
 
 router = APIRouter()
 DASHBOARD = pathlib.Path(__file__).resolve().parent.parent / "monitoring" / "grafana-dashboard.json"
@@ -279,6 +279,11 @@ def numbers(s) -> str:
     kept = [v for v in get_setting(s, ndbmake.KEY, {}).values() if v.get("state") == "backups kept"]
     metric("itfactory_database_backups_days_left", "gauge", "Days until the backups of a deleted database are deleted.",
            [({"name": v["name"], "tag": v.get("tag", ""), "owner": v.get("owner", ""), "until": v.get("until", "")}, ndbmake.days_left(v)) for v in kept])
+    from .. import library  # 2.6g
+    room = library.disk()
+    if room["ok"]:
+        metric("itfactory_library_disk_bytes", "gauge", "The disk of the Software library.", [({"part": k}, room[k]) for k in ("total", "used", "free")])
+    metric("itfactory_library_files", "gauge", "Files of the Software library, by state.", [({"state": st}, n) for st, n in s.execute(select(LibraryFile.state, func.count()).group_by(LibraryFile.state)).all()])
     metric("itfactory_signins_total", "counter", "Sign-ins, by result and way.", [({"result": k[0], "way": k[1]}, v) for k, v in sorted(total.items())])
     metric("itfactory_person_signins_total", "counter", "Sign-ins of each person, by result. Names nobody uses are counted together.",
            [({"person": k[0], "result": k[1]}, v) for k, v in sorted(per.items())])

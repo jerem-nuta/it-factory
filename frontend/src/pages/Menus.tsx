@@ -99,7 +99,7 @@ function View(v: Vals) {
         {v.noGroups ? (
           <p className="m-0">No group has a right yet, other than Admin. Give rights in Groups and rights first.</p>
         ) : (
-          <div style={{ overflowX: 'auto', border: '1px solid var(--rule)', borderRadius: '16px' }}>
+          <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: '16px' }}>
             <table aria-label="Menus of each group" style={{ width: '100%', borderCollapse: 'collapse', minWidth: '980px' }}>
               <thead>
                 <tr>
@@ -116,7 +116,7 @@ function View(v: Vals) {
               </thead>
               <tbody>
                 {v.groups.map((g) => (
-                  <tr key={g.key} style={{ borderTop: '1px solid var(--rule)' }}>
+                  <tr key={g.key} style={{ borderTop: '1px solid var(--line)' }}>
                     <th scope="row" style={{ textAlign: 'left', padding: '10px 14px' }}>
                       <span className="block w-600">{g.name}</span>
                       <span className="block fs-12 muted w-400">{g.sub}</span>
@@ -140,7 +140,7 @@ function View(v: Vals) {
             </table>
           </div>
         )}
-        <div className="row wrap middle gap-12" style={{ padding: '16px 20px', border: '1px solid var(--rule)', borderRadius: '16px', background: 'var(--soft)' }}>
+        <div className="row wrap middle gap-12" style={{ padding: '16px 20px', border: '1px solid var(--line)', borderRadius: '16px', background: 'var(--soft)' }}>
           <p className="m-0 grow" style={{ flex: '1 1 380px' }}>
             <b>Always there for everyone:</b> Vault, Approvals, Projects, IT demands, API forms, Check a file, Certificates. A group with no line here sees every menu, as before 2.6d.
           </p>
@@ -157,7 +157,7 @@ function View(v: Vals) {
               Asked for a menu
             </h2>
             {v.asks.map((a) => (
-              <div key={a.id} className="row wrap middle gap-12" style={{ padding: '14px 16px', border: '1px solid var(--rule)', borderRadius: '14px' }}>
+              <div key={a.id} className="row wrap middle gap-12" style={{ padding: '14px 16px', border: '1px solid var(--line)', borderRadius: '14px' }}>
                 <div className="grow min-0" style={{ flex: '1 1 320px' }}>
                   <b>{a.who}</b> asks for <b>{a.menu}</b>, {a.at}
                   <span className="block fs-14 muted break">

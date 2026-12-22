@@ -40,6 +40,11 @@ persistence:
   size: 100Mi
   storageClass: ""
 
+# 2.6g: the files of the Software library (ISOs, vendor files, sources): give a size to have it, such as 500Gi. Empty: the library keeps nothing.
+library:
+  size: ""
+  storageClass: ""
+
 resources:
   requests: { cpu: 100m, memory: 256Mi }
   limits: { memory: 1280Mi }

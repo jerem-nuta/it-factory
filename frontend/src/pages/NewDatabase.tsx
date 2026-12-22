@@ -134,7 +134,7 @@ const FORM: Form = {
 const WHY = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const fits = (p: Prof, ha: boolean) => ['all', '', ha ? 'cluster' : 'single'].includes(p.topology);
 const newest = (p?: Prof) => (p?.versions || []).filter((v) => v.published && !v.deprecated).sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }))[0];
-const SEG = { display: 'inline-flex', gap: 2, padding: 3, borderRadius: 12, background: 'var(--soft)', border: '1px solid var(--rule)' },
+const SEG = { display: 'inline-flex', gap: 2, padding: 3, borderRadius: 12, background: 'var(--soft)', border: '1px solid var(--line)' },
   SEGB = (on: boolean) => ({ minHeight: 40, padding: '0 14px', border: 0, borderRadius: 9, background: on ? '#ffffff' : 'transparent', fontWeight: on ? 650 : 500, color: 'var(--ink)' }),
   NOTE = { fontSize: 13, margin: '4px 0 0' },
   ALERT = { padding: '12px 14px', borderRadius: 12, background: '#fde8e6', color: '#7a0f15' };
@@ -271,10 +271,19 @@ export class NewDatabase extends Base<St> {
     );
     const pick = (id: string, value: string, on: (x: string) => void, rows: { id: string; name: string }[], empty = 'None in NDB') => (
       <select id={id} value={value} onChange={(e) => on(e.target.value)} className="field">
-        {rows.length ? rows.map((r) => <option key={r.id} value={r.id}>{r.name}</option>) : <option value="">{empty}</option>}
+        {rows.length ? (
+          rows.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))
+        ) : (
+          <option value="">{empty}</option>
+        )}
       </select>
     );
-    const profs = (l: Prof[] | undefined) => (l || []).filter((p) => fits(p, f.ha)).map((p) => ({ id: p.id, name: p.vcpu ? `${p.name} · ${p.vcpu} vCPU × ${p.cores || 1} core, ${p.mem} GB` : p.name }));
+    const profs = (l: Prof[] | undefined) =>
+      (l || []).filter((p) => fits(p, f.ha)).map((p) => ({ id: p.id, name: p.vcpu ? `${p.name} · ${p.vcpu} vCPU × ${p.cores || 1} core, ${p.mem} GB` : p.name }));
     const comp = ch?.compute.find((p) => p.id === f.compute),
       size = comp?.vcpu ? `${comp.name} · ${comp.vcpu} × ${comp.cores || 1}, ${comp.mem} GB` : comp?.name || '—';
     return (
@@ -302,15 +311,34 @@ export class NewDatabase extends Base<St> {
               <span className="w-500">Tag</span>
               <div role="group" aria-label="Tag" style={SEG}>
                 {(info?.tags || ['Lab', 'Staging', 'Production']).map((t) => (
-                  <button key={t} type="button" aria-pressed={f.tag === t} disabled={t === 'Production' && !boss} title={t === 'Production' && !boss ? 'In Production, who manages Databases makes it: ask it in IT demands' : undefined}
-                    onClick={() => this.set({ tag: t })} style={SEGB(f.tag === t)}>
+                  <button
+                    key={t}
+                    type="button"
+                    aria-pressed={f.tag === t}
+                    disabled={t === 'Production' && !boss}
+                    title={t === 'Production' && !boss ? 'In Production, who manages Databases makes it: ask it in IT demands' : undefined}
+                    onClick={() => this.set({ tag: t })}
+                    style={SEGB(f.tag === t)}
+                  >
                     {t}
                   </button>
                 ))}
               </div>
             </div>
-            {field('dn', 'NDB', pick('dn', f.ndb, (x) => (this.set({ ndb: x }), void this.read(x)), (info?.ndbs || []).map((x) => ({ id: x.id, name: x.version ? `${x.name} · NDB ${x.version}` : x.name })), 'No NDB'))}
-            {field('de', 'Engine', (
+            {field(
+              'dn',
+              'NDB',
+              pick(
+                'dn',
+                f.ndb,
+                (x) => (this.set({ ndb: x }), void this.read(x)),
+                (info?.ndbs || []).map((x) => ({ id: x.id, name: x.version ? `${x.name} · NDB ${x.version}` : x.name })),
+                'No NDB',
+              ),
+            )}
+            {field(
+              'de',
+              'Engine',
               <select id="de" className="field" value={f.engine} onChange={(e) => (this.set({ engine: e.target.value }), void this.read(f.ndb, e.target.value))}>
                 {(info?.engines || []).map((e) => (
                   <option key={e.id} value={e.id} disabled={!e.on}>
@@ -318,12 +346,15 @@ export class NewDatabase extends Base<St> {
                     {e.on ? '' : e.ready ? ' · not offered' : ' · later'}
                   </option>
                 ))}
-              </select>
-            ))}
+              </select>,
+            )}
             <div className="col gap-6">
               <span className="w-500">Architecture</span>
               <div role="group" aria-label="Architecture" style={SEG}>
-                {[['Single VM', false], ['High availability', true]].map(([l, ha]) => (
+                {[
+                  ['Single VM', false],
+                  ['High availability', true],
+                ].map(([l, ha]) => (
                   <button key={String(l)} type="button" aria-pressed={f.ha === ha} onClick={() => this.setState({ f: { ...f, ha: !!ha }, plan: null }, () => this.pick())} style={SEGB(f.ha === ha)}>
                     {l}
                   </button>
@@ -336,18 +367,50 @@ export class NewDatabase extends Base<St> {
               <section className="card">
                 <h2 className="h2">{f.ha ? 'The cluster' : 'The database'}</h2>
                 <div className="row wrap gap-14">
-                  {field('nn', f.ha ? 'Cluster name' : 'Name in NDB', text('nn', f.name, (x) => this.set({ name: x }), 'orders'), f.ha ? 'The names of the VMs follow from it' : undefined)}
-                  {field('nd', 'Database', text('nd', f.db, (x) => this.set({ db: x }), name), 'One or more, with commas')}
-                  {f.ha ? field('ns', 'Size, GB', text('ns', f.size, (x) => this.set({ size: x })), undefined, '0 1 140px') : null}
+                  {field(
+                    'nn',
+                    f.ha ? 'Cluster name' : 'Name in NDB',
+                    text('nn', f.name, (x) => this.set({ name: x }), 'orders'),
+                    f.ha ? 'The names of the VMs follow from it' : undefined,
+                  )}
+                  {field(
+                    'nd',
+                    'Database',
+                    text('nd', f.db, (x) => this.set({ db: x }), name),
+                    'One or more, with commas',
+                  )}
+                  {f.ha
+                    ? field(
+                        'ns',
+                        'Size, GB',
+                        text('ns', f.size, (x) => this.set({ size: x })),
+                        undefined,
+                        '0 1 140px',
+                      )
+                    : null}
                 </div>
                 {!f.ha ? (
                   <div className="row wrap gap-14">
-                    {field('nv', 'VM', text('nv', f.vm, (x) => this.set({ vm: x }), `${name}-db`))}
-                    {field('nc', 'Nutanix cluster', pick('nc', f.cluster, (x) => this.set({ cluster: x }), ch?.clusters || []))}
-                    {field('ns', 'Size, GB', text('ns', f.size, (x) => this.set({ size: x })), undefined, '0 1 140px')}
+                    {field(
+                      'nv',
+                      'VM',
+                      text('nv', f.vm, (x) => this.set({ vm: x }), `${name}-db`),
+                    )}
+                    {field(
+                      'nc',
+                      'Nutanix cluster',
+                      pick('nc', f.cluster, (x) => this.set({ cluster: x }), ch?.clusters || []),
+                    )}
+                    {field(
+                      'ns',
+                      'Size, GB',
+                      text('ns', f.size, (x) => this.set({ size: x })),
+                      undefined,
+                      '0 1 140px',
+                    )}
                   </div>
                 ) : (
-                  <div style={{ overflowX: 'auto', border: '1px solid var(--rule)', borderRadius: 14 }}>
+                  <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: 14 }}>
                     <table aria-label="The VMs" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 }}>
                       <thead>
                         <tr>
@@ -360,19 +423,42 @@ export class NewDatabase extends Base<St> {
                       </thead>
                       <tbody>
                         {f.nodes.map((n, i) => (
-                          <tr key={i} style={{ borderTop: '1px solid var(--rule)' }}>
+                          <tr key={i} style={{ borderTop: '1px solid var(--line)' }}>
                             <td style={{ padding: '8px 12px' }}>
-                              <input aria-label={`Database VM ${i + 1}`} type="text" className="field" value={n.vm} placeholder={`${name}-${i + 1}`}
-                                onChange={(e) => this.set({ nodes: f.nodes.map((m, j) => (j === i ? { ...m, vm: e.target.value } : m)) })} />
+                              <input
+                                aria-label={`Database VM ${i + 1}`}
+                                type="text"
+                                className="field"
+                                value={n.vm}
+                                placeholder={`${name}-${i + 1}`}
+                                onChange={(e) => this.set({ nodes: f.nodes.map((m, j) => (j === i ? { ...m, vm: e.target.value } : m)) })}
+                              />
                             </td>
                             <td style={{ padding: '8px 12px' }}>
-                              <select aria-label={`Nutanix cluster of VM ${i + 1}`} className="field" style={{ minWidth: 150 }} value={n.cluster} onChange={(e) => this.set({ nodes: f.nodes.map((m, j) => (j === i ? { ...m, cluster: e.target.value } : m)) })}>
-                                {(ch?.clusters || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                              <select
+                                aria-label={`Nutanix cluster of VM ${i + 1}`}
+                                className="field"
+                                style={{ minWidth: 150 }}
+                                value={n.cluster}
+                                onChange={(e) => this.set({ nodes: f.nodes.map((m, j) => (j === i ? { ...m, cluster: e.target.value } : m)) })}
+                              >
+                                {(ch?.clusters || []).map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name}
+                                  </option>
+                                ))}
                               </select>
                             </td>
                             <td style={{ padding: '8px 12px' }}>
-                              <select aria-label={`VM ${i + 1} starts as`} className="field" style={{ minWidth: 150 }} value={n.role}
-                                onChange={(e) => this.set({ nodes: f.nodes.map((m, j) => (j === i ? { ...m, role: e.target.value } : e.target.value === 'Primary' ? { ...m, role: 'Secondary' } : m)) })}>
+                              <select
+                                aria-label={`VM ${i + 1} starts as`}
+                                className="field"
+                                style={{ minWidth: 150 }}
+                                value={n.role}
+                                onChange={(e) =>
+                                  this.set({ nodes: f.nodes.map((m, j) => (j === i ? { ...m, role: e.target.value } : e.target.value === 'Primary' ? { ...m, role: 'Secondary' } : m)) })
+                                }
+                              >
                                 <option>Primary</option>
                                 <option>Secondary</option>
                               </select>
@@ -383,15 +469,25 @@ export class NewDatabase extends Base<St> {
                           </tr>
                         ))}
                         {[1, 2].map((i) => (
-                          <tr key={'p' + i} style={{ borderTop: '1px solid var(--rule)' }}>
+                          <tr key={'p' + i} style={{ borderTop: '1px solid var(--line)' }}>
                             <td style={{ padding: '10px 12px' }}>
                               <b>{`${name}_haproxy${i}`}</b>
                               <small className="block muted">HAProxy</small>
                             </td>
                             <td style={{ padding: '8px 12px' }}>
                               {i === 1 ? (
-                                <select aria-label="Nutanix cluster of HAProxy" className="field" style={{ minWidth: 150 }} value={f.proxyCluster} onChange={(e) => this.set({ proxyCluster: e.target.value })}>
-                                  {(ch?.clusters || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                <select
+                                  aria-label="Nutanix cluster of HAProxy"
+                                  className="field"
+                                  style={{ minWidth: 150 }}
+                                  value={f.proxyCluster}
+                                  onChange={(e) => this.set({ proxyCluster: e.target.value })}
+                                >
+                                  {(ch?.clusters || []).map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.name}
+                                    </option>
+                                  ))}
                                 </select>
                               ) : (
                                 <span className="muted fs-14">the same</span>
@@ -412,28 +508,71 @@ export class NewDatabase extends Base<St> {
                     A virtual IP in front, given by the network profile. On two Nutanix clusters, the backups cover both.
                   </p>
                 ) : (
-                  field('nx', 'Description', text('nx', f.desc, (x) => this.set({ desc: x })), undefined, '1 1 100%')
+                  field(
+                    'nx',
+                    'Description',
+                    text('nx', f.desc, (x) => this.set({ desc: x })),
+                    undefined,
+                    '1 1 100%',
+                  )
                 )}
               </section>
               <section className="card">
                 <h2 className="h2">Profiles of {ndb?.name || 'NDB'}</h2>
                 {!ch && f.ndb ? <p className="muted m-0">Reading NDB…</p> : null}
                 <div className="row wrap gap-14">
-                  {field('ps', 'Software', pick('ps', f.software, (x) => this.set({ software: x, version: newest(ch?.software.find((p) => p.id === x))?.id || '' }), profs(ch?.software)))}
-                  {field('pv', 'Its version', pick('pv', f.version, (x) => this.set({ version: x }), (sw?.versions || []).map((x) => ({ id: x.id, name: `${x.name}${x.deprecated ? ' · deprecated' : x.published ? ' · published' : ''}` }))), 'The newest published one is proposed')}
+                  {field(
+                    'ps',
+                    'Software',
+                    pick('ps', f.software, (x) => this.set({ software: x, version: newest(ch?.software.find((p) => p.id === x))?.id || '' }), profs(ch?.software)),
+                  )}
+                  {field(
+                    'pv',
+                    'Its version',
+                    pick(
+                      'pv',
+                      f.version,
+                      (x) => this.set({ version: x }),
+                      (sw?.versions || []).map((x) => ({ id: x.id, name: `${x.name}${x.deprecated ? ' · deprecated' : x.published ? ' · published' : ''}` })),
+                    ),
+                    'The newest published one is proposed',
+                  )}
                 </div>
                 <div className="row wrap gap-14">
-                  {field('pc', 'Compute', pick('pc', f.compute, (x) => this.set({ compute: x }), profs(ch?.compute)), 'Another size: a compute profile added in NDB')}
-                  {field('pn', 'Network', pick('pn', f.network, (x) => this.set({ network: x }), profs(ch?.network)), 'It gives the addresses')}
-                  {field('pp', 'Database parameters', pick('pp', f.params, (x) => this.set({ params: x }), profs(ch?.params)))}
+                  {field(
+                    'pc',
+                    'Compute',
+                    pick('pc', f.compute, (x) => this.set({ compute: x }), profs(ch?.compute)),
+                    'Another size: a compute profile added in NDB',
+                  )}
+                  {field(
+                    'pn',
+                    'Network',
+                    pick('pn', f.network, (x) => this.set({ network: x }), profs(ch?.network)),
+                    'It gives the addresses',
+                  )}
+                  {field(
+                    'pp',
+                    'Database parameters',
+                    pick('pp', f.params, (x) => this.set({ params: x }), profs(ch?.params)),
+                  )}
                 </div>
               </section>
               <section className="card">
                 <h2 className="h2">Backups</h2>
                 <div className="row wrap gap-14">
-                  {field('bs', 'Service level', pick('bs', f.sla, (x) => this.set({ sla: x }), ch?.slas || []))}
+                  {field(
+                    'bs',
+                    'Service level',
+                    pick('bs', f.sla, (x) => this.set({ sla: x }), ch?.slas || []),
+                  )}
                   {field('bt', 'Snapshot at', <input id="bt" type="time" value={f.snapshot} onChange={(e) => this.set({ snapshot: e.target.value })} className="field" />)}
-                  {field('bm', 'Time machine', <input id="bm" type="text" value={`${name}_TM`} readOnly className="field" style={{ background: 'var(--soft)', borderStyle: 'dashed' }} />, 'Named by NDB')}
+                  {field(
+                    'bm',
+                    'Time machine',
+                    <input id="bm" type="text" value={`${name}_TM`} readOnly className="field" style={{ background: 'var(--soft)', borderStyle: 'dashed' }} />,
+                    'Named by NDB',
+                  )}
                 </div>
               </section>
               <section className="card">
@@ -442,34 +581,82 @@ export class NewDatabase extends Base<St> {
                   <b>Passwords:</b> made by IT Factory, saved before they are sent, in the My secrets of the owner and in the vault for admins.
                 </p>
                 <div className="row wrap gap-14">
-                  {field('ak', 'SSH key', pick('ak', f.sshKey, (x) => this.set({ sshKey: x }), [{ id: '', name: 'Make a new one (kept in My secrets)' }, ...(info?.keys || []).map((k) => ({ id: k.id, name: `${k.name} · from My secrets` }))]))}
-                  {boss ? field('af', 'For', text('af', f.for, (x) => this.set({ for: x, own: x.trim() === info?.me && f.own })), 'Another person: NDB shares it with them') : null}
-                  {field('ag', 'Shared with an AD group', f.group ? (
-                    <div className="row middle gap-8" style={{ minHeight: 44, padding: '0 6px 0 14px', border: '1px solid var(--rule)', borderRadius: 12 }}>
-                      <b className="grow">{f.group}</b>
-                      <span className="muted fs-14">{lv[1]}</span>
-                      <button type="button" className="btn" aria-label={`Not shared with ${f.group}`} style={{ minHeight: 36, padding: '0 10px' }} onClick={() => (this.set({ group: '' }), this.setState({ gq: '', gl: null }))}>
-                        ×
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="col gap-6">
-                      <input id="ag" type="text" autoComplete="off" value={this.state.gq} placeholder={boss ? 'Type a part of its name' : 'One of your groups'} className="field"
-                        onFocus={() => this.state.gl === null && this.find(this.state.gq)} onChange={(e) => this.find(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && this.setState({ gl: null })} />
-                      {this.state.gl ? (
-                        <div role="listbox" aria-label="AD groups" className="col" style={{ border: '1px solid var(--rule)', borderRadius: 12, overflow: 'hidden' }}>
-                          {this.state.gl.slice(0, 8).map((g) => (
-                            <button key={g.n} type="button" role="option" aria-selected={false} onClick={() => (this.set({ group: g.n }), this.setState({ gq: g.n, gl: null }))}
-                              style={{ textAlign: 'left', minHeight: 44, padding: '6px 14px', border: 0, borderTop: '1px solid var(--rule)', background: '#ffffff', color: 'var(--ink)' }}>
-                              {g.n}
-                              {g.ou ? <small className="muted" style={{ marginLeft: 8 }}>{g.ou}</small> : null}
-                            </button>
-                          ))}
-                          {!this.state.gl.length ? <p className="muted m-0" style={{ padding: '10px 14px', fontSize: 13 }}>{this.state.gwhy || (boss ? 'No group of AD holds these letters' : 'None of your AD groups holds these letters')}</p> : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  ), boss ? 'Any group of Active Directory, found in NDB by its name' : 'One of the AD groups you are in, found in NDB by its name')}
+                  {field(
+                    'ak',
+                    'SSH key',
+                    pick('ak', f.sshKey, (x) => this.set({ sshKey: x }), [
+                      { id: '', name: 'Make a new one (kept in My secrets)' },
+                      ...(info?.keys || []).map((k) => ({ id: k.id, name: `${k.name} · from My secrets` })),
+                    ]),
+                  )}
+                  {boss
+                    ? field(
+                        'af',
+                        'For',
+                        text('af', f.for, (x) => this.set({ for: x, own: x.trim() === info?.me && f.own })),
+                        'Another person: NDB shares it with them',
+                      )
+                    : null}
+                  {field(
+                    'ag',
+                    'Shared with an AD group',
+                    f.group ? (
+                      <div className="row middle gap-8" style={{ minHeight: 44, padding: '0 6px 0 14px', border: '1px solid var(--line)', borderRadius: 12 }}>
+                        <b className="grow">{f.group}</b>
+                        <span className="muted fs-14">{lv[1]}</span>
+                        <button
+                          type="button"
+                          className="btn"
+                          aria-label={`Not shared with ${f.group}`}
+                          style={{ minHeight: 36, padding: '0 10px' }}
+                          onClick={() => (this.set({ group: '' }), this.setState({ gq: '', gl: null }))}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="col gap-6">
+                        <input
+                          id="ag"
+                          type="text"
+                          autoComplete="off"
+                          value={this.state.gq}
+                          placeholder={boss ? 'Type a part of its name' : 'One of your groups'}
+                          className="field"
+                          onFocus={() => this.state.gl === null && this.find(this.state.gq)}
+                          onChange={(e) => this.find(e.target.value)}
+                          onKeyDown={(e) => e.key === 'Escape' && this.setState({ gl: null })}
+                        />
+                        {this.state.gl ? (
+                          <div role="listbox" aria-label="AD groups" className="col" style={{ border: '1px solid var(--line)', borderRadius: 12, overflow: 'hidden' }}>
+                            {this.state.gl.slice(0, 8).map((g) => (
+                              <button
+                                key={g.n}
+                                type="button"
+                                role="option"
+                                aria-selected={false}
+                                onClick={() => (this.set({ group: g.n }), this.setState({ gq: g.n, gl: null }))}
+                                style={{ textAlign: 'left', minHeight: 44, padding: '6px 14px', border: 0, borderTop: '1px solid var(--line)', background: '#ffffff', color: 'var(--ink)' }}
+                              >
+                                {g.n}
+                                {g.ou ? (
+                                  <small className="muted" style={{ marginLeft: 8 }}>
+                                    {g.ou}
+                                  </small>
+                                ) : null}
+                              </button>
+                            ))}
+                            {!this.state.gl.length ? (
+                              <p className="muted m-0" style={{ padding: '10px 14px', fontSize: 13 }}>
+                                {this.state.gwhy || (boss ? 'No group of AD holds these letters' : 'None of your AD groups holds these letters')}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    ),
+                    boss ? 'Any group of Active Directory, found in NDB by its name' : 'One of the AD groups you are in, found in NDB by its name',
+                  )}
                 </div>
                 {boss && f.for.trim() === info?.me ? (
                   <label htmlFor="ao" className="row middle gap-12" style={{ minHeight: 44 }}>
@@ -481,17 +668,65 @@ export class NewDatabase extends Base<St> {
               <details className="card" style={{ background: 'var(--soft)', gap: 12 }}>
                 <summary className="w-600">More settings</summary>
                 <div className="row wrap gap-14">
-                  {field('mp', 'Port', text('mp', f.more.port, (x) => this.more({ port: x })), undefined, '0 1 120px')}
-                  {field('mu', 'Database user', text('mu', f.more.user, (x) => this.more({ user: x })), undefined, '0 1 180px')}
-                  {field('ml', 'Locale (collate)', text('ml', f.more.collate, (x) => this.more({ collate: x }), 'NDB default'), undefined, '0 1 180px')}
-                  {field('mt', 'Locale (ctype)', text('mt', f.more.ctype, (x) => this.more({ ctype: x }), 'the same'), undefined, '0 1 180px')}
+                  {field(
+                    'mp',
+                    'Port',
+                    text('mp', f.more.port, (x) => this.more({ port: x })),
+                    undefined,
+                    '0 1 120px',
+                  )}
+                  {field(
+                    'mu',
+                    'Database user',
+                    text('mu', f.more.user, (x) => this.more({ user: x })),
+                    undefined,
+                    '0 1 180px',
+                  )}
+                  {field(
+                    'ml',
+                    'Locale (collate)',
+                    text('ml', f.more.collate, (x) => this.more({ collate: x }), 'NDB default'),
+                    undefined,
+                    '0 1 180px',
+                  )}
+                  {field(
+                    'mt',
+                    'Locale (ctype)',
+                    text('mt', f.more.ctype, (x) => this.more({ ctype: x }), 'the same'),
+                    undefined,
+                    '0 1 180px',
+                  )}
                 </div>
                 {f.ha ? (
                   <div className="row wrap gap-14">
-                    {field('mw', 'HAProxy write port', text('mw', f.more.writePort, (x) => this.more({ writePort: x })), undefined, '0 1 150px')}
-                    {field('mr', 'HAProxy read port', text('mr', f.more.readPort, (x) => this.more({ readPort: x })), undefined, '0 1 150px')}
-                    {field('ma', 'Patroni', text('ma', f.more.patroni, (x) => this.more({ patroni: x })), undefined, '0 1 150px')}
-                    {field('mk', 'Logs (WAL) kept', text('mk', f.more.walDays, (x) => this.more({ walDays: x })), 'days', '0 1 120px')}
+                    {field(
+                      'mw',
+                      'HAProxy write port',
+                      text('mw', f.more.writePort, (x) => this.more({ writePort: x })),
+                      undefined,
+                      '0 1 150px',
+                    )}
+                    {field(
+                      'mr',
+                      'HAProxy read port',
+                      text('mr', f.more.readPort, (x) => this.more({ readPort: x })),
+                      undefined,
+                      '0 1 150px',
+                    )}
+                    {field(
+                      'ma',
+                      'Patroni',
+                      text('ma', f.more.patroni, (x) => this.more({ patroni: x })),
+                      undefined,
+                      '0 1 150px',
+                    )}
+                    {field(
+                      'mk',
+                      'Logs (WAL) kept',
+                      text('mk', f.more.walDays, (x) => this.more({ walDays: x })),
+                      'days',
+                      '0 1 120px',
+                    )}
                     <label htmlFor="my" className="row middle gap-12" style={{ minHeight: 44, alignSelf: 'flex-end' }}>
                       <input id="my" type="checkbox" className="check" checked={f.more.sync} onChange={(e) => this.more({ sync: e.target.checked })} />
                       Synchronous
@@ -499,7 +734,8 @@ export class NewDatabase extends Base<St> {
                   </div>
                 ) : null}
                 <p className="muted mono m-0" style={{ fontSize: 13 }}>
-                  logs every 30 min, weekly, monthly and quarterly snapshots · TDE, huge pages, peer auth{f.ha ? ', failover automatic, backups from the primary only' : ', VMs spread over hosts'}: as NDB proposes
+                  logs every 30 min, weekly, monthly and quarterly snapshots · TDE, huge pages, peer auth{f.ha ? ', failover automatic, backups from the primary only' : ', VMs spread over hosts'}: as
+                  NDB proposes
                 </p>
               </details>
             </div>
@@ -521,11 +757,19 @@ export class NewDatabase extends Base<St> {
                   <li>
                     Tags <b>Owner</b> and <b>Environment: {f.tag}</b>
                   </li>
-                  {f.group ? <li>Shared with the AD group {f.group}: {lv[1]}</li> : null}
+                  {f.group ? (
+                    <li>
+                      Shared with the AD group {f.group}: {lv[1]}
+                    </li>
+                  ) : null}
                   <li>Its progress in Running tasks</li>
                 </ol>
               )}
-              {f.ha ? <p className="muted m-0" style={{ fontSize: 13 }}>5 VMs: 3 for the database, 2 for HAProxy.</p> : null}
+              {f.ha ? (
+                <p className="muted m-0" style={{ fontSize: 13 }}>
+                  5 VMs: 3 for the database, 2 for HAProxy.
+                </p>
+              ) : null}
               {plan?.problems.length ? (
                 <div role="alert" style={ALERT}>
                   {plan.problems.map((p) => (
@@ -536,7 +780,7 @@ export class NewDatabase extends Base<St> {
                 </div>
               ) : null}
               {open ? (
-                <div className="col gap-12" style={{ padding: 14, borderRadius: 12, background: '#ffffff', border: '1px solid var(--rule)' }}>
+                <div className="col gap-12" style={{ padding: 14, borderRadius: 12, background: '#ffffff', border: '1px solid var(--line)' }}>
                   <p className="m-0 fs-14">Your NDB login: NDB records you as the owner. It is used for this database only and never kept.</p>
                   <label htmlFor="ln" className="w-500">
                     NDB user name

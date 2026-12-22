@@ -19,12 +19,14 @@ export const MENU_PAGES: Record<string, string[]> = {
   files: ['FileServers'],
   ai: ['AiServices'],
   apps: ['BizApps'],
+  library: ['Library', 'LibraryBuild'], // 2.6g
 };
 export const MENU_ADMIN: Record<string, string[]> = {
   map: ['Places'],
   network: ['NetAdmin', 'SubnetEdit', 'SubnetImport', 'FreeSubnets', 'Dns', 'Vpcs'],
   booking: ['ClusterDeploy'],
   clouds: ['Clouds'],
+  library: ['LibraryAdmin'], // 2.6g
 };
 
 export function menuOf(page: string): string {

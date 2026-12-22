@@ -1,6 +1,7 @@
 // What the server answers and takes, route by route ({} is an id). Written by frontend/tools/answers.py: the answers from what the tests and the
 // demo get, what a route takes from its Pydantic model. A key that some answers do not have has a question mark.
 
+import type { Lib, LibBuildOne, LibCheck, LibForm, LibKit, LibRules } from './library';
 export interface Account {
   id: string;
   name: string;
@@ -5973,6 +5974,31 @@ export interface VpcsPrismRow {
 }
 
 export interface Answers {
+  // 2.6g: the Software library
+  'GET /api/library': Lib;
+  'POST /api/library/guess': { product: string; version: string; kind: string; platform: string; patch: string };
+  'POST /api/library/files': { id: string; have: number[]; part: number; parts: number };
+  'POST /api/library/files/{}/parts/{}': { ok: boolean; have: number };
+  'POST /api/library/files/{}/done': { ok: boolean; task: string };
+  'POST /api/library/files/{}/link': { url: string; until: string; curl: string; cloudinit: string };
+  'POST /api/library/files/{}/retire': { ok: boolean };
+  'POST /api/library/files/{}/delete': { ok: boolean; asked?: boolean; deleted?: boolean };
+  'POST /api/library/files/{}/prism': { ok: boolean; task: string };
+  'POST /api/library/address': { what: string; url: string; sums: string; proxy: string };
+  'POST /api/library/fetch': { ok: boolean; task: string };
+  'GET /api/library/prisms': { prisms: { id: string; name: string }[] };
+  'GET /api/library/prisms/{}': { clusters: { id: string; name: string }[]; images: { id: string; name: string; iso: boolean; size: number; sha: string }[] };
+  'POST /api/library/copy': { ok: boolean; task: string };
+  'GET /api/library/sets/{}/{}': LibKit;
+  'POST /api/library/hostkey': { type: string; fp: string };
+  'POST /api/library/check': LibCheck;
+  'POST /api/library/builds': { ok: boolean; id: string };
+  'GET /api/library/builds/{}': LibBuildOne;
+  'POST /api/library/builds/{}/{}': { ok: boolean };
+  'GET /api/library/builds/{}/files/{}': { blob: Blob; name: string };
+  'GET /api/admin/library': LibRules;
+  'PUT /api/admin/library': { ok: boolean };
+  'GET /api/admin/library/groups': { groups: { n: string; ou: string }[]; all: boolean; why?: string };
   'GET /api/state': State;
   'POST /api/accounts': AccountsDone;
   'DELETE /api/accounts/{}': AccountsGone;
@@ -7507,6 +7533,20 @@ export interface ToDemandsWhenIn {
 }
 
 export interface Takes {
+  // 2.6g: the forms of the library are checked field by field on the server
+  'POST /api/library/guess': LibForm;
+  'POST /api/library/files': LibForm;
+  'POST /api/library/files/{}/link': LibForm;
+  'POST /api/library/files/{}/retire': LibForm;
+  'POST /api/library/files/{}/delete': LibForm;
+  'POST /api/library/files/{}/prism': LibForm;
+  'POST /api/library/address': LibForm;
+  'POST /api/library/fetch': LibForm;
+  'POST /api/library/copy': LibForm;
+  'POST /api/library/hostkey': LibForm;
+  'POST /api/library/check': LibForm;
+  'POST /api/library/builds': LibForm;
+  'PUT /api/admin/library': { hours: number; keep: number; warn: number; proxy: string; products: Record<string, { groups: string[]; note: string }> };
   'PUT /api/menus': { lines: Record<string, Record<string, string>> };
   'POST /api/menus/ask': { menu: string; why?: string };
   'POST /api/menus/asks/{}/answer': { said?: string };

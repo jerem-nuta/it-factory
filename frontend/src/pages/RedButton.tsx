@@ -75,7 +75,7 @@ export class RedButton extends Base<RedState> {
 
 // ---------- what the page shows
 type Vals = Shown<ReturnType<RedButton['vals']>>;
-const box = { padding: '20px', border: '1px solid var(--rule)', borderRadius: '16px', flex: '1 1 380px' };
+const box = { padding: '20px', border: '1px solid var(--line)', borderRadius: '16px', flex: '1 1 380px' };
 function View(v: Vals) {
   return (
     <Shell area="user" page="RedButton" v={v as unknown as ShellVals}>

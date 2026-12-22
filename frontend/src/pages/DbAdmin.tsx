@@ -44,7 +44,7 @@ const LOOK: Record<string, { background: string; color: string }> = {
   FULL: { background: '#dcf3e3', color: '#14532d' },
 };
 const TH = { textAlign: 'left', padding: '8px 10px', fontSize: 13, fontWeight: 500 } as const;
-const TD = { padding: '10px', borderTop: '1px solid var(--rule)', verticalAlign: 'middle' } as const;
+const TD = { padding: '10px', borderTop: '1px solid var(--line)', verticalAlign: 'middle' } as const;
 const WHY = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const num = (x: string) => Math.max(0, Math.floor(Number(x) || 0));
 
@@ -77,14 +77,20 @@ export class DbAdmin extends Base<St> {
     const tags = view?.tags || ['Lab', 'Staging', 'Production'];
     const level = (tag: string, i: 0 | 1) =>
       r ? (
-        <select aria-label={`${tag}: ${i ? 'the AD group' : 'the owner'}`} value={r.share[tag]?.[i] || 'VIEW'} className="field w-600"
+        <select
+          aria-label={`${tag}: ${i ? 'the AD group' : 'the owner'}`}
+          value={r.share[tag]?.[i] || 'VIEW'}
+          className="field w-600"
           style={{ ...LOOK[r.share[tag]?.[i] || 'VIEW'], minHeight: 38, width: 'auto', paddingRight: 34 }}
           onChange={(e) => {
             const lv: [string, string] = [...(r.share[tag] || ['VIEW', 'VIEW'])] as [string, string];
             lv[i] = e.target.value;
             this.put({ share: { ...r.share, [tag]: lv } });
-          }}>
-          {(view?.levels || ['VIEW', 'MANAGE', 'FULL']).map((l) => <option key={l}>{l}</option>)}
+          }}
+        >
+          {(view?.levels || ['VIEW', 'MANAGE', 'FULL']).map((l) => (
+            <option key={l}>{l}</option>
+          ))}
         </select>
       ) : null;
     const days = (id: string, value: number, on: (n: number) => void, label: string) => (
@@ -107,10 +113,20 @@ export class DbAdmin extends Base<St> {
               {err}
             </p>
           ) : null}
-          <div role="tablist" aria-label="Databases" style={{ display: 'inline-flex', alignSelf: 'flex-start', flexWrap: 'wrap', gap: 2, padding: 3, borderRadius: 12, background: 'var(--soft)', border: '1px solid var(--rule)' }}>
+          <div
+            role="tablist"
+            aria-label="Databases"
+            style={{ display: 'inline-flex', alignSelf: 'flex-start', flexWrap: 'wrap', gap: 2, padding: 3, borderRadius: 12, background: 'var(--soft)', border: '1px solid var(--line)' }}
+          >
             {TABS.map((t, i) => (
-              <button key={t} type="button" role="tab" aria-selected={tab === i} onClick={() => this.setState({ tab: i })}
-                style={{ minHeight: 40, padding: '0 14px', border: 0, borderRadius: 9, background: tab === i ? '#ffffff' : 'transparent', fontWeight: tab === i ? 650 : 500, color: 'var(--ink)' }}>
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={tab === i}
+                onClick={() => this.setState({ tab: i })}
+                style={{ minHeight: 40, padding: '0 14px', border: 0, borderRadius: 9, background: tab === i ? '#ffffff' : 'transparent', fontWeight: tab === i ? 650 : 500, color: 'var(--ink)' }}
+              >
                 {t}
               </button>
             ))}
@@ -122,10 +138,18 @@ export class DbAdmin extends Base<St> {
                 <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 640 }}>
                   <thead>
                     <tr className="muted">
-                      <th scope="col" style={TH}>Engine</th>
-                      <th scope="col" style={TH}>High availability</th>
-                      <th scope="col" style={TH}>Port</th>
-                      <th scope="col" style={TH}>Offered</th>
+                      <th scope="col" style={TH}>
+                        Engine
+                      </th>
+                      <th scope="col" style={TH}>
+                        High availability
+                      </th>
+                      <th scope="col" style={TH}>
+                        Port
+                      </th>
+                      <th scope="col" style={TH}>
+                        Offered
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -135,11 +159,21 @@ export class DbAdmin extends Base<St> {
                           <b>{e.name}</b>
                           <small className="block muted">{e.ready ? 'ready' : 'waiting for the requests of its NDB forms'}</small>
                         </td>
-                        <td className="fs-14" style={TD}>{e.ha || '—'}</td>
-                        <td className="mono fs-14" style={TD}>{e.port}</td>
+                        <td className="fs-14" style={TD}>
+                          {e.ha || '—'}
+                        </td>
+                        <td className="mono fs-14" style={TD}>
+                          {e.port}
+                        </td>
                         <td style={TD}>
                           <label className="row middle gap-8" style={{ minHeight: 40 }}>
-                            <input type="checkbox" className="check" disabled={!e.ready} checked={!!r.engines[e.id] && e.ready} onChange={(x) => this.put({ engines: { ...r.engines, [e.id]: x.target.checked } })} />
+                            <input
+                              type="checkbox"
+                              className="check"
+                              disabled={!e.ready}
+                              checked={!!r.engines[e.id] && e.ready}
+                              onChange={(x) => this.put({ engines: { ...r.engines, [e.id]: x.target.checked } })}
+                            />
                             {e.ready ? (r.engines[e.id] ? 'Yes' : 'No') : 'Later'}
                           </label>
                         </td>
@@ -164,9 +198,15 @@ export class DbAdmin extends Base<St> {
                   <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 640 }}>
                     <thead>
                       <tr className="muted">
-                        <th scope="col" style={TH}>NDB</th>
-                        <th scope="col" style={TH}>Reads with</th>
-                        <th scope="col" style={TH}>Runs the operations</th>
+                        <th scope="col" style={TH}>
+                          NDB
+                        </th>
+                        <th scope="col" style={TH}>
+                          Reads with
+                        </th>
+                        <th scope="col" style={TH}>
+                          Runs the operations
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -205,9 +245,15 @@ export class DbAdmin extends Base<St> {
                   <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                     <thead>
                       <tr className="muted">
-                        <th scope="col" style={TH}>Tag</th>
-                        <th scope="col" style={TH}>The owner</th>
-                        <th scope="col" style={TH}>The AD group</th>
+                        <th scope="col" style={TH}>
+                          Tag
+                        </th>
+                        <th scope="col" style={TH}>
+                          The owner
+                        </th>
+                        <th scope="col" style={TH}>
+                          The AD group
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -229,9 +275,15 @@ export class DbAdmin extends Base<St> {
                   <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                     <thead>
                       <tr className="muted">
-                        <th scope="col" style={TH}>Tag</th>
-                        <th scope="col" style={TH}>Kept</th>
-                        <th scope="col" style={TH}>Longer, at most</th>
+                        <th scope="col" style={TH}>
+                          Tag
+                        </th>
+                        <th scope="col" style={TH}>
+                          Kept
+                        </th>
+                        <th scope="col" style={TH}>
+                          Longer, at most
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -257,8 +309,12 @@ export class DbAdmin extends Base<St> {
               <table style={{ width: '100%', borderCollapse: 'collapse', maxWidth: 560 }}>
                 <thead>
                   <tr className="muted">
-                    <th scope="col" style={TH}>Tag</th>
-                    <th scope="col" style={TH}>Largest database</th>
+                    <th scope="col" style={TH}>
+                      Tag
+                    </th>
+                    <th scope="col" style={TH}>
+                      Largest database
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -267,8 +323,16 @@ export class DbAdmin extends Base<St> {
                       <td style={TD}>{tag}</td>
                       <td style={TD}>
                         <span className="row middle gap-8">
-                          <input aria-label={`${tag}: largest database, GB`} type="number" min={0} max={65536} value={r.maxSize[tag] ?? 0} className="field" style={{ width: 120 }}
-                            onChange={(e) => this.put({ maxSize: { ...r.maxSize, [tag]: num(e.target.value) } })} />
+                          <input
+                            aria-label={`${tag}: largest database, GB`}
+                            type="number"
+                            min={0}
+                            max={65536}
+                            value={r.maxSize[tag] ?? 0}
+                            className="field"
+                            style={{ width: 120 }}
+                            onChange={(e) => this.put({ maxSize: { ...r.maxSize, [tag]: num(e.target.value) } })}
+                          />
                           <span className="muted fs-14">GB{(r.maxSize[tag] ?? 0) === 0 ? ' · no limit' : ''}</span>
                         </span>
                       </td>
@@ -290,7 +354,7 @@ export class DbAdmin extends Base<St> {
               </p>
             </section>
           ) : null}
-          <div className="row wrap middle gap-12" style={{ padding: '16px 20px', border: '1px solid var(--rule)', borderRadius: '16px', background: 'var(--soft)' }}>
+          <div className="row wrap middle gap-12" style={{ padding: '16px 20px', border: '1px solid var(--line)', borderRadius: '16px', background: 'var(--soft)' }}>
             <p className="m-0 grow" style={{ flex: '1 1 380px' }}>
               Saved for every NDB. Activity: <i>Databases changed</i>.
             </p>

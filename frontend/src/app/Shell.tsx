@@ -84,6 +84,7 @@ const ADMIN: (Entry | Group)[] = [
     entries: [
       ['CompAdmin', 'Components'],
       ['DbAdmin', 'Databases'], // 2.6e
+      ['LibraryAdmin', 'Software library'], // 2.6g
       ['Types', 'Component types'],
       ['Categories', 'Categories'],
       ['Places', 'Places and links'],
@@ -193,6 +194,7 @@ export const APPS: [page: string, label: string][] = [
   ['FileServers', 'Files'],
   ['AiServices', 'AI'],
   ['BizApps', 'Business applications'],
+  ['Library', 'Software library'], // 2.6g
 ];
 export const myApps = () => APPS.filter(([p]) => seesPage(p));
 const userMenu = (v: ShellVals): (Entry | Group)[] => [

@@ -63,7 +63,7 @@ function View(v: Vals) {
             {v.asked ? (
               <p className="m-0 w-600">You asked for it on {v.askedAt}. An admin answers in Menus and groups.</p>
             ) : (
-              <div className="col gap-10" style={{ padding: '18px 20px', border: '1px solid var(--rule)', borderRadius: '16px' }}>
+              <div className="col gap-10" style={{ padding: '18px 20px', border: '1px solid var(--line)', borderRadius: '16px' }}>
                 {v.answered ? <p className="m-0">Your last ask was answered: {v.said}</p> : null}
                 <label htmlFor="hidden-why" className="w-600">
                   Ask for {v.label}

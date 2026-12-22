@@ -111,9 +111,9 @@ def disk() -> dict:
     """The room of the disk of the library, and what is wrong with the folder, if anything."""
     f = folder()
     if not f.is_dir():
-        return {"ok": False, "why": f"The folder {f} is not there yet: update docker-compose.yml with this version (Maintenance, Updates).", "total": 0, "free": 0, "used": 0}
+        return {"ok": False, "why": f"The folder {f} is not there: docker-compose.yml of this version gives it (Kubernetes: library.size in the values of Helm).", "total": 0, "free": 0, "used": 0}
     if not os.access(f, os.W_OK):
-        return {"ok": False, "why": f"IT Factory cannot write in {f}: on the server, sudo chown 10001:10001 on the folder of LIBRARY_DIR.", "total": 0, "free": 0, "used": 0}
+        return {"ok": False, "why": f"IT Factory cannot write in {f}: on the server, sudo chown 10001:10001 on the folder of LIBRARY_DIR (Kubernetes: library.size in the values of Helm).", "total": 0, "free": 0, "used": 0}
     d = shutil.disk_usage(f)
     return {"ok": True, "why": "", "total": d.total, "free": d.free, "used": d.used}
 
@@ -373,6 +373,28 @@ def tidy(s) -> int:
         s.delete(k)
         n += 1
     return n
+
+
+_told: dict[str, float] = {}
+
+
+def tick() -> None:
+    """Each minute, of which one an hour works: what was left is removed, and a disk that fills up is said once a day (Activity and syslog)."""
+    import time
+    t = time.monotonic()
+    if t - _told.get("tidy", -9e9) < 3600:
+        return
+    _told["tidy"] = t
+    d = disk()
+    with db.session() as s:
+        tidy(s)
+        most = int(rules(s)["warn"])
+        if d["ok"] and d["total"] and s.scalars(select(LibraryFile.id).limit(1)).first():
+            full = round(100 * (1 - d["free"] / d["total"]))
+            if full >= most and t - _told.get("full", -9e9) > 86000:
+                _told["full"] = t
+                record(s, "IT Factory", "", "Library disk filling up", tasks.me(), f"{full} % used, {d['free'] / 1e9:.0f} GB free: the limit set is {most} %")
+        s.commit()
 
 
 def save(c: Ctx, r: dict) -> None:

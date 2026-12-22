@@ -105,11 +105,15 @@ function One({ m, boss, me, admin, onDone }: { m: Made; boss: boolean; me: strin
   };
   const ask = !boss;
   return (
-    <div className="row wrap middle gap-12" style={{ padding: '12px 14px', border: `1px solid ${red ? '#9b1219' : late ? '#b26a00' : 'var(--rule)'}`, borderRadius: 14 }}>
+    <div className="row wrap middle gap-12" style={{ padding: '12px 14px', border: `1px solid ${red ? '#9b1219' : late ? '#b26a00' : 'var(--line)'}`, borderRadius: 14 }}>
       <b>{m.name}</b>
       <span className="muted fs-14">
         {m.tag} · {m.ha ? 'high availability' : 'single VM'} · {m.size ? `${m.size} GB · ` : ''}owner {m.owner}
-        {Object.keys(m.shared || {}).length ? ` · shared: ${Object.entries(m.shared).map(([w, l]) => `${w} ${l}`).join(', ')}` : ''}
+        {Object.keys(m.shared || {}).length
+          ? ` · shared: ${Object.entries(m.shared)
+              .map(([w, l]) => `${w} ${l}`)
+              .join(', ')}`
+          : ''}
       </span>
       <span className="w-600 fs-14" style={{ marginLeft: 'auto', color: colour }}>
         {word}
@@ -119,7 +123,11 @@ function One({ m, boss, me, admin, onDone }: { m: Made; boss: boolean; me: strin
           Its backups are kept until {m.until}: {m.left === 0 ? 'deleted today' : `${m.left} day${m.left === 1 ? '' : 's'} left`}. Then IT Factory deletes them in NDB.
         </p>
       ) : null}
-      {m.why ? <small className="block muted" style={{ flex: '1 1 100%' }}>{m.why}</small> : null}
+      {m.why ? (
+        <small className="block muted" style={{ flex: '1 1 100%' }}>
+          {m.why}
+        </small>
+      ) : null}
       {m.mine && (m.state === 'made' || m.state === 'backups kept') ? (
         <div className="row wrap gap-8" style={{ flex: '1 1 100%' }}>
           {m.state === 'made' ? (
@@ -169,8 +177,12 @@ function One({ m, boss, me, admin, onDone }: { m: Made; boss: boolean; me: strin
           ) : null}
           {ask ? <Login id={`${m.id}-s`} login={login} setLogin={setLogin} pw={pw} setPw={setPw} /> : null}
           <div>
-            <button type="button" className="btn main" disabled={busy || !(Number(add) >= 1) || (ask && !pw)}
-              onClick={() => void go(() => call('POST', `/api/databases/${m.id}/storage`, { add: Number(add), pre, post, login, password: pw }))}>
+            <button
+              type="button"
+              className="btn main"
+              disabled={busy || !(Number(add) >= 1) || (ask && !pw)}
+              onClick={() => void go(() => call('POST', `/api/databases/${m.id}/storage`, { add: Number(add), pre, post, login, password: pw }))}
+            >
               Add {Number(add) || 0} GB
             </button>
           </div>
@@ -204,8 +216,13 @@ function One({ m, boss, me, admin, onDone }: { m: Made; boss: boolean; me: strin
               ))}
               {plan.login ? <Login id={`${m.id}-d`} login={login} setLogin={setLogin} pw={pw} setPw={setPw} /> : null}
               <div>
-                <button type="button" className="btn main" style={{ background: '#9b1219', borderColor: '#9b1219' }} disabled={busy || !!plan.problems.length || (plan.login && !pw)}
-                  onClick={() => void go(() => call('POST', `/api/databases/${m.id}/delete`, { login, password: pw }))}>
+                <button
+                  type="button"
+                  className="btn main"
+                  style={{ background: '#9b1219', borderColor: '#9b1219' }}
+                  disabled={busy || !!plan.problems.length || (plan.login && !pw)}
+                  onClick={() => void go(() => call('POST', `/api/databases/${m.id}/delete`, { login, password: pw }))}
+                >
                   Delete {m.name}
                 </button>
               </div>
@@ -221,8 +238,15 @@ function One({ m, boss, me, admin, onDone }: { m: Made; boss: boolean; me: strin
             <label htmlFor={`${m.id}-k`} className="w-500">
               Keep its backups until
             </label>
-            <input id={`${m.id}-k`} type="date" value={until} min={plus(1)} max={m.deleted ? new Date(Date.parse(m.deleted) + 90 * 864e5).toISOString().slice(0, 10) : undefined}
-              onChange={(e) => setUntil(e.target.value)} className="field" />
+            <input
+              id={`${m.id}-k`}
+              type="date"
+              value={until}
+              min={plus(1)}
+              max={m.deleted ? new Date(Date.parse(m.deleted) + 90 * 864e5).toISOString().slice(0, 10) : undefined}
+              onChange={(e) => setUntil(e.target.value)}
+              className="field"
+            />
           </div>
           <button type="button" className="btn main" disabled={busy || !until} onClick={() => void go(() => call('POST', `/api/databases/${m.id}/keep`, { until }))}>
             Keep until {until}
@@ -238,8 +262,13 @@ function One({ m, boss, me, admin, onDone }: { m: Made; boss: boolean; me: strin
             Its backups are deleted in NDB now. <b>It cannot be undone</b>: no restore of {m.name} after that.
           </p>
           <div>
-            <button type="button" className="btn main" style={{ background: '#9b1219', borderColor: '#9b1219' }} disabled={busy}
-              onClick={() => void go(() => call('POST', `/api/databases/${m.id}/backups/delete`))}>
+            <button
+              type="button"
+              className="btn main"
+              style={{ background: '#9b1219', borderColor: '#9b1219' }}
+              disabled={busy}
+              onClick={() => void go(() => call('POST', `/api/databases/${m.id}/backups/delete`))}
+            >
               Delete its backups now
             </button>
           </div>
@@ -281,4 +310,3 @@ export function MadeDbs({ made, boss, me, admin, onDone }: { made: Made[]; boss:
     </div>
   );
 }
-

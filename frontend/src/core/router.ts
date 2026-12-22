@@ -33,6 +33,7 @@ export const RED = [
   'Groups',
   'Menus', // 2.6d
   'DbAdmin', // 2.6e
+  'LibraryAdmin', // 2.6g
   'CertAdmin',
   'EditAccount',
   'Activity',
@@ -46,6 +47,9 @@ export const TITLES: Record<string, string> = {
   Databases: 'Databases',
   NewDatabase: 'New database',
   DbAdmin: 'Databases, administration',
+  Library: 'Software library', // 2.6g
+  LibraryBuild: 'Build set',
+  LibraryAdmin: 'Software library, administration',
   Kubernetes: 'Kubernetes',
   ObjectStores: 'Object storage',
   FileServers: 'Files',

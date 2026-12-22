@@ -72,7 +72,7 @@ export class RedTeam extends Base<TeamState> {
 
 // ---------- what the page shows
 type Vals = Shown<ReturnType<RedTeam['vals']>>;
-const box = { padding: '20px', border: '1px solid var(--rule)', borderRadius: '16px', flex: '1 1 380px' };
+const box = { padding: '20px', border: '1px solid var(--line)', borderRadius: '16px', flex: '1 1 380px' };
 function View(v: Vals) {
   return (
     <Shell area="maint" page="RedTeam" banner v={v as unknown as ShellVals}>
@@ -138,7 +138,7 @@ function View(v: Vals) {
             </ul>
           </section>
         </div>
-        <div className="row wrap middle gap-12" style={{ padding: '16px 20px', border: '1px solid var(--rule)', borderRadius: '16px', background: 'var(--soft)' }}>
+        <div className="row wrap middle gap-12" style={{ padding: '16px 20px', border: '1px solid var(--line)', borderRadius: '16px', background: 'var(--soft)' }}>
           <p className="m-0 grow" style={{ flex: '1 1 300px' }}>
             {v.saved}
           </p>

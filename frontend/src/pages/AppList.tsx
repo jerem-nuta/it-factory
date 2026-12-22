@@ -24,6 +24,7 @@ const KIND: Record<string, [kind: string, title: string, lead: string]> = {
   ObjectStores: ['objects', 'Object storage', 'Nutanix Objects: the versions each Prism Central and cluster runs, and the object stores typed in Components.'],
   FileServers: ['files', 'Files', 'Nutanix Files: the versions each Prism Central and cluster runs, and the file servers typed in Components.'],
   AiServices: ['ai', 'AI', 'Nutanix Enterprise AI: the versions each Prism Central and cluster runs, and what is typed in Components.'],
+  Library: ['library', 'Software library', 'Vendor files, sources, ISOs and disk images, and what golden images are built from.'], // 2.6g, its own page
   BizApps: ['business', 'Business applications', 'The applications, from the category AppType and the Business view: open one for what it needs and its start order.'],
 };
 type St = { rows: Row[] | null; until: string; err: string; n: Record<string, number>; made: Made[]; boss: boolean };
@@ -47,7 +48,15 @@ export class AppList extends Base<St> {
         const got = this.props.page === 'Databases' ? ((await call('GET', '/api/databases/made')) as { rows: Made[]; boss: boolean }) : { rows: [], boss: false };
         this.setState({ rows: r.rows as Row[], until: r.until, err: '', made: got.rows, boss: got.boss });
       } else {
-        const got = await Promise.all(myApps().map(async ([p]) => [p, ((await call('GET', `/api/apps/${KIND[p][0]}`)).rows as Row[]).length] as const));
+        const got = await Promise.all(
+          myApps().map(
+            async ([p]) =>
+              [
+                p,
+                p === 'Library' ? (await call('GET', '/api/library')).files.filter((f) => f.state === 'kept').length : ((await call('GET', `/api/apps/${KIND[p][0]}`)).rows as Row[]).length,
+              ] as const,
+          ),
+        );
         this.setState({ n: Object.fromEntries(got), rows: [], err: '' });
       }
     } catch (e) {
@@ -107,7 +116,7 @@ function Rows({ rows, page, until }: { rows: Row[]; page: string; until: string 
     return <p className="muted">{until ? `Nothing read yet. The full reading comes in ${until}; until then, what LCM gives and what is typed in Components.` : 'Nothing here for you yet.'}</p>;
   const product = page === 'ObjectStores' || page === 'FileServers' || page === 'AiServices';
   return (
-    <div style={{ overflowX: 'auto', border: '1px solid var(--rule)', borderRadius: '16px' }}>
+    <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: '16px' }}>
       <table aria-label="List" style={{ width: '100%', borderCollapse: 'collapse', minWidth: '720px' }}>
         <thead>
           <tr>
@@ -120,7 +129,7 @@ function Rows({ rows, page, until }: { rows: Row[]; page: string; until: string 
         </thead>
         <tbody>
           {rows.map((r, i) => (
-            <tr key={r.id + i} style={{ borderTop: '1px solid var(--rule)' }}>
+            <tr key={r.id + i} style={{ borderTop: '1px solid var(--line)' }}>
               <td style={TD}>
                 <b>{product ? r.product : r.name}</b>
                 {page === 'Kubernetes' && r.nkp ? (

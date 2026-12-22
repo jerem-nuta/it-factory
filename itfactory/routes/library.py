@@ -12,11 +12,13 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import buildsets, buildvm, config, libfetch, libimages, library, menus
+from .. import buildsets, buildvm, config, directory, libfetch, libimages, library, menus
 from ..answer import APIRouter
 from ..core import Ctx, Stop, admin, signed_in
 from ..db import session
 from ..tables import LibraryBuild, LibraryFile
+from . import databases
+from .sign_in import open_directory
 
 router = APIRouter()
 
@@ -249,7 +251,7 @@ def kit(kit: str, system: str, c: Ctx = Depends(signed_in)):
     packs = [{"id": x.id, "name": x.name, "at": x.at.isoformat(), "size": x.size} for x in c.s.scalars(select(LibraryFile).where(LibraryFile.kind == "Source pack", LibraryFile.state == "kept").order_by(LibraryFile.at.desc()))
              if x.platform == buildsets.SYSTEMS[system]["label"] and x.name.startswith(f"sources-{kit}-{system}-") and not library.there(x)]
     return {"kit": kit, "system": system, "label": buildsets.SYSTEMS[system]["label"], "listed": buildsets.SAYS[(kit, system)][0], "says": buildsets.says(kit, system), "file": buildsets.file(kit, system), "script": text,
-            "steps": [x | {"cmd": buildsets.body(text, "do_" + x["k"])} for x in buildsets.steps(text)], "packs": packs, "proxy": library.rules(c.s)["proxy"] if menus.manages(c, "library") else ""}
+            "steps": [x | {"cmd": buildsets.body(text, "do_" + x["k"])} for x in buildsets.steps(text)], "packs": packs, "proxy": library.rules(c.s)["proxy"] if menus.manages(c, "library") else "", "manage": menus.manages(c, "library")}
 
 
 @router.post("/api/library/hostkey")
@@ -328,6 +330,20 @@ def set_rules(body: Rules, c: Ctx = Depends(admin)):
         clean[k] = {"groups": ["*"] if "*" in gs else gs, "note": str(v.get("note") or "").strip()[:300]}
     library.save(c, {"hours": body.hours, "keep": body.keep, "warn": body.warn, "proxy": body.proxy.strip(), "products": clean})
     return _ok(c)
+
+
+@router.get("/api/admin/library/groups")
+def groups(q: str = "", c: Ctx = Depends(admin)):
+    """The AD groups whose name holds q, while it is typed (20 names, never their members)."""
+    d = databases._ad(c)
+    if d is None:
+        return {"groups": [], "all": True, "why": "No Active Directory is set in Settings."}
+    opened = open_directory(c.s, d)
+    c.s.commit()
+    try:
+        return {"groups": directory.find_groups(opened, q.strip()[:100]), "all": True}
+    except directory.DirectoryProblem as e:
+        raise Stop(503, f"{d.name} cannot be read. {e}") from None
 
 
 # ---------- the links

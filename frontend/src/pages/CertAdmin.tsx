@@ -537,7 +537,19 @@ function View(v: Vals) {
               <label htmlFor="ta" className="w-500">
                 Server address
               </label>
-              <input id="ta" type="text" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" value={v.tAddr} onChange={v.onTAddr} onKeyDown={v.tKey} placeholder="pc-anna.emeagso2026.local:9440" autoComplete="off" className="field mono" />
+              <input
+                id="ta"
+                type="text"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                value={v.tAddr}
+                onChange={v.onTAddr}
+                onKeyDown={v.tKey}
+                placeholder="pc-anna.emeagso2026.local:9440"
+                autoComplete="off"
+                className="field mono"
+              />
             </div>
             <button type="button" onClick={v.tLook} disabled={v.tNoLook} className="btn dark" style={{ textDecoration: 'none' }}>
               {v.tLookLabel}
@@ -711,7 +723,8 @@ function NameFor({ res, again }: { res: CertificatesInspectDone; again: () => vo
               toast(res.host + ' is checked for ' + d.name);
               again();
             }
-          }}>
+          }}
+        >
           Use this name
         </button>
       </div>
@@ -736,7 +749,7 @@ function Named({ again }: { again: () => void }) {
         Called by their address, checked for a name
       </h3>
       {rows.map((r) => (
-        <div key={r.address} className="row wrap middle gap-12" style={{ padding: '8px 12px', border: '1px solid var(--rule)', borderRadius: 12 }}>
+        <div key={r.address} className="row wrap middle gap-12" style={{ padding: '8px 12px', border: '1px solid var(--line)', borderRadius: 12 }}>
           <span className="mono">{r.address}</span>
           <span className="muted fs-14">its certificate checked for</span>
           <span className="mono">{r.name}</span>
@@ -750,7 +763,8 @@ function Named({ again }: { again: () => void }) {
                 read();
                 again();
               }
-            }}>
+            }}
+          >
             Check it for its address again
           </button>
         </div>

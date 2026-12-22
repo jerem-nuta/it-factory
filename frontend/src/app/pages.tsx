@@ -14,6 +14,9 @@ const FILES = {
   Databases: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   NewDatabase: () => import('../pages/NewDatabase').then((m) => m.NewDatabase), // 2.6e
   DbAdmin: () => import('../pages/DbAdmin').then((m) => m.DbAdmin), // 2.6e
+  Library: () => import('../pages/Library').then((m) => m.Library), // 2.6g
+  LibraryBuild: () => import('../pages/LibraryBuild').then((m) => m.LibraryBuild), // 2.6g
+  LibraryAdmin: () => import('../pages/LibraryAdmin').then((m) => m.LibraryAdmin), // 2.6g
   Kubernetes: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   ObjectStores: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   FileServers: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
