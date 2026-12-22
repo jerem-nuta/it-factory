@@ -1,7 +1,8 @@
 import { cloneElement, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Shell, type ShellVals } from '../app/Shell';
 import { call } from '../core/api';
-import { ALERT, AMBER, BLUE, CODE, GREEN, LOOK, RED, SEG, SEGB, TABLE, TD, TH, day, size, who, why, type Lib, type LibFile, type LibProduct } from '../core/library';
+import { AppIcon } from '../core/appicon';
+import { ALERT, AMBER, BLUE, CODE, GREEN, LOOK, RED, SEG, SEGB, TABLE, TD, TH, day, size, who, why, type Lib, type LibFile, type LibProduct, type LibVersions } from '../core/library';
 import { Base } from '../core/page';
 import { me } from '../core/state';
 
@@ -68,7 +69,10 @@ export class Library extends Base<St> {
                 Software library
               </a>
             ) : null}
-            <h1 className="h1">{title}</h1>
+            <div className="row middle gap-12">
+              {p ? <AppIcon of={p.key} name={p.label} size={44} /> : null}
+              <h1 className="h1">{title}</h1>
+            </div>
           </div>
           {err ? (
             <p role="alert" style={ALERT}>
@@ -198,8 +202,11 @@ function Products({ lib }: { lib: Lib }) {
                       versions = [...new Set(mine.map((f) => f.version))].sort((a, b) => b.localeCompare(a, undefined, { numeric: true })).slice(0, 4);
                     return (
                       <a key={p.key} href={'#Library/' + p.key} className="card" style={{ gap: 6, padding: '16px 18px', textDecoration: 'none', color: 'inherit' }}>
-                        <span className="row between gap-10">
-                          <b style={{ fontSize: 17 }}>{p.label}</b>
+                        <span className="row middle gap-10">
+                          <AppIcon of={p.key} name={p.label} size={34} />
+                          <b className="grow" style={{ fontSize: 17 }}>
+                            {p.label}
+                          </b>
                           <b style={{ fontSize: 20, color: mine.length ? 'var(--accent)' : 'var(--muted)' }}>{mine.length}</b>
                         </span>
                         <span className="muted fs-14">{versions.length ? versions.join(', ') : p.about}</span>
@@ -691,6 +698,122 @@ function Upload({ lib, onDone }: { lib: Lib; onDone: () => void }) {
 
 // ---------- the project sites
 
+// 2.6j (Jerem, 22 December 2026, 19:06): "major versions available AND supported by ndb then choose the minor version"
+const NDBSAYS = { '': '', yes: 'NDB lists it', no: 'not listed by NDB', 'one VM': 'NDB: one VM only', ask: 'see the release notes of NDB' };
+function Versions({ p, what, onPick }: { p?: LibProduct; what: string; onPick: (v: string) => void }) {
+  const [all, setAll] = useState<LibVersions | null>(null),
+    [err, setErr] = useState(''),
+    [typed, setTyped] = useState(false),
+    [m, setM] = useState(''),
+    [v, setV] = useState('');
+  const put = (x: string) => {
+    setV(x);
+    onPick(x);
+  };
+  useEffect(() => {
+    let here = true;
+    onPick('');
+    if (p)
+      call('GET', `/api/library/versions/${p.key}?what=${encodeURIComponent(what)}`)
+        .then((r) => {
+          if (!here) return;
+          setAll(r);
+          setM(r.majors[0]?.v || '');
+          setV(r.majors[0]?.best || '');
+          onPick(r.majors[0]?.best || '');
+          setTyped(!r.majors.length);
+        })
+        .catch((e: unknown) => {
+          if (!here) return;
+          setErr(why(e));
+          setTyped(true);
+        });
+    return () => {
+      here = false;
+    };
+  }, []);
+  const major = all?.majors.find((x) => x.v === m),
+    minor = major?.minors.find((x) => x.v === v);
+  if (!all && !err)
+    return (
+      <p className="muted m-0" role="status">
+        Reading the versions of {p?.label} on its site…
+      </p>
+    );
+  return (
+    <div className="col gap-10">
+      <div className="row wrap gap-14">
+        {typed ? (
+          <F label="Version" note={p?.like ? `The full version, such as ${p.like}` : undefined}>
+            <input className="field" value={v} data-lpignore="true" onChange={(e) => put(e.target.value.trim())} />
+          </F>
+        ) : (
+          <>
+            <F label="Major version">
+              <select
+                className="field"
+                value={m}
+                onChange={(e) => {
+                  setM(e.target.value);
+                  put(all?.majors.find((x) => x.v === e.target.value)?.best || '');
+                }}
+              >
+                {(all?.majors || []).map((x) => (
+                  <option key={x.v} value={x.v}>
+                    {x.v}
+                    {all?.ndb && x.minors.some((y) => y.ndb)
+                      ? x.listed
+                        ? `, listed by NDB ${all.ndb}`
+                        : x.minors.some((y) => y.ndb === 'ask')
+                          ? ', see the release notes of NDB'
+                          : ', not listed by NDB'
+                      : ''}
+                  </option>
+                ))}
+              </select>
+            </F>
+            <F label="Version">
+              <select className="field" value={v} onChange={(e) => put(e.target.value)}>
+                {(major?.minors || []).map((x, i) => (
+                  <option key={x.v} value={x.v}>
+                    {[x.v, i ? '' : 'newest', NDBSAYS[x.ndb], x.set.length ? 'build set' : ''].filter(Boolean).join(', ')}
+                  </option>
+                ))}
+              </select>
+            </F>
+          </>
+        )}
+      </div>
+      {!typed && minor ? (
+        <p className="m-0 fs-14" role="status">
+          {minor.ndb === '' ? null : minor.on.length ? (
+            <>
+              <span style={minor.ndb === 'yes' ? GREEN : AMBER}>{minor.ndb === 'yes' ? `Listed by NDB ${all?.ndb}` : 'One VM only'}</span> {minor.on.filter((x) => x !== 'yes').join('; ')}
+            </>
+          ) : (
+            <span style={AMBER}>{minor.ndb === 'ask' ? `See the release notes of NDB ${all?.ndb}` : `Not listed by NDB ${all?.ndb}`}</span>
+          )}
+          {minor.set.length ? <span className="block muted">The build sets use it: {minor.set.join(', ')}.</span> : null}
+        </p>
+      ) : null}
+      {all?.note ? <p className="m-0 fs-14 muted">{all.note}</p> : null}
+      {all?.err || err ? (
+        <p className="m-0" style={LOOK}>
+          {all?.err || err}
+          {all?.majors.length ? ' These are the ones IT Factory knows.' : ''}
+        </p>
+      ) : null}
+      {all?.majors.length ? (
+        <div>
+          <button type="button" className="btn" onClick={() => setTyped(!typed)}>
+            {typed ? 'Choose in the list' : 'Type another version'}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function Fetch({ lib, first, onDone }: { lib: Lib; first: string; onDone: () => void }) {
   const some = lib.products.filter((p) => p.fetch.length);
   const [key, setKey] = useState(first || some[0]?.key || ''),
@@ -727,7 +850,9 @@ function Fetch({ lib, first, onDone }: { lib: Lib; first: string; onDone: () => 
   const now = lib.files.filter((f) => f.way === 'fetch' && f.product === key).slice(0, 4);
   return (
     <div className="col gap-18" style={{ maxWidth: 860 }}>
-      <p className="muted m-0">Only from the site of the project, and only when you press Fetch. Vendor files (Oracle, SQL Server, Windows, VirtIO) are uploaded.</p>
+      <p className="muted m-0">
+        Only from the site of the project: the list of its versions when you choose a product, the file when you press Fetch. Vendor files (Oracle, SQL Server, Windows, VirtIO) are uploaded.
+      </p>
       <section className="card" aria-label="What to fetch">
         <div className="row wrap gap-14">
           <F label="Product">
@@ -763,18 +888,16 @@ function Fetch({ lib, first, onDone }: { lib: Lib; first: string; onDone: () => 
               </select>
             </F>
           ) : null}
-          <F label="Version" note="Such as 18.6">
-            <input
-              className="field"
-              value={version}
-              data-lpignore="true"
-              onChange={(e) => {
-                setVersion(e.target.value.trim());
-                setA(null);
-              }}
-            />
-          </F>
         </div>
+        <Versions
+          key={`${key}/${form.what}`}
+          p={p}
+          what={form.what}
+          onPick={(v) => {
+            setVersion(v);
+            setA(null);
+          }}
+        />
         <div>
           <button type="button" className={a ? 'btn' : 'btn main'} onClick={() => void look()}>
             Show its address

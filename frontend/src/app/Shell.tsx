@@ -85,6 +85,7 @@ const ADMIN: (Entry | Group)[] = [
       ['CompAdmin', 'Components'],
       ['DbAdmin', 'Databases'], // 2.6e
       ['LibraryAdmin', 'Software library'], // 2.6g
+      ['IconAdmin', 'Application icons'], // 2.6j
       ['Types', 'Component types'],
       ['Categories', 'Categories'],
       ['Places', 'Places and links'],
@@ -194,6 +195,7 @@ export const APPS: [page: string, label: string][] = [
   ['FileServers', 'Files'],
   ['AiServices', 'AI'],
   ['BizApps', 'Business applications'],
+  ['DevOps', 'DevOps tools'], // 2.6j
   ['Library', 'Software library'], // 2.6g
 ];
 export const myApps = () => APPS.filter(([p]) => seesPage(p));

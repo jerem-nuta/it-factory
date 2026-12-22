@@ -7,7 +7,13 @@ import { F } from './Library';
 
 // 2.6g (sample 6): the folder of the library and its room, who sees which product, the project sites and their proxy, how long links and updates are kept.
 type St = { v: LibRules | null; r: LibRules | null; err: string; busy: boolean };
-const GROUP: Record<string, string> = { vendor: 'Vendor files', source: 'Database sources', part: 'Extensions and high availability', os: 'Operating systems and disk images' };
+const GROUP: Record<string, string> = {
+  vendor: 'Vendor files',
+  source: 'Database sources',
+  part: 'Extensions and high availability',
+  os: 'Operating systems and disk images',
+  cli: 'Command line tools',
+};
 
 export class LibraryAdmin extends Base<St> {
   state: St = { v: null, r: null, err: '', busy: false };
@@ -164,7 +170,8 @@ export class LibraryAdmin extends Base<St> {
   }
 }
 
-function Groups({ label, on, put }: { label: string; on: string[]; put: (g: string[]) => void }) {
+// 2.6j: also for who sees one DevOps tool
+export function Groups({ label, on, put, devops }: { label: string; on: string[]; put: (g: string[]) => void; devops?: boolean }) {
   const [q, setQ] = useState(''),
     [list, setList] = useState<{ n: string; ou: string }[] | null>(null),
     [said, setSaid] = useState('');
@@ -175,7 +182,7 @@ function Groups({ label, on, put }: { label: string; on: string[]; put: (g: stri
     last.current = x;
     if (!x.trim()) return setList(null);
     try {
-      const r = await call('GET', `/api/admin/library/groups?q=${encodeURIComponent(x)}`);
+      const r = devops ? await call('GET', `/api/devops-groups?q=${encodeURIComponent(x)}`) : await call('GET', `/api/admin/library/groups?q=${encodeURIComponent(x)}`);
       if (last.current === x) {
         setList(r.groups);
         setSaid(r.why || '');

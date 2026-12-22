@@ -480,16 +480,20 @@ def fine() -> set[str]:
     return {x[8:].split(" (")[0].strip() for x in out.splitlines() if x.startswith("OK ")}
 
 
+DNS = re.compile(r"the name \S+ points to the moving address")
+
+
 def works(ver: str, was: set[str]) -> str:
     """Empty when IT Factory answers with the expected version, and everything that was in order before (was) still is; else what is not.
 
     2.5e: a name that is not in the DNS yet, or a check that this version adds, is shown by check.sh, and does not undo an update.
+    2.6j: nor does where a name points in the DNS, even when it was right before (Jerem's server, 22 December 2026, 18:58): no update changes it.
     """
     end = time.time() + int(C["wait"])
     while True:
         out = run(C["check"], check=False).stdout
         m = re.search(r'"version":\s*"([^"]+)"', out)
-        bad = [x[8:].strip() for x in out.splitlines() if x.startswith("PROBLEM ") and any(x[8:].startswith(n) for n in was if n)]
+        bad = [x[8:].strip() for x in out.splitlines() if x.startswith("PROBLEM ") and any(x[8:].startswith(n) for n in was if n) and not DNS.match(x[8:])]
         if m and m.group(1) == ver and not bad:
             return ""
         if time.time() > end:
@@ -528,6 +532,21 @@ def keep_updater() -> None:
     if os.path.exists(src) and os.path.exists("/usr/local/sbin") and os.access("/usr/local/sbin", os.W_OK) and C.get("self_update", "yes") == "yes":
         shutil.copyfile(src, "/usr/local/sbin/it-factory-updater")
         os.chmod("/usr/local/sbin/it-factory-updater", 0o700)
+
+
+def fresh(me: str = __file__, start=os.execve) -> None:
+    """2.6j: after a git pull, the updater of the code in use takes the place of this one, before it does anything.
+
+    Jerem's server, 22 December 2026: IT Factory came by git pull up to 2.6f, its updater was still from before 2.5e, and undid two good updates.
+    """
+    src = f"{APP}/scripts/updater.py"
+    if os.environ.get("IT_FACTORY_FRESH") or os.path.realpath(me) != "/usr/local/sbin/it-factory-updater" or not os.path.exists(src):
+        return
+    with open(src, "rb") as a, open(me, "rb") as b:
+        if a.read() == b.read():
+            return
+    keep_updater()
+    start(sys.executable, [sys.executable, me, *sys.argv[1:]], {**os.environ, "IT_FACTORY_FRESH": "yes"})
 
 
 def follow_others(j: Job, version: str) -> list[dict]:
@@ -654,6 +673,7 @@ def back(job: str, by: str) -> None:
 
 
 def main() -> int:
+    fresh()
     if sys.argv[1:] == ["--logs"]:
         return main_logs()
     if sys.argv[1:] == ["--hello"]:  # 2.5e: another server changed the list of servers or took the moving address (scripts/ha.sh, tell_page)

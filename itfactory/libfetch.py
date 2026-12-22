@@ -24,13 +24,13 @@ SITES = {  # the only names called; a redirect elsewhere is refused
     "dev.mysql.com": "MySQL",
     "archive.mariadb.org": "MariaDB",
     "fastdl.mongodb.org": "MongoDB",
-    "github.com": "etcd, pgvector, pgBackRest",
+    "github.com": "etcd, pgvector, pgBackRest, OpenTofu",
     "codeload.github.com": "GitHub's archives",
     "objects.githubusercontent.com": "GitHub's files",
     "release-assets.githubusercontent.com": "GitHub's files",
     "download.osgeo.org": "PostGIS, GEOS, PROJ, GDAL",
-    "pypi.org": "Patroni",
-    "files.pythonhosted.org": "Patroni",
+    "pypi.org": "Patroni, Ansible",
+    "files.pythonhosted.org": "Patroni, Ansible",
     "www.haproxy.org": "HAProxy",
     "www.keepalived.org": "Keepalived",
     "download.rockylinux.org": "Rocky Linux",
@@ -39,6 +39,10 @@ SITES = {  # the only names called; a redirect elsewhere is refused
     "linux.oracle.com": "Oracle Linux",
     "releases.ubuntu.com": "Ubuntu",
     "cloud-images.ubuntu.com": "Ubuntu",
+    "releases.hashicorp.com": "Terraform, Packer",  # 2.6j
+    "dl.k8s.io": "kubectl",
+    "cdn.dl.k8s.io": "kubectl",
+    "get.helm.sh": "Helm",
 }
 # product: [(what, address, where its SHA-256 is)]. {v} the version, {m} its first two numbers, {a} its first number
 KNOWN: dict[str, list[tuple[str, str, str]]] = {
@@ -60,6 +64,19 @@ KNOWN: dict[str, list[tuple[str, str, str]]] = {
     "haproxy": [("Source", "https://www.haproxy.org/download/{m}/src/haproxy-{v}.tar.gz", "{url}.sha256")],
     "keepalived": [("Source", "https://www.keepalived.org/software/keepalived-{v}.tar.gz", "")],
     "pgbackrest": [("Source", "https://github.com/pgbackrest/pgbackrest/archive/release/{v}.tar.gz", "")],
+    # 2.6j, the command line tools
+    "ansible": [("Python package", "pypi:ansible-core", "pypi")],
+    "opentofu": [
+        (
+            "Program",
+            "https://github.com/opentofu/opentofu/releases/download/v{v}/tofu_{v}_linux_amd64.zip",
+            "https://github.com/opentofu/opentofu/releases/download/v{v}/tofu_{v}_SHA256SUMS",
+        )
+    ],
+    "terraform": [("Program", "https://releases.hashicorp.com/terraform/{v}/terraform_{v}_linux_amd64.zip", "https://releases.hashicorp.com/terraform/{v}/terraform_{v}_SHA256SUMS")],
+    "packer": [("Program", "https://releases.hashicorp.com/packer/{v}/packer_{v}_linux_amd64.zip", "https://releases.hashicorp.com/packer/{v}/packer_{v}_SHA256SUMS")],
+    "kubectl": [("Program", "https://dl.k8s.io/release/v{v}/bin/linux/amd64/kubectl", "{url}.sha256")],
+    "helm": [("Program", "https://get.helm.sh/helm-v{v}-linux-amd64.tar.gz", "{url}.sha256sum")],
     "rocky": [
         ("DVD ISO", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/Rocky-{v}-x86_64-dvd.iso", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/CHECKSUM"),
         ("Cloud disk image", "https://download.rockylinux.org/pub/rocky/{a}/images/x86_64/Rocky-{a}-GenericCloud-Base.latest.x86_64.qcow2", "{url}.CHECKSUM"),
@@ -75,6 +92,14 @@ KNOWN: dict[str, list[tuple[str, str, str]]] = {
     ],
 }
 VERSION = re.compile(r"^\d{1,4}(\.\d{1,4}){0,3}$")
+# 2.6j (Jerem, 22 December 2026, 19:03: "18" for PostgreSQL, and a 404): a version as each project writes it. A shorter one has no file.
+LIKE = {"postgresql": "18.6", "mysql": "8.4.5", "mariadb": "11.8.4", "mongodb": "8.0.34", "pgvector": "0.8.1", "postgis": "3.6.1", "patroni": "4.1.5", "etcd": "3.6.14", "haproxy": "3.4.6",
+        "keepalived": "2.4.3", "pgbackrest": "2.59.0", "ansible": "2.20.1", "opentofu": "1.11.2", "terraform": "1.14.3", "packer": "1.14.3", "kubectl": "1.35.0", "helm": "4.0.4",
+        "rocky": "9.7", "oraclelinux": "9.6", "ubuntu": "24.04"}
+MOVED = (  # a version that is not the newest goes to the archive of its project: the same path there
+    ("https://download.rockylinux.org/pub/rocky/", "https://dl.rockylinux.org/vault/rocky/"),
+    ("https://cdn.mysql.com/Downloads/MySQL-", "https://cdn.mysql.com/archives/mysql-"),
+)
 INLINE = False  # tests
 CLIENT = None  # tests: a client of a pretended Internet
 
@@ -84,8 +109,10 @@ def address(product: str, what: str, version: str) -> dict:
     if product not in KNOWN:
         raise Stop(400, "This product is uploaded only: its vendor asks for an account and an agreement.")
     if not VERSION.match(version):
-        raise Stop(400, "Type the version, as 18.6.")
+        raise Stop(400, f"Type the version, such as {LIKE.get(product, '18.6')}.")
     n = version.split(".")
+    if len(n) < (2 if product == "pgbackrest" else len(LIKE[product].split("."))):  # pgBackRest: 2.55, then 2.56.0
+        raise Stop(400, f"Type the full version, such as {LIKE[product]}: {library.PRODUCTS[product]['label']} has no file called only {version}.")
     words = {"v": version, "a": n[0], "b": n[1] if len(n) > 1 else "0", "m": ".".join(n[:2])}
     for label, url, sums in KNOWN[product]:
         if label == what or len(KNOWN[product]) == 1:
@@ -97,6 +124,8 @@ def address(product: str, what: str, version: str) -> dict:
 def allowed(url: str) -> str:
     """An address of one of the sites, over HTTPS; else a refusal."""
     u = urlsplit(url)
+    if u.scheme == "http" and (u.hostname or "").lower() in SITES:
+        raise Refused(f"{u.hostname} sends to an address without HTTPS, so nothing was read. Download the file on your PC, compare its SHA-256, then use Upload.")
     if u.scheme != "https" or u.username or (u.port or 443) != 443 or (u.hostname or "").lower() not in SITES:
         raise Refused(f"{u.hostname or url[:60]} is not one of the project sites of the library.")
     return url
@@ -127,6 +156,10 @@ def _open(cl: httpx.Client, url: str) -> httpx.Response:
             continue
         if r.status_code != 200:
             r.close()
+            old = next((b + url[len(a):] for a, b in MOVED if url.startswith(a)), "")
+            if r.status_code in (403, 404) and old:
+                url = old
+                continue
             raise Refused(f"{urlsplit(url).hostname} answered {r.status_code} for {urlsplit(url).path[-120:]}: this version may not exist, or its address changed.")
         return r
     raise Refused("Too many redirections.")

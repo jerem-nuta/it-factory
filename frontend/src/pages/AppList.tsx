@@ -1,5 +1,7 @@
 import { Shell, type ShellVals, myApps } from '../app/Shell';
 import { call } from '../core/api';
+import { AppIcon } from '../core/appicon';
+import { ENGINES } from '../core/devops';
 import { Base } from '../core/page';
 import { S, me } from '../core/state';
 import { type Made, MadeDbs } from './MadeDbs';
@@ -16,6 +18,7 @@ interface Row {
   version?: string;
   product?: string;
   nkp?: boolean;
+  icon?: string; // 2.6j: the engine of a database
   manages?: string[];
 }
 const KIND: Record<string, [kind: string, title: string, lead: string]> = {
@@ -24,6 +27,7 @@ const KIND: Record<string, [kind: string, title: string, lead: string]> = {
   ObjectStores: ['objects', 'Object storage', 'Nutanix Objects: the versions each Prism Central and cluster runs, and the object stores typed in Components.'],
   FileServers: ['files', 'Files', 'Nutanix Files: the versions each Prism Central and cluster runs, and the file servers typed in Components.'],
   AiServices: ['ai', 'AI', 'Nutanix Enterprise AI: the versions each Prism Central and cluster runs, and what is typed in Components.'],
+  DevOps: ['devops', 'DevOps tools', 'The tools of your team: is it up, its version, its certificate, and how to open it.'], // 2.6j, its own page
   Library: ['library', 'Software library', 'Vendor files, sources, ISOs and disk images, and what golden images are built from.'], // 2.6g, its own page
   BizApps: ['business', 'Business applications', 'The applications, from the category AppType and the Business view: open one for what it needs and its start order.'],
 };
@@ -48,15 +52,12 @@ export class AppList extends Base<St> {
         const got = this.props.page === 'Databases' ? ((await call('GET', '/api/databases/made')) as { rows: Made[]; boss: boolean }) : { rows: [], boss: false };
         this.setState({ rows: r.rows as Row[], until: r.until, err: '', made: got.rows, boss: got.boss });
       } else {
-        const got = await Promise.all(
-          myApps().map(
-            async ([p]) =>
-              [
-                p,
-                p === 'Library' ? (await call('GET', '/api/library')).files.filter((f) => f.state === 'kept').length : ((await call('GET', `/api/apps/${KIND[p][0]}`)).rows as Row[]).length,
-              ] as const,
-          ),
-        );
+        const count = async (p: string) => {
+          if (p === 'Library') return (await call('GET', '/api/library')).files.filter((f) => f.state === 'kept').length;
+          if (p === 'DevOps') return (await call('GET', '/api/devops')).tools.length;
+          return ((await call('GET', `/api/apps/${KIND[p][0]}`)).rows as Row[]).length;
+        };
+        const got = await Promise.all(myApps().map(async ([p]) => [p, await count(p)] as const));
         this.setState({ n: Object.fromEntries(got), rows: [], err: '' });
       }
     } catch (e) {
@@ -131,7 +132,14 @@ function Rows({ rows, page, until }: { rows: Row[]; page: string; until: string 
           {rows.map((r, i) => (
             <tr key={r.id + i} style={{ borderTop: '1px solid var(--line)' }}>
               <td style={TD}>
-                <b>{product ? r.product : r.name}</b>
+                {page === 'Databases' ? (
+                  <span className="row middle gap-10">
+                    <AppIcon of={r.icon || ''} name={r.icon ? ENGINES[r.icon] : r.kind || r.name} size={28} />
+                    <b>{r.name}</b>
+                  </span>
+                ) : (
+                  <b>{product ? r.product : r.name}</b>
+                )}
                 {page === 'Kubernetes' && r.nkp ? (
                   <span className="w-600" style={{ fontSize: 12, marginLeft: 8, padding: '2px 8px', borderRadius: 7, background: 'var(--soft)' }}>
                     NKP

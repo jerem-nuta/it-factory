@@ -9,7 +9,7 @@ import re
 
 from fastapi import Depends
 
-from .. import apps
+from .. import apps, icons
 from ..answer import APIRouter
 from ..core import Ctx, Stop, signed_in
 from ..state import hidden
@@ -39,7 +39,7 @@ def rows(c: Ctx, kind: str) -> list[dict]:
     every = [e for e in c.s.scalars(select(Element)) if e.id not in unseen]
     names = {e.id: e.name for e in every}
     if kind == "databases":
-        return [_row(e, on=names.get(e.part, ""), version=next((x.get("version", "") for x in (e.meta or {}).get("vers") or []), "")) for e in every if apps.is_db(e)]
+        return [_row(e, on=names.get(e.part, ""), icon=icons.engine(e), version=next((x.get("version", "") for x in (e.meta or {}).get("vers") or []), "")) for e in every if apps.is_db(e)]
     if kind == "business":
         return [_row(e) for e in every if apps.is_app(e)]
     if kind == "kubernetes":

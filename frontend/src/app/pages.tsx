@@ -14,6 +14,8 @@ const FILES = {
   Databases: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   NewDatabase: () => import('../pages/NewDatabase').then((m) => m.NewDatabase), // 2.6e
   DbAdmin: () => import('../pages/DbAdmin').then((m) => m.DbAdmin), // 2.6e
+  DevOps: () => import('../pages/DevOps').then((m) => m.DevOps), // 2.6j
+  IconAdmin: () => import('../pages/IconAdmin').then((m) => m.IconAdmin), // 2.6j
   Library: () => import('../pages/Library').then((m) => m.Library), // 2.6g
   LibraryBuild: () => import('../pages/LibraryBuild').then((m) => m.LibraryBuild), // 2.6g
   LibraryAdmin: () => import('../pages/LibraryAdmin').then((m) => m.LibraryAdmin), // 2.6g

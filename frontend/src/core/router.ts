@@ -34,6 +34,7 @@ export const RED = [
   'Menus', // 2.6d
   'DbAdmin', // 2.6e
   'LibraryAdmin', // 2.6g
+  'IconAdmin', // 2.6j
   'CertAdmin',
   'EditAccount',
   'Activity',
@@ -47,6 +48,8 @@ export const TITLES: Record<string, string> = {
   Databases: 'Databases',
   NewDatabase: 'New database',
   DbAdmin: 'Databases, administration',
+  DevOps: 'DevOps tools', // 2.6j
+  IconAdmin: 'Application icons',
   Library: 'Software library', // 2.6g
   LibraryBuild: 'Build set',
   LibraryAdmin: 'Software library, administration',

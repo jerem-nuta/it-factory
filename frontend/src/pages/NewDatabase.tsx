@@ -1,6 +1,8 @@
 import React from 'react';
 import { Shell, type ShellVals } from '../app/Shell';
 import { call } from '../core/api';
+import { AppIcon } from '../core/appicon';
+import { engineIcon } from '../core/devops';
 import { Base } from '../core/page';
 
 // 2.6e (Jerem, 21 December 2026, samples 1 to 3, "Ok" at 18:32): a PostgreSQL database made by NDB 2.12, single VM or high availability.
@@ -339,14 +341,17 @@ export class NewDatabase extends Base<St> {
             {field(
               'de',
               'Engine',
-              <select id="de" className="field" value={f.engine} onChange={(e) => (this.set({ engine: e.target.value }), void this.read(f.ndb, e.target.value))}>
-                {(info?.engines || []).map((e) => (
-                  <option key={e.id} value={e.id} disabled={!e.on}>
-                    {e.name}
-                    {e.on ? '' : e.ready ? ' · not offered' : ' · later'}
-                  </option>
-                ))}
-              </select>,
+              <span className="row middle gap-10">
+                <AppIcon of={engineIcon(f.engine)} name={info?.engines.find((e) => e.id === f.engine)?.name || 'Engine'} size={36} />
+                <select id="de" className="field grow" value={f.engine} onChange={(e) => (this.set({ engine: e.target.value }), void this.read(f.ndb, e.target.value))}>
+                  {(info?.engines || []).map((e) => (
+                    <option key={e.id} value={e.id} disabled={!e.on}>
+                      {e.name}
+                      {e.on ? '' : e.ready ? ' · not offered' : ' · later'}
+                    </option>
+                  ))}
+                </select>
+              </span>,
             )}
             <div className="col gap-6">
               <span className="w-500">Architecture</span>

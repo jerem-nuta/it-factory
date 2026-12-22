@@ -30,7 +30,7 @@ def test_the_new_menus_start_hidden_and_are_given_by_group(admin, user):
     assert m["kubernetes"] == m["objects"] == "sees" and m["files"] == "hidden"
     assert user.get("/api/apps/kubernetes").status_code == 200 and user.get("/api/apps/files").status_code == 403
     keys = [x["key"] for x in admin.state()["menus"]["menus"] if x["group"] == "Applications"]
-    assert keys == ["databases", "kubernetes", "objects", "files", "ai", "apps", "library"]
+    assert keys == ["databases", "kubernetes", "objects", "files", "ai", "apps", "devops", "library"]
     assert admin.get("/api/apps/nothing").status_code == 404
 
 

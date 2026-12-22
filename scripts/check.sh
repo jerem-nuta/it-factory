@@ -213,6 +213,8 @@ fi
 # The updater is optional: without it, updates are installed with git pull (DEPLOYMENT.md, Part 3).
 if systemctl is-enabled it-factory-updater.path >/dev/null 2>&1; then
   [ -f /var/lib/it-factory-updates/updater.json ] && [ -s /etc/it-factory/update-signers ] && say "the updater is ready" ok || say "the updater is ready" no "run: sudo bash scripts/install-updater.sh"
+  # 2.6j: INFO, never PROBLEM: during an update from the page, the folder already holds the next one
+  cmp -s scripts/updater.py /usr/local/sbin/it-factory-updater || echo "INFO    the updater is not the one of this version: sudo bash scripts/install-updater.sh"
   R=$(stat -c %u /etc/it-factory/update-signers 2>/dev/null); [ "$R" = 0 ] && say "only root can change the update signers" ok || say "only root can change the update signers" no "owner ${R:-none}"
 else
   echo "INFO    the updater is not installed: updates are installed with git pull (see DEPLOYMENT.md, Part 3)"

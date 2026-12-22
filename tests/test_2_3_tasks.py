@@ -297,7 +297,7 @@ def test_the_version_check_before_a_failover(tmp_path):
     assert out.returncode == 3 and "newer than IT Factory" in out.stdout and "install the same version" in out.stdout
     sql("UPDATE alembic_version SET version_num = '0019'")
     word, have, mine = db.compare(db.db.engine)
-    assert (word, have, mine) == ("older", "0019", "0030")
+    assert (word, have, mine) == ("older", "0019", "0031")
 
 
 def test_pool_sizes_come_from_the_environment(monkeypatch):

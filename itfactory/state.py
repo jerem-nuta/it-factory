@@ -8,7 +8,7 @@ import zoneinfo
 
 from sqlalchemy import func, select
 
-from . import __version__, access, breakglass, config, db, dr, itops, itopsask, memo, menus, ndb, net, red, replication, scanner
+from . import __version__, access, breakglass, config, db, dr, icons, itops, itopsask, memo, menus, ndb, net, red, replication, scanner
 from .core import EMERGENCY, Ctx, general, get_setting, in_maint_group, is_local, maintenance, rules, settings_at_once
 from .routes import names as name_lists
 from .routes import adpasswords, bookings, demands, firststart, freesubnets, licences, network, places, vpcs
@@ -275,6 +275,7 @@ def _build(c: Ctx) -> dict:
                   "key": "From a CSR" if r.own_key else "RSA 4096, created here", "status": r.status, "reason": r.reason}
                  for r in s.scalars(select(CertRequest).order_by(CertRequest.sent.desc())) if mine or r.who == c.me],
         "elements": components(c),
+        "icons": icons.hashes(s),  # 2.6j: {key: hash}, the pictures of the tools and databases
         "names": {w: {k: v for k, v in name_lists.lists(s, w).items() if k != "had"} for w in ("cat", "type")},
         "tree": name_lists.tree(s),
         "subnets": subnets(c),

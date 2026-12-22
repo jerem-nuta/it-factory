@@ -1,7 +1,8 @@
 // What the server answers and takes, route by route ({} is an id). Written by frontend/tools/answers.py: the answers from what the tests and the
 // demo get, what a route takes from its Pydantic model. A key that some answers do not have has a question mark.
 
-import type { Lib, LibBuildOne, LibCheck, LibForm, LibKit, LibRules } from './library';
+import type { DevIcon, DevOne, DevTools } from './devops';
+import type { Lib, LibBuildOne, LibCheck, LibForm, LibKit, LibRules, LibVersions } from './library';
 export interface Account {
   id: string;
   name: string;
@@ -4872,6 +4873,7 @@ export interface State {
   places?: StatePlace;
   menus: MenusView; // 2.6d
   red: RedView; // 2.6d
+  icons: Record<string, string>; // 2.6j: the application icons there are, {key: hash}
 }
 // 2.6d: the menus by group
 export type MenuLevel = 'hidden' | 'sees' | 'manages';
@@ -5976,6 +5978,18 @@ export interface VpcsPrismRow {
 }
 
 export interface Answers {
+  // 2.6j: the DevOps tools and the icons
+  'GET /api/devops': DevTools;
+  'POST /api/devops': DevOne;
+  'GET /api/devops/{}': DevOne;
+  'PUT /api/devops/{}': DevOne;
+  'DELETE /api/devops/{}': { ok: boolean };
+  'POST /api/devops/{}/read': DevOne;
+  'PUT /api/devops-every': { ok: boolean };
+  'GET /api/devops-groups': { groups: { n: string; ou: string }[]; all: boolean; why?: string };
+  'GET /api/icons': { icons: DevIcon[]; side: number };
+  'POST /api/icon/{}': { hash: string };
+  'DELETE /api/icon/{}': { ok: boolean };
   // 2.6g: the Software library
   'GET /api/library': Lib;
   'POST /api/library/guess': { product: string; version: string; kind: string; platform: string; patch: string };
@@ -5987,6 +6001,7 @@ export interface Answers {
   'POST /api/library/files/{}/delete': { ok: boolean; asked?: boolean; deleted?: boolean };
   'POST /api/library/files/{}/prism': { ok: boolean; task: string };
   'POST /api/library/address': { what: string; url: string; sums: string; proxy: string };
+  'GET /api/library/versions/{}': LibVersions;
   'POST /api/library/fetch': { ok: boolean; task: string };
   'GET /api/library/prisms': { prisms: { id: string; name: string }[] };
   'GET /api/library/prisms/{}': { clusters: { id: string; name: string }[]; images: { id: string; name: string; iso: boolean; size: number; sha: string }[] };
@@ -7535,6 +7550,10 @@ export interface ToDemandsWhenIn {
 }
 
 export interface Takes {
+  // 2.6j: as the forms of the library
+  'POST /api/devops': LibForm;
+  'PUT /api/devops/{}': LibForm;
+  'PUT /api/devops-every': { every: number };
   // 2.6g: the forms of the library are checked field by field on the server
   'POST /api/library/guess': LibForm;
   'POST /api/library/files': LibForm;

@@ -777,6 +777,48 @@ def two_six_g(monkeypatch) -> list[str]:
     return ["/api/library", "/api/admin/library"] + [f"/api/library/sets/{k}/{y}" for k in buildsets.KITS for y in buildsets.SYSTEMS] + [f"/api/library/builds/{i}" for i in ids]
 
 
+def two_six_j(admin, monkeypatch) -> list[str]:
+    """2.6j: the DevOps tools of the sample lab, as their readings leave them, and the command line tools of the library. No icon: IT Factory ships none."""
+    from hashlib import sha256
+
+    from itfactory.tables import DevopsTool, LibraryFile
+    at = dt.datetime.now(dt.timezone.utc)
+    ago = lambda **k: (at - dt.timedelta(**k)).isoformat(timespec="seconds")  # noqa: E731
+    acc = {n: ok(admin.post("/api/accounts", json={"name": n, "use": u, "desc": d, "passwords": {"": "Demo-Tools-Passw0rd-" + n}}))["id"]
+           for n, u, d in (("admin", "AWX awx-1", "The local admin of AWX"), ("svc-itf-awx", "", "Reads AWX, role Auditor"))}
+    cert = lambda days: {"until": (at.date() + dt.timedelta(days=days)).isoformat(), "issuer": "Lab Sub CA"}  # noqa: E731
+    jobs = [("Patch Rocky Linux", "successful", 1, 361, "paul"), ("Install the monitoring agent", "failed", 22, 148, "alice"), ("Renew the web certificates", "successful", 50, 95, ""),
+            ("Patch Rocky Linux", "successful", 74, 352, "paul")]
+    awx = {"ver": "24.6.1", "cert": cert(72), "facts": [["Job templates", "4"], ["Hosts", "42"]], "lists": {
+        "templates": [{"id": i, "name": n, "desc": d, "on": on, "st": st, "at": ago(hours=h) if h else ""} for i, n, d, on, st, h in (
+            (12, "Patch Rocky Linux", "Security updates, one host at a time", "Lab servers", "successful", 1), (9, "Install the monitoring agent", "", "Lab servers", "failed", 22),
+            (14, "Renew the web certificates", "", "Web", "successful", 50), (15, "Reboot a cluster of servers", "", "Production", "never updated", 0))],
+        "jobs": [{"id": 880 - i, "name": n, "st": st, "at": ago(hours=h), "s": s, "by": by} for i, (n, st, h, s, by) in enumerate(jobs)]}}
+    tools = [("awx", "AWX", "awx-1.lab.example", "up", awx, {"reader": acc["svc-itf-awx"], "acc": acc["admin"], "about": "The playbooks of the Linux team"}),
+             ("gitlab", "GitLab", "gitlab.lab.example", "up", {"ver": "18.7.0", "cert": cert(23), "facts": [["Projects this token sees", "37"]]}, {"sso": True}),
+             ("github", "GitHub", "github.com/lab-example", "link", {}, {}), ("jenkins", "Jenkins", "jenkins.lab.example", "up", {"ver": "2.528.3", "cert": cert(200)}, {}),
+             ("harbor", "Harbor", "registry-01.lab.example", "up", {"ver": "2.14.1", "cert": cert(310), "facts": [["Projects", "6"], ["Repositories", "210"], ["Its disk", "71 % used"]]}, {"sso": True}),
+             ("nexus", "Nexus", "nexus.lab.example", "down", {"ver": "3.97.0", "cert": cert(120), "why": "It does not answer.", "since": ago(hours=2)}, {}),
+             ("argocd", "Argo CD", "argocd.lab.example", "up", {"ver": "3.2.1", "cert": cert(88)}, {"sso": True}), ("grafana", "Grafana", "grafana.lab.example", "up", {"ver": "12.3.0", "cert": cert(88)}, {"sso": True}),
+             ("vault", "OpenBao", "vault.lab.example:8200", "warn", {"ver": "2.4.1", "cert": cert(88), "why": "Sealed: nobody reads a secret until it is opened again."}, {})]
+    with db.session() as s:
+        for k, n, u, st, r, more in tools:
+            s.add(DevopsTool(id=f"demo-{k}"[:32], key=k, name=n, url="https://" + u, about=more.get("about", ""), el="", reader=more.get("reader", ""), env="", acc=more.get("acc", ""), sso=more.get("sso", False), on=st != "link",
+                             groups=["*"], read={"st": st, "at": at.isoformat(timespec="seconds"), "why": ""} | r if st != "link" else {}, at=at, by="alice@lab.test"))
+        s.add_all([LibraryFile(product=p, version=v, name=n, size=int(mb * 10**6), kind="Program", sha=sha256(n.encode()).hexdigest(), state="kept", server="it-factory-1", way="fetch", by="alice@lab.test", at=at - dt.timedelta(days=1),
+                               platform="Linux x86-64", meta={"sum": "published on " + h})
+                   for p, v, n, mb, h in (("opentofu", "1.11.2", "tofu_1.11.2_linux_amd64.zip", 27, "github.com"), ("terraform", "1.14.3", "terraform_1.14.3_linux_amd64.zip", 29, "releases.hashicorp.com"),
+                                          ("kubectl", "1.35.0", "kubectl-1.35.0", 58, "dl.k8s.io"))])
+        s.commit()
+    from itfactory import libfetch, libversions
+    some = {"postgresql": "19.0 18.7 18.6 18.4 18.3 17.12 17.11 17.10 16.16 15.20", "mysql": "9.7.4 9.7.2 8.4.10 8.4.9 8.4.5 8.0.46 8.0.45 8.0.43 8.0.42", "mariadb": "12.3.4 11.8.10 11.8.4 11.4.12 10.11.20 10.11.19",
+            "mongodb": "9.0.9 8.0.36 8.0.34 7.0.46 7.0.45 6.0.27", "pgvector": "1.0.0 0.8.7 0.8.1", "postgis/PostGIS": "3.7.0 3.6.5 3.6.1", "patroni": "5.0.0 4.1.6 4.1.5 4.0.5", "rocky": "10.3 10.2 9.9 9.8 9.7"}
+    monkeypatch.setattr(libversions, "there", lambda s, name: (some.get(name, "").split(), ""))
+    from urllib.parse import quote
+    vs = [f"/api/library/versions/{k}?what={quote(what, safe='')}" for k, xs in libfetch.KNOWN.items() for what, _, _ in xs]
+    return [*vs, "/api/devops", "/api/icons"] + [f"/api/devops/demo-{k}" for k, *_ in tools]
+
+
 def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "me", lambda: "it-factory-1")  # the server of the sample lab, whatever the name of this machine
     monkeypatch.setattr(prismnet, "INLINE", True)
@@ -810,6 +852,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     adm += places + [f"/api/components/{e['id']}/ndb" for e in admin.state()["elements"] if e["name"] == "ndb-prod"] + ["/api/map/find?q=orders", "/api/map/find?q=invoices"]
     two_five_f(monkeypatch, tmp_path)
     adm += two_six_g(monkeypatch)
+    adm += two_six_j(admin, monkeypatch)
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
             "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + ["/api/map/apps"] + map_pages(user)) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}

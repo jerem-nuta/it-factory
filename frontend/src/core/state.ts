@@ -37,6 +37,7 @@ export const NOBODY = (): Store =>
     redShut: null,
     menus: { mine: {}, keys: [], labels: {} },
     red: { on: false, menu: '', at: '', member: false, needCode: false },
+    icons: {},
     role: '',
     me: { id: '', name: '' } as any,
     toast: '',

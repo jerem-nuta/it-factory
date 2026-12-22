@@ -567,6 +567,37 @@ class Vpc(Base):
     changed: Mapped[dt.datetime] = When()
 
 
+class DevopsTool(Base):
+    """2.6j, Applications, DevOps tools (Jerem, 22 December 2026, 18:38): one tool of a team. IT Factory asks it, and never changes it."""
+    __tablename__ = "devops_tool"
+    id: Mapped[str] = Id()
+    key: Mapped[str] = mapped_column(String(20), default="", server_default="")  # devops.TOOLS
+    name: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    url: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    about: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    el: Mapped[str] = mapped_column(String(32), default="", server_default="")  # its component, if it has one
+    reader: Mapped[str] = mapped_column(String(32), default="", server_default="")  # the vault account it is read with
+    env: Mapped[str] = mapped_column(String(40), default="", server_default="")  # the environment of that account's password
+    acc: Mapped[str] = mapped_column(String(32), default="", server_default="")  # the vault account people open it with
+    sso: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))  # it opens by itself, with the sign-in people have
+    on: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))  # read by itself, every few minutes
+    groups: Mapped[list] = mapped_column(Json, default=list, server_default=text("'[]'::jsonb"))  # the AD groups that see it; "*": everyone with the menu
+    read: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))  # what the last reading found
+    at: Mapped[dt.datetime] = When()  # when it was read
+    by: Mapped[str] = mapped_column(Name(), default="", server_default="")
+
+
+class AppIcon(Base):
+    """2.6j: the icon of a tool, a database or a product, chosen by an admin, made small by the browser and cleaned here. Not secret."""
+    __tablename__ = "app_icon"
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)  # awx, postgresql…, or tool-<id> for one tool
+    data: Mapped[bytes] = mapped_column(LargeBinary)  # PNG
+    hash: Mapped[str] = mapped_column(String(16), default="", server_default="")  # part of its address: browsers keep it until it changes
+    name: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    by: Mapped[str] = mapped_column(Name(), default="", server_default="")
+    changed: Mapped[dt.datetime] = When()
+
+
 CONTENT += [LookFile, VpcExternal, Vpc]
 
 
@@ -1233,5 +1264,5 @@ class LibraryBuild(Base):
     meta: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))  # {"steps": [{step, state, secs, said}], "layout", "hostkey"}
 
 
-CONTENT += [LibraryFile, LibraryBuild]
+CONTENT += [LibraryFile, LibraryBuild, DevopsTool, AppIcon]
 TEMPORARY += [LibraryLink]  # a link lives a few hours

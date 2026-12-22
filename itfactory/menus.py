@@ -61,6 +61,8 @@ MENUS: dict[str, Menu] = {
     "files": Menu("Files", ("FileServers",), ("/apps/files",), start="hidden", group="Applications"),
     "ai": Menu("AI", ("AiServices",), ("/apps/ai",), start="hidden", group="Applications"),
     "apps": Menu("Business applications", ("BizApps",), ("/apps/business",), group="Applications"),
+    # 2.6j (Jerem, 22 December 2026, 18:38: "a devops tool box for solutions like awx or terraform")
+    "devops": Menu("DevOps tools", ("DevOps",), ("/devops",), manage=True, start="hidden", group="Applications"),
     # 2.6g (Jerem, 22 December 2026, 09:12): hidden until an admin gives it, as every new menu
     "library": Menu("Software library", ("Library", "LibraryBuild"), ("/library",), ("LibraryAdmin",), ("/admin/library",), manage=True, start="hidden", group="Applications"),
 }

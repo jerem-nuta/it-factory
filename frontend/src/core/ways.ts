@@ -117,6 +117,23 @@ export const wayButtons = (c: Comp) =>
 // 2.1: next to Open, the user name and the password of a vault account that signs in there: an account linked to its row in
 // Environments, that this person may see. The password comes through the vault, with its rules (approval) and in Activity; it is
 // cleared from the clipboard after 30 seconds. A browser cannot fill another site's sign-in form: this is the safe way.
+let clearing: ReturnType<typeof setTimeout>;
+export async function copyPassword(a: { id: string; name: string }, env: string): Promise<void> {
+  const got = await copyLater(async () => {
+    try {
+      return (await call('POST', `/api/accounts/${a.id}/reveal`, { env, how: 'copy' })).value;
+    } catch (e) {
+      toast(errorText(e));
+      return null;
+    }
+  }, 'Password of ' + a.name);
+  if (!got) return;
+  clearTimeout(clearing);
+  clearing = setTimeout(() => {
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText('').catch(() => {});
+  }, 30000);
+  setTimeout(() => toast('Password of ' + a.name + ' copied. It leaves the clipboard in 30 seconds.'), 50);
+}
 export function signIn(c: Comp, w: Way, k: number) {
   if (!['web', 'ssh', 'rdp'].includes(w.kind)) return { sign: false };
   const names = new Set([...(c.fqdns || []), ...(c.ips || []), (w.host || '').trim()].map((x) => String(x).toLowerCase()).filter(Boolean));
@@ -142,22 +159,7 @@ export function signIn(c: Comp, w: Way, k: number) {
     selAl: 'The account to sign in to ' + c.name + ' with ' + wayName(w),
     copyUser: () => copyText(a.name, 'User name'),
     cuAl: 'Copy the user name ' + accName(a),
-    copyPw: async () => {
-      const got = await copyLater(async () => {
-        try {
-          return (await call('POST', `/api/accounts/${a.id}/reveal`, { env, how: 'copy' })).value;
-        } catch (e) {
-          toast(errorText(e));
-          return null;
-        }
-      }, 'Password of ' + a.name);
-      if (!got) return;
-      clearTimeout((signIn as any).t);
-      (signIn as any).t = setTimeout(() => {
-        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText('').catch(() => {});
-      }, 30000);
-      setTimeout(() => toast('Password of ' + a.name + ' copied. It leaves the clipboard in 30 seconds.'), 50);
-    },
+    copyPw: () => copyPassword(a, env),
     cpAl: 'Copy the password of ' + a.name + (env ? ', ' + env : '') + (a.approval ? '. It needs an approval first' : ''),
   };
 }

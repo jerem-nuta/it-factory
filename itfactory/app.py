@@ -89,7 +89,8 @@ def create(pages: bool = True) -> FastAPI:
         for k, v in HEADERS.items():
             out.headers.setdefault(k, v)
         if request.url.path.startswith(("/api", "/sso")):
-            out.headers["Cache-Control"] = "no-store"
+            if not (request.url.path.startswith("/api/icon/") and request.method == "GET" and out.status_code == 200):  # 2.6j: an icon is no secret, and its address changes with it
+                out.headers["Cache-Control"] = "no-store"
         return out
 
     @app.exception_handler(Stop)

@@ -284,6 +284,10 @@ def numbers(s) -> str:
     if room["ok"]:
         metric("itfactory_library_disk_bytes", "gauge", "The disk of the Software library.", [({"part": k}, room[k]) for k in ("total", "used", "free")])
     states = s.execute(select(LibraryFile.state, func.count()).group_by(LibraryFile.state)).all()
+    from ..tables import DevopsTool  # 2.6j
+    metric("itfactory_devops_tool_up", "gauge", "A DevOps tool: 1 it answers, 0 it does not.",
+           [({"tool": x.name, "kind": x.key, "version": (x.read or {}).get("ver", "")}, int(x.read["st"] != "down")) for x in s.scalars(select(DevopsTool).order_by(DevopsTool.name))
+            if (x.read or {}).get("st") in ("up", "warn", "down")])
     metric("itfactory_library_files", "gauge", "Files of the Software library, by state.", [({"state": st}, n) for st, n in states])
     metric("itfactory_signins_total", "counter", "Sign-ins, by result and way.", [({"result": k[0], "way": k[1]}, v) for k, v in sorted(total.items())])
     metric("itfactory_person_signins_total", "counter", "Sign-ins of each person, by result. Names nobody uses are counted together.",

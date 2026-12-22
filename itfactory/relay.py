@@ -26,8 +26,9 @@ from .tables import RelayFile, Task, now
 
 log = logging.getLogger("itfactory")
 KINDS = ("update", "addon", "ha", "logs")  # 2.3b: ha, the ops of Deployment and recovery; logs, Maintenance, Logs
-END = {"checked": "done", "done": "done", "refused": "failed", "failed": "failed", "rolledback": "failed"}
+END = {"checked": "done", "done": "done", "refused": "failed", "failed": "failed", "rolledback": "failed", "broken": "failed"}  # 2.6j: broken said Running for ever
 EVERY = 3  # seconds between two looks
+SILENT = 170 * 60  # 2.6j: seconds; the updater is stopped after 160 minutes, so a job it says nothing of for longer was cut (a server that restarted)
 LOCK = threading.Lock()
 
 
@@ -94,6 +95,14 @@ def _say(x: Task, st: dict) -> None:
         x.detail = (st.get("error") or st.get("version") or st.get("state", ""))[:600]
 
 
+def _silent(job: str) -> bool:
+    """Whether the updater wrote nothing about this job for so long that it cannot be running any more."""
+    try:
+        return time.time() - os.path.getmtime(os.path.join(config.UPDATES_DIR, "status", job + ".json")) > SILENT
+    except OSError:
+        return False
+
+
 def tick() -> None:
     """Take the requests addressed to this server; copy back what its updater says; say what the updater is."""
     me = tasks.me()
@@ -111,6 +120,8 @@ def tick() -> None:
             x.beat = now()
             if st is not None:
                 _say(x, st)
+                if x.state == "running" and _silent(x.id):
+                    x.state, x.ended, x.detail = "lost", now(), f"The updater of {me} stopped during: {x.step_name or x.title}"[:600]
         # 2.5e: a job of a server that is not the primary any more (Make it the primary; 2.5f: the failover drill): it left the end here
         for x in s.scalars(select(Task).where(Task.kind.in_(KINDS), Task.server != me, Task.state.in_(("queued", "running", "lost")), Task.started > now() - dt.timedelta(days=1))):
             st = _read(os.path.join("status", x.id + ".json"))

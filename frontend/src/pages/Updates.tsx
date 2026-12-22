@@ -42,7 +42,7 @@ export class Updates extends Base<UpdatesState> {
       if (info.last && info.last.state === 'running' && !this.state.job) {
         this.setState({ st: info.last });
         this.watch(info.last.id, info.last.action);
-      }
+      } else if (info.last && !this.state.job && info.last.state !== 'done' && info.last.version !== info.version) this.setState({ st: info.last }); // 2.6j: an install that ended badly says why, also when the page is opened later
     } catch (e) {
       if (!(this as any).gone) this.setState({ err: errorText(e) });
     }

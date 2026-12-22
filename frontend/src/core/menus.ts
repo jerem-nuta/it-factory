@@ -19,6 +19,7 @@ export const MENU_PAGES: Record<string, string[]> = {
   files: ['FileServers'],
   ai: ['AiServices'],
   apps: ['BizApps'],
+  devops: ['DevOps'], // 2.6j
   library: ['Library', 'LibraryBuild'], // 2.6g
 };
 export const MENU_ADMIN: Record<string, string[]> = {
@@ -27,6 +28,7 @@ export const MENU_ADMIN: Record<string, string[]> = {
   booking: ['ClusterDeploy'],
   clouds: ['Clouds'],
   library: ['LibraryAdmin'], // 2.6g
+  devops: ['IconAdmin'], // 2.6j
 };
 
 export function menuOf(page: string): string {

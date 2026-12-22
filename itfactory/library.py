@@ -31,7 +31,8 @@ INLINE = False  # tests: the SHA-256 in the request instead of a thread
 SHA = re.compile(r"^[0-9a-f]{64}$")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+~()-]{0,199}$")
 WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+()/-]{0,59}$")
-GROUPS = {"vendor": "Vendor files", "source": "Database sources", "part": "Extensions and high availability", "os": "Operating systems and disk images"}
+GROUPS = {"vendor": "Vendor files", "source": "Database sources", "part": "Extensions and high availability", "os": "Operating systems and disk images", "cli": "Command line tools"}
+BUSL = "Business Source License: read what it allows. OpenTofu runs the same files, under an open source licence."
 ORACLE, MICROSOFT = "Lab use, under your Oracle agreement.", "Lab use, under your Microsoft agreement."
 
 # label, group, what it is, kinds (the first is proposed), note said before a download, open: every person with the menu sees it from the start
@@ -61,6 +62,13 @@ PRODUCTS: dict[str, dict] = {
     "oraclelinux": {"label": "Oracle Linux", "group": "os", "about": "For Oracle Database", "kinds": ["ISO", "Disk image"], "note": "", "open": True},
     "ubuntu": {"label": "Ubuntu Server", "group": "os", "about": "ISOs, cloud disk images", "kinds": ["ISO", "Disk image"], "note": "", "open": True},
     "golden": {"label": "Golden images", "group": "os", "about": "The images made in the lab, qcow2", "kinds": ["Disk image"], "note": ""},
+    # 2.6j, the command line tools of DevOps tools
+    "ansible": {"label": "Ansible", "group": "cli", "about": "ansible-core, a Python package", "kinds": ["Python package"], "note": "", "open": True},
+    "opentofu": {"label": "OpenTofu", "group": "cli", "about": "Runs Terraform files, open source", "kinds": ["Program"], "note": "", "open": True},
+    "terraform": {"label": "Terraform", "group": "cli", "about": "HashiCorp's own program", "kinds": ["Program"], "note": BUSL, "open": True},
+    "packer": {"label": "Packer", "group": "cli", "about": "Builds images", "kinds": ["Program"], "note": BUSL, "open": True},
+    "kubectl": {"label": "kubectl", "group": "cli", "about": "Kubernetes from the command line", "kinds": ["Program"], "note": "", "open": True},
+    "helm": {"label": "Helm", "group": "cli", "about": "Charts of Kubernetes", "kinds": ["Program", "Chart"], "note": "", "open": True},
     "other": {"label": "Other", "group": "os", "about": "Anything else", "kinds": ["File", "ISO", "Disk image", "Source"], "note": ""},
 }
 IMAGES = (".iso", ".qcow2", ".img", ".raw", ".vmdk")  # what a Prism Central takes

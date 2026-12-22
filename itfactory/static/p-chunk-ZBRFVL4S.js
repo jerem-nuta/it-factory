@@ -1,0 +1,1 @@
+var n=t=>t.replace(/^https:\/\//,""),r={postgresql:"PostgreSQL",mysql:"MySQL",mariadb:"MariaDB",mongodb:"MongoDB",oracle:"Oracle",sqlserver:"SQL Server"},s=t=>Object.keys(r).find(e=>t.replace(/[^a-z]/g,"").startsWith(e.replace("postgresql","postgres")))||"";export{n as a,r as b,s as c};

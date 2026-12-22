@@ -1,0 +1,204 @@
+"""2.6j: which versions there are of what the Software library fetches, and which ones NDB lists.
+
+Jerem, 22 December 2026, 19:06: "propose something like major versions available AND supported by ndb then choose the minor version ?", and at 19:08
+"for pgvector modules and so on too". The versions are read on the site of the project, when a person who manages the library chooses the product;
+they are kept an hour in memory. What NDB lists comes from its compatibility pages (NDB 2.12), and never from a guess: a product it does not speak
+of says so. A site that cannot be read leaves the versions NDB lists, and the field to type one.
+"""
+
+import json
+import re
+import threading
+import time
+from urllib.parse import urlsplit
+
+import httpx
+
+from . import buildsets, libfetch, library, web
+from .core import Ctx, Stop
+from .net import Refused
+
+N3 = r"(\d+\.\d+\.\d+)"
+# product, or product/file: how its versions are read ("git": the tags of its repository; "page": a list of files), where, and what one looks like
+LISTS: dict[str, tuple[str, str, str]] = {
+    "postgresql": ("page", "https://ftp.postgresql.org/pub/source/", r"\bv(\d+\.\d+)/"),
+    "mysql": ("git", "mysql/mysql-server", "mysql-" + N3),
+    "mariadb": ("git", "MariaDB/server", "mariadb-" + N3),
+    "mongodb": ("git", "mongodb/mongo", "r" + N3),
+    "pgvector": ("git", "pgvector/pgvector", "v" + N3),
+    "postgis/PostGIS": ("git", "postgis/postgis", N3),
+    "postgis/GEOS": ("git", "libgeos/geos", N3),
+    "postgis/PROJ": ("git", "OSGeo/PROJ", N3),
+    "postgis/GDAL": ("git", "OSGeo/gdal", "v" + N3),
+    "patroni": ("pypi", "patroni", N3),
+    "etcd": ("git", "etcd-io/etcd", "v" + N3),
+    "haproxy": ("haproxy", "https://www.haproxy.org/download/", r"haproxy-(\d+\.\d+\.\d+)\.tar\.gz"),
+    "keepalived": ("git", "acassen/keepalived", "v" + N3),
+    "pgbackrest": ("git", "pgbackrest/pgbackrest", r"release/(\d+\.\d+(?:\.\d+)?)"),
+    "ansible": ("pypi", "ansible-core", N3),
+    "opentofu": ("git", "opentofu/opentofu", "v" + N3),
+    "terraform": ("git", "hashicorp/terraform", "v" + N3),
+    "packer": ("git", "hashicorp/packer", "v" + N3),
+    "kubectl": ("kubectl", "https://dl.k8s.io/release/", r"^v(\d+\.\d+\.\d+)"),
+    "helm": ("git", "helm/helm", "v" + N3),
+    "rocky": ("page", "https://download.rockylinux.org/pub/rocky/", r"\b(\d+\.\d+)/"),
+    "oraclelinux": ("page", "https://yum.oracle.com/oracle-linux-isos.html", r"OracleLinux-R(\d+)-U(\d+)-x86_64-dvd\.iso"),
+    "ubuntu": ("page", "https://releases.ubuntu.com/", r"\b(\d\d\.\d\d(?:\.\d+)*)/"),
+}
+ONE = ("postgresql", "rocky", "oraclelinux")  # their major version is one number: 18, 9
+R97, U24 = "Rocky Linux 9.7", "Ubuntu 24.04"
+VM, HA = "one VM", "high availability"
+# What the compatibility pages of NDB 2.12 list for the systems of the build sets (adminbox/NUTANIX-GUIDES.md): from, to, system, for what
+NDB: dict[str, list[tuple[str, str, str, str]]] = {
+    "postgresql": [("18.0", "18.7", R97, VM), ("18.0", "18.6", R97, HA), ("18.0", "18.7", U24, VM), ("18.0", "18.6", U24, HA), ("17.0", "17.12", R97, VM), ("17.2", "17.11", R97, HA)],
+    "mysql": [("8.4.5", "8.4.5", R97, ""), ("8.0.36", "8.0.43", R97, ""), ("8.0.36", "8.0.45", U24, "")],
+    "mariadb": [("10.11.0", "10.11.999", R97, VM), ("11.8.4", "11.8.4", U24, VM)],
+    "mongodb": [("8.0.0", "8.0.34", R97, ""), ("7.0.0", "7.0.45", R97, ""), ("6.0.4", "6.0.27", R97, "")],
+    "patroni": [("4.1.5", "4.1.5", R97, ""), ("4.0.5", "4.0.5", R97, ""), ("4.1.5", "4.1.5", U24, ""), ("4.0.5", "4.0.5", U24, "")],
+    "etcd": [("3.6.14", "3.6.14", R97, ""), ("3.5.12", "3.5.12", R97, ""), ("3.6.14", "3.6.14", U24, ""), ("3.5.12", "3.5.12", U24, "")],
+    "haproxy": [("3.4.6", "3.4.6", R97, ""), ("2.8.9", "2.8.9", R97, ""), ("2.9.16", "2.9.16", U24, "")],
+    "keepalived": [("2.4.3", "2.4.3", R97, ""), ("2.2.8", "2.2.8", R97, ""), ("2.2.8", "2.2.8", U24, "")],
+    "pgbackrest": [("2.56", "2.59", R97, ""), ("2.56", "2.59", U24, "")],
+    "rocky": [("9.7", "9.7", "", "")],
+    "ubuntu": [("24.04", "24.04.99", "", "")],
+}
+NOTES = {
+    "postgresql": "NDB lists version 16 too, on Rocky Linux: its exact numbers are in the release notes.",
+    "mysql": "On Ubuntu 24.04, NDB lists 8.0 only.",
+    "mongodb": "NDB lists it on Rocky Linux 9.7, not on Ubuntu 24.04.",
+    "pgvector": "NDB qualifies pgvector with PostgreSQL 17 and 18 on RHEL 10.2 only: it works on Rocky Linux and Ubuntu, without the word of Nutanix.",
+    "postgis": "NDB qualifies PostGIS with PostgreSQL 17 and 18 on RHEL 10.2 only: it works on Rocky Linux and Ubuntu, without the word of Nutanix.",
+}
+SOME = {"postgresql": ("16",)}  # listed too, but its exact numbers are not in the pages Jerem sent
+SILENT = ("ansible", "opentofu", "terraform", "packer", "kubectl", "helm", "oraclelinux")  # not parts of what NDB makes: nothing is said of it
+PINNED = {  # where the script of the build sets says each version
+    "postgresql": r"^postgres\s+\S+\s+REL_(\d+_\d+)\s",
+    "pgvector": r"^pgvector\s+\S+\s+v(\S+)",
+    "pgbackrest": r"^pgbackrest\s+\S+\s+release/(\S+)",
+    "postgis/PostGIS": r"^postgis\s+\S+\s+(\d\S+)",
+    "postgis/GEOS": r"^geos\s+\S+\s+(\d\S+)",
+    "postgis/PROJ": r"^proj\s+\S+\s+(\d\S+)",
+    "postgis/GDAL": r"^gdal\s+\S+\s+v(\d\S+)",
+    "etcd": r"^ETCD=(\S+)",
+    "patroni": r"^PATRONI=(\S+)",
+}
+KEEP = 3600  # seconds
+MOST = 4_000_000  # bytes of a list
+_kept: dict[str, tuple[float, list[str]]] = {}
+_lock = threading.Lock()
+
+
+def num(v: str) -> tuple[int, ...]:
+    """A version, to compare it. 2.59.0 is 2.59."""
+    n = [int(x) for x in v.split(".")]
+    while len(n) > 2 and not n[-1]:
+        n.pop()
+    return tuple(n)
+
+
+def major(product: str, v: str) -> str:
+    """The major version it belongs to: 18 of 18.6, 8.4 of 8.4.5."""
+    return ".".join(v.split(".")[: 1 if product in ONE else 2])
+
+
+def _name(product: str, what: str) -> str:
+    return f"{product}/{what}" if f"{product}/{what}" in LISTS else product
+
+
+def pins() -> dict[str, dict[str, list[str]]]:
+    """The versions the build sets use: {product or product/file: {version: [systems]}}."""
+    text = (buildsets.HERE / "postgresql.sh").read_text()
+    out: dict[str, dict[str, list[str]]] = {}
+    for k, pat in PINNED.items():
+        if m := re.search(pat, text, re.M):
+            out[k] = {m[1].replace("_", "."): [y["label"] for y in buildsets.SYSTEMS.values()]}
+    for y in buildsets.SYSTEMS.values():
+        for k in ("haproxy", "keepalived"):
+            out.setdefault(k, {}).setdefault(y[k], []).append(y["label"])
+    return out
+
+
+def read(cl: httpx.Client, name: str) -> list[str]:
+    """The versions on the site of the project, newest first. No test version: only plain numbers."""
+    how, where, pat = LISTS[name]
+    get = lambda url, most=MOST: libfetch._text(cl, url, most)  # noqa: E731
+    if how == "git":
+        got = re.findall(rf"refs/tags/{pat}$", get(f"https://github.com/{where}.git/info/refs?service=git-upload-pack"), re.M)
+    elif how == "pypi":
+        doc = json.loads(get(f"https://pypi.org/pypi/{where}/json"))
+        got = [v for v, files in doc.get("releases", {}).items() if re.fullmatch(pat, v) and any(not f.get("yanked") for f in files)]
+    elif how == "haproxy":
+        lines = sorted(set(re.findall(r"\b(\d+\.\d+)/", get(where))), key=num, reverse=True)[:8]
+        got = [v for m in lines for v in re.findall(pat, get(f"{where}{m}/src/"))]
+    elif how == "kubectl":
+        a, b = num(re.findall(pat, get(where + "stable.txt", 1000))[0])[:2]
+        got = [v for n in range(b, b - 5, -1) for v in re.findall(pat, get(f"{where}stable-{a}.{n}.txt", 1000))]
+    else:
+        got = [v if isinstance(v, str) else ".".join(v) for v in re.findall(pat, get(where))]
+        if name == "ubuntu":  # the folder 24.04 holds only 24.04.5
+            got = [v for v in got if v.count(".") > 1 or not any(x.startswith(v + ".") for x in got)]
+    return sorted(set(got), key=num, reverse=True)
+
+
+def there(s, name: str) -> tuple[list[str], str]:
+    """The versions, and why there are none."""
+    with _lock:
+        at, got = _kept.get(name, (0.0, []))
+    if got and time.monotonic() - at < KEEP:
+        return got, ""
+    how, where, _ = LISTS[name]
+    host = {"git": "github.com", "pypi": "pypi.org"}.get(how) or urlsplit(where).hostname
+    try:
+        with libfetch.client(s) as cl:
+            got = read(cl, name)
+    except (httpx.HTTPError, Refused, ValueError, LookupError) as e:
+        return [], f"The versions could not be read on {host}: {web.why(e) if isinstance(e, httpx.HTTPError) else str(e) if isinstance(e, Refused) else 'its answer is not a list of versions'}"
+    if not got:
+        return [], f"{host} gave no list of versions."
+    with _lock:
+        _kept[name] = (time.monotonic(), got)
+    return got, ""
+
+
+def listed(product: str, v: str) -> list[str]:
+    """Where NDB lists this version: ["Rocky Linux 9.7: one VM, high availability", ...]."""
+    n, on = num(v), {}
+    for lo, hi, system, what in NDB.get(product, []):
+        if num(lo) <= n <= num(hi):
+            on.setdefault(system or "yes", []).append(what)
+    return [f"{y}: {', '.join(w)}" if any(w) else y for y, w in on.items()]
+
+
+def _says(product: str, v: str) -> str:
+    """The word beside a version, in the list."""
+    if product in SILENT:
+        return ""
+    got = listed(product, v)
+    if not got:
+        return "ask" if major(product, v) in SOME.get(product, ()) else "no"
+    every = {(y, w) for lo, hi, y, w in NDB[product] if major(product, lo) == major(product, v) and y}
+    return "one VM" if any(w == HA for _, w in every) and not any(HA in x for x in got) else "yes"
+
+
+def versions(c: Ctx, product: str, what: str) -> dict:
+    """The major versions, the ones NDB lists first, each with its minor versions; the one to choose is the newest NDB lists everywhere."""
+    library.boss(c)
+    if product not in libfetch.KNOWN:
+        raise Stop(400, "This product is uploaded only: its vendor asks for an account and an agreement.")
+    name = _name(product, what)
+    got, err = there(c.s, name)
+    ends = [v for lo, hi, _, _ in NDB.get(product, []) for v in (lo, hi) if num(v)[-1] not in (99, 999) and v.count(".") == libfetch.LIKE[product].count(".")]
+    mine = pins().get(name, {})
+    if not got:  # the site does not answer: what NDB lists and what the build sets use, else the field to type
+        got = sorted({*ends, *mine}, key=num, reverse=True)
+    majors: dict[str, list[dict]] = {}
+    for v in got:
+        majors.setdefault(major(product, v), []).append({"v": v, "ndb": _says(product, v), "on": listed(product, v), "set": mine.get(v, [])})
+    out = []
+    for m, xs in majors.items():
+        best = max(xs, key=lambda x: (len(x["on"]), sum(HA in y for y in x["on"]), bool(x["set"]) and not NDB.get(product), num(x["v"])))
+        out.append({"v": m, "listed": any(x["on"] for x in xs), "best": best["v"], "minors": xs})
+    out.sort(key=lambda x: (x["listed"], num(x["v"])), reverse=True)
+    if not NDB.get(product) and mine:  # NDB says nothing of it: the version of the build set is the one to choose
+        out.sort(key=lambda x: any(y["set"] for y in x["minors"]), reverse=True)
+    return {"majors": out[:40], "ndb": "" if product in SILENT else buildsets.NDB, "note": NOTES.get(product, ""), "err": err}

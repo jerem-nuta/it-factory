@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import buildsets, buildvm, config, directory, libfetch, libimages, library, menus
+from .. import buildsets, buildvm, config, directory, libfetch, libimages, library, libversions, menus
 from ..answer import APIRouter
 from ..core import Ctx, Stop, admin, signed_in
 from ..db import session
@@ -174,6 +174,7 @@ def look(c: Ctx = Depends(signed_in)):
                 "note": library.note(r, k),
                 "who": library.seen_by(r, k),
                 "fetch": [w for w, _, _ in libfetch.KNOWN.get(k, [])],
+                "like": libfetch.LIKE.get(k, ""),
             }
             for k, p in library.PRODUCTS.items()
             if k in seen
@@ -296,6 +297,12 @@ def delete(file_id: str, body: FormIn, c: Ctx = Depends(signed_in)):
 
 
 # ---------- the project sites, and Prism Central
+
+
+@router.get("/api/library/versions/{product}")
+def product_versions(product: str, what: str = "", c: Ctx = Depends(signed_in)):
+    """2.6j: the versions there are on the site of the project, by major version, and the ones NDB lists. For who manages the library."""
+    return libversions.versions(c, product, what)
 
 
 @router.post("/api/library/address")
@@ -463,6 +470,11 @@ def set_rules(body: Rules, c: Ctx = Depends(admin)):
 @router.get("/api/admin/library/groups")
 def groups(q: str = "", c: Ctx = Depends(admin)):
     """The AD groups whose name holds q, while it is typed (20 names, never their members)."""
+    return ad_groups(c, q)
+
+
+def ad_groups(c: Ctx, q: str) -> dict:
+    """The same for the pages of another menu (2.6j: who sees a DevOps tool)."""
     d = databases._ad(c)
     if d is None:
         return {"groups": [], "all": True, "why": "No Active Directory is set in Settings."}

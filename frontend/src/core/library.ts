@@ -8,6 +8,7 @@ export interface LibProduct {
   note: string;
   who: string[];
   fetch: string[];
+  like: string; // 2.6j: a version as this project writes it
 }
 export interface LibFile {
   id: string;
@@ -135,6 +136,13 @@ export interface LibRules {
   ndb: string;
   sites: { host: string; for: string }[];
   products: { key: string; label: string; group: string; groups: string[]; note: string }[];
+}
+/** 2.6j: the versions there are, by major version, and the ones NDB lists. */
+export interface LibVersions {
+  majors: { v: string; listed: boolean; best: string; minors: { v: string; ndb: '' | 'yes' | 'no' | 'one VM' | 'ask'; on: string[]; set: string[] }[] }[];
+  ndb: string;
+  note: string;
+  err: string;
 }
 export type LibForm = { form: Record<string, unknown> };
 
