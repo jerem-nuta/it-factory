@@ -317,7 +317,7 @@ def _env(f: dict, kit: str) -> dict[str, str]:
         if not PROXY.match(proxy):
             raise Stop(400, "The proxy is written http://name:port, without a user or a password.")
         names["PROXY"] = proxy
-    if kit == "pg18":
+    if buildsets.KITS[kit]["server"]:
         names["FOR"] = "server" if f.get("aim") == "server" else "image"
     return names | EXTRA
 
@@ -391,9 +391,9 @@ def start(c: Ctx, f: dict) -> str:
             "port": port,
             "user": user,
             "fp": fp,
-            "for": "server" if kit == "pg18" and f.get("aim") == "server" else "image",
+            "for": "server" if env.get("FOR") == "server" else "image",
             "phase": "start",
-            "steps": buildsets.steps(script, kit == "pg18" and f.get("aim") == "server"),
+            "steps": buildsets.steps(script, env.get("FOR") == "server"),
             "done": {},
             "cur": "",
             "tail": [],
@@ -694,8 +694,8 @@ def _take_pack(bid: str, ask, w) -> None:
                 raise Refused(d["why"] or "not enough room in the library")
             f = LibraryFile(
                 id=new_id(),
-                product="postgresql",
-                version="18.6",
+                product=buildsets.KITS[b.kit]["product"],
+                version=buildsets.version(b.kit, b.system),
                 kind="Source pack",
                 platform=buildsets.SYSTEMS[b.system]["label"],
                 name=f"sources-{b.kit}-{b.system}-{b.at:%Y%m%d}.tar.gz",

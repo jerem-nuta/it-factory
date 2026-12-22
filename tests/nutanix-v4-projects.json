@@ -1,0 +1,1016 @@
+{
+ "calls": {
+  "DELETE microseg config/policies/{extId}": {
+   "body": "",
+   "headers": [],
+   "query": []
+  },
+  "DELETE prism config/categories/{extId}": {
+   "body": "",
+   "headers": [],
+   "query": []
+  },
+  "GET microseg config/policies": {
+   "body": "",
+   "headers": [],
+   "query": [
+    "$filter",
+    "$limit",
+    "$orderby",
+    "$page",
+    "$select"
+   ]
+  },
+  "GET microseg config/policies/{extId}": {
+   "body": "",
+   "headers": [],
+   "query": []
+  },
+  "GET prism config/categories": {
+   "body": "",
+   "headers": [],
+   "query": [
+    "$apply",
+    "$expand",
+    "$filter",
+    "$limit",
+    "$orderby",
+    "$page",
+    "$select"
+   ]
+  },
+  "GET prism config/categories/{extId}": {
+   "body": "",
+   "headers": [],
+   "query": [
+    "$expand"
+   ]
+  },
+  "GET prism config/domain-managers": {
+   "body": "",
+   "headers": [],
+   "query": [
+    "$select"
+   ]
+  },
+  "GET prism config/tasks/{extId}": {
+   "body": "",
+   "headers": [],
+   "query": [
+    "$select"
+   ]
+  },
+  "GET vmm ahv/config/vms/{extId}": {
+   "body": "",
+   "headers": [],
+   "query": []
+  },
+  "GET vmm content/images": {
+   "body": "",
+   "headers": [],
+   "query": [
+    "$filter",
+    "$limit",
+    "$orderby",
+    "$page",
+    "$select"
+   ]
+  },
+  "GET vmm content/images/{imageExtId}/file": {
+   "body": "",
+   "headers": [],
+   "query": []
+  },
+  "POST microseg config/policies": {
+   "body": "microseg.v4.config.NetworkSecurityPolicy",
+   "headers": [],
+   "query": []
+  },
+  "POST prism config/categories": {
+   "body": "prism.v4.config.Category",
+   "headers": [],
+   "query": []
+  },
+  "POST vmm ahv/config/vms/{extId}/$actions/associate-categories": {
+   "body": "vmm.v4.ahv.config.AssociateVmCategoriesParams",
+   "headers": [],
+   "query": []
+  },
+  "POST vmm ahv/config/vms/{extId}/$actions/disassociate-categories": {
+   "body": "vmm.v4.ahv.config.DisassociateVmCategoriesParams",
+   "headers": [],
+   "query": []
+  },
+  "POST vmm ahv/config/vms/{extId}/$actions/migrate-vm-disks": {
+   "body": "vmm.v4.ahv.config.DiskMigrationParams",
+   "headers": [],
+   "query": []
+  },
+  "POST vmm content/images": {
+   "body": "vmm.v4.content.Image",
+   "headers": [],
+   "query": []
+  },
+  "PUT microseg config/policies/{extId}": {
+   "body": "microseg.v4.config.NetworkSecurityPolicy",
+   "headers": [],
+   "query": []
+  }
+ },
+ "models": {
+  "microseg.v4.config.AllToAllIsolationGroup": {
+   "fields": {
+    "isolationGroups": {
+     "kind": "list[microseg.v4.config.IsolationGroup]",
+     "needed": true
+    }
+   }
+  },
+  "microseg.v4.config.AllowType": {
+   "values": [
+    "ALL",
+    "NONE"
+   ]
+  },
+  "microseg.v4.config.ApplicationRuleSpec": {
+   "fields": {
+    "destAddressGroupReferences": {
+     "kind": "list[str]"
+    },
+    "destAllowSpec": {
+     "kind": "microseg.v4.config.AllowType"
+    },
+    "destCategoryAssociatedEntityType": {
+     "kind": "microseg.v4.config.CategoryAssociatedEntityType"
+    },
+    "destCategoryReferences": {
+     "kind": "list[str]"
+    },
+    "destEntityGroupReference": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "destIpv6Subnet": {
+     "kind": "common.v1.config.IPv6Address"
+    },
+    "destSubnet": {
+     "kind": "common.v1.config.IPv4Address"
+    },
+    "icmpServices": {
+     "kind": "list[microseg.v4.config.IcmpTypeCodeSpec]"
+    },
+    "icmpV6Services": {
+     "kind": "list[microseg.v4.config.IcmpV6TypeCodeSpec]"
+    },
+    "isAllProtocolAllowed": {
+     "kind": "bool"
+    },
+    "networkFunctionChainReference": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "networkFunctionReference": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "securedGroupCategoryAssociatedEntityType": {
+     "kind": "microseg.v4.config.CategoryAssociatedEntityType"
+    },
+    "securedGroupCategoryReferences": {
+     "kind": "list[str]"
+    },
+    "securedGroupEntityGroupReference": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "serviceGroupReferences": {
+     "kind": "list[str]"
+    },
+    "srcAddressGroupReferences": {
+     "kind": "list[str]"
+    },
+    "srcAllowSpec": {
+     "kind": "microseg.v4.config.AllowType"
+    },
+    "srcCategoryAssociatedEntityType": {
+     "kind": "microseg.v4.config.CategoryAssociatedEntityType"
+    },
+    "srcCategoryReferences": {
+     "kind": "list[str]"
+    },
+    "srcEntityGroupReference": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "srcIpv6Subnet": {
+     "kind": "common.v1.config.IPv6Address"
+    },
+    "srcSubnet": {
+     "kind": "common.v1.config.IPv4Address"
+    },
+    "tcpServices": {
+     "kind": "list[microseg.v4.config.TcpPortRangeSpec]"
+    },
+    "udpServices": {
+     "kind": "list[microseg.v4.config.UdpPortRangeSpec]"
+    }
+   }
+  },
+  "microseg.v4.config.CategoryAssociatedEntityType": {
+   "values": [
+    "SUBNET",
+    "VM",
+    "VPC"
+   ]
+  },
+  "microseg.v4.config.FlexRuleAction": {
+   "values": [
+    "ALLOW",
+    "DENY",
+    "REJECT"
+   ]
+  },
+  "microseg.v4.config.FlexRuleDirection": {
+   "values": [
+    "IN",
+    "IN_OUT",
+    "OUT"
+   ]
+  },
+  "microseg.v4.config.FlexRuleSpec": {
+   "fields": {
+    "action": {
+     "kind": "microseg.v4.config.FlexRuleAction",
+     "needed": true
+    },
+    "appliedToEntityGroupReferences": {
+     "kind": "list[str]"
+    },
+    "destEntityGroupReferences": {
+     "kind": "list[str]"
+    },
+    "destSubnet": {
+     "kind": "common.v1.config.IPv4Address"
+    },
+    "direction": {
+     "kind": "microseg.v4.config.FlexRuleDirection",
+     "needed": true
+    },
+    "icmpServices": {
+     "kind": "list[microseg.v4.config.IcmpTypeCodeSpec]"
+    },
+    "icmpV6Services": {
+     "kind": "list[microseg.v4.config.IcmpV6TypeCodeSpec]"
+    },
+    "ipVersion": {
+     "kind": "common.v1.config.IPAddressScope"
+    },
+    "isAllProtocolAllowed": {
+     "kind": "bool"
+    },
+    "isSystemRule": {
+     "kind": "bool"
+    },
+    "networkFunctionReference": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "priority": {
+     "kind": "int",
+     "max": 250,
+     "min": 1
+    },
+    "serviceGroupReferences": {
+     "kind": "list[str]"
+    },
+    "shouldAllowAnyDst": {
+     "kind": "bool"
+    },
+    "shouldAllowAnySrc": {
+     "kind": "bool"
+    },
+    "srcEntityGroupReferences": {
+     "kind": "list[str]"
+    },
+    "srcSubnet": {
+     "kind": "common.v1.config.IPv4Address"
+    },
+    "tcpServices": {
+     "kind": "list[microseg.v4.config.TcpPortRangeSpec]"
+    },
+    "udpServices": {
+     "kind": "list[microseg.v4.config.UdpPortRangeSpec]"
+    }
+   }
+  },
+  "microseg.v4.config.IcmpTypeCodeSpec": {
+   "fields": {
+    "code": {
+     "kind": "int",
+     "max": 15,
+     "min": 0
+    },
+    "isAllAllowed": {
+     "kind": "bool"
+    },
+    "type": {
+     "kind": "int",
+     "max": 43,
+     "min": 0
+    }
+   }
+  },
+  "microseg.v4.config.IcmpV6TypeCodeSpec": {
+   "fields": {
+    "code": {
+     "kind": "int",
+     "max": 10,
+     "min": 0
+    },
+    "isAllAllowed": {
+     "kind": "bool"
+    },
+    "type": {
+     "kind": "int",
+     "max": 201,
+     "min": 0
+    }
+   }
+  },
+  "microseg.v4.config.IntraEntityGroupRuleAction": {
+   "values": [
+    "ALLOW",
+    "DENY"
+   ]
+  },
+  "microseg.v4.config.IntraEntityGroupRuleSpec": {
+   "fields": {
+    "icmpServices": {
+     "kind": "list[microseg.v4.config.IcmpTypeCodeSpec]"
+    },
+    "icmpV6Services": {
+     "kind": "list[microseg.v4.config.IcmpV6TypeCodeSpec]"
+    },
+    "securedGroupAction": {
+     "kind": "microseg.v4.config.IntraEntityGroupRuleAction",
+     "needed": true
+    },
+    "securedGroupCategoryAssociatedEntityType": {
+     "kind": "microseg.v4.config.CategoryAssociatedEntityType"
+    },
+    "securedGroupCategoryReferences": {
+     "kind": "list[str]"
+    },
+    "securedGroupEntityGroupReference": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "securedGroupServiceReferences": {
+     "kind": "list[str]"
+    },
+    "tcpServices": {
+     "kind": "list[microseg.v4.config.TcpPortRangeSpec]"
+    },
+    "udpServices": {
+     "kind": "list[microseg.v4.config.UdpPortRangeSpec]"
+    }
+   }
+  },
+  "microseg.v4.config.IsolationGroup": {
+   "fields": {
+    "groupCategoryAssociatedEntityType": {
+     "kind": "microseg.v4.config.CategoryAssociatedEntityType"
+    },
+    "groupCategoryReferences": {
+     "kind": "list[str]"
+    },
+    "groupEntityGroupReference": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    }
+   }
+  },
+  "microseg.v4.config.MultiEnvIsolationRuleSpec": {
+   "fields": {
+    "spec": {
+     "kind": "one of",
+     "needed": true,
+     "of": [
+      "microseg.v4.config.AllToAllIsolationGroup"
+     ]
+    }
+   }
+  },
+  "microseg.v4.config.NetworkSecurityPolicy": {
+   "fields": {
+    "appliedToEntityGroupReferences": {
+     "kind": "list[str]"
+    },
+    "createdBy": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "creationTime": {
+     "kind": "datetime"
+    },
+    "description": {
+     "kind": "str",
+     "max": 512,
+     "pattern": "^\\s*([a-zA-Z0-9 _:.()-]*)\\s*$"
+    },
+    "destinationEntityGroupReferences": {
+     "kind": "list[str]"
+    },
+    "extId": {
+     "kind": "str"
+    },
+    "isHitlogEnabled": {
+     "kind": "bool"
+    },
+    "isIpv4AddressScope": {
+     "kind": "bool"
+    },
+    "isIpv6AddressScope": {
+     "kind": "bool"
+    },
+    "isIpv6TrafficAllowed": {
+     "kind": "bool"
+    },
+    "isSharedWithAllProjects": {
+     "kind": "bool"
+    },
+    "isSystemDefined": {
+     "kind": "bool"
+    },
+    "lastUpdateTime": {
+     "kind": "datetime"
+    },
+    "name": {
+     "kind": "str",
+     "max": 63,
+     "needed": true,
+     "pattern": "^\\s*[a-zA-Z0-9]([a-zA-Z0-9-_ \\\\.]*[a-zA-Z0-9])?\\s*$"
+    },
+    "networkFunctionReferences": {
+     "kind": "list[str]"
+    },
+    "priority": {
+     "kind": "int",
+     "max": 350,
+     "min": 1
+    },
+    "projectExtId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "rules": {
+     "kind": "list[microseg.v4.config.NetworkSecurityPolicyRule]"
+    },
+    "scope": {
+     "kind": "microseg.v4.config.SecurityPolicyScope"
+    },
+    "scopeReferences": {
+     "kind": "list[str]"
+    },
+    "securedEntityGroupReferences": {
+     "kind": "list[str]"
+    },
+    "securedGroups": {
+     "kind": "list[str]"
+    },
+    "sourceEntityGroupReferences": {
+     "kind": "list[str]"
+    },
+    "state": {
+     "kind": "microseg.v4.config.SecurityPolicyState"
+    },
+    "type": {
+     "kind": "microseg.v4.config.SecurityPolicyType",
+     "needed": true
+    },
+    "vpcReferences": {
+     "kind": "list[str]"
+    }
+   }
+  },
+  "microseg.v4.config.NetworkSecurityPolicyRule": {
+   "fields": {
+    "description": {
+     "kind": "str",
+     "max": 64,
+     "pattern": "^\\s*([a-zA-Z0-9 _:.()-]*)\\s*$"
+    },
+    "extId": {
+     "kind": "str"
+    },
+    "isLoggingEnabled": {
+     "kind": "bool"
+    },
+    "name": {
+     "kind": "str",
+     "max": 64,
+     "pattern": "^\\s*[a-zA-Z0-9]([a-zA-Z0-9-_ \\\\.]*[a-zA-Z0-9])?\\s*$"
+    },
+    "spec": {
+     "kind": "one of",
+     "needed": true,
+     "of": [
+      "microseg.v4.config.ApplicationRuleSpec",
+      "microseg.v4.config.FlexRuleSpec",
+      "microseg.v4.config.IntraEntityGroupRuleSpec",
+      "microseg.v4.config.MultiEnvIsolationRuleSpec",
+      "microseg.v4.config.TwoEnvIsolationRuleSpec"
+     ]
+    },
+    "type": {
+     "kind": "microseg.v4.config.RuleType",
+     "needed": true
+    }
+   }
+  },
+  "microseg.v4.config.RuleType": {
+   "values": [
+    "APPLICATION",
+    "FLEX",
+    "INTRA_GROUP",
+    "MULTI_ENV_ISOLATION",
+    "QUARANTINE",
+    "SHARED_SERVICE",
+    "TWO_ENV_ISOLATION"
+   ]
+  },
+  "microseg.v4.config.SecurityPolicyScope": {
+   "values": [
+    "ALL_VLAN",
+    "ALL_VPC",
+    "GLOBAL",
+    "VPC_AS_CATEGORY",
+    "VPC_LIST"
+   ]
+  },
+  "microseg.v4.config.SecurityPolicyState": {
+   "values": [
+    "ENFORCE",
+    "MONITOR",
+    "SAVE"
+   ]
+  },
+  "microseg.v4.config.SecurityPolicyType": {
+   "values": [
+    "APPLICATION",
+    "COREINFRASTRUCTURE",
+    "CRITICAL",
+    "ISOLATION",
+    "QUARANTINE",
+    "SHAREDSERVICE",
+    "WORKLOAD",
+    "ZONE"
+   ]
+  },
+  "microseg.v4.config.TcpPortRangeSpec": {
+   "fields": {
+    "endPort": {
+     "kind": "int",
+     "max": 65535,
+     "min": 0,
+     "needed": true
+    },
+    "startPort": {
+     "kind": "int",
+     "max": 65535,
+     "min": 0,
+     "needed": true
+    }
+   }
+  },
+  "microseg.v4.config.TwoEnvIsolationRuleSpec": {
+   "fields": {
+    "firstIsolationGroup": {
+     "kind": "list[str]",
+     "needed": true
+    },
+    "secondIsolationGroup": {
+     "kind": "list[str]",
+     "needed": true
+    }
+   }
+  },
+  "microseg.v4.config.UdpPortRangeSpec": {
+   "fields": {
+    "endPort": {
+     "kind": "int",
+     "max": 65535,
+     "min": 0,
+     "needed": true
+    },
+    "startPort": {
+     "kind": "int",
+     "max": 65535,
+     "min": 0,
+     "needed": true
+    }
+   }
+  },
+  "prism.v4.config.AssociationDetail": {
+   "fields": {
+    "categoryId": {
+     "kind": "str"
+    },
+    "extId": {
+     "kind": "str"
+    },
+    "resourceGroup": {
+     "kind": "prism.v4.config.ResourceGroup"
+    },
+    "resourceId": {
+     "kind": "str"
+    },
+    "resourceType": {
+     "kind": "prism.v4.config.ResourceType"
+    }
+   }
+  },
+  "prism.v4.config.AssociationSummary": {
+   "fields": {
+    "categoryId": {
+     "kind": "str"
+    },
+    "count": {
+     "kind": "int"
+    },
+    "resourceGroup": {
+     "kind": "prism.v4.config.ResourceGroup"
+    },
+    "resourceType": {
+     "kind": "prism.v4.config.ResourceType"
+    }
+   }
+  },
+  "prism.v4.config.Category": {
+   "fields": {
+    "associations": {
+     "kind": "list[prism.v4.config.AssociationSummary]"
+    },
+    "description": {
+     "kind": "str",
+     "pattern": "^.{0,512}$"
+    },
+    "detailedAssociations": {
+     "kind": "list[prism.v4.config.AssociationDetail]"
+    },
+    "extId": {
+     "kind": "str"
+    },
+    "isSharedWithAllProjects": {
+     "kind": "bool"
+    },
+    "key": {
+     "kind": "str",
+     "max": 64,
+     "needed": true,
+     "pattern": "^[^$\\/,!\"#%'()*+:;=?\\\\|\\[\\]^&][^\\/,!\"#%'()*+:;=?\\\\|\\[\\]^&]{0,63}$"
+    },
+    "ownerUuid": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "projectExtId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "sharedWithProjects": {
+     "kind": "list[str]"
+    },
+    "type": {
+     "kind": "prism.v4.config.CategoryType"
+    },
+    "value": {
+     "kind": "str",
+     "max": 64,
+     "needed": true,
+     "pattern": "^[^$\\/,!\"#%'()*+:;=?\\\\|\\[\\]^&][^\\/,!\"#%'()*+:;=?\\\\|\\[\\]^&]{0,63}$"
+    }
+   }
+  },
+  "prism.v4.config.CategoryType": {
+   "values": [
+    "INTERNAL",
+    "SYSTEM",
+    "USER"
+   ]
+  },
+  "prism.v4.config.ResourceGroup": {
+   "values": [
+    "ENTITY",
+    "POLICY"
+   ]
+  },
+  "prism.v4.config.ResourceType": {
+   "values": [
+    "ACCESS_CONTROL_POLICY",
+    "ACTION_RULE",
+    "APP",
+    "BLUEPRINT",
+    "BUNDLE",
+    "CLUSTER",
+    "GUEST_REBOOT_POLICY",
+    "HOST",
+    "HOST_NIC",
+    "IMAGE",
+    "IMAGE_PLACEMENT_POLICY",
+    "IMAGE_RATE_LIMIT",
+    "MARKETPLACE_ITEM",
+    "MH_VM",
+    "NETWORK_ENTITY_GROUP",
+    "NETWORK_SECURITY_POLICY",
+    "NETWORK_SECURITY_RULE",
+    "NGT_POLICY",
+    "POLICY_SCHEMA",
+    "PROTECTION_RULE",
+    "QOS_POLICY",
+    "RECOVERY_PLAN",
+    "REPORT",
+    "STORAGE_POLICY",
+    "SUBNET",
+    "TEMPLATE_PLACEMENT_POLICY",
+    "VIRTUAL_NETWORK",
+    "VIRTUAL_NIC",
+    "VM",
+    "VM_DEPENDENCY_POLICY",
+    "VM_HOST_AFFINITY_POLICY",
+    "VM_TEMPLATE",
+    "VM_VM_ANTI_AFFINITY_POLICY",
+    "VOLUMEGROUP"
+   ]
+  },
+  "vmm.v4.ahv.config.ADSFDiskMigrationPlan": {
+   "fields": {
+    "storageContainer": {
+     "kind": "vmm.v4.ahv.config.VmDiskContainerReference"
+    },
+    "vmDisks": {
+     "kind": "list[vmm.v4.ahv.config.MigrateDiskReference]"
+    }
+   }
+  },
+  "vmm.v4.ahv.config.AllDisksMigrationPlan": {
+   "fields": {
+    "storageContainer": {
+     "kind": "vmm.v4.ahv.config.VmDiskContainerReference"
+    }
+   }
+  },
+  "vmm.v4.ahv.config.AssociateVmCategoriesParams": {
+   "fields": {
+    "categories": {
+     "kind": "list[vmm.v4.ahv.config.CategoryReference]"
+    }
+   }
+  },
+  "vmm.v4.ahv.config.CategoryReference": {
+   "fields": {
+    "extId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    }
+   }
+  },
+  "vmm.v4.ahv.config.DisassociateVmCategoriesParams": {
+   "fields": {
+    "categories": {
+     "kind": "list[vmm.v4.ahv.config.CategoryReference]"
+    }
+   }
+  },
+  "vmm.v4.ahv.config.DiskMigrationParams": {
+   "fields": {
+    "migrateDisks": {
+     "kind": "one of",
+     "of": [
+      "vmm.v4.ahv.config.AllDisksMigrationPlan",
+      "vmm.v4.ahv.config.MigrationPlans"
+     ]
+    }
+   }
+  },
+  "vmm.v4.ahv.config.MigrateDiskReference": {
+   "fields": {
+    "diskExtId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    }
+   }
+  },
+  "vmm.v4.ahv.config.MigrationPlans": {
+   "fields": {
+    "plans": {
+     "kind": "list[vmm.v4.ahv.config.ADSFDiskMigrationPlan]"
+    }
+   }
+  },
+  "vmm.v4.ahv.config.VmDiskContainerReference": {
+   "fields": {
+    "extId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    }
+   }
+  },
+  "vmm.v4.content.ComplianceStatus": {
+   "values": [
+    "COMPLIANT",
+    "NON_COMPLIANT"
+   ]
+  },
+  "vmm.v4.content.EnforcementMode": {
+   "values": [
+    "ENFORCEMENT_FAILED",
+    "ENFORCING"
+   ]
+  },
+  "vmm.v4.content.Image": {
+   "fields": {
+    "categoryExtIds": {
+     "kind": "list[str]"
+    },
+    "checksum": {
+     "kind": "one of",
+     "of": [
+      "vmm.v4.content.ImageSha1Checksum",
+      "vmm.v4.content.ImageSha256Checksum"
+     ]
+    },
+    "clusterLocationExtIds": {
+     "kind": "list[str]"
+    },
+    "contentRepositoryExtId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "contentRepositoryName": {
+     "kind": "str",
+     "max": 256,
+     "min": 1
+    },
+    "createTime": {
+     "kind": "datetime"
+    },
+    "description": {
+     "kind": "str",
+     "max": 1000
+    },
+    "extId": {
+     "kind": "str"
+    },
+    "isSharedWithAllProjects": {
+     "kind": "bool"
+    },
+    "lastUpdateTime": {
+     "kind": "datetime"
+    },
+    "name": {
+     "kind": "str",
+     "max": 256,
+     "min": 1,
+     "needed": true
+    },
+    "ownerExtId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "ownerName": {
+     "kind": "str"
+    },
+    "placementPolicyStatus": {
+     "kind": "list[vmm.v4.content.ImagePlacementStatus]"
+    },
+    "projectExtId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "sizeBytes": {
+     "kind": "int"
+    },
+    "source": {
+     "kind": "one of",
+     "of": [
+      "vmm.v4.content.ObjectsLiteSource",
+      "vmm.v4.content.UrlSource",
+      "vmm.v4.content.VmDiskSource"
+     ]
+    },
+    "type": {
+     "kind": "vmm.v4.content.ImageType",
+     "needed": true
+    }
+   }
+  },
+  "vmm.v4.content.ImagePlacementStatus": {
+   "fields": {
+    "complianceStatus": {
+     "kind": "vmm.v4.content.ComplianceStatus",
+     "needed": true
+    },
+    "conflictingPolicyExtIds": {
+     "kind": "list[str]"
+    },
+    "enforcedClusterExtIds": {
+     "kind": "list[str]"
+    },
+    "enforcementMode": {
+     "kind": "vmm.v4.content.EnforcementMode",
+     "needed": true
+    },
+    "placementPolicyExtId": {
+     "kind": "str",
+     "needed": true,
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "policyClusterExtIds": {
+     "kind": "list[str]"
+    }
+   }
+  },
+  "vmm.v4.content.ImageSha1Checksum": {
+   "fields": {
+    "hexDigest": {
+     "kind": "str",
+     "needed": true,
+     "pattern": "^([a-fA-F0-9]{40})$"
+    }
+   }
+  },
+  "vmm.v4.content.ImageSha256Checksum": {
+   "fields": {
+    "hexDigest": {
+     "kind": "str",
+     "needed": true,
+     "pattern": "^([a-fA-F0-9]{64})$"
+    }
+   }
+  },
+  "vmm.v4.content.ImageType": {
+   "values": [
+    "DISK_IMAGE",
+    "ISO_IMAGE"
+   ]
+  },
+  "vmm.v4.content.ObjectsLiteSource": {
+   "fields": {
+    "key": {
+     "kind": "str",
+     "max": 1024,
+     "min": 1,
+     "needed": true
+    }
+   }
+  },
+  "vmm.v4.content.UrlBasicAuth": {
+   "fields": {
+    "password": {
+     "kind": "str",
+     "needed": true
+    },
+    "username": {
+     "kind": "str",
+     "max": 1000,
+     "min": 1,
+     "needed": true
+    }
+   }
+  },
+  "vmm.v4.content.UrlSource": {
+   "fields": {
+    "basicAuth": {
+     "kind": "vmm.v4.content.UrlBasicAuth"
+    },
+    "shouldAllowInsecureUrl": {
+     "kind": "bool"
+    },
+    "url": {
+     "kind": "str",
+     "needed": true,
+     "pattern": "^((http[s]?|nfs):\\/)?\\/?([^:\\/\\s]*)((\\/\\w+)*(:[0-9]+)*?\\/)([\\w\\-\\.]+[^#?\\s]+)(.*)?(#[\\w\\-]+)?$"
+    }
+   }
+  },
+  "vmm.v4.content.VmDiskSource": {
+   "fields": {
+    "extId": {
+     "kind": "str",
+     "needed": true,
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "vmExtId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    }
+   }
+  }
+ },
+ "versions": {
+  "microseg": "v4.3",
+  "prism": "v4.4",
+  "vmm": "v4.3"
+ }
+}

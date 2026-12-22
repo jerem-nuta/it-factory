@@ -11,7 +11,7 @@ import re
 import httpx
 from sqlalchemy import select
 
-from . import approval, dr, itops, maywrite, prism, prismdr, prismwrite, security, web
+from . import approval, dr, itops, maywrite, prism, prismdr, prismprojects, prismwrite, security, web
 from .core import Ctx, Stop, get_setting, put_setting
 from .dr import n_of
 from .net import Refused
@@ -861,6 +861,10 @@ def policy(c: Ctx, body: dict) -> Plan:
     cat, tiers = f"AppType: {value}", {t for *_x, t in vms if t}
     pcs = [pc] + ([x for x in sorted(lab.pcs.values(), key=lambda x: x.name) if x is not pc and x.id in (body.get("also") or [])])
     known = {q.id: set(lab.cats(q).values()) for q in pcs}
+    home, projects = _homes(p, lab, pcs, vms)
+    for q in pcs:
+        if projects.get(q.id):  # 2.6k: the categories of its project, asked now: another project may have the same ones
+            known[q.id] = p.ask(q, lambda get, q=q: prismprojects.there(get, [cat, *sorted(tiers)], projects[q.id])) or set()
     if any(cat in known[q.id] for q in pcs) and any(x.name != name and cat in x.secures for x in lab.sec.pols.values()):
         other = next(x.name for x in lab.sec.pols.values() if x.name != name and cat in x.secures)
         p.bad(f"{cat} is already what {other} secures: choose another value, or take the VMs out of {other} first.")
@@ -872,7 +876,16 @@ def policy(c: Ctx, body: dict) -> Plan:
         rules.append({"dir": "out", "tier": "", "ports": []})  # everything out
     new = [k for k in [cat, *sorted(tiers)] if any(k not in known[q.id] for q in pcs)]
     for k in new:
-        p.step(f"Create the category {k}", f"On {words(q.name for q in pcs)}.", "category", pcs=[q.id for q in pcs], pc=pc.id, key=k.partition(": ")[0], value=k.partition(": ")[2])
+        p.step(
+            f"Create the category {k}",
+            f"On {words(q.name for q in pcs)}{f', in the project {home}' if home else ''}.",
+            "category",
+            pcs=[q.id for q in pcs],
+            pc=pc.id,
+            key=k.partition(": ")[0],
+            value=k.partition(": ")[2],
+            projects=projects,
+        )
     groups: dict[tuple, list] = {}
     for e, v, t in vms:
         p.envs.add(lab.vm_env(e, v))
@@ -896,12 +909,14 @@ def policy(c: Ctx, body: dict) -> Plan:
             add=list(add),
             off=list(off),
             vms=rows,
+            project=projects.get(pc.id, ""),
         )
     mode = "ENFORCE" if body.get("mode") == "ENFORCE" else "MONITOR"
     for q in pcs:
+        logs = f"in the project {home}, without hit logs" if projects.get(q.id) else "hit logs on"
         p.step(
             f"Create {name} on {q.name}",
-            f"{n_of(len(rules), 'rule')}, in Monitor, hit logs on: " + "; ".join(_rule_text(r, cat) for r in rules[:6]) + ("; ..." if len(rules) > 6 else "") + ".",
+            f"{n_of(len(rules), 'rule')}, in Monitor, {logs}: " + "; ".join(_rule_text(r, cat) for r in rules[:6]) + ("; ..." if len(rules) > 6 else "") + ".",
             "policy",
             pc=q.id,
             name=name,
@@ -910,6 +925,7 @@ def policy(c: Ctx, body: dict) -> Plan:
             within="DENY" if body.get("within") == "DENY" else "ALLOW",
             mode="MONITOR",
             descr=f"{value} - made by IT Factory",
+            project=projects.get(q.id, ""),
         )
         p.pcs.append(q.id)
     if mode == "ENFORCE":
@@ -922,10 +938,41 @@ def policy(c: Ctx, body: dict) -> Plan:
             p.ok(f"{q.name} answers, and the name {name} is free there")
     for n, g in leaves:
         p.warn(f"{n} leaves {g}: its rules no longer apply to it.")
+    if home:
+        p.warn(
+            f"{'This VM is' if len(vms) == 1 else 'These VMs are'} in the project {home} of {pc.name}: the categories and the policy are made in it, because a policy acts on the VMs of its own "
+            "project only. Prism Central has hit logs outside projects only: Flow logs will not show what these rules would cut. Test each access yourself before Enforce."
+        )
     if not any(r["dir"] == "in" for r in rules):
-        p.warn("No rule lets anything in: in Monitor nothing is cut, and Flow logs will show who calls.")
+        p.warn("No rule lets anything in: in Monitor nothing is cut" + ("." if home else ", and Flow logs will show who calls."))
     p.title, p.place = f"Create {name}, in Monitor", words(q.name for q in pcs)
     return p.end()
+
+
+def _homes(p: Plan, lab: Lab, pcs: list[Element], vms: list) -> tuple[str, dict[str, str]]:
+    """2.6k: the project of Prism Central these VMs are in: its name, and its id on each Prism Central. Nothing when they are in none, or before 7.6."""
+    pc, rows = pcs[0], [{"id": v.get("id") or "", "n": v["n"], "pj": v.get("pj") or ""} for _e, v, *_t in vms]
+    got = p.ask(pc, lambda get: prismprojects.homes(get, rows)) or {}
+    if len(set(got.values())) > 1:
+        by: dict[str, list[str]] = {}
+        for r in rows:
+            by.setdefault((r["pj"] or "a project") if got[r["n"]] else "no project", []).append(r["n"])
+        said = "; ".join(f"{words(ns[:5])}{' and others' if len(ns) > 5 else ''} in {pj}" for pj, ns in sorted(by.items()))
+        p.bad(f"These VMs are not in the same project of {pc.name}: {said}. A policy acts on the VMs of its own project only: make one policy for each project.")
+        return "", {}
+    ext = next(iter(got.values()), "")
+    if not ext:
+        return "", {}
+    name = next((r["pj"] for r in rows if r["pj"]), "") or "of these VMs"
+    out = {pc.id: ext}
+    for q in pcs[1:]:  # on another Prism Central the same project has another id: a VM of it there says which
+        twin = next((v for _k, _e, v in lab.vms_of(pc=q) if v.get("id") and (v.get("pj") or "") == name), None)
+        other = p.ask(q, lambda get, v=twin: (prismprojects.of_vm(get, v["id"]) if v else "") if prismprojects.aware(get) else None)
+        if other:
+            out[q.id] = other
+        elif other is not None:
+            p.warn(f"No VM of the project {name} runs on {q.name}: IT Factory cannot tell this project there, and makes the policy outside projects on it.")
+    return name, out
 
 
 # ---------- 6. New protection policy
@@ -962,6 +1009,8 @@ def protect(c: Ctx, body: dict) -> Plan:
             p.bad(f"{v['n']} is in a protection domain: take it out of it first.")
     if any(x["name"] == name for x in lab.pps(pc)):
         p.bad(f"{pc.name} has a protection policy named {name} already.")
+    if why := prismprojects.refused(pc, [v for _e, v in vms], "copies"):
+        p.bad(why)
     own = body.get("own", True)
     cat = f"ProtectionPolicy: {name}" if own else str(body.get("cat") or "")
     pcs = [pc] + ([to] if to is not pc else [])
@@ -1135,6 +1184,7 @@ def enforce(c: Ctx, body: dict) -> Plan:
         "rulesN": len(lab.sec.by_pol.get(first.id, [])),
         "since": itops._time(first.since),
         "days": DAYS,
+        "project": False,
     }
     if not ready:
         p.bad(f"{first.name} is in {'Enforce' if first.mode == 'enforced' else 'Save'} already.")
@@ -1173,12 +1223,17 @@ def enforce(c: Ctx, body: dict) -> Plan:
             doc, _ = prismwrite.read(get, "policy", x.ext)
             if doc.get("state") != "MONITOR":
                 p.bad(f"{x.name} is now in {doc.get('state', '').capitalize()} on {pc.name}: read it again.")
+            p.more["project"] = p.more["project"] or bool(prismprojects.clean(doc.get("projectExtId")))
             return True
 
         if p.ask(pc, look):
             p.ok(f"{pc.name} answers, and {x.name} is in Monitor there")
-    if not p.more["seen"]:
+    if p.more["project"]:
+        p.warn(f"{first.name} is in a project of Prism Central, where there are no hit logs: IT Factory cannot say what Enforce would cut. Test each access yourself first.")
+    elif not p.more["seen"]:
         p.warn("Flow logs saw nothing in 14 days: IT Factory cannot say what Enforce would cut. Turn Flow logs on first (step 28 of the deployment guide).")
+    elif not got["rows"] and not got["matched"]:  # 2.6k: before, this said that all was well
+        p.warn(f"Flow logs saw no connection of these VMs in {DAYS} days: IT Factory cannot say what Enforce would cut.")
     elif not got["rows"]:
         p.ok(f"In {DAYS} days, every connection seen matched a rule")
     p.note("If something stops working after it: Back to Monitor runs at once, with no approval.")

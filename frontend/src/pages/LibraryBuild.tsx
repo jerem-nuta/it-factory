@@ -83,8 +83,8 @@ function Kit({ kit, system }: { kit: string; system: string }) {
         </a>
         <h1 className="h1">{build ? `Build ${kit}` : kit}</h1>
         <p className="muted" style={{ margin: '6px 0 0', maxWidth: '80ch' }}>
-          {kit === 'pg18-ha' ? 'PostgreSQL 18 with high availability, for the NDB profile PostgreSQL HA' : 'PostgreSQL 18, single instance, for the NDB profile PostgreSQL'}. Built from source on one
-          VM: NDB makes the servers from its image.
+          {k ? `${k.name}, for the NDB profile ${k.profile}. ` : ''}
+          {kit === 'mongodb' ? 'From the official release files, on one VM: NDB makes the servers from its image.' : 'Built from source on one VM: NDB makes the servers from its image.'}
         </p>
       </div>
       {err ? (
@@ -317,7 +317,7 @@ function Build({ kit, onBack }: { kit: LibKit; onBack: () => void }) {
                 Keep its sources in the library, in one file, for the next VM
               </label>
             )}
-            {kit.kit === 'pg18' ? (
+            {kit.server ? (
               <div className="col gap-6">
                 <span className="w-500">What it is for</span>
                 <div role="group" aria-label="What it is for" style={SEG}>
@@ -426,7 +426,7 @@ function Build({ kit, onBack }: { kit: LibKit; onBack: () => void }) {
                             )}
                           </td>
                           <td className="mono fs-14" style={TD}>
-                            {d.use === 'system' ? '/' : u === 'software' ? '/opt/pgsql' : u === 'data' ? '/pgdata' : u === 'logs' ? '/pgwal' : ''}
+                            {d.use === 'system' ? '/' : u === 'software' ? kit.home : u === 'data' ? kit.data : u === 'logs' ? kit.logs : ''}
                           </td>
                         </tr>
                       );
@@ -661,7 +661,7 @@ function Run({ id }: { id: string }) {
             <section className="card" aria-label="Next">
               <h2 className="h2">Next</h2>
               {b.for === 'server' ? (
-                <p className="m-0">PostgreSQL runs, and starts with the VM. Part 6 of the runbook makes a first user and a database.</p>
+                <p className="m-0">{b.engine} runs, and starts with the VM. Part 6 of the runbook makes a first user and a database.</p>
               ) : (
                 <>
                   <p className="m-0">Every service is stopped, and none started with the VM.</p>

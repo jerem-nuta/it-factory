@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 
 from ..answer import APIRouter
-from .. import flows as flowlogs, prism, vmlists
+from .. import flows as flowlogs, prism, prismprojects, vmlists
 from ..core import Ctx, Stop, admin, get_setting, signed_in
 from ..state import hidden
 from ..tables import Dependency, Element, Subnet, Team
@@ -211,7 +211,8 @@ def vm(cluster_id: str, vm_id: str, c: Ctx = Depends(signed_in)):
     return {"vm": v, "cluster": {"id": e.id, "name": e.name, "kind": e.kind}, "vgs": vgs, **dbs,
             "pc": {"id": pc.id, "name": pc.name} if pc is not None and pc.id in {x.id for x in _visible(c, [pc])} else None,
             "at": kept.get("at", ""), "subnets": subs, "prot": prot, "protRead": bool(pr.get("pdsAt") or pr.get("ppsAt")), "flows": flows[:500], "hours": HOURS,
-            "flowsOn": bool(flowlogs.statuses(c.s))}
+            "flowsOn": bool(flowlogs.statuses(c.s)),
+            "noLogs": pc is not None and prismprojects.since_76(pc) and bool(prismprojects.inside([v]))}  # 2.6k: Prism Central 7.6 has hit logs outside projects only
 
 
 def _own(c: Ctx, v: dict) -> bool:

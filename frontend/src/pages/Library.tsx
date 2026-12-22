@@ -270,12 +270,14 @@ function Sets({ lib }: { lib: Lib }) {
                       </a>{' '}
                       <span style={y.listed ? GREEN : AMBER}>{y.listed ? 'Listed' : 'Not listed'}</span>
                       <small className="block muted">
+                        {y.ver}
+                        {', '}
                         {b ? (
                           <a href={`#LibraryBuild/run/${b.id}`}>
-                            {b.state === 'good' ? `Built ${day(b.at)}` : b.state === 'running' ? 'Building now' : `${b.state === 'failed' ? 'Failed' : 'Stopped'} ${day(b.at)}`}
+                            {b.state === 'good' ? `built ${day(b.at)}` : b.state === 'running' ? 'building now' : `${b.state === 'failed' ? 'failed' : 'stopped'} ${day(b.at)}`}
                           </a>
                         ) : y.listed ? (
-                          'Never built'
+                          'never built'
                         ) : (
                           y.says
                         )}

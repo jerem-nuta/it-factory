@@ -1614,7 +1614,7 @@ function NewPolicy({ call, toast, done, demand, ask }: { call: any; toast: any; 
                 ? 'Proposed from what Flow logs saw on these VMs in the last 14 days.'
                 : peek.p && !peek.p.seen
                   ? 'Flow logs saw nothing in 14 days (step 28 of the deployment guide): add the rules by hand. In Monitor nothing is cut.'
-                  : 'Flow logs saw nothing on these VMs in 14 days: add the rules by hand.',
+                  : 'Flow logs saw nothing on these VMs in 14 days: add the rules by hand. From Prism Central 7.6, the VMs of a project have no hit logs.',
         ),
         rules.length
           ? table(

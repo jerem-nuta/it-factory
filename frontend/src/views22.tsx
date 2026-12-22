@@ -1434,7 +1434,15 @@ export function VmPage({ cl, id, close, back, backLabel, load, go }: { cl: any; 
         <h3 style={{ margin: 0, fontSize: 17 }}>{'Its traffic, the last ' + d.hours + ' hours'}</h3>
         <Columns cols={[[], L, [me], R, []]} center="__vm" heads={{ 1: 'Sends to it', 3: 'It sends to' }} edges={edges} onPick={null} under={d.subnets.map(nicLine)} />
         {open ? details : null}
-        {d.flows.length ? null : hint(d.flowsOn ? 'No traffic seen in the last ' + d.hours + ' hours.' : 'Flow logs are not on: a maintenance admin turns them on in Maintenance, Add-ons.')}
+        {d.flows.length
+          ? null
+          : hint(
+              d.noLogs
+                ? 'This VM is in a project of Prism Central 7.6, which has hit logs outside projects only: its traffic cannot be seen here.'
+                : d.flowsOn
+                  ? 'No traffic seen in the last ' + d.hours + ' hours.'
+                  : 'Flow logs are not on: a maintenance admin turns them on in Maintenance, Add-ons.',
+            )}
         {d.flows.length
           ? table(
               'Traffic of ' + v.n,

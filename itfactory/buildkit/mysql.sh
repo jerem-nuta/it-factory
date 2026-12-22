@@ -62,10 +62,10 @@ ok_names(){ local p; for p in mysqld mysql mysqladmin mysqldump mysqlbinlog mysq
 try_up(){ # N PORT   a test server, stopped at the end of the test
   asdb mysqld --no-defaults --datadir=$TRY/db$1 --port="$2" --bind-address=127.0.0.1 --socket=$TRY/$1.sock --mysqlx=OFF --pid-file=$TRY/$1.pid --log-error=$TRY/$1.log --server-id="$1" --log-bin=bin --gtid-mode=ON \
     --enforce-gtid-consistency=ON --innodb-buffer-pool-size=128M --plugin-load-add=group_replication.so --plugin-load-add=mysql_clone.so --report-host=127.0.0.1 "${@:3}" >/dev/null 2>&1 &
-  local i; for i in $(seq 90); do asdb mysqladmin --no-defaults --socket=$TRY/$1.sock -u root ping >/dev/null 2>&1 && return 0; sleep 1; done; tail -5 $TRY/$1.log; return 1
+  for _ in $(seq 90); do asdb mysqladmin --no-defaults --socket=$TRY/$1.sock -u root ping >/dev/null 2>&1 && return 0; sleep 1; done; tail -5 $TRY/$1.log; return 1
 }
 sql(){ asdb mysql --no-defaults --socket=$TRY/$1.sock -u root -BN -e "$2"; }
-try_down(){ asdb mysqladmin --no-defaults --socket=$TRY/$1.sock -u root shutdown >/dev/null 2>&1; local i; for i in $(seq 60); do [ -e $TRY/$1.pid ] || return 0; sleep 1; done; return 1; }
+try_down(){ asdb mysqladmin --no-defaults --socket=$TRY/$1.sock -u root shutdown >/dev/null 2>&1; for _ in $(seq 60); do [ -e $TRY/$1.pid ] || return 0; sleep 1; done; return 1; }
 
 #@ test | Test: one MySQL | A small database, made for the test and removed after it: TLS, a dump, the logs played again to a point in time, and a clone of the whole server into another folder.
 do_test(){

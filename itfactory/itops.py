@@ -23,7 +23,7 @@ import threading
 import httpx
 from sqlalchemy import func, select
 
-from . import db, dr, maywrite, ntnxapi, prism, prismdr, prismnet, prismwrite, tasks, vcenter, web
+from . import db, dr, maywrite, ntnxapi, prism, prismdr, prismnet, prismprojects, prismwrite, tasks, vcenter, web
 from .approval import ENVS, approvers
 from .core import EMERGENCY, Ctx, Stop, get_setting, put_setting, record
 from .dr import n_of
@@ -95,8 +95,8 @@ def mask(text: str) -> str:
 # ---------- one step, in Prism Central or in IT Factory
 
 
-def _ids(get, texts):
-    return prismwrite.cat_ids(get, texts)
+def _ids(get, texts, project=""):
+    return prismwrite.cat_ids(get, texts, project)
 
 
 def _move(s, get, x: PrismChange, st: dict, work, i: int) -> dict:
@@ -113,15 +113,16 @@ def _move(s, get, x: PrismChange, st: dict, work, i: int) -> dict:
         if work.step(f"{v['n']} ({n + 1} of {len(st['vms'])})", i + 1):
             return {"state": "stop", "detail": f"Stopped before {v['n']}, as asked."}
         off = v.get("off") or []
+        home = prismprojects.of_vm(get, v["id"]) if off and prismprojects.aware(get) else ""  # 2.6k: its protection comes back from its own project
         if off:
-            r = prismwrite.vm_cats(get, v["id"], [], _ids(get, off))
+            r = prismwrite.vm_cats(get, v["id"], [], prismwrite.cats_off(get, off))
             if r["state"] == "failed":
                 return r | {"detail": f"{v['n']}: {r['detail']}"}
         tell = lambda pct, g=gone, size=v.get("gib", 0): work.count(int(g + size * pct / 100), total)  # noqa: E731
         try:
             r = prismwrite.move_disks(get, v["id"], ext, tell)
         finally:  # whatever happens, it gets its protection back
-            back = prismwrite.vm_cats(get, v["id"], _ids(get, off), []) if off else {"state": "done"}
+            back = prismwrite.vm_cats(get, v["id"], _ids(get, off, home), []) if off else {"state": "done"}
         if r["state"] == "failed" or back["state"] == "failed":
             bad = r if r["state"] == "failed" else back
             return bad | {"detail": f"{v['n']}: {bad['detail']}" + (f" Its protection ({', '.join(off)}) is not back: put it back in Prism Central." if off and back["state"] == "failed" else "")}
@@ -133,7 +134,7 @@ def _move(s, get, x: PrismChange, st: dict, work, i: int) -> dict:
 
 def _tag(get, x: PrismChange, st: dict, work, i: int) -> dict:
     """Categories put on VMs, and taken off them."""
-    add, off = _ids(get, st.get("add") or []), _ids(get, st.get("off") or [])
+    add, off = _ids(get, st.get("add") or [], st.get("project") or ""), prismwrite.cats_off(get, st.get("off") or [])
     for v in st["vms"]:
         if v.get("ok"):
             continue
@@ -151,7 +152,7 @@ def _category(s, st: dict) -> dict:
     new = []
     for pid in st["pcs"]:
         with writer(s, pid) as get:
-            r = prismdr.ensure_category(get, st["key"], st["value"], "IT Factory, IT operations")
+            r = prismdr.ensure_category(get, st["key"], st["value"], "IT Factory, IT operations", (st.get("projects") or {}).get(pid, ""))
         if r["state"] == "failed":
             return r
         if r["state"] == "done":

@@ -60,7 +60,7 @@ ok_names(){ local p; for p in mariadbd mariadb mariadb-dump mariadb-binlog maria
 try_up(){ # N PORT   a test server, stopped at the end of the test
   asdb mariadbd --no-defaults --datadir=$TRY/db$1 --port="$2" --bind-address=127.0.0.1 --socket=$TRY/$1.sock --pid-file=$TRY/$1.pid --log-error=$TRY/$1.log --server-id="$1" --log-bin=bin --innodb-buffer-pool-size=128M \
     --ssl-cert=$TRY/tls.crt --ssl-key=$TRY/tls.key >/dev/null 2>&1 &
-  local i; for i in $(seq 90); do asdb mariadb-admin --no-defaults --socket=$TRY/$1.sock -u root ping >/dev/null 2>&1 && return 0; sleep 1; done; tail -5 $TRY/$1.log; return 1
+  for _ in $(seq 90); do asdb mariadb-admin --no-defaults --socket=$TRY/$1.sock -u root ping >/dev/null 2>&1 && return 0; sleep 1; done; tail -5 $TRY/$1.log; return 1
 }
 sql(){ asdb mariadb --no-defaults --socket=$TRY/$1.sock -u root -BN -e "$2"; }
 try_down(){ asdb mariadb-admin --no-defaults --socket=$TRY/$1.sock -u root shutdown >/dev/null 2>&1; for _ in $(seq 60); do [ -e $TRY/$1.pid ] || return 0; sleep 1; done; return 1; }

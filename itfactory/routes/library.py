@@ -63,7 +63,7 @@ def _file(c: Ctx, file_id: str) -> LibraryFile:
 def _build(c: Ctx, build_id: str) -> LibraryBuild:
     _seen(c)
     x = c.s.get(LibraryBuild, build_id)
-    if x is None or not library.sees(c, "postgresql"):
+    if x is None or not library.sees(c, buildsets.KITS[x.kit]["product"]):
         raise Stop(404, "This build is not here any more.")
     return x
 
@@ -112,6 +112,7 @@ def build_view(x: LibraryBuild, whole: bool = False) -> dict:
     out = {
         "id": x.id,
         "kit": x.kit,
+        "engine": buildsets.KITS[x.kit]["engine"],
         "system": x.system,
         "label": buildsets.SYSTEMS.get(x.system, {}).get("label", x.system),
         "vm": x.vm,
@@ -156,7 +157,8 @@ def look(c: Ctx = Depends(signed_in)):
     seen = [k for k in library.PRODUCTS if library.sees(c, k, r)]
     states = ("kept", "retired", "part", "checking", "refused") if boss else ("kept",)
     files = [file_view(c.s, x, boss) for x in c.s.scalars(select(LibraryFile).where(LibraryFile.product.in_(seen), LibraryFile.state.in_(states)).order_by(LibraryFile.at.desc()))]
-    builds = [build_view(x) for x in c.s.scalars(select(LibraryBuild).order_by(LibraryBuild.at.desc()).limit(60))] if "postgresql" in seen else []
+    sets = [k for k, v in buildsets.KITS.items() if v["product"] in seen]
+    builds = [build_view(x) for x in c.s.scalars(select(LibraryBuild).where(LibraryBuild.kit.in_(sets)).order_by(LibraryBuild.at.desc()).limit(60))]
     d = library.disk()
     return {
         "manage": boss,
@@ -189,12 +191,13 @@ def look(c: Ctx = Depends(signed_in)):
                 "profile": v["profile"],
                 "holds": v["holds"],
                 "note": v["note"],
-                "systems": [{"key": y, "label": z["label"], "listed": buildsets.SAYS[(k, y)][0], "says": buildsets.SAYS[(k, y)][1]} for y, z in buildsets.SYSTEMS.items()],
+                "systems": [
+                    {"key": y, "label": z["label"], "ver": buildsets.version(k, y), "listed": buildsets.SAYS[(k, y)][0], "says": buildsets.SAYS[(k, y)][1]} for y, z in buildsets.SYSTEMS.items()
+                ],
             }
             for k, v in buildsets.KITS.items()
-        ]
-        if "postgresql" in seen
-        else [],
+            if k in sets
+        ],
     }
 
 
@@ -356,7 +359,7 @@ def from_prism(body: FormIn, c: Ctx = Depends(signed_in)):
 def kit(kit: str, system: str, c: Ctx = Depends(signed_in)):
     """A build set on a system: its steps, its script, and what NDB says of it."""
     _seen(c)
-    if (kit, system) not in buildsets.SAYS or not library.sees(c, "postgresql"):
+    if (kit, system) not in buildsets.SAYS or not library.sees(c, buildsets.KITS[kit]["product"]):
         raise Stop(404, "There is no such set.")
     text = buildsets.script(kit, system)
     packs = [
@@ -368,6 +371,8 @@ def kit(kit: str, system: str, c: Ctx = Depends(signed_in)):
         "kit": kit,
         "system": system,
         "label": buildsets.SYSTEMS[system]["label"],
+        **{k: buildsets.KITS[kit][k] for k in ("engine", "profile", "home", "data", "logs", "server")},
+        "name": buildsets.KITS[kit]["label"],
         "listed": buildsets.SAYS[(kit, system)][0],
         "says": buildsets.says(kit, system),
         "file": buildsets.file(kit, system),
@@ -495,9 +500,7 @@ def take(token: str, request: Request):
     with session() as s:
         x = library.opened(s, token, request.client.host if request.client else "") if not config.READONLY else None
         if x is None:
-            return JSONResponse(
-                {"error": "This link has ended, or it was never made. Make a new one in Applications, Software library."}, status_code=404, headers={"Cache-Control": "no-store"}
-            )
+            return JSONResponse({"error": "This link has ended, or it was never made. Make a new one in Applications, Software library."}, status_code=404, headers={"Cache-Control": "no-store"})
         p, name, sha = library.path(x), x.name, x.sha
         s.commit()
     kind = "application/octet-stream"

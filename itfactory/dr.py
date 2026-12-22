@@ -26,7 +26,7 @@ import threading
 
 from sqlalchemy import func, select
 
-from . import approval, db, maywrite, prism, prismdr, prismnet, tasks, web
+from . import approval, db, maywrite, ntnxapi, prism, prismdr, prismnet, prismprojects, tasks, web
 from .automation import _account
 from .companymap import World, starts
 from .core import EMERGENCY, Ctx, Stop, get_setting, record
@@ -445,6 +445,8 @@ def check(lab: Lab, kind: str, body: dict, who_admin: bool) -> dict:
         vms.append((e, v))
     if not vms:
         raise Stop(400, "No VM is chosen.")
+    if why := prismprojects.refused(pc, [v for _e, v in vms], "plan"):
+        raise Stop(400, why)
     used = {}
     for _x, p in lab.plans():
         for e, v, _i in members(lab, p, []):
@@ -593,7 +595,8 @@ def _do(s, st: dict) -> dict:
     for pid in pcs:
         url, login, password, cas = _get_for(s, pid)
         with prismdr.session(url, login, password, cas) as get:
-            res = _one(s, maywrite.watch(get, pid, ACCOUNT.get() or writer(s)), st, pid)  # 2.6b
+            pc = s.get(Element, pid)
+            res = _one(s, ntnxapi.Versions(maywrite.watch(get, pid, ACCOUNT.get() or writer(s)), pc.name if pc else "This Prism Central"), st, pid)  # 2.6b; 2.6k: the versions, for the projects
         res["detail"] = (res.get("detail") or "").replace(password, "••••••") if password else res.get("detail", "")
         if res["state"] == "failed":
             return res

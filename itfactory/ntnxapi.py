@@ -8,6 +8,9 @@ OPTIONS /api/<area>/unversioned/info answers {"data": "v4.2"}; Nutanix's own pac
 - another family (v5): refused, with nothing written. IT Factory must know it first (a new version of IT Factory);
 - no answer (an older Prism Central): v4.0, and its own answer says the rest.
 
+2.6k: the projects of Prism Central 7.6 are fields of newer versions only (PROJECTS). A call that needs them is written with that version, on a
+Prism Central that has it (with_projects); the security policies always are, so that a policy read and written back keeps its project.
+
 tools/nutanix_api.py reads Nutanix's packages and says, for this table, the fields of each call (tests/nutanix-v4.json, which every
 test of IT operations is checked against) and what a newer package changes.
 """
@@ -38,6 +41,7 @@ CALLS = (  # method, area, the address after the version
     ("DELETE", "volumes", "config/volume-groups/{extId}"),
     # 2.6g: ISOs and disk images between the Software library and Prism Central
     ("GET", "vmm", "content/images"), ("POST", "vmm", "content/images"), ("GET", "vmm", "content/images/{imageExtId}/file"))
+PROJECTS = {"prism": "v4.4", "vmm": "v4.3", "microseg": "v4.3"}  # 2.6k: the first version of each area that knows projects (its packages 4.0 to 4.4 read)
 ADDRESS = re.compile(r"^/api/([a-z]+)/v4\.0/(.*)$", re.S)
 NUMBER = re.compile(r"^v(\d+)\.(\d+)(?:\.([ab]\d+))?$")
 PROBE = {"networking": "config/subnets", "clustermgmt": "config/clusters", "vmm": "ahv/config/vms", "prism": "config/categories", "microseg": "config/policies",
@@ -49,6 +53,22 @@ def asked(get, area: str) -> str:
     st, ans, _ = get("OPTIONS", f"/api/{area}/unversioned/info")
     v = ans.get("data") if st == 200 else ""
     return v if isinstance(v, str) and NUMBER.match(v) else ""
+
+
+def newer(has: str, need: str) -> str:
+    """The version to write in an address that needs a field of `need`: need itself, which every later version keeps; nothing when this one is older."""
+    a, b = NUMBER.match(has or ""), NUMBER.match(need)
+    if not a or (int(a[1]), int(a[2])) < (int(b[1]), int(b[2])) or a[1] != b[1]:
+        return ""
+    return has if a[3] and a[2] == b[2] else need
+
+
+def with_projects(get, area: str) -> str:
+    """The version of an area that knows projects, on this Prism Central; an empty text when it has none."""
+    if not isinstance(get, Versions):
+        return ""
+    get.of(area)
+    return newer(get.has.get(area, ""), PROJECTS[area])
 
 
 class Versions:
@@ -67,6 +87,8 @@ class Versions:
             raise Refused(f"{self.name} has version {has} of the Nutanix API for {area}, and this IT Factory knows {FAMILY}. Nothing was written: update IT Factory first.")
         if has and has != TESTED and self.get("GET", f"/api/{area}/{TESTED}/{PROBE[area]}?$page=0&$limit=1")[0] == 404:
             use = has  # v4.0 is gone from this Prism Central: the same call, with the number it has
+        if area == "microseg":
+            use = newer(has, PROJECTS[area]) or use
         self.use[area] = use
         return use
 

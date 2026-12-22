@@ -20,7 +20,7 @@ import uuid
 
 import httpx
 
-from . import prismnet, web
+from . import ntnxapi, prismnet, prismprojects, web
 from .net import Refused
 
 TASK_WAIT = 120
@@ -98,24 +98,34 @@ def follow_v3(get, ans: dict) -> dict:
 
 # ---------- categories
 
-def find_category(get, key: str, value: str) -> str:
-    """The extId of a category value, or an empty text when it does not exist."""
-    st, ans, _ = get("GET", f"/api/prism/v4.0/config/categories?$filter=key eq '{key}' and value eq '{value}'&$limit=10")
+def categories(get, key: str, value: str) -> list[dict]:
+    """Every category with this key and value: from Prism Central 7.6, each project can have its own (2.6k)."""
+    ver = ntnxapi.with_projects(get, "prism")
+    st, ans, _ = get("GET", f"/api/prism/{ver or 'v4.0'}/config/categories?$filter=key eq '{key}' and value eq '{value}'&$limit={100 if ver else 10}")
     if st != 200:
         raise Refused(_err(st, ans, f"read the category {key}: {value}")["detail"])
-    hit = next((x for x in ans.get("data") or [] if x.get("key") == key and x.get("value") == value), None)
-    return str(hit.get("extId") or "") if hit else ""
+    return [x for x in ans.get("data") or [] if x.get("key") == key and x.get("value") == value]
 
 
-def ensure_category(get, key: str, value: str, why: str) -> dict:
-    """The category value exists after this; created when it did not."""
+def find_category(get, key: str, value: str, project: str = "") -> str:
+    """The extId of a category value for the VMs of a project (an empty text: of no project), or an empty text when it does not exist."""
+    hits = categories(get, key, value)
+    if ntnxapi.with_projects(get, "prism"):
+        hits = sorted((x for x in hits if prismprojects.usable(x, project)), key=lambda x: prismprojects.clean(x.get("projectExtId")) != project)
+    return str(hits[0].get("extId") or "") if hits else ""
+
+
+def ensure_category(get, key: str, value: str, why: str, project: str = "") -> dict:
+    """The category value exists after this, for this project; created when it did not."""
     try:
-        ext = find_category(get, key, value)
+        ext = find_category(get, key, value, project)
     except Refused as e:
         return {"state": "failed", "detail": str(e)}
     if ext:
         return {"state": "exists", "detail": f"{key}: {value} exists already.", "ext": ext}
-    st, ans = _send(get, "POST", "/api/prism/v4.0/config/categories", {"key": key, "value": value, "description": why[:200]}, {})
+    ver = ntnxapi.with_projects(get, "prism") if project else ""
+    doc = {"key": key, "value": value, "description": why[:200]} | ({"projectExtId": project} if ver else {})
+    st, ans = _send(get, "POST", f"/api/prism/{ver or 'v4.0'}/config/categories", doc, {})
     if st not in (200, 201, 202):
         return _err(st, ans, f"create the category {key}: {value}")
     ext = str(((ans.get("data") or {}).get("extId")) or "")

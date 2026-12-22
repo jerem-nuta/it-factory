@@ -115,6 +115,9 @@ def pins() -> dict[str, dict[str, list[str]]]:
     for y in buildsets.SYSTEMS.values():
         for k in ("haproxy", "keepalived"):
             out.setdefault(k, {}).setdefault(y[k], []).append(y["label"])
+    for k in buildsets.MORE:  # 2.6k
+        for system, y in buildsets.SYSTEMS.items():
+            out.setdefault(k, {}).setdefault(buildsets.version(k, system), []).append(y["label"])
     return out
 
 

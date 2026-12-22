@@ -19,6 +19,7 @@ import uuid
 import httpx
 
 API = json.loads((pathlib.Path(__file__).parent / "nutanix-v4.json").read_text())
+NEW = json.loads((pathlib.Path(__file__).parent / "nutanix-v4-projects.json").read_text())  # 2.6k: the first versions with projects
 P1, P2 = "https://10.68.40.61:9440", "https://10.68.40.62:9440"
 GIB, TIB = 1 << 30, 1 << 40
 UUID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
@@ -30,18 +31,18 @@ def u(name: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_DNS, name))
 
 
-def check(kind: str, doc, at: str = "") -> None:
+def check(kind: str, doc, at: str = "", api: dict = API) -> None:
     """A body is what Nutanix describes: raises AssertionError with the field that is not."""
     at = at or kind
     if kind.startswith("list["):
         assert isinstance(doc, list), f"{at}: a list is expected, not {type(doc).__name__}"
         for i, x in enumerate(doc):
-            check(kind[5:-1], x, f"{at}[{i}]")
+            check(kind[5:-1], x, f"{at}[{i}]", api)
         return
     if kind in SIMPLE:
         assert isinstance(doc, SIMPLE[kind]) and (kind == "bool" or not isinstance(doc, bool)), f"{at}: {kind} is expected, not {doc!r}"
         return
-    m = API["models"].get(kind)
+    m = api["models"].get(kind)
     if m is None:
         return  # object, datetime
     if "values" in m:
@@ -59,9 +60,9 @@ def check(kind: str, doc, at: str = "") -> None:
             for i, one in enumerate(v if f.get("many") else [v]):
                 t = (one or {}).get("$objectType")
                 assert t in f["of"], f"{at}.{k}: $objectType {t!r} is not one of {f['of']}"
-                check(t, one, f"{at}.{k}[{i}]" if f.get("many") else f"{at}.{k}")
+                check(t, one, f"{at}.{k}[{i}]" if f.get("many") else f"{at}.{k}", api)
             continue
-        check(f["kind"], v, f"{at}.{k}")
+        check(f["kind"], v, f"{at}.{k}", api)
         size = len(v) if isinstance(v, str) else v if isinstance(v, int) and not isinstance(v, bool) else None
         if size is not None:
             assert size <= f.get("max", size), f"{at}.{k}: more than {f.get('max')}"
@@ -105,6 +106,7 @@ class PC:
         self.plans: dict[str, dict] = {}  # v3: uuid -> {"spec", "metadata"}
         self.etags: dict[str, int] = {}
         self.tasks: dict[str, dict] = {}
+        self.projects = False  # 2.6k: Prism Central 7.6: see Prisms.seven_six
         self.db["dms"][self.ext] = {"extId": self.ext, "config": {"name": name}}
 
     def put(self, part: str, doc: dict) -> dict:
@@ -189,9 +191,24 @@ class Prisms:
         if path.startswith("/api/nutanix/v3/"):
             return self.v3(pc, method, path, copy.deepcopy(body), headers or {})
         m = re.match(r"^/api/([a-z]+)/(v4\.\d+)/([^?]*)(?:\?(.*))?$", path)
-        if not m or (self.gone40 and m[2] == "v4.0") or (m[2] != "v4.0" and not (self.gone40 and m[2] == pc.has)):
+        new = bool(m) and pc.projects and m[2] == NEW["versions"].get(m[1])
+        if not m or (self.gone40 and m[2] == "v4.0") or (m[2] != "v4.0" and not new and not (self.gone40 and m[2] == pc.has)):
             return 404, {}, {}
-        return self.v4(pc, method, m[1], m[3], m[4] or "", copy.deepcopy(body), headers or {})
+        self.api = NEW if new else API
+        st, ans, heads = self.v4(pc, method, m[1], m[3], m[4] or "", copy.deepcopy(body), headers or {})
+        if pc.projects and not new:  # the older versions say nothing of projects
+            for x in ans.get("data") if isinstance(ans.get("data"), list) else [ans.get("data")]:
+                for k in ("projectExtId", "isSharedWithAllProjects", "sharedWithProjects") if isinstance(x, dict) else ():
+                    x.pop(k, None)
+        return st, ans, heads
+
+    def seven_six(self, url: str = P1) -> PC:
+        """2.6k: this Prism Central is a 7.6: each VM has the id of its project, all zeros when it has none; its categories and policies are in no project."""
+        pc = self.pcs[url]
+        pc.projects, pc.has = True, "v4.4"
+        for v in pc.db["vms"].values():
+            v["projectExtId"] = u(f"project {pc.name} {v['_p']}") if v["_p"] else "00000000-0000-0000-0000-000000000000"
+        return pc
 
     # ---------- v4
 
@@ -283,12 +300,12 @@ class Prisms:
         assert UUID.match(headers.get("NTNX-Request-Id", "")), "every write has a request id"
         self.calls.append((pc.name, method, f"{area}/{rest}", copy.deepcopy(body)))
         shape = re.sub(r"/[0-9a-f]{8}-[0-9a-f-]{27}", "/{extId}", f"{method} {area} {rest}")
-        call = API["calls"].get(shape)
+        call = self.api["calls"].get(shape)
         assert call is not None, f"not a call of itfactory/ntnxapi.py: {shape}"
         for h in call["headers"]:
             assert headers.get(h), f"{shape} needs the header {h}"
         if call["body"]:
-            check(call["body"], body)
+            check(call["body"], body, api=self.api)
 
     def create(self, pc: PC, part: str, body: dict, headers):
         """POST on a list."""
@@ -298,7 +315,7 @@ class Prisms:
         ext = str(uuid.uuid4())
         x = {**body, "extId": ext}
         if part == "cats":
-            if pc.cat(f"{body['key']}: {body['value']}"):
+            if any((c["key"], c["value"]) == (body["key"], body["value"]) and c.get("projectExtId", "") == body.get("projectExtId", "") for c in pc.db["cats"].values()):
                 return 409, {"data": {"error": [{"message": "The category exists"}]}}, {}
             return 201, {"data": pc.put(part, x)}, {}
         if part == "subnets":
@@ -310,7 +327,13 @@ class Prisms:
             if any(c["clusterExtId"] == cl and c["name"] == body["name"] for c in pc.db[part].values()):
                 return 202, self.begin(pc, "Storage container name already exists"), {}
             x |= {"containerExtId": ext, "clusterExtId": cl, "isInternal": False}
-        elif part in ("pols", "pps") and any(p["name"] == body["name"] for p in pc.db[part].values()):
+        elif part == "pols" and pc.projects:
+            refs = set(re.findall(r"[0-9a-f]{8}-[0-9a-f-]{27}", json.dumps(body["rules"])))
+            if any(c.get("projectExtId", "") != body.get("projectExtId", "") for c in (pc.db["cats"][r] for r in refs if r in pc.db["cats"])):
+                return 202, self.begin(pc, "The categories of the policy are not in its project"), {}
+            if body.get("projectExtId") and body.get("isHitlogEnabled"):
+                return 202, self.begin(pc, "Hit logs are not supported for a policy of a project"), {}
+        if part in ("pols", "pps") and any(p["name"] == body["name"] for p in pc.db[part].values()):
             return 409, {"data": {"error": [{"message": "The name is in use"}]}}, {}
         pc.put(part, x)
         return 202, self.begin(pc, "", ext), {}
@@ -338,6 +361,9 @@ class Prisms:
         if action in ("associate-categories", "disassociate-categories"):
             want = [c["extId"] for c in body["categories"]]
             assert all(c in pc.db["cats"] for c in want), "the categories exist on this Prism Central"
+            if pc.projects and action.startswith("assoc") and any((pc.db["cats"][c].get("projectExtId") or "0") != ("0" if set(vm["projectExtId"]) <= {"0", "-"} else vm["projectExtId"]) for c in want):
+                return (f"Failed to perform the operation 'Associate VM categories' on the VM with UUID '{vm['extId']}' and the project with UUID '{vm['projectExtId']}' because the project "  # as Jerem's lab, 22:29
+                        "association check failed. The VM cannot be associated with entity 'Category'")
             have = [c for c in vm["categories"] if c["extId"] not in want]
             vm["categories"] = have + ([{"extId": c} for c in want] if action.startswith("assoc") else [])
             pc.put("vms", vm)

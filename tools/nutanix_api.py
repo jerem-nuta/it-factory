@@ -6,6 +6,7 @@ On a PC with the internet (the packages are read as text, nothing of them is run
         ntnx-prism-py-client ntnx-microseg-py-client ntnx-datapolicies-py-client ntnx-volumes-py-client
     python3 tools/nutanix_api.py /tmp/nutanix             what these packages change for IT Factory, or "nothing changed"
     python3 tools/nutanix_api.py /tmp/nutanix --write     keep them as the reference of the tests: tests/nutanix-v4.json
+    python3 tools/nutanix_api.py /tmp/nutanix --projects  the same for the areas of PROJECTS (prism 4.4, vmm 4.3 and microseg 4.3): tests/nutanix-v4-projects.json
 
 The calls are those of itfactory/ntnxapi.py. For each: is it still there, the fields it takes, their kind, the values they accept, the
 fields that are needed, the longest text and the pattern of a text. The comparison ends with 1 when a call or a field IT Factory uses
@@ -158,6 +159,12 @@ def main() -> int:
         sys.exit(__doc__)
     new = read(pathlib.Path(args[0]))
     print("Packages read: " + ", ".join(f"{a} {v}" for a, v in sorted(new["versions"].items())))
+    if "--projects" in sys.argv:  # 2.6k
+        areas = ("prism", "vmm", "microseg")
+        out = {k: {n: x for n, x in new[k].items() if n.split(" ")[-2 if k == "calls" else 0].split(".")[0] in areas and x} for k in ("calls", "models", "versions")}
+        KEPT.with_name("nutanix-v4-projects.json").write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
+        print(f"tests/nutanix-v4-projects.json written: {len(out['calls'])} calls, {len(out['models'])} objects")
+        return 0
     if "--write" in sys.argv:
         gone = [k for k, c in new["calls"].items() if c is None]
         if gone:

@@ -139,7 +139,7 @@ def build(admin, ok=200, **more):
 def test_each_set_has_its_script_on_each_system(kit, system, tmp_path):
     text = buildsets.script(kit, system)
     assert not re.search(r"@[A-Z_]{2,}@", text) and f"SET={kit}; SYSTEM=" in text and buildsets.SYSTEMS[system]["label"] in text
-    assert ("do_patroni" in text) == (kit == "pg18-ha") and ("do_server" in text) == (kit == "pg18")
+    assert ("do_patroni" in text) == (kit == "pg18-ha") and ("do_server" in text) == buildsets.KITS[kit]["server"]
     p = tmp_path / buildsets.file(kit, system)
     p.write_text(text)
     assert subprocess.run([shutil.which("bash"), "-n", str(p)], capture_output=True).returncode == 0
@@ -178,7 +178,7 @@ def test_the_check_reads_and_writes_nothing(admin, vm):
 
 
 def test_what_a_build_refuses(admin, vm):
-    for more, said in (({"kit": "mysql"}, "Choose the set"), ({"user": "a;b"}, "Type the user"), ({"password": ""}, "Type the password"), ({"fp": ""}, "Accept the SSH key"), ({"format": False}, "may be formatted"),
+    for more, said in (({"kit": "oracle"}, "Choose the set"), ({"user": "a;b"}, "Type the user"), ({"password": ""}, "Type the password"), ({"fp": ""}, "Accept the SSH key"), ({"format": False}, "may be formatted"),
                        ({"software": []}, "one disk for the software"), ({"software": ["sdb; rm"]}, "refused"), ({"data": ["sdb"], "logs": ["sdc"]}, "twice"), ({"data": ["sdc"]}, "or for none"),
                        ({"proxy": "http://me:secret@proxy:3128"}, "without a user"), ({"layout": "auto"}, "not named"), ({"system": "windows"}, "Check the VM first"), ({"sources": "0" * 16}, "not in the library")):
         assert said in build(admin, 400, **more), more

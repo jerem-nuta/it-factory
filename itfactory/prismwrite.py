@@ -14,7 +14,7 @@ get is the call of prismdr.session, with the version this Prism Central needs (n
 import copy
 import re
 
-from . import prismdr, prismnet
+from . import prismdr, prismnet, prismprojects
 from .net import Refused
 
 LONG = 24 * 3600  # seconds to follow the move of the disks of one VM: terabytes take hours
@@ -330,15 +330,27 @@ def move_disks(get, vm_ext: str, container: str, tell=None) -> dict:
 # ---------- categories
 
 
-def cat_ids(get, texts: list[str]) -> list[str]:
-    """The extIds of categories written "Key: Value"; refused when one does not exist on this Prism Central."""
+def cat_ids(get, texts: list[str], project: str = "") -> list[str]:
+    """The extIds of categories written "Key: Value", for the VMs of a project; refused when one does not exist on this Prism Central."""
     out = []
     for t in texts:
         k, _, v = t.partition(": ")
-        ext = prismdr.find_category(get, k, v)
+        ext = prismdr.find_category(get, k, v, project)
         if not ext:
-            raise Refused(f"The category {t} does not exist on this Prism Central.")
+            raise Refused(f"The category {t} does not exist on this Prism Central{' in the project of this VM' if project else ''}.")
         out.append(ext)
+    return out
+
+
+def cats_off(get, texts: list[str]) -> list[str]:
+    """The extIds of categories to take off a VM: each one with this key and value, whatever its project (the VM has one of them)."""
+    out = []
+    for t in texts:
+        k, _, v = t.partition(": ")
+        hits = [str(x.get("extId") or "") for x in prismdr.categories(get, k, v)]
+        if not hits:
+            raise Refused(f"The category {t} does not exist on this Prism Central.")
+        out += hits
     return out
 
 
@@ -388,11 +400,12 @@ def rule(sec: list[str], r: dict, ids) -> dict:
 def policy_doc(get, st: dict) -> dict:
     """The application policy of a step: its secured category, its tiers, its rules, inside its group, its mode."""
     seen: dict[str, str] = {}
+    home = st.get("project") or ""
 
     def ids(texts):
         for t in texts:
             if t not in seen:
-                seen[t] = cat_ids(get, [t])[0]
+                seen[t] = cat_ids(get, [t], home)[0]
         return [seen[t] for t in texts]
 
     rules = [rule(ids([st["cat"], *([r["tier"]] if r.get("tier") else [])]), r, ids) for r in st["rules"]]
@@ -405,9 +418,9 @@ def policy_doc(get, st: dict) -> dict:
         "description": describe(st.get("descr") or "Made by IT Factory"),
         "state": st["mode"],
         "scope": "ALL_VLAN",
-        "isHitlogEnabled": True,
+        "isHitlogEnabled": not home,  # 2.6k: Prism Central 7.6 has hit logs outside projects only
         "rules": rules,
-    }
+    } | ({"projectExtId": home} if home else {})
 
 
 def new_policy(get, st: dict) -> dict:
@@ -432,8 +445,9 @@ def policy_mode(get, ext: str, mode: str) -> dict:
 def policy_rules(get, ext: str, cat: str, rules: list[dict]) -> dict:
     """More rules in an application policy, each for its whole secured group or one tier."""
     new = []
+    home = prismprojects.clean(read(get, "policy", ext)[0].get("projectExtId"))
     for r in rules:
-        ids = lambda texts: cat_ids(get, texts)  # noqa: E731
+        ids = lambda texts: cat_ids(get, texts, home)  # noqa: E731
         new.append(rule(ids([cat, *([r["tier"]] if r.get("tier") else [])]), r, ids))
 
     def edit(doc):

@@ -175,6 +175,11 @@ def says(kit: str, system: str) -> list[dict]:
     return [*out, {"t": "pgvector 0.8.1, PostGIS 3.6.1", "ok": False, "note": "qualified on RHEL 10.2 only with PostgreSQL 18"}]
 
 
+def version(kit: str, system: str) -> str:
+    """The version of the database a set builds on a system."""
+    return MORE[kit][system][0] if kit in MORE else "18.6"
+
+
 def file(kit: str, system: str) -> str:
     """The name of the script of a set on a system."""
     return f"{kit}-{system}.sh"
@@ -277,6 +282,89 @@ def _engine(kit: str, system: str, db: str) -> dict[str, str]:
     }
 
 
+def _words(kit: str, system: str) -> dict[str, str]:
+    """What the runbook says of an engine of frame.sh: what it holds, where its sources are, how to use it, how to give it to NDB."""
+    k, db, rocky = KITS[kit], MORE[kit][system][0], SYSTEMS[system]["id"] == "rocky"
+    home, unit = k["home"], {"mysql": "mysqld", "mariadb": "mariadb", "mongodb": "mongod"}[kit]
+    look = f"Stop, start and look: `systemctl stop {unit}`, `systemctl start {unit}`, `systemctl status {unit}`."
+    if kit == "mongodb":
+        use = f"""## 6. Use it
+
+The first person who signs in is made from the VM itself, once: MongoDB then asks everybody for a password. The command asks for the name and the password:
+
+```bash
+sudo mongosh --quiet admin --eval 'db.createUser({{user: "admin", pwd: passwordPrompt(), roles: ["root"]}})'
+```
+
+**Check:** `mongosh -u admin --authenticationDatabase admin --eval 'db.version()'` asks for the password and answers `{db}`. {look}
+"""
+    else:
+        client, more = ("mysql", " require ssl") if kit == "mysql" else ("mariadb", "")
+        use = f"""## 6. Use it
+
+A first user, with a database of the same name. The password is typed, and shown nowhere:
+
+```bash
+read -rp "Name of the user: " DBUSER
+read -rsp "Its password: " DBPASS; echo
+sudo {client} <<< "create database \\`$DBUSER\\`; create user '$DBUSER'@'%' identified by '$DBPASS'{more}; grant all on \\`$DBUSER\\`.* to '$DBUSER'@'%'"
+```
+
+**Check:** `sudo {client} -e 'show databases'` shows it. The database user `root` answers to root of the VM only. {look}
+"""
+    first = (
+        """**SELinux first.** Before a VM with MongoDB is registered to make a software profile, the guide of NDB 2.11 asks for SELinux **disabled**.
+This build leaves it as it was, because it protects the whole VM: turn it off on this image only, after the tests above, then restart.
+
+```bash
+sudo sed -i 's/^SELINUX=.*/SELINUX=disabled/' /etc/selinux/config
+sudo reboot
+```
+
+**Check:** `getenforce` answers `Disabled`. The same guide says how to turn it on again on a server NDB made: *Configuring SELinux in MongoDB*.
+
+"""
+        if kit == "mongodb" and rocky
+        else ""
+    )
+    kinds = {"mysql": "single instance and high availability", "mariadb": "a single instance", "mongodb": "a single instance and a replica set"}[kit]
+    give = f"""## 6. Give it to NDB
+
+By hand until IT Factory does it (planned for 2.8). {first}In NDB:
+
+1. **Database Server VMs**, **List**, **Register**, **{k["engine"]}**. Give the address of the VM, the NDB drive user (it needs `sudo` without a password), and the software home: `{home}`.
+2. If NDB asks for a running database to register the VM, start one for the time of the registration. It never starts with the VM:
+
+```bash
+sudo bash @FILE@ register-on
+```
+
+```bash
+sudo bash @FILE@ register-off
+```
+
+3. **Profiles**, **Software**, **Create**, **{k["engine"]}**, with this VM. It is good for {kinds}.
+4. Keep the same SSH key or password for every version of the profile: NDB uses the one of the latest version for all of them (ERA-71763).
+
+**Check:** the profile is **Ready**, then deploy a small test database from it.
+"""
+    out = {
+        "mysql": {
+            "build": f"MySQL {db} with Group Replication, Clone and MySQL Router",
+            "disk": "40",
+            "sites": "`github.com`" + (", `archives.boost.io`" if db.startswith("8.0.") else ""),
+            "note": "For high availability, NDB makes a group of three servers or more from this one image, and MySQL Router in front.",
+        },
+        "mariadb": {"build": f"MariaDB {db} with mariadb-backup", "disk": "40", "sites": "`github.com`", "note": "NDB makes single instances of it, no high availability."},
+        "mongodb": {
+            "build": f"MongoDB {db}, mongosh 2.14.4 and the database tools 100.14.0",
+            "sites": "`fastdl.mongodb.org`, `github.com`",
+            "note": "MongoDB and mongosh are the official release files, checked with their SHA-256; the database tools are compiled here.",
+        },
+    }[kit]
+    return out | {"use": use, "give": give}
+
+
 def _without_ha(text: str) -> str:
     """The script without the steps of the high availability."""
     for a, b in (("#@ etcd |", "#@ settings |"), ("#@ test-ha |", "test_off(){"), ("SOURCES_HA='", "ETCD="), ("ETCD=", "FAILS=0"), ("sources_ha(){", "ok_sources(){")):
@@ -327,13 +415,16 @@ def runbook(kit: str, system: str, text: str, out: str, after: str, took: dict[s
     listed, why = SAYS[(kit, system)]
     before = "\n".join(x for x in out.split("\n\n== disks,")[0].strip().split("\n") if re.match(r"  (OK|LOOK|KO) |==|Ready", x))
     env = "FOR=server " if server else ""
+    mine, home = kit in MORE, k["home"]
     names = {"rocky": "`dl.rockylinux.org` or your Rocky Linux mirror (its CRB repository too), and EPEL", "ubuntu": "the Ubuntu packages"}[y["id"]]
+    words = _words(kit, system) if mine else {}
     sites = "`github.com`" + (", `pypi.org`, `files.pythonhosted.org`, `www.haproxy.org`" if ha else "")
-    build = "PostgreSQL 18.6, pgvector 0.8.1, PostGIS 3.6.1, pgBackRest 2.59" + (
+    sites = words.get("sites", sites)
+    build = words.get("build") or "PostgreSQL 18.6, pgvector 0.8.1, PostGIS 3.6.1, pgBackRest 2.59" + (
         f", etcd 3.6.14, Patroni 4.1.5, HAProxy {m.get('haproxy') or y['haproxy']} and Keepalived {y['keepalived']}" if ha else ""
     )
     aim = (
-        "a server to use now: PostgreSQL runs, and starts with the VM"
+        f"a server to use now: {k['engine']} runs, and starts with the VM"
         if server
         else f"the image NDB needs for a **{k['profile']}** software profile: everything installed, tested, and **stopped**"
     )
@@ -349,7 +440,7 @@ Made by IT Factory {__version__} from the build of {m["day"]} on `{m["host"]}` (
 | `{f}` | The script. It does everything below, in this order, with the same checks |
 | `{f.replace(".sh", ".md")}` | This page, made from the script and from the answers of that build |
 
-**NDB {NDB}:** {"listed" if listed else "**not listed**"}, {why}. {QUALIFIED}
+**NDB {NDB}:** {"listed" if listed else "**not listed**"}, {why}. {words.get("note", QUALIFIED)}
 
 ## 1. The VM
 
@@ -357,9 +448,9 @@ Made by IT Factory {__version__} from the build of {m["day"]} on `{m["host"]}` (
 |---|---|---|
 | System | {y["label"]}, x86_64 | {"The versions are those NDB " + NDB + " lists for it" if listed else "For tests: NDB " + NDB + " does not list it"} |
 | vCPU, memory | 2 vCPU, 4 GB (4 vCPU and 8 GB build faster) | The compilers |
-| Disk 1 | 30 GB | The system, and the sources during the build |
-| Disk 2, **empty** | 10 GB | The software, on `/opt/pgsql`: NDB wants it apart from the system |
-| 4 + 2 more disks, empty, only if you want them | The same size in each group | Data striped over 4 on `/pgdata`, logs over 2 on `/pgwal`{"" if server else ". An image does not need them"} |
+| Disk 1 | {words.get("disk", "30")} GB | The system, and the sources during the build |
+| Disk 2, **empty** | 10 GB | The software, on `{home}`: NDB wants it apart from the system |
+| 4 + 2 more disks, empty, only if you want them | The same size in each group | Data striped over 4 on `{k["data"]}`, logs over 2 on `{k["logs"]}`{"" if server else ". An image does not need them"} |
 | Access | SSH, and a user with `sudo` | |
 | Network | HTTPS to {sites} and {names}, straight or through a proxy | The sources and the packages |
 
@@ -404,7 +495,7 @@ sudo {env}bash {f} all
 
 **Check:** near the end, `ALL GOOD`.
 
-**3. Restart, then test again.** {"PostgreSQL must come back by itself." if server else "This is the test that proves nothing starts by itself."}
+**3. Restart, then test again.** {k["engine"] + " must come back by itself." if server else "This is the test that proves nothing starts by itself."}
 
 ```bash
 sudo reboot
@@ -421,7 +512,7 @@ sudo {env}bash {f} validate
 | You want | Command |
 |---|---|
 | To name the disks yourself | `sudo {env}SOFTWARE_DISK=sdb DATA_DISKS="sdc sdd sde sdf" LOG_DISKS="sdg sdh" bash {f} all` |
-| To go on after a failure | `sudo {env}bash {f} from geo` (with the step it named) |
+| To go on after a failure | `sudo {env}bash {f} from {"names" if mine else "geo"}` (with the step it named) |
 | The list of the steps | `sudo {env}bash {f} steps` |
 
 ## 4. The same, step by step
@@ -485,7 +576,9 @@ sudo {env}bash {f} validate
 ```
 """)
     p.append(
-        """## 6. Use it
+        (words["use"] if server else words["give"].replace("@FILE@", f))
+        if mine
+        else """## 6. Use it
 
 A first user, then a database of its own. The first command asks for the password of the user:
 
@@ -529,7 +622,7 @@ The script says which step, shows the end of its log, and leaves everything as i
 | `KO … is not the commit …` or a SHA-256 that differs | Stop. The source is not the one that was tested. Do not go around it |
 | `does not reach …` | Give the proxy with `PROXY=`, or a pack of the sources with `SOURCES_URL=` (IT Factory keeps one in its library after a build) |
 | `… empty disks: name them` | Name them with `SOFTWARE_DISK`, `DATA_DISKS`, `LOG_DISKS` |
-| `KO something listens on 5432` | A database was already there: use a clean VM |
+| `KO something listens on {k["port"]}` | A database was already there: use a clean VM |
 | A compiler error | The whole log is in `/var/log/{kit}-build.log.STEP`. Then `from STEP` |
 
 ## 8. This build

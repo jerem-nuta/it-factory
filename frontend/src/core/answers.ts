@@ -863,6 +863,7 @@ export interface ClustersVms2 {
   flows: ClustersVmsFlow[];
   hours: number;
   flowsOn: boolean;
+  noLogs?: boolean;
 }
 export interface ClustersVmsCluster {
   id: string;

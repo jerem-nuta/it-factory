@@ -62,10 +62,10 @@ ok_names(){
 try_up(){ # N PORT [OPTIONS]   a test server, stopped at the end of the test
   install -d -o $DBUSER -g $DBUSER -m 700 $TRY/db$1
   asdb mongod --dbpath $TRY/db$1 --port "$2" --bind_ip 127.0.0.1 --unixSocketPrefix $TRY --wiredTigerCacheSizeGB 0.25 --logpath $TRY/$1.log --pidfilepath $TRY/$1.pid "${@:3}" >/dev/null 2>&1 &
-  local i; for i in $(seq 60); do js "$2" 'db.runCommand({ping:1}).ok' >/dev/null 2>&1 && return 0; sleep 1; done; tail -3 $TRY/$1.log; return 1
+  for _ in $(seq 60); do js "$2" 'db.runCommand({ping:1}).ok' >/dev/null 2>&1 && return 0; sleep 1; done; tail -3 $TRY/$1.log; return 1
 }
 js(){ asdb env HOME=$TRY mongosh --quiet --norc "${3:-mongodb://127.0.0.1:$1/shop?directConnection=true}" --eval "$2"; }
-try_down(){ js "$1" 'db.getSiblingDB("admin").shutdownServer({force:true})' >/dev/null 2>&1 || true; local i; for i in $(seq 60); do ! free "$1" || return 0; sleep 1; done; return 1; }
+try_down(){ js "$1" 'db.getSiblingDB("admin").shutdownServer({force:true})' >/dev/null 2>&1 || true; for _ in $(seq 60); do ! free "$1" || return 0; sleep 1; done; return 1; }
 
 #@ test | Test: one MongoDB | A small database, made for the test and removed after it: TLS, a dump, and the same dump restored after the collection was dropped.
 do_test(){
@@ -87,7 +87,7 @@ do_test-ha(){
   local n i t0 u="mongodb://127.0.0.1:57011,127.0.0.1:57012,127.0.0.1:57013/shop?replicaSet=try&w=majority&serverSelectionTimeoutMS=60000"
   for n in 1 2 3; do try_up $n 5701$n --replSet try; done
   js 57011 'rs.initiate({_id:"try",settings:{electionTimeoutMillis:3000},members:[{_id:1,host:"127.0.0.1:57011",priority:2},{_id:2,host:"127.0.0.1:57012"},{_id:3,host:"127.0.0.1:57013"}]}).ok' >/dev/null
-  for i in $(seq 60); do [ "$(js 57011 'rs.status().members.filter(m=>[1,2].includes(m.state)).length' 2>/dev/null)" != 3 ] || [ "$(js 57011 'db.hello().isWritablePrimary')" != true ] || break; sleep 1; done
+  for _ in $(seq 60); do [ "$(js 57011 'rs.status().members.filter(m=>[1,2].includes(m.state)).length' 2>/dev/null)" != 3 ] || [ "$(js 57011 'db.hello().isWritablePrimary')" != true ] || break; sleep 1; done
   is "servers in the replica set" 3 "$(js 57011 'rs.status().members.filter(m=>[1,2].includes(m.state)).length')"
   js 0 'for (let i=1;i<=200;i++) db.t.insertOne({_id:i})' "$u" >/dev/null
   kill -9 "$(cat $TRY/1.pid)"; t0=$SECONDS; js 0 'db.t.insertOne({_id:1000})' "$u" >/dev/null
@@ -119,7 +119,7 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 U
-  systemctl daemon-reload; systemctl enable --now $UNIT; open_port 27017; local i; for i in $(seq 60); do ! free 27017 || { sleep 1; continue; }; break; done
+  systemctl daemon-reload; systemctl enable --now $UNIT; open_port 27017; for _ in $(seq 60); do ! free 27017 || { sleep 1; continue; }; break; done
 }
 mongo_conf(){ # DBPATH   the settings of a first database; the journal goes on the disks of the logs, if there are any
   if mountpoint -q $LOGS && [ ! -e "$1/journal" ]; then install -d -o $DBUSER -g $DBUSER -m 750 "$LOGS/$SET"; ln -s "$LOGS/$SET" "$1/journal"; chown -h $DBUSER: "$1/journal"; fi

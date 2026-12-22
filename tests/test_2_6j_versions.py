@@ -98,7 +98,7 @@ def test_only_for_who_manages_the_library(admin, user):
 
 def test_every_product_that_is_fetched_has_its_versions(admin):
     names = {n for k, xs in libfetch.KNOWN.items() for n in {libversions._name(k, what) for what, _, _ in xs}}
-    assert names == set(libversions.LISTS) and set(libversions.pins()) <= names and len(libversions.pins()) == 11
+    assert names == set(libversions.LISTS) and set(libversions.pins()) <= names and len(libversions.pins()) == 14
     from urllib.parse import urlsplit
     assert all(urlsplit(w).hostname in libfetch.SITES for how, w, _ in libversions.LISTS.values() if how not in ("git", "pypi"))
 

@@ -45,11 +45,12 @@ export interface LibSet {
   profile: string;
   holds: string;
   note: string;
-  systems: { key: string; label: string; listed: boolean; says: string }[];
+  systems: { key: string; label: string; ver: string; listed: boolean; says: string }[];
 }
 export interface LibBuild {
   id: string;
   kit: string;
+  engine: string;
   system: string;
   label: string;
   vm: string;
@@ -99,6 +100,13 @@ export interface LibKit {
   kit: string;
   system: string;
   label: string;
+  name: string;
+  engine: string;
+  profile: string;
+  home: string;
+  data: string;
+  logs: string;
+  server: boolean;
   listed: boolean;
   says: { t: string; ok: boolean; note: string }[];
   file: string;
