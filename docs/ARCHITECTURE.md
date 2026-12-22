@@ -675,3 +675,14 @@ IT operations (Jerem, 18 December 09:53 to 11:00; fifteen screens shown before a
 ## 37. Decisions of 2.6i
 
 - **Nothing opens because the mouse passes** (Jerem, 22 December 2026, 18:27, a video). What opens on hover changes the height of the page, the page slides, and something else is under the mouse. The families of `CatMenu` open on a click, or on the focus of the keyboard, and the menu never gets shorter while it is open (`show`, `tall`).
+
+## 38. Decisions of 2.6j
+
+- **A DevOps tool is a line of its own** (`devops_tool`, `devops.py`), not a component: GitHub has no server here, and AWX may be one container on a VM that is a component already. It may point to its component. What a kind of tool answers is one small function of `PROBES`; a new kind is a line of `TOOLS` and such a function.
+- **It only reads.** GET, HTTPS, a trusted certificate, no redirect followed. Running a job of AWX is another decision, with its own rights and its own approval, and comes later.
+- **A password never follows an address.** Who manages the menu is not always who sees an account. An account that this person does not see stays on the tool only while its kind and its address stay the same (`devops.fill`); otherwise a manager could send the password of an admin to a server of their own.
+- **One lost call is not a fault.** The page shows it at once; Activity says it at the second reading. Two servers of IT Factory do not read twice (advisory lock 7061205).
+- **No logo in the package.** A logo belongs to its owner. The browser resizes the picture (`core/appicon.tsx`), so the server needs no image library; the server takes a PNG of 128 by 128 at most, cleaned by `pictures.py` as every picture, and never an SVG. The address of an icon changes with it, so browsers keep it a year.
+- **The versions are read, what NDB lists is written.** `libversions.py` reads the versions on the site of each project (the tags of its repository, its folder, PyPI) when a person chooses a product. What NDB lists comes from its compatibility pages, by system and for one VM or high availability, and is typed in `NDB`: to change with each version of NDB. A product NDB does not speak of says nothing, never "not supported".
+- **An end is an end.** `relay.END` lacked one word the updater writes (`broken`): the task said Running for ever (Jerem's server, 22 December 2026, 18:48). A test now compares the words of the two programs. An updater that wrote nothing for 170 minutes was cut, and its task is said lost.
+- **The updater is part of the version.** On a server updated by hand, IT Factory was at 2.6f and its updater from before 2.5e: it undid two good updates because of a DNS record. The updater now takes the one of the code before it does anything (`updater.fresh`); it trusts the same folder of root as before. Where a name points in the DNS no longer undoes an update.

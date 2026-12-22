@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
 import { Shell, type ShellVals } from '../app/Shell';
 import { call } from '../core/api';
-import { AppIcon, guess, shrink, type Small } from '../core/appicon';
+import { AppIcon, shrink, type Small } from '../core/appicon';
 import type { DevIcon } from '../core/devops';
+import { guess } from '../core/icon';
 import { ALERT, AMBER, SEG, SEGB, why } from '../core/library';
 import { Base } from '../core/page';
 import { S, set } from '../core/state';
