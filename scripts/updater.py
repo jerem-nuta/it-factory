@@ -16,6 +16,7 @@ Installed by scripts/install-updater.sh as /usr/local/sbin/it-factory-updater. O
 
 import contextlib
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -93,8 +94,15 @@ def utc() -> str:
 def run(cmd: list[str], check=True, **kw) -> subprocess.CompletedProcess:
     r = subprocess.run(cmd, cwd=APP, capture_output=True, text=True, **kw)
     if check and r.returncode:
-        raise Failed((r.stderr or r.stdout).strip().splitlines()[-1:] or [f"{cmd[0]} failed"])
+        raise Failed([words(r)] if words(r) else [f"{cmd[0]} failed"])
     return r
+
+
+def words(r: subprocess.CompletedProcess) -> str:
+    """Why a command failed: its lines "fatal:" and "error:", else its last line. 2.6g: Git says the reason first and "index-pack died" last."""
+    lines = [x.strip() for x in (r.stderr or r.stdout).splitlines() if x.strip()]
+    said = [x for x in lines if x.startswith(("fatal:", "error:"))]
+    return " ".join((said[:3] or lines[-1:]))[:400]
 
 
 class Failed(Exception):
@@ -405,7 +413,16 @@ def check(job: str) -> dict:
         add(False, "It needs an earlier update first", f"This update continues from a version this server does not have yet ({here_ver} is in use). Install the update before it first.")
         return rest("Signed by an allowed key", "Version " + ver)
     ref = f"refs/it-factory-update/{tag}"
-    git("fetch", "--no-tags", "--force", bundle, f"refs/tags/{tag}:{ref}")
+    # 2.6g (Jerem's server, 22 December 2026, 15:57, "index-pack died"): a file that Git cannot unpack is a check that says no, with what to compare
+    got = git("fetch", "--no-tags", "--force", bundle, f"refs/tags/{tag}:{ref}", check=False)
+    if got.returncode:
+        with open(bundle, "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()  # 100 MB at most
+        room = shutil.disk_usage(APP).free // 1048576
+        add(False, "This server cannot unpack the file" if room > 300 else "The disk of this server is full",
+            f"{words(got)} Free on the disk of {APP}: {room} MB. The file that came here: {size} bytes, SHA-256 {sha}. On your PC, sha256sum it-factory-{ver}-signed.bundle must say the same: "
+            "if not, choose the file again. Nothing was changed.")
+        return rest("It continues from the version in use", "Signed by an allowed key", "Version " + ver)
     target = git("rev-parse", f"{ref}^{{commit}}").stdout.strip()
     if target == head:
         add(False, f"{ver} is already installed", "Nothing to do.")

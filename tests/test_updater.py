@@ -116,6 +116,22 @@ def test_what_is_refused(lab, case, tmp_path):
     assert st["state"] == "refused" and lab.head() == lab.at("1.0e")
 
 
+def test_a_damaged_file_says_why_and_what_to_compare(lab, tmp_path):
+    """2.6g (Jerem, 22 December 2026, 16:02): "index-pack died" alone said nothing: Git gives the reason on the lines before."""
+    import hashlib
+    whole = lab.sign("1.0f").read_bytes()
+    bad = tmp_path / "bad.bundle"
+    at = whole.index(b"PACK") + 40
+    for data in (whole[:-30], whole[:at] + bytes([whole[at] ^ 0xFF]) + whole[at + 1:]):  # cut at its end, then one byte changed
+        bad.write_bytes(data)
+        st = lab.ask("check", bad)
+        assert st["state"] == "refused" and labels(st)[:2] == [(True, "It is an IT Factory update"), (False, "This server cannot unpack the file")], st
+        said = st["checks"][1]["detail"]
+        assert "fatal:" in said and "index-pack died" in said and hashlib.sha256(data).hexdigest() in said and f"{len(data)} bytes" in said, said
+    assert lab.head() == lab.at("1.0e")
+    assert lab.ask("check", lab.sign("1.0f"))["state"] == "checked", "the right file, just after"
+
+
 def test_install_then_go_back(lab):
     st = lab.ask("install", lab.sign("1.0f"))
     assert st["state"] == "done", st

@@ -2432,6 +2432,11 @@ A server on 2.2 to 2.4c needs the Python packages of the versions in between on 
 | It continues from the version in use | The server is older than the version it continues from, or its code was changed by hand |
 | Signed by an allowed key | It is not signed, or by a key that is not in `/etc/it-factory/update-signers` |
 | Version | The signed tag and the code inside say different versions |
+| This server cannot unpack the file (2.6g) | The file is cut or damaged. The page gives its size and its SHA-256, as this server got it: `sign-update.sh` prints the same two for the file on your PC. Not the same: choose the file again |
+
+**The page says nothing after the name of the file, or that the updater has not answered** (2.6g says it by itself): on the server, `sudo systemctl start it-factory-updater.service`, then `sudo journalctl -u it-factory-updater.service -n 30 --no-pager`.
+
+**A small file is safer than a big one.** For servers that are all on the version just before, `--from` makes a file of about 1 MB instead of more than 60 (`sign-update.sh` prints the line).
 
 When all four pass, the page shows what is new. Press **Install 2.6f**. The updater makes a backup, moves the code to the signed version, builds it, restarts IT Factory and runs `check.sh`. The page follows each step, and goes on by itself while IT Factory restarts. Then press **Open the new version**.
 

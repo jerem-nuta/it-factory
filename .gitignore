@@ -5,7 +5,9 @@
 backups/
 # the files that bring a new version
 *.bundle
+*.update
 *.zip
+out-*/
 # made by the tools
 __pycache__/
 *.pyc

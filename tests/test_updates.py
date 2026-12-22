@@ -52,6 +52,14 @@ def test_upload_check_install_back(maint, box):
     assert maint.get("/api/updates/../../etc").status_code == 404 and maint.get("/api/updates/zz").status_code == 404
 
 
+def test_a_file_cut_on_its_way_is_refused(maint, box):
+    """2.6g (Jerem, 22 December 2026, 16:04): 62,978,223 bytes came, and the end was missing."""
+    updater_here(box)
+    r = maint.post("/api/updates?size=20", files={"file": ("it-factory-2.6f-signed.bundle", b"x" * 12)})
+    assert r.status_code == 400 and r.json()["error"] == "The file came cut: 12 of 20 bytes. Choose it again."
+    assert maint.post("/api/updates?size=12", files={"file": ("it-factory-2.6f-signed.bundle", b"x" * 12)}).status_code == 200
+
+
 def test_the_page_says_how_many_other_servers_follow(maint, box):
     """2.3b: with the servers of Deployment and recovery, each new version goes to the others after this one."""
     updater_here(box)

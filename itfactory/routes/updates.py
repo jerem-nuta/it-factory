@@ -16,7 +16,7 @@ from .. import __version__, config, relay, tasks
 from ..core import Ctx, Stop, maint
 
 router = APIRouter(prefix="/api")
-MAX = 100 * 1024 * 1024
+MAX = 200 * 1024 * 1024
 JOB = re.compile(r"^[a-f0-9]{16}$")
 
 
@@ -87,15 +87,17 @@ def updates(c: Ctx = Depends(maint)):
 
 
 @router.post("/updates")
-def upload(file: UploadFile = File(), server: str | None = None, c: Ctx = Depends(maint)):
-    """Upload: POST /api/updates. Maintenance admins only.
+def upload(file: UploadFile = File(), server: str | None = None, size: int | None = None, c: Ctx = Depends(maint)):
+    """Upload: POST /api/updates. Maintenance admins only. 2.6g: size, the bytes the browser read: a file cut on its way is refused here.
 
     Activity: "Update file sent to check".
     """
     where = target(c, server)
     data = file.file.read(MAX + 1)
     if len(data) > MAX:
-        raise Stop(400, "This file is larger than 100 MB.")
+        raise Stop(400, "This file is larger than 200 MB.")
+    if size is not None and len(data) != size:
+        raise Stop(400, f"The file came cut: {len(data)} of {size} bytes. Choose it again.")
     job = secrets.token_hex(8)
     _ask(c, job, "check", where, data, f"Check of {(file.filename or 'an update file')[:100]}")
     c.audit("Update file sent to check", (file.filename or "")[:200], f"{len(data)} bytes")

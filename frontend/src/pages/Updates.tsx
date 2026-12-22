@@ -15,6 +15,7 @@ export interface UpdatesState {
   away: boolean;
   busy: boolean;
   upErr: string;
+  since: number; // 2.6g: when the updater was asked, to say so when it does not answer
   err?: string;
 }
 
@@ -26,7 +27,7 @@ export class Updates extends Base<UpdatesState> {
     const v = this.vals();
     return View(v);
   }
-  state: UpdatesState = { info: null, job: null, st: null, file: '', warn: '', away: false, busy: false, upErr: '' };
+  state: UpdatesState = { info: null, job: null, st: null, file: '', warn: '', away: false, busy: false, upErr: '', since: 0 };
   componentDidMount() {
     this.load();
   }
@@ -100,11 +101,11 @@ export class Updates extends Base<UpdatesState> {
       const f = e.target.files && e.target.files[0];
       e.target.value = '';
       if (!f) return;
-      if (f.size > 100 * 1048576) return this.setState({ upErr: f.name + ' is larger than 100 MB.' });
-      this.setState({ busy: true, file: f.name, st: { state: 'waiting' }, warn: '', upErr: '' });
+      if (f.size > 200 * 1048576) return this.setState({ upErr: f.name + ' is larger than 200 MB.' });
+      this.setState({ busy: true, file: f.name, st: { state: 'waiting' }, warn: '', upErr: '', since: Date.now() });
       // A refusal stays on the page, with the file's name, instead of a toast that goes away
       try {
-        const r = await call('POST', '/api/updates', form({ file: f }));
+        const r = await call('POST', `/api/updates?size=${f.size}`, form({ file: f }));
         this.setState({ busy: false });
         this.watch(r.id);
       } catch (e) {
@@ -114,7 +115,7 @@ export class Updates extends Base<UpdatesState> {
     const install = async () => {
       const r = await act('POST', `/api/updates/${s.job}/install`, {});
       if (r) {
-        this.setState({ st: { ...st, action: 'install', state: 'waiting', steps: [] } as any });
+        this.setState({ st: { ...st, action: 'install', state: 'waiting', steps: [] } as any, since: Date.now() });
         this.watch(r.id, 'install');
       }
     };
@@ -133,7 +134,7 @@ export class Updates extends Base<UpdatesState> {
       this.setState({ warn: '' });
       const r = await act('POST', '/api/updates/back', {});
       if (r) {
-        this.setState({ st: { action: 'back', state: 'waiting', steps: [] } as any });
+        this.setState({ st: { action: 'back', state: 'waiting', steps: [] } as any, since: Date.now() });
         this.watch(r.id, 'back');
       }
     };
@@ -187,6 +188,10 @@ export class Updates extends Base<UpdatesState> {
       fileName: s.file || 'Update file',
       upErr: s.upErr,
       checks: ((st && st.checks) || []).map((c: any) => ({ ...(c.ok ? OK : c.ok === false ? NO : SKIP), label: c.label, detail: c.detail || '' })),
+      // 2.6g (Jerem, 22 December 2026, 16:01, "can't update"): the page gave the name of the file and nothing else, whether the updater was slow, did not start or stopped
+      asking: checking && !!st && st.state === 'waiting' ? titleOf() : '',
+      stopped: checking && st.state === 'failed' ? st.error || 'The updater stopped without saying why.' : '',
+      silent: !!st && st.state === 'waiting' && !s.busy && !!s.since && Date.now() - s.since > 25000,
       good: checking && st.state === 'checked',
       newVer: (st && st.version) || '',
       news: (st && st.news) || [],
@@ -227,6 +232,23 @@ export class Updates extends Base<UpdatesState> {
 }
 
 // ---------- what the page shows
+const LOOK = `sudo systemctl start it-factory-updater.service
+sudo systemctl restart it-factory-updater.path
+sudo journalctl -u it-factory-updater.service -u it-factory-updater.path -n 30 --no-pager`;
+function Silent({ stopped }: { stopped: boolean }) {
+  return (
+    <div role="alert" className="col gap-8 fs-15" style={{ padding: '14px 16px', borderRadius: '12px', background: '#fff4d6', color: '#4a2f00' }}>
+      <p className="m-0">
+        {stopped
+          ? 'What the updater says on the server:'
+          : 'The updater of this server has not answered yet. It is a small service beside IT Factory: these lines start it, and say what stops it. This page goes on by itself as soon as it answers.'}
+      </p>
+      <code className="block ink fs-14 break" style={{ padding: '10px 12px', borderRadius: '8px', background: '#ffffff', whiteSpace: 'pre-wrap' }}>
+        {stopped ? LOOK.split('\n')[2] : LOOK}
+      </code>
+    </div>
+  );
+}
 type Vals = Shown<ReturnType<Updates['vals']>>;
 function View(v: Vals) {
   return (
@@ -301,6 +323,13 @@ function View(v: Vals) {
                 <p role="status" className="m-0 w-600">
                   {v.fileName}
                 </p>
+                {v.asking ? <p className="m-0 muted">{v.asking}</p> : null}
+                {v.stopped ? (
+                  <p role="alert" className="m-0 bad w-500" style={{ padding: '12px 14px', borderRadius: '12px', background: '#fde8e6' }}>
+                    {v.stopped} Nothing was changed.
+                  </p>
+                ) : null}
+                {v.silent || v.stopped ? <Silent stopped={!!v.stopped} /> : null}
                 <ul aria-label="Checks" className="m-0 col gap-8" style={{ padding: '0', listStyle: 'none' }}>
                   {v.checks?.map((c: any, i: any) => (
                     <li key={i} className="row top gap-10 fs-15">
@@ -349,6 +378,7 @@ function View(v: Vals) {
                 <p role="status" aria-live="polite" className="m-0 w-600">
                   {v.runTitle}
                 </p>
+                {v.silent ? <Silent stopped={false} /> : null}
                 <ol aria-label="Progress" className="m-0 col gap-8" style={{ padding: '0', listStyle: 'none' }}>
                   {v.steps?.map((st: any, i: any) => (
                     <li key={i} style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '15px', color: st?.color }}>
