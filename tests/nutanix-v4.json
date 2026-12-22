@@ -169,6 +169,22 @@
    "headers": [],
    "query": []
   },
+  "GET vmm content/images": {
+   "body": "",
+   "headers": [],
+   "query": [
+    "$filter",
+    "$limit",
+    "$orderby",
+    "$page",
+    "$select"
+   ]
+  },
+  "GET vmm content/images/{imageExtId}/file": {
+   "body": "",
+   "headers": [],
+   "query": []
+  },
   "GET volumes config/volume-groups": {
    "body": "",
    "headers": [],
@@ -255,6 +271,11 @@
   },
   "POST vmm ahv/config/vms/{extId}/$actions/migrate-vm-disks": {
    "body": "vmm.v4.ahv.config.DiskMigrationParams",
+   "headers": [],
+   "query": []
+  },
+  "POST vmm content/images": {
+   "body": "vmm.v4.content.Image",
    "headers": [],
    "query": []
   },
@@ -1564,6 +1585,197 @@
   "vmm.v4.ahv.config.VmDiskContainerReference": {
    "fields": {
     "extId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    }
+   }
+  },
+  "vmm.v4.content.ComplianceStatus": {
+   "values": [
+    "COMPLIANT",
+    "NON_COMPLIANT"
+   ]
+  },
+  "vmm.v4.content.EnforcementMode": {
+   "values": [
+    "ENFORCEMENT_FAILED",
+    "ENFORCING"
+   ]
+  },
+  "vmm.v4.content.Image": {
+   "fields": {
+    "categoryExtIds": {
+     "kind": "list[str]"
+    },
+    "checksum": {
+     "kind": "one of",
+     "of": [
+      "vmm.v4.content.ImageSha1Checksum",
+      "vmm.v4.content.ImageSha256Checksum"
+     ]
+    },
+    "clusterLocationExtIds": {
+     "kind": "list[str]"
+    },
+    "contentRepositoryExtId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "contentRepositoryName": {
+     "kind": "str",
+     "max": 256,
+     "min": 1
+    },
+    "createTime": {
+     "kind": "datetime"
+    },
+    "description": {
+     "kind": "str",
+     "max": 1000
+    },
+    "extId": {
+     "kind": "str"
+    },
+    "isSharedWithAllProjects": {
+     "kind": "bool"
+    },
+    "lastUpdateTime": {
+     "kind": "datetime"
+    },
+    "name": {
+     "kind": "str",
+     "max": 256,
+     "min": 1,
+     "needed": true
+    },
+    "ownerExtId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "ownerName": {
+     "kind": "str"
+    },
+    "placementPolicyStatus": {
+     "kind": "list[vmm.v4.content.ImagePlacementStatus]"
+    },
+    "projectExtId": {
+     "kind": "str",
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "sizeBytes": {
+     "kind": "int"
+    },
+    "source": {
+     "kind": "one of",
+     "of": [
+      "vmm.v4.content.ObjectsLiteSource",
+      "vmm.v4.content.UrlSource",
+      "vmm.v4.content.VmDiskSource"
+     ]
+    },
+    "type": {
+     "kind": "vmm.v4.content.ImageType",
+     "needed": true
+    }
+   }
+  },
+  "vmm.v4.content.ImagePlacementStatus": {
+   "fields": {
+    "complianceStatus": {
+     "kind": "vmm.v4.content.ComplianceStatus",
+     "needed": true
+    },
+    "conflictingPolicyExtIds": {
+     "kind": "list[str]"
+    },
+    "enforcedClusterExtIds": {
+     "kind": "list[str]"
+    },
+    "enforcementMode": {
+     "kind": "vmm.v4.content.EnforcementMode",
+     "needed": true
+    },
+    "placementPolicyExtId": {
+     "kind": "str",
+     "needed": true,
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "policyClusterExtIds": {
+     "kind": "list[str]"
+    }
+   }
+  },
+  "vmm.v4.content.ImageSha1Checksum": {
+   "fields": {
+    "hexDigest": {
+     "kind": "str",
+     "needed": true,
+     "pattern": "^([a-fA-F0-9]{40})$"
+    }
+   }
+  },
+  "vmm.v4.content.ImageSha256Checksum": {
+   "fields": {
+    "hexDigest": {
+     "kind": "str",
+     "needed": true,
+     "pattern": "^([a-fA-F0-9]{64})$"
+    }
+   }
+  },
+  "vmm.v4.content.ImageType": {
+   "values": [
+    "DISK_IMAGE",
+    "ISO_IMAGE"
+   ]
+  },
+  "vmm.v4.content.ObjectsLiteSource": {
+   "fields": {
+    "key": {
+     "kind": "str",
+     "max": 1024,
+     "min": 1,
+     "needed": true
+    }
+   }
+  },
+  "vmm.v4.content.UrlBasicAuth": {
+   "fields": {
+    "password": {
+     "kind": "str",
+     "needed": true
+    },
+    "username": {
+     "kind": "str",
+     "max": 1000,
+     "min": 1,
+     "needed": true
+    }
+   }
+  },
+  "vmm.v4.content.UrlSource": {
+   "fields": {
+    "basicAuth": {
+     "kind": "vmm.v4.content.UrlBasicAuth"
+    },
+    "shouldAllowInsecureUrl": {
+     "kind": "bool"
+    },
+    "url": {
+     "kind": "str",
+     "needed": true,
+     "pattern": "^((http[s]?|nfs):\\/)?\\/?([^:\\/\\s]*)((\\/\\w+)*(:[0-9]+)*?\\/)([\\w\\-\\.]+[^#?\\s]+)(.*)?(#[\\w\\-]+)?$"
+    }
+   }
+  },
+  "vmm.v4.content.VmDiskSource": {
+   "fields": {
+    "extId": {
+     "kind": "str",
+     "needed": true,
+     "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
+    },
+    "vmExtId": {
      "kind": "str",
      "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$"
     }

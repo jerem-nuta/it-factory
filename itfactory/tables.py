@@ -1168,3 +1168,63 @@ class CleanupAsk(Base):
 
 
 CONTENT += [CleanupAsk]
+
+
+class LibraryFile(Base):
+    """2.6g, the Software library (Jerem, 22 December 2026, 09:12): one file. Its bytes are in the folder of the library, under its id."""
+    __tablename__ = "library_file"
+    __table_args__ = (Index("library_file_product", "product", "state"),)
+    id: Mapped[str] = Id()
+    product: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    version: Mapped[str] = mapped_column(String(60), default="", server_default="")
+    kind: Mapped[str] = mapped_column(String(30), default="", server_default="")
+    platform: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    name: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    size: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    sha: Mapped[str] = mapped_column(String(64), default="", server_default="")  # while it comes in: what it must be; once kept: what it is
+    state: Mapped[str] = mapped_column(String(10), default="part", server_default="part")  # part, checking, kept, retired
+    server: Mapped[str] = mapped_column(String(80), default="", server_default="")  # the server whose disk holds it
+    way: Mapped[str] = mapped_column(String(10), default="upload", server_default="upload")  # upload, fetch
+    url: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    at: Mapped[dt.datetime] = When()
+    by: Mapped[str] = mapped_column(Name(), default="", server_default="")
+    changed: Mapped[dt.datetime] = When()
+    downloads: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    meta: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))  # {"have": [parts], "sum": who gave the SHA-256, "release", "patch"}
+
+
+class LibraryLink(Base):
+    """2.6g: a link to one file, for a VM or a Prism Central, that ends after some hours. Only the SHA-256 of its token is kept."""
+    __tablename__ = "library_link"
+    __table_args__ = (Index("library_link_file", "file"),)
+    id: Mapped[str] = Id()
+    hash: Mapped[str] = mapped_column(String(64), unique=True)
+    file: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    build: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    until: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    by: Mapped[str] = mapped_column(Name(), default="", server_default="")
+    at: Mapped[dt.datetime] = When()
+    used: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class LibraryBuild(Base):
+    """2.6g: one build of a set on a VM, over SSH, with the two files made from it: its script and its runbook (Jerem, 22 December 2026, 14:12)."""
+    __tablename__ = "library_build"
+    __table_args__ = (Index("library_build_kit", "kit", "system", "at"),)
+    id: Mapped[str] = Id()
+    kit: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    system: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    vm: Mapped[str] = mapped_column(String(253), default="", server_default="")
+    state: Mapped[str] = mapped_column(String(10), default="running", server_default="running")  # running, good, failed, stopped
+    at: Mapped[dt.datetime] = When()
+    by: Mapped[str] = mapped_column(Name(), default="", server_default="")
+    done: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    task: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    script: Mapped[str] = mapped_column(Text, default="", server_default="")
+    runbook: Mapped[str] = mapped_column(Text, default="", server_default="")
+    log: Mapped[str] = mapped_column(Text, default="", server_default="")
+    meta: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))  # {"steps": [{step, state, secs, said}], "layout", "hostkey"}
+
+
+CONTENT += [LibraryFile, LibraryBuild]
+TEMPORARY += [LibraryLink]  # a link lives a few hours

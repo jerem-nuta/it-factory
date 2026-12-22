@@ -93,7 +93,7 @@ class PC:
 
     LISTS = {"networking/config/subnets": "subnets", "networking/config/virtual-switches": "vss", "networking/config/vpcs": "vpcs",
              "clustermgmt/config/clusters": "clusters", "clustermgmt/config/hosts": "hosts", "clustermgmt/config/storage-containers": "ctrs",
-             "vmm/ahv/config/vms": "vms", "vmm/esxi/config/vms": "esx", "prism/config/categories": "cats", "prism/config/domain-managers": "dms",
+             "vmm/ahv/config/vms": "vms", "vmm/esxi/config/vms": "esx", "vmm/content/images": "images", "prism/config/categories": "cats", "prism/config/domain-managers": "dms",
              "microseg/config/policies": "pols", "microseg/config/address-groups": "ags", "microseg/config/service-groups": "sgs",
              "datapolicies/config/protection-policies": "pps", "volumes/config/volume-groups": "vgs", "volumes/config/iscsi-clients": "iscsi", "iam/authn/users": "users",
              "iam/authn/user-groups": "ugs", "iam/authz/roles": "roles", "iam/authz/authorization-policies": "acps",  # 2.6b: who may do what

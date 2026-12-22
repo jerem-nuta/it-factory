@@ -61,6 +61,8 @@ MENUS: dict[str, Menu] = {
     "files": Menu("Files", ("FileServers",), ("/apps/files",), start="hidden", group="Applications"),
     "ai": Menu("AI", ("AiServices",), ("/apps/ai",), start="hidden", group="Applications"),
     "apps": Menu("Business applications", ("BizApps",), ("/apps/business",), group="Applications"),
+    # 2.6g (Jerem, 22 December 2026, 09:12): hidden until an admin gives it, as every new menu
+    "library": Menu("Software library", ("Library", "LibraryBuild"), ("/library",), ("LibraryAdmin",), ("/admin/library",), manage=True, start="hidden", group="Applications"),
 }
 SHARED = {"/vms": ("network", "map")}  # the page of a VM opens from the map and from Network: hidden only when both are
 

@@ -13,7 +13,7 @@ URL = os.environ.get("TEST_DATABASE_URL", "postgresql://itfactory:itfactory@loca
 if "test" not in URL.rpartition("/")[2]:
     sys.exit("The name of the test database must contain the word test: everything in it is erased.")
 FOLDER = pathlib.Path(tempfile.mkdtemp(prefix="it-factory-test-"))
-os.environ.update(ITFACTORY_DATABASE_URL=URL, ITFACTORY_DATA=str(FOLDER), ITFACTORY_KEY_FILE=str(FOLDER / "master.key"), ITFACTORY_HOST="it-factory.test", TZ="UTC")
+os.environ.update(ITFACTORY_DATABASE_URL=URL, ITFACTORY_DATA=str(FOLDER), ITFACTORY_KEY_FILE=str(FOLDER / "master.key"), ITFACTORY_HOST="it-factory.test", ITFACTORY_LIBRARY=str(FOLDER / "library"), TZ="UTC")
 
 import pytest  # noqa: E402
 from sqlalchemy import select, text  # noqa: E402

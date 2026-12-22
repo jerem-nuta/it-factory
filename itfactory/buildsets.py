@@ -1,0 +1,328 @@
+"""2.6g: the build sets: what a golden image is built from, on each system, what NDB says of it, the script of the build and its runbook.
+
+Jerem, 22 December 2026: from source, "The compiler is in the golden images" (10:46); PostgreSQL alone and with high availability, "2 different"
+profiles (14:07), both built on one VM, "Pg ha is just a single vm with ndb" (14:10); Rocky Linux 9.7, Rocky Linux 10 and Ubuntu 24.04 (13:34 to
+13:36); after a build "attach a md file and script documented with orders , commands and validation test" (14:12).
+
+One script holds everything (buildkit/postgresql.sh). The words between @ are filled here for a set and a system. The runbook is made from the
+script that ran and from what it answered, so the two never differ. What NDB lists is from the release notes of NDB 2.12: it warns, never blocks.
+"""
+
+import hashlib
+import pathlib
+import re
+
+from . import __version__
+
+HERE = pathlib.Path(__file__).parent / "buildkit"
+NDB = "2.12"
+SYSTEMS = {
+    "rocky97": {"label": "Rocky Linux 9.7", "match": r"rocky\ 9.*", "id": "rocky", "major": "9", "haproxy": "3.4.6", "keepalived": "2.4.3", "commit": "53701f5648fb457fce5c3417fd309f286fbd1335"},
+    "rocky10": {"label": "Rocky Linux 10", "match": r"rocky\ 10.*", "id": "rocky", "major": "10", "haproxy": "3.4.6", "keepalived": "2.4.3", "commit": "53701f5648fb457fce5c3417fd309f286fbd1335"},
+    "ubuntu2404": {"label": "Ubuntu 24.04", "match": r"ubuntu\ 24.04", "id": "ubuntu", "major": "24.04", "haproxy": "2.9.16", "keepalived": "2.2.8", "commit": "a3f90a1683d9a7d4e3f465fab14bfd8fce3599c9"},
+}
+KITS = {
+    "pg18": {"label": "PostgreSQL 18, single instance", "profile": "PostgreSQL", "holds": "PostgreSQL 18.6, pgBackRest, pgvector, PostGIS", "note": "Single instance", "file": "postgresql.sh", "products": ["postgresql", "pgvector", "postgis", "pgbackrest"]},
+    "pg18-ha": {"label": "PostgreSQL 18 with high availability", "profile": "PostgreSQL HA", "holds": "The set pg18, with Patroni, etcd, HAProxy and Keepalived", "note": "Built on one VM too: NDB makes the cluster from it",
+                "file": "postgresql.sh", "products": ["postgresql", "pgvector", "postgis", "pgbackrest", "patroni", "etcd", "haproxy", "keepalived"]},
+}
+SAYS: dict[tuple[str, str], tuple[bool, str]] = {  # set, system: listed by NDB, and what it says
+    ("pg18", "rocky97"): (True, "18.0 to 18.7 for a single instance"), ("pg18", "rocky10"): (False, "NDB lists RHEL 10.2, not Rocky Linux 10"),
+    ("pg18", "ubuntu2404"): (True, "18.0 to 18.7 for a single instance"),
+    ("pg18-ha", "rocky97"): (True, "18.0 to 18.6 for high availability"), ("pg18-ha", "rocky10"): (False, "NDB lists no high availability on version 10"),
+    ("pg18-ha", "ubuntu2404"): (True, "18.0 to 18.6 for high availability"),
+}
+QUALIFIED = "pgvector and PostGIS: with PostgreSQL 18, NDB qualifies them on RHEL 10.2 only. They work here, without the word of Nutanix."
+
+
+def says(kit: str, system: str) -> list[dict]:
+    """What NDB 2.12 says of this set on this system, line by line."""
+    y, (ok, why) = SYSTEMS[system], SAYS[(kit, system)]
+    out = [{"t": f"{KITS[kit]['label']} on {y['label']}", "ok": ok, "note": why}, {"t": "pgBackRest 2.59", "ok": True, "note": "2.56 to 2.59"}]
+    if kit == "pg18-ha":
+        out += [{"t": "Patroni 4.1.5, etcd 3.6.14", "ok": ok, "note": "or 4.0.5 and 3.5.12"}, {"t": f"HAProxy {y['haproxy']}, Keepalived {y['keepalived']}", "ok": ok, "note": "the versions listed for " + ("Rocky Linux 9.7" if system == "rocky10" else y["label"])}]
+    return [*out, {"t": "pgvector 0.8.1, PostGIS 3.6.1", "ok": False, "note": "qualified on RHEL 10.2 only with PostgreSQL 18"}]
+
+
+def file(kit: str, system: str) -> str:
+    """The name of the script of a set on a system."""
+    return f"{kit}-{system}.sh"
+
+
+def script(kit: str, system: str) -> str:
+    """The script of this set on this system."""
+    y, k = SYSTEMS[system], KITS[kit]
+    ha = f"The version NDB {NDB} lists for {'Rocky Linux 9.7: it lists no high availability for version 10' if system == 'rocky10' else y['label']}."
+    asks = ("fstrim.timer, so that free space goes back to the storage. The AppArmor profile of rsyslogd is turned off (ERA-60339)." if y["id"] == "ubuntu"
+            else "fstrim.timer, so that free space goes back to the storage; use_devicesfile = 0 in lvm.conf, so that a copy finds its disks; and firewalld without its conflict with nftables.")
+    words = {"TITLE": f"{kit} on {y['label']}", "OS": y["label"], "PROFILE": k["profile"], "VERSION": __version__, "FILE": file(kit, system), "SET": kit, "SYSTEM": y["id"], "OS_MATCH": y["match"], "HA_WHY": ha,
+             "SETTINGS_WHY": asks, "HAPROXY": y["haproxy"], "KEEPALIVED": y["keepalived"], "KEEPALIVED_COMMIT": y["commit"],
+             "FOR_LINE": "#   FOR      image (default): every service stopped, for NDB; server: a first database, started, to use now\n" if kit == "pg18" else ""}
+    text = (HERE / k["file"]).read_text()
+    for w, v in words.items():
+        text = text.replace(f"@{w}@", v)
+    left = re.search(r"@[A-Z_]{2,}@", text)
+    if left:
+        raise ValueError(f"{left.group(0)} is not filled")
+    if kit == "pg18":  # nothing of the high availability in the script of the single instance: shorter to read, nothing to get wrong
+        text = _without_ha(text)
+    else:
+        i, j = text.index("#@ server |"), text.index("#@ clean |")
+        text = (text[:i] + text[j:]).replace('FOR="${FOR:-image}"', "FOR=image")
+    return text
+
+
+def _without_ha(text: str) -> str:
+    """The script without the steps of the high availability."""
+    for a, b in (("#@ etcd |", "#@ settings |"), ("#@ test-ha |", "test_off(){"), ("SOURCES_HA='", "ETCD="), ("ETCD=", "FAILS=0"), ("sources_ha(){", "ok_sources(){")):
+        i, j = text.index(a), text.index(b)
+        text = text[:i] + text[j:]
+    return text
+
+
+def steps(text: str, server: bool = False) -> list[dict]:
+    """The steps of a script, in order: name, title, why."""
+    return [{"k": s, "t": t, "why": w} for s, t, w in re.findall(r"^#@ (\S+) \| (.*?) \| (.*)$", text, re.M) if s != ("off" if server else "server")]
+
+
+# ---------- the runbook
+
+def body(text: str, fn: str) -> str:
+    """The commands of a function, as they are typed in a shell (local makes sense in a function only)."""
+    m = re.search(rf"^{re.escape(fn)}\(\)\{{ (.*) \}}$", text, re.M) or re.search(rf"^{re.escape(fn)}\(\)\{{[^\n]*\n(.*?)\n\}}$", text, re.S | re.M)
+    if not m:
+        return ""
+    lines = [x[2:] if x.startswith("  ") else x for x in m.group(1).split("\n") if x.strip() and "shellcheck" not in x]
+
+    def plain(m):
+        kept = re.findall(r"\w+=(?:\"[^\"]*\"|\S+)", m.group(2))
+        return m.group(1) + ("; ".join(kept) + (m.group(3) if m.group(3) == ";" else "") if kept else "")
+    lines = [re.sub(r"(^\s*|; )local ([^;\n]*)(;|$)", plain, x).replace("; ;", ";") for x in lines]
+    return "\n".join(x.lstrip() if x.startswith(" ") and not x.startswith("  ") else x for x in lines if x.strip()).strip("\n")
+
+
+def said(out: str, step: str) -> str:
+    """What a step answered: its last run, when it ran twice."""
+    m = re.findall(rf"^== {re.escape(step)}, [0-9:]+\n(.*?)\n   done in", out, re.S | re.M)
+    return "\n".join(x[2:] if x.startswith("  ") else x for x in m[-1].split("\n")) if m else ""
+
+
+def time_of(sec: int) -> str:
+    """A length of time in words."""
+    return f"{sec // 60} min {sec % 60} s" if sec >= 60 else f"{sec} s"
+
+
+def runbook(kit: str, system: str, text: str, out: str, after: str, took: dict[str, int], m: dict) -> str:
+    """The runbook of a build, from its script, what it answered (out), what the final tests answered after the restart (after), and its times."""
+    y, k, f = SYSTEMS[system], KITS[kit], file(kit, system)
+    ha, server = kit == "pg18-ha", m.get("for") == "server"
+    todo, sha, total = steps(text, server), hashlib.sha256(text.encode()).hexdigest(), sum(took.values())
+    listed, why = SAYS[(kit, system)]
+    before = "\n".join(x for x in out.split("\n\n== disks,")[0].strip().split("\n") if re.match(r"  (OK|LOOK|KO) |==|Ready", x))
+    env = "FOR=server " if server else ""
+    names = {"rocky": "`dl.rockylinux.org` or your Rocky Linux mirror, and EPEL", "ubuntu": "the Ubuntu packages"}[y["id"]]
+    sites = "`github.com`" + (", `pypi.org`, `files.pythonhosted.org`, `www.haproxy.org`" if ha else "")
+    build = "PostgreSQL 18.6, pgvector 0.8.1, PostGIS 3.6.1, pgBackRest 2.59" + (f", etcd 3.6.14, Patroni 4.1.5, HAProxy {m.get('haproxy') or y['haproxy']} and Keepalived {y['keepalived']}" if ha else "")
+    aim = "a server to use now: PostgreSQL runs, and starts with the VM" if server else f"the image NDB needs for a **{k['profile']}** software profile: everything installed, tested, and **stopped**"
+    p = [f"""# {kit} on {y['label']}: the runbook
+
+One VM, from an empty {y['label']} to {aim}. It holds {build}.
+
+Made by IT Factory {__version__} from the build of {m['day']} on `{m['host']}` ({m['system']}), started by {m['by']}. Two files go together:
+
+| File | What it is |
+|---|---|
+| `{f}` | The script. It does everything below, in this order, with the same checks |
+| `{f.replace('.sh', '.md')}` | This page, made from the script and from the answers of that build |
+
+**NDB {NDB}:** {'listed' if listed else '**not listed**'}, {why}. {QUALIFIED}
+
+## 1. The VM
+
+| | At least | Why |
+|---|---|---|
+| System | {y['label']}, x86_64 | {'The versions are those NDB ' + NDB + ' lists for it' if listed else 'For tests: NDB ' + NDB + ' does not list it'} |
+| vCPU, memory | 2 vCPU, 4 GB (4 vCPU and 8 GB build faster) | The compilers |
+| Disk 1 | 30 GB | The system, and the sources during the build |
+| Disk 2, **empty** | 10 GB | The software, on `/opt/pgsql`: NDB wants it apart from the system |
+| 4 + 2 more disks, empty, only if you want them | The same size in each group | Data striped over 4 on `/pgdata`, logs over 2 on `/pgwal`{'' if server else '. An image does not need them'} |
+| Access | SSH, and a user with `sudo` | |
+| Network | HTTPS to {sites} and {names}, straight or through a proxy | The sources and the packages |
+
+## 2. Get on the server
+
+**On your PC**, in the folder of the two files:
+
+```bash
+read -rp "Address of the VM: " VM
+read -rp "User with sudo on it: " VMUSER
+scp {f} "$VMUSER@$VM:"
+ssh "$VMUSER@$VM"
+```
+
+**On the VM**, check that the script arrived whole:
+
+```bash
+echo "{sha}  {f}" | sha256sum -c
+```
+
+**It must answer** `{f}: OK`.
+
+## 3. The quick way: let the script do it
+
+**1. Look first.** It reads the VM and says which disk it would use for what. It changes nothing.
+
+```bash
+sudo {env}bash {f} check
+```
+
+**Check:** the last line is `Ready. Nothing was changed.` Behind a proxy, put it in front of every command of the script: `sudo {env}PROXY=http://proxy.lab.example:3128 bash {f} check`
+
+**2. Build.** It shows the disks it will format and waits until you type `FORMAT`. Use `tmux`, so that a lost connection does not stop it.
+
+```bash
+tmux new -s build
+```
+
+```bash
+sudo {env}bash {f} all
+```
+
+**Check:** near the end, `ALL GOOD`.
+
+**3. Restart, then test again.** {'PostgreSQL must come back by itself.' if server else 'This is the test that proves nothing starts by itself.'}
+
+```bash
+sudo reboot
+```
+
+```bash
+sudo {env}bash {f} validate
+```
+
+**Check:** `ALL GOOD` again. {'The server is ready' if server else 'The VM is ready for NDB'}: go to [part 6](#6-{'use-it' if server else 'give-it-to-ndb'}).
+
+**Other ways to run it:**
+
+| You want | Command |
+|---|---|
+| To name the disks yourself | `sudo {env}SOFTWARE_DISK=sdb DATA_DISKS="sdc sdd sde sdf" LOG_DISKS="sdg sdh" bash {f} all` |
+| To go on after a failure | `sudo {env}bash {f} from geo` (with the step it named) |
+| The list of the steps | `sudo {env}bash {f} steps` |
+
+## 4. The same, step by step
+
+One step at a time, in this order. The script runs the step, then its check, and stops there. **Do not go on after a line that says `KO`.**
+
+Under each step are the commands it runs, to read them or to type them yourself. To type them, open a root shell and load the settings first; nothing runs yet:
+
+```bash
+sudo -i
+```
+
+```bash
+S=$(ls /home/*/{f} /root/{f} 2>/dev/null | head -1)
+source <(sed '/ the checks before$/,$d' "$S"); set +eu
+```
+"""]
+    for i, x in enumerate(todo, 1):
+        s = x["k"]
+        p.append(f"""### 4.{i} {x['t']}
+
+{x['why']}
+
+**Run it, with its check** ({time_of(took.get(s, 0))} on {m['cpu']} vCPU):
+
+```bash
+sudo {env}bash {f} only {s}
+```
+
+**The commands:**
+
+```bash
+{body(text, 'do_' + s)}
+```
+
+**The check:**
+
+```bash
+{body(text, 'ok_' + s)}
+```
+
+**It answered:**
+
+```text
+{said(out, s)}
+```
+""")
+    p.append(f"""## 5. The final tests
+
+After the restart, on the VM:
+
+```bash
+sudo {env}bash {f} validate
+```
+
+**It answered** (every line must say `OK`):
+
+```text
+{after.strip()}
+```
+""")
+    p.append(f"""## 6. Use it
+
+A first user, then a database of its own. The first command asks for the password of the user:
+
+```bash
+read -rp "Name of the user: " DBUSER
+sudo -u postgres /opt/pgsql/18/bin/createuser --createdb --pwprompt "$DBUSER"
+sudo -u postgres /opt/pgsql/18/bin/createdb --owner "$DBUSER" "$DBUSER"
+```
+
+**Check:** `sudo -u postgres /opt/pgsql/18/bin/psql -l` shows the database. Stop, start and look: `systemctl stop postgresql`, `systemctl start postgresql`, `systemctl status postgresql`.
+""" if server else f"""## 6. Give it to NDB
+
+By hand until IT Factory does it (planned for 2.8). In NDB:
+
+1. **Database Server VMs**, **List**, **Register**, **PostgreSQL**. Give the address of the VM, the NDB drive user (it needs `sudo` without a password), and **PG Home**: `/opt/pgsql/18`.
+2. If NDB asks for a running database to register the VM, start one for the time of the registration. It never starts with the VM:
+
+```bash
+sudo bash {f} register-on
+```
+
+```bash
+sudo bash {f} register-off
+```
+
+3. **Profiles**, **Software**, **Create**, **PostgreSQL**, **{'HA Instance' if ha else 'Instance'}**, with this VM.
+4. Keep the same SSH key or password for every version of the profile: NDB uses the one of the latest version for all of them (ERA-71763).
+
+**Check:** the profile is **Ready**, then deploy a small test database from it.
+""")
+    p.append(f"""## 7. If a step stops
+
+The script says which step, shows the end of its log, and leaves everything as it is.
+
+| You see | Do this |
+|---|---|
+| `KO … is not the commit …` or a SHA-256 that differs | Stop. The source is not the one that was tested. Do not go around it |
+| `does not reach …` | Give the proxy with `PROXY=`, or a pack of the sources with `SOURCES_URL=` (IT Factory keeps one in its library after a build) |
+| `… empty disks: name them` | Name them with `SOFTWARE_DISK`, `DATA_DISKS`, `LOG_DISKS` |
+| `KO something listens on 5432` | A database was already there: use a clean VM |
+| A compiler error | The whole log is in `/var/log/{kit}-build.log.STEP`. Then `from STEP` |
+
+## 8. This build
+
+| Step | Time |
+|---|---|
+""" + "\n".join(f"| {x['t']} | {time_of(took.get(x['k'], 0))} |" for x in todo) + f"""
+| **All** | **{time_of(total)}** |
+
+What the script said before it started:
+
+```text
+{before}
+```
+""")
+    return "\n".join(p)

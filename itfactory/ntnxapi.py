@@ -35,7 +35,9 @@ CALLS = (  # method, area, the address after the version
     # 2.5d: the volume groups that nothing uses (Clean up)
     ("GET", "volumes", "config/volume-groups"), ("GET", "volumes", "config/volume-groups/{extId}"), ("GET", "volumes", "config/volume-groups/{volumeGroupExtId}/vm-attachments"),
     ("GET", "volumes", "config/volume-groups/{volumeGroupExtId}/external-iscsi-attachments"), ("GET", "volumes", "config/volume-groups/{volumeGroupExtId}/category-associations"),
-    ("DELETE", "volumes", "config/volume-groups/{extId}"))
+    ("DELETE", "volumes", "config/volume-groups/{extId}"),
+    # 2.6g: ISOs and disk images between the Software library and Prism Central
+    ("GET", "vmm", "content/images"), ("POST", "vmm", "content/images"), ("GET", "vmm", "content/images/{imageExtId}/file"))
 ADDRESS = re.compile(r"^/api/([a-z]+)/v4\.0/(.*)$", re.S)
 NUMBER = re.compile(r"^v(\d+)\.(\d+)(?:\.([ab]\d+))?$")
 PROBE = {"networking": "config/subnets", "clustermgmt": "config/clusters", "vmm": "ahv/config/vms", "prism": "config/categories", "microseg": "config/policies",

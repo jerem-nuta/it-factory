@@ -27,6 +27,8 @@ USERS = {
     # IT demands (1.9): anyone signed in sends one; who may approve, take or answer is checked inside, demand by demand
     "POST /api/demands", "POST /api/demands/{demand_id}/approve", "POST /api/demands/{demand_id}/refuse", "POST /api/demands/{demand_id}/take",
     "POST /api/demands/{demand_id}/done", "POST /api/demands/{demand_id}/cancel", "POST /api/demands/{demand_id}/messages", "POST /api/demands/{demand_id}/run",
+    # 2.6g: the Software library: who sees the menu; who manages it is checked inside (test_2_6g_library.py)
+    "GET /api/library", "POST /api/library/guess", "POST /api/library/files", "POST /api/library/files/{file_id}/parts/{n}", "POST /api/library/files/{file_id}/done", "POST /api/library/files/{file_id}/link", "POST /api/library/files/{file_id}/retire", "POST /api/library/files/{file_id}/delete", "POST /api/library/address", "POST /api/library/fetch", "GET /api/library/prisms", "GET /api/library/prisms/{pc_id}", "POST /api/library/files/{file_id}/prism", "POST /api/library/copy", "GET /api/library/sets/{kit}/{system}", "POST /api/library/hostkey", "POST /api/library/check", "POST /api/library/builds", "GET /api/library/builds/{build_id}", "POST /api/library/builds/{build_id}/{what}", "GET /api/library/builds/{build_id}/files/{what}",
     "POST /api/code/start", "POST /api/code/confirm", "POST /api/code/recovery", "DELETE /api/code",
     "GET /api/clusters/{cluster_id}/vms",  # 2.1: the VMs of a cluster, for anyone who sees it
     "GET /api/clusters/{cluster_id}/vgs",  # 2.5d: its volume groups, cut for each person inside (those of their own VMs)

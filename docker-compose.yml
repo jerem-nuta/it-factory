@@ -39,6 +39,8 @@ services:
       # 2.4b: the vault key, in its own folder (scripts/vault-key.sh): full servers only; a read-only server never has one
       - ${VAULT_KEY_DIR:-/etc/it-factory/vault}:/run/secrets/vault:ro,z
       - data:/data
+      # 2.6g: the files of the Software library: the volume "library", or a folder of a disk of its own (LIBRARY_DIR in .env, owned by 10001)
+      - ${LIBRARY_DIR:-library}:/library:z
       # Shared with the updater service (scripts/install-updater.sh): IT Factory leaves update files and requests, the updater answers.
       - ${UPDATES_DIR:-/var/lib/it-factory-updates}:/updates:z
       # 2.3b: one-shot secrets for the updater (a typed password, the servers' key), in memory (tmpfs /run); read and removed by ha.sh
@@ -296,6 +298,7 @@ networks:
 
 volumes:
   data:
+  library:  # 2.6g: the Software library, when LIBRARY_DIR names no folder
   db18:
   pg18:  # 2.3b, three servers: PostgreSQL under Patroni
   etcd:  # 2.3b, three servers

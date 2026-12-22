@@ -1,0 +1,228 @@
+"""2.6g: files of the Software library fetched from the sites of their own projects, through the proxy of the lab, only when a person presses Fetch.
+
+Vendor files (Oracle, SQL Server, Windows Server, VirtIO) are never fetched: they ask for an account and an agreement. The address of a version is
+proposed from the site of its project and shown before anything leaves the lab; only the sites below are called. The file is compared with the
+SHA-256 published beside it. A project that publishes none: the one pasted by the person, or "as first seen", said so in the list.
+"""
+
+import datetime as dt
+import re
+import threading
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+from sqlalchemy import select
+
+from . import db, library, tasks, web
+from .core import Ctx, Stop, record
+from .net import Refused
+from .tables import LibraryFile, new_id
+
+SITES = {  # the only names called; a redirect elsewhere is refused
+    "ftp.postgresql.org": "PostgreSQL", "cdn.mysql.com": "MySQL", "dev.mysql.com": "MySQL", "archive.mariadb.org": "MariaDB", "fastdl.mongodb.org": "MongoDB",
+    "github.com": "etcd, pgvector, pgBackRest", "codeload.github.com": "GitHub's archives", "objects.githubusercontent.com": "GitHub's files", "release-assets.githubusercontent.com": "GitHub's files",
+    "download.osgeo.org": "PostGIS, GEOS, PROJ, GDAL", "pypi.org": "Patroni", "files.pythonhosted.org": "Patroni", "www.haproxy.org": "HAProxy", "www.keepalived.org": "Keepalived",
+    "download.rockylinux.org": "Rocky Linux", "dl.rockylinux.org": "Rocky Linux", "yum.oracle.com": "Oracle Linux", "linux.oracle.com": "Oracle Linux", "releases.ubuntu.com": "Ubuntu", "cloud-images.ubuntu.com": "Ubuntu",
+}
+# product: [(what, address, where its SHA-256 is)]. {v} the version, {m} its first two numbers, {a} its first number
+KNOWN: dict[str, list[tuple[str, str, str]]] = {
+    "postgresql": [("Source", "https://ftp.postgresql.org/pub/source/v{v}/postgresql-{v}.tar.bz2", "{url}.sha256")],
+    "mysql": [("Source", "https://cdn.mysql.com/Downloads/MySQL-{m}/mysql-{v}.tar.gz", "")],
+    "mariadb": [("Source", "https://archive.mariadb.org/mariadb-{v}/source/mariadb-{v}.tar.gz", "https://archive.mariadb.org/mariadb-{v}/source/sha256sums.txt")],
+    "mongodb": [("Source", "https://fastdl.mongodb.org/src/mongodb-src-r{v}.tar.gz", "{url}.sha256")],
+    "pgvector": [("Source", "https://github.com/pgvector/pgvector/archive/refs/tags/v{v}.tar.gz", "")],
+    "postgis": [("PostGIS", "https://download.osgeo.org/postgis/source/postgis-{v}.tar.gz", ""), ("GEOS", "https://download.osgeo.org/geos/geos-{v}.tar.bz2", ""),
+                ("PROJ", "https://download.osgeo.org/proj/proj-{v}.tar.gz", ""), ("GDAL", "https://download.osgeo.org/gdal/{v}/gdal-{v}.tar.xz", "")],
+    "patroni": [("Python package", "pypi:patroni", "pypi")],
+    "etcd": [("Release file", "https://github.com/etcd-io/etcd/releases/download/v{v}/etcd-v{v}-linux-amd64.tar.gz", "https://github.com/etcd-io/etcd/releases/download/v{v}/SHA256SUMS")],
+    "haproxy": [("Source", "https://www.haproxy.org/download/{m}/src/haproxy-{v}.tar.gz", "{url}.sha256")],
+    "keepalived": [("Source", "https://www.keepalived.org/software/keepalived-{v}.tar.gz", "")],
+    "pgbackrest": [("Source", "https://github.com/pgbackrest/pgbackrest/archive/release/{v}.tar.gz", "")],
+    "rocky": [("DVD ISO", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/Rocky-{v}-x86_64-dvd.iso", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/CHECKSUM"),
+              ("Cloud disk image", "https://download.rockylinux.org/pub/rocky/{a}/images/x86_64/Rocky-{a}-GenericCloud-Base.latest.x86_64.qcow2", "{url}.CHECKSUM")],
+    "oraclelinux": [("DVD ISO", "https://yum.oracle.com/ISOS/OracleLinux/OL{a}/u{b}/x86_64/OracleLinux-R{a}-U{b}-x86_64-dvd.iso", "")],
+    "ubuntu": [("Server ISO", "https://releases.ubuntu.com/{v}/ubuntu-{v}-live-server-amd64.iso", "https://releases.ubuntu.com/{v}/SHA256SUMS"),
+               ("Cloud disk image", "https://cloud-images.ubuntu.com/releases/{m}/release/ubuntu-{m}-server-cloudimg-amd64.img", "https://cloud-images.ubuntu.com/releases/{m}/release/SHA256SUMS")],
+}
+VERSION = re.compile(r"^\d{1,4}(\.\d{1,4}){0,3}$")
+INLINE = False  # tests
+CLIENT = None  # tests: a client of a pretended Internet
+
+
+def address(product: str, what: str, version: str) -> dict:
+    """The address of this version on the site of its project, and where its SHA-256 is. Nothing is called."""
+    if product not in KNOWN:
+        raise Stop(400, "This product is uploaded only: its vendor asks for an account and an agreement.")
+    if not VERSION.match(version):
+        raise Stop(400, "Type the version, as 18.6.")
+    n = version.split(".")
+    words = {"v": version, "a": n[0], "b": n[1] if len(n) > 1 else "0", "m": ".".join(n[:2])}
+    for label, url, sums in KNOWN[product]:
+        if label == what or len(KNOWN[product]) == 1:
+            url = url.format(**words)
+            return {"what": label, "url": url, "sums": sums.format(**words, url=url) if sums else ""}
+    raise Stop(400, "Choose the file.")
+
+
+def allowed(url: str) -> str:
+    """An address of one of the sites, over HTTPS; else a refusal."""
+    u = urlsplit(url)
+    if u.scheme != "https" or u.username or (u.port or 443) != 443 or (u.hostname or "").lower() not in SITES:
+        raise Refused(f"{u.hostname or url[:60]} is not one of the project sites of the library.")
+    return url
+
+
+def client(s) -> httpx.Client:
+    """Calls to the project sites go through the proxy set in Administration, Software library."""
+    if CLIENT is not None:
+        return CLIENT(s)
+    proxy = library.rules(s)["proxy"]
+    return httpx.Client(verify=web.tls(web.published_cas(s)), timeout=httpx.Timeout(30, read=120), follow_redirects=False, trust_env=False, proxy=proxy or None, headers={"User-Agent": "IT-Factory-library"})
+
+
+def _open(cl: httpx.Client, url: str) -> httpx.Response:
+    """A streamed answer, its redirects followed one by one, each on a known site."""
+    for _ in range(6):
+        r = cl.send(cl.build_request("GET", allowed(url)), stream=True)
+        if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
+            url = urljoin(url, r.headers["location"])
+            r.close()
+            continue
+        if r.status_code != 200:
+            r.close()
+            raise Refused(f"{urlsplit(url).hostname} answered {r.status_code} for {urlsplit(url).path[-120:]}: this version may not exist, or its address changed.")
+        return r
+    raise Refused("Too many redirections.")
+
+
+def _text(cl: httpx.Client, url: str, most: int = 3_000_000) -> str:
+    r = _open(cl, url)
+    try:
+        got = b""
+        for piece in r.iter_bytes():
+            got += piece
+            if len(got) > most:
+                raise Refused(f"{urlsplit(url).path[-80:]} is too big to be a list of SHA-256.")
+        return got.decode(errors="replace")
+    finally:
+        r.close()
+
+
+def sum_in(text: str, name: str) -> str:
+    """The SHA-256 of a file in what its project publishes: "sum  name", "sum *name", "SHA256 (name) = sum", or the sum alone."""
+    for line in text.splitlines():
+        m = re.search(r"\b([0-9a-fA-F]{64})\b", line)
+        if m and re.search(rf"(^|[\s*(/]){re.escape(name)}($|[\s)])", line):
+            return m.group(1).lower()
+    every = re.findall(r"\b[0-9a-fA-F]{64}\b", text)
+    return every[0].lower() if len(every) == 1 else ""
+
+
+def start(c: Ctx, f: dict) -> str:
+    """Fetch one file. Gives the id of the task."""
+    library.boss(c)
+    p, what, v = str(f.get("product") or ""), str(f.get("what") or ""), str(f.get("version") or "").strip()
+    a = address(p, what, v)
+    url, sha = str(f.get("url") or a["url"]).strip(), str(f.get("sha") or "").strip().lower()
+    if sha and not library.SHA.match(sha):
+        raise Stop(400, "A SHA-256 has 64 characters, 0 to 9 and a to f.")
+    if not url.startswith("pypi:"):
+        try:
+            allowed(url)
+        except Refused as e:
+            raise Stop(400, str(e)) from None
+    d = library.disk()
+    if not d["ok"]:
+        raise Stop(503, d["why"])
+    x = LibraryFile(id=new_id(), product=p, version=v, kind=a["what"] if a["what"] in library.PRODUCTS[p]["kinds"] else "ISO" if "ISO" in a["what"] else "Disk image" if "image" in a["what"] else "Source",
+                    platform="", name=(url.rsplit("/", 1)[-1] or p)[:200], size=0, sha=sha, state="part", server=tasks.me(), way="fetch", url=url, by=c.me, meta={"sums": a["sums"] if url == a["url"] else ""})
+    c.s.add(x)
+    c.s.flush()
+    c.audit("Library fetch started", f"{library.PRODUCTS[p]['label']} {v}", url)
+    tid = tasks.begin(c.s, "library", x.id, f"Fetch {library.PRODUCTS[p]['label']} {v}", by=c.me, by_name=c.name)
+    c.s.commit()
+    if INLINE:
+        run(tid, x.id)
+    else:
+        threading.Thread(target=run, args=(tid, x.id), daemon=True).start()
+    return tid
+
+
+def _name(url: str, version: str, product: str, head: httpx.Headers) -> str:
+    """The name of the file: the one its site gives, or that of the address. GitHub's archives are called v0.8.1.tar.gz: the product goes before."""
+    m = re.search(r'filename="?([^";]+)"?', head.get("content-disposition", ""))
+    name = m.group(1) if m else urlsplit(url).path.rsplit("/", 1)[-1]
+    name = name.split("/")[-1]
+    if re.match(r"^v?\d", name):
+        name = f"{product}-{name}"
+    return name if library.NAME.match(name) else f"{product}-{version}"
+
+
+def run(tid: str, fid: str) -> None:
+    """The fetch: the SHA-256 published first, then the file, compared as it comes in."""
+    w = tasks.Work(tid)
+    with db.session() as s:
+        x = s.get(LibraryFile, fid)
+        cl = client(s)
+        s.expunge(x)
+    url, want, why, p = x.url, x.sha, "given by who fetched it" if x.sha else "", library.path(x)
+    try:
+        with cl:
+            if url.startswith("pypi:"):
+                import json
+                doc = json.loads(_text(cl, f"https://pypi.org/pypi/{url[5:]}/{x.version}/json"))
+                one = next((u for u in doc.get("urls", []) if u.get("packagetype") == "bdist_wheel"), None) or next(iter(doc.get("urls", [])), None)
+                if not one:
+                    raise Refused("PyPI has no file for this version.")
+                url, want, why = one["url"], one["digests"]["sha256"], "published on pypi.org"
+            elif not want and x.meta.get("sums"):
+                want = sum_in(_text(cl, x.meta["sums"]), urlsplit(url).path.rsplit("/", 1)[-1])
+                if not want:
+                    raise Refused(f"{urlsplit(x.meta['sums']).path[-100:]} does not hold the SHA-256 of this file.")
+                why = f"published on {urlsplit(x.meta['sums']).hostname}"
+            r = _open(cl, url)
+            try:
+                name, total = _name(url, x.version, x.product, r.headers), int(r.headers.get("content-length") or 0)
+                room = library.disk()["free"] - 2 * 1024**3
+                if total > min(room, library.BIGGEST):
+                    raise Refused(f"Not enough room: this file needs {total / 1e9:.1f} GB.")
+                import hashlib
+                h, n = hashlib.sha256(), 0
+                with open(p, "wb") as out:
+                    for piece in r.iter_bytes(1 << 20):
+                        h.update(piece)
+                        out.write(piece)
+                        n += len(piece)
+                        if n > min(room, library.BIGGEST):
+                            raise Refused("Not enough room on the disk of the library.")
+                        w.count(n, total or None)
+                        if w.stop:
+                            raise Refused("Stopped.")
+            finally:
+                r.close()
+        got = h.hexdigest()
+        if total and n != total:
+            raise Refused("The file came cut: press Fetch again.")
+        if want and got != want:
+            raise Refused(f"Its SHA-256 is not the one {why}: nothing was kept. Do not use this file.")
+        with db.session() as s:
+            same = s.scalars(select(LibraryFile).where(LibraryFile.sha == got, LibraryFile.state.in_(("kept", "retired")))).first()
+            if same is not None:
+                raise Refused(f"This file is in the library already: {same.name}.")
+            x = s.get(LibraryFile, fid)
+            x.name, x.size, x.sha, x.url = name, n, got, url
+            x.meta = {"sum": why or f"as first seen on {urlsplit(url).hostname}, {dt.date.today():%-d %B %Y}: this project publishes no SHA-256"} | ({} if want else {"first": True})
+            library.keep(s, x)
+            record(s, x.by, "", "Library file kept", name, f"{library.PRODUCTS[x.product]['label']} {x.version}, SHA-256 {got[:16]}… {x.meta['sum']}")
+            s.commit()
+        w.end("done", f"{name} is kept.")
+    except Exception as e:
+        said = str(e) if isinstance(e, Refused) else web.why(e) if isinstance(e, httpx.HTTPError) else f"{type(e).__name__}"
+        p.unlink(missing_ok=True)
+        with db.session() as s:
+            x = s.get(LibraryFile, fid)
+            if x is not None:
+                x.state, x.meta = "refused", {"why": said[:300]}
+                record(s, x.by, "", "Library fetch failed", f"{library.PRODUCTS[x.product]['label']} {x.version}", said[:300])
+            s.commit()
+        w.end("failed", said[:300])
