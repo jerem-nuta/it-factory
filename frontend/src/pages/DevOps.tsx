@@ -535,7 +535,7 @@ function Form({ all, was }: { all: DevTools; was: DevOne | null }) {
           <F label="Name" note="As your team calls it">
             <input className="field" value={f.name} placeholder={kind?.label} maxLength={80} onChange={(e) => put({ name: e.target.value })} data-lpignore="true" />
           </F>
-          <F label="Address" note="HTTPS, with a certificate this server trusts (Settings, Certificates)" wide>
+          <F label="Address" note="HTTPS, with a certificate this server trusts (Administration, Certificates)" wide>
             <input
               className="field mono"
               value={f.url}
@@ -572,8 +572,8 @@ function Form({ all, was }: { all: DevTools; was: DevOne | null }) {
       </section>
       <section className="card" aria-label="How people open it">
         <h2 className="h2">How people open it</h2>
-        <label className="option">
-          <input type="checkbox" className="check" checked={f.sso} onChange={(e) => put({ sso: e.target.checked })} />
+        <label className="option" style={{ padding: '8px 14px' }}>
+          <input type="checkbox" className="check fixed-size" checked={f.sso} onChange={(e) => put({ sso: e.target.checked })} />
           <span>It signs people in by itself, with your directory or your sign-in page</span>
         </label>
         <div className="row wrap gap-14">
@@ -593,8 +593,8 @@ function Form({ all, was }: { all: DevTools; was: DevOne | null }) {
       {kind?.reads ? (
         <section className="card" aria-label="How IT Factory reads it">
           <h2 className="h2">How IT Factory reads it</h2>
-          <label className="option">
-            <input type="checkbox" className="check" checked={f.on} onChange={(e) => put({ on: e.target.checked })} />
+          <label className="option" style={{ padding: '8px 14px' }}>
+            <input type="checkbox" className="check fixed-size" checked={f.on} onChange={(e) => put({ on: e.target.checked })} />
             <span>Read it every {all.every} minutes. It only asks, it never changes anything there</span>
           </label>
           {kind.adds ? (
