@@ -42,7 +42,7 @@ export class Updates extends Base<UpdatesState> {
       if (info.last && info.last.state === 'running' && !this.state.job) {
         this.setState({ st: info.last });
         this.watch(info.last.id, info.last.action);
-      } else if (info.last && !this.state.job && info.last.state !== 'done' && info.last.version !== info.version) this.setState({ st: info.last }); // 2.6j: an install that ended badly says why, also when the page is opened later
+      }
     } catch (e) {
       if (!(this as any).gone) this.setState({ err: errorText(e) });
     }
@@ -138,6 +138,9 @@ export class Updates extends Base<UpdatesState> {
         this.watch(r.id, 'back');
       }
     };
+    // 2.6j: an install that ended badly says why, also when the page is opened later; the version in use is another one
+    const last = info.last,
+      bad = !st && last && !['done', 'running', 'waiting'].includes(last.state) && last.version !== v ? last : null;
     const fin = st && ['done', 'rolledback', 'broken', 'failed', 'refused'].includes(st.state);
     const titleOf = () =>
       !st
@@ -173,6 +176,8 @@ export class Updates extends Base<UpdatesState> {
             '). This page updates this one only: update the others right after, with their own Updates page or git pull.'
           : '',
       title: 'Updates',
+      badTitle: bad ? 'The last install, ' + (bad.version || 'an update') + ', did not go through' : '',
+      badText: bad ? bad.error || 'It did not work.' : '',
       subtitle: 'Install a new version of IT Factory from its signed update file, and go back if needed.',
       ver: v,
       since: cur ? cur.when + ', by ' + short(cur.by) : 'With git pull, before this page',
@@ -301,6 +306,12 @@ function View(v: Vals) {
             </h2>
             {v.idle ? (
               <>
+                {v.badTitle ? (
+                  <div className="col gap-4" style={{ padding: '12px 14px', borderRadius: '12px', background: '#fde8e6', color: '#7a0f15' }}>
+                    <b>{v.badTitle}</b>
+                    <span className="break">{v.badText}</span>
+                  </div>
+                ) : null}
                 <p className="m-0 muted">
                   Choose the file it-factory-X-signed.bundle. The .update file you received is not signed yet: on your PC, bash scripts/sign-update.sh and the file make the signed one. IT Factory
                   checks it before anything changes: it must be signed by an allowed key, and continue from the version you have, or from an older one.
