@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { errorText } from '../core/words';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
@@ -85,6 +86,8 @@ export class CertAdmin extends Base<CertAdminState> {
       t = s.tRes,
       at = t ? t.host + ':' + t.port : '';
     return {
+      tRes: t, // 2.6f
+      tAgain: () => t && this.trustLook(),
       tAddr: s.tAddr,
       onTAddr: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => this.setState({ tAddr: e.target.value }),
       tKey: (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -534,7 +537,7 @@ function View(v: Vals) {
               <label htmlFor="ta" className="w-500">
                 Server address
               </label>
-              <input id="ta" type="text" value={v.tAddr} onChange={v.onTAddr} onKeyDown={v.tKey} placeholder="pc-anna.emeagso2026.local:9440" autoComplete="off" className="field mono" />
+              <input id="ta" type="text" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" value={v.tAddr} onChange={v.onTAddr} onKeyDown={v.tKey} placeholder="pc-anna.emeagso2026.local:9440" autoComplete="off" className="field mono" />
             </div>
             <button type="button" onClick={v.tLook} disabled={v.tNoLook} className="btn dark" style={{ textDecoration: 'none' }}>
               {v.tLookLabel}
@@ -545,11 +548,13 @@ function View(v: Vals) {
               {v.tErr}
             </p>
           ) : null}
+          <Named key={v.tRes ? v.tRes.host + v.tRes.named : ''} again={v.tAgain} />
           {v.tHas ? (
             <>
               <p role="status" style={{ margin: '0', padding: '12px 16px', borderRadius: '12px', background: v.tBg, color: v.tFg, fontWeight: '500' }}>
                 {v.tSummary}
               </p>
+              {v.tRes ? <NameFor res={v.tRes} again={v.tAgain} /> : null}
               {v.tFound ? (
                 <div role="group" aria-labelledby="tf-t" className="col gap-10" style={{ padding: '16px', borderRadius: '14px', border: '1px solid #a9dcc2', background: '#f1faf5' }}>
                   <h3 id="tf-t" className="m-0" style={{ fontSize: '18px' }}>
@@ -659,5 +664,97 @@ function View(v: Vals) {
         </section>
       </div>
     </Shell>
+  );
+}
+
+// 2.6f (Jerem, 22 December 2026, 06:51: "we may sometimes needs to use the ip and not fqdn"): a server called by its address, whose certificate
+// names its server only: IT Factory checks it for that name, still calling the address.
+function NameFor({ res, again }: { res: CertificatesInspectDone; again: () => void }) {
+  const [name, setName] = useState(res.could[0] || ''),
+    [busy, setBusy] = useState(false);
+  if (res.named)
+    return (
+      <p className="m-0" style={{ padding: '12px 16px', borderRadius: 12, background: '#eef2ff', color: '#1d3aa8' }}>
+        Calls to <b className="mono">{res.host}</b> check its certificate for <b className="mono">{res.named}</b>.
+      </p>
+    );
+  if (!res.could.length) return null;
+  return (
+    <div role="group" aria-labelledby="nf-t" className="col gap-10" style={{ padding: 16, borderRadius: 14, border: '1px solid #b9c7f5', background: '#f4f6ff' }}>
+      <h3 id="nf-t" className="m-0" style={{ fontSize: 18 }}>
+        Call it by its address
+      </h3>
+      <p className="m-0">
+        Its certificate is signed by a trusted certificate authority, for {res.could.join(', ')}, not for <span className="mono">{res.host}</span>. IT Factory can still call{' '}
+        <span className="mono">{res.host}</span>, and check its certificate for one of its names.
+      </p>
+      <div className="row wrap bottom gap-8">
+        <div className="col gap-6">
+          <label htmlFor="nf-n" className="w-500">
+            Check its certificate for
+          </label>
+          <select id="nf-n" value={name} onChange={(e) => setName(e.target.value)} className="field mono">
+            {res.could.map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </div>
+        <button
+          type="button"
+          className="btn dark"
+          disabled={busy || !name}
+          onClick={async () => {
+            setBusy(true);
+            const d = await act('POST', '/api/certificates/names', { address: res.host + ':' + res.port, name });
+            setBusy(false);
+            if (d) {
+              toast(res.host + ' is checked for ' + d.name);
+              again();
+            }
+          }}>
+          Use this name
+        </button>
+      </div>
+      <p className="m-0 fs-14 muted">Better, when you can: a certificate that names its address too, from your PKI.</p>
+    </div>
+  );
+}
+
+function Named({ again }: { again: () => void }) {
+  const [rows, setRows] = useState<{ address: string; name: string }[]>([]);
+  const read = () =>
+    call('GET', '/api/certificates/names')
+      .then((d) => setRows(d.names))
+      .catch(() => setRows([]));
+  useEffect(() => {
+    read();
+  }, []);
+  if (!rows.length) return null;
+  return (
+    <div className="col gap-6">
+      <h3 className="m-0" style={{ fontSize: 16 }}>
+        Called by their address, checked for a name
+      </h3>
+      {rows.map((r) => (
+        <div key={r.address} className="row wrap middle gap-12" style={{ padding: '8px 12px', border: '1px solid var(--rule)', borderRadius: 12 }}>
+          <span className="mono">{r.address}</span>
+          <span className="muted fs-14">its certificate checked for</span>
+          <span className="mono">{r.name}</span>
+          <button
+            type="button"
+            className="btn"
+            style={{ marginLeft: 'auto' }}
+            onClick={async () => {
+              if (await act('DELETE', `/api/certificates/names/${encodeURIComponent(r.address)}`)) {
+                toast(r.address + ' is checked for its address again');
+                read();
+                again();
+              }
+            }}>
+            Check it for its address again
+          </button>
+        </div>
+      ))}
+    </div>
   );
 }

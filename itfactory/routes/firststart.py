@@ -190,8 +190,9 @@ class PlaceIn(BaseModel):
     ip: str = Field("", max_length=45)
     region: str = Field("", max_length=60)
     env: str = Field("", max_length=40)
-    login: str = Field(min_length=1, max_length=256)
-    password: str = Field(min_length=1, max_length=1000)
+    login: str = Field("", max_length=256)
+    password: str = Field("", max_length=1000)
+    acc: str = Field("", max_length=64)  # 2.6f (Jerem, 22 December 2026, 06:40): an account of the vault, in place of typing one
     add: bool = True  # 2.5a: add what the readings find
 
 
@@ -204,11 +205,34 @@ def _check(body: PlaceIn, what: str) -> tuple[str, str, str]:
             ipaddress.IPv4Address(ip)
         except ValueError:
             raise Stop(400, f"{ip[:45]} is not an IPv4 address.") from None
-    if any(ch.isspace() for ch in login):
+    if not body.acc and any(ch.isspace() for ch in login):
         raise Stop(400, "The user name has no spaces, such as svc-itf-ro@emeagso2026.local.")
     if body.env and body.env not in config.ENVIRONMENTS:
         raise Stop(400, "Choose one of the environments.")
     return fqdn, ip, login
+
+
+def _is_ip(name: str) -> bool:
+    try:
+        ipaddress.IPv4Address(name)
+        return True
+    except ValueError:
+        return False
+
+
+def _who(c: Ctx, body: PlaceIn) -> tuple[str, str, Account | None]:
+    """2.6f: the account to read with: one of the vault (without approval, with its password), or the one typed."""
+    if body.acc:
+        a = c.s.get(Account, body.acc)
+        row = c.s.get(AccountPassword, (a.id, "")) if a else None
+        if a is None or row is None:
+            raise Stop(400, "This account of the vault has no password for every environment: choose another, or type one.")
+        if a.approval:
+            raise Stop(409, f"{a.name} needs an approval to open: IT Factory cannot read with it by itself. Choose an account that does not.")
+        return a.name, crypto.box().unseal(row.secret, f"account password:{a.id}:"), a
+    if not body.login.strip() or not body.password:
+        raise Stop(400, "Type the user name and the password, or choose an account of the vault.")
+    return body.login.strip(), body.password, None
 
 
 def _account(c: Ctx, login: str, password: str, why: str) -> Account:
@@ -228,10 +252,12 @@ def _account(c: Ctx, login: str, password: str, why: str) -> Account:
 
 
 def _component(c: Ctx, kind: str, fqdn: str, ip: str, region: str, env: str) -> Element:
-    name = fqdn.split(".")[0]
+    by_ip = _is_ip(fqdn)  # 2.6f: an address typed as its name: the component keeps the whole address (it was named "10")
+    name = fqdn if by_ip else fqdn.split(".")[0]
     if c.s.scalar(select(Element.id).where(func.lower(Element.name) == name.lower())):
         raise Stop(409, f"A component is called {name} already: open it in Administration, Components.")
-    body = components.ComponentIn(name=name, kind=kind, fqdns=[fqdn], ips=[ip] if ip else [], env=env or config.ENVIRONMENTS[0], envRow=True,
+    ips = list(dict.fromkeys([fqdn] if by_ip else []) | dict.fromkeys([ip] if ip else []))
+    body = components.ComponentIn(name=name, kind=kind, fqdns=[] if by_ip else [fqdn], ips=ips, env=env or config.ENVIRONMENTS[0], envRow=True,
                                   region=(region.strip() or None) if kind == "Prism Central" else None)
     out = components.add_component(body, c)
     return c.s.get(Element, out["id"])
@@ -254,13 +280,14 @@ def add_prism(body: PlaceIn, c: Ctx = Depends(admin)):
     Read first with the account typed, so that nothing is written when it does not open. Then: the account in the vault
     (admins only), the component with its Environments row, its Prism reading set and done, as Administration, Components does.
     """
-    fqdn, ip, login = _check(body, "Prism Central")
+    fqdn, ip, _ = _check(body, "Prism Central")
+    login, password, have = _who(c, body)
     url = f"https://{fqdn}:9440"
     try:
-        prism.read(url, login, body.password, web.published_cas(c.s), central=True)
+        prism.read(url, login, password, web.published_cas(c.s), central=True)
     except (prism.Refused, net.Refused) as e:
         raise Stop(400, f"{fqdn} did not open with this account: {e}") from None
-    a = _account(c, login, body.password, f"Read-only, to read {fqdn} (First start)")
+    a = have or _account(c, login, password, f"Read-only, to read {fqdn} (First start)")
     x = _component(c, "Prism Central", fqdn, ip, body.region, body.env)
     _link(c, a, x)
     out = components.set_prism(x.id, components.PrismIn(url=url, acc=a.id, env="", on=True, add=body.add), c)
@@ -274,13 +301,14 @@ def add_vcenter(body: PlaceIn, c: Ctx = Depends(admin)):
     Opened first with the account typed, so that nothing is written when it does not open. Then: the account in the vault (admins only),
     the component with its Environments row, its reading set and done, as Administration, Components does (2.5a; not read here before).
     """
-    fqdn, ip, login = _check(body, "vCenter")
+    fqdn, ip, _ = _check(body, "vCenter")
+    login, password, have = _who(c, body)
     url = f"https://{fqdn}"
     try:
-        vcenter.check(url, login, body.password, web.published_cas(c.s))
+        vcenter.check(url, login, password, web.published_cas(c.s))
     except net.Refused as e:
         raise Stop(400, f"{fqdn} did not open with this account: {e}") from None
-    a = _account(c, login, body.password, f"Read-only, to read {fqdn} (First start)")
+    a = have or _account(c, login, password, f"Read-only, to read {fqdn} (First start)")
     x = _component(c, "vCenter", fqdn, ip, "", body.env)
     _link(c, a, x)
     out = vcenters.set_vcenter(x.id, vcenters.VcIn(url=url, acc=a.id, env="", on=True, add=body.add), c)
@@ -297,13 +325,14 @@ def add_ndb(body: PlaceIn, c: Ctx = Depends(admin)):
     Read first with the account typed, so that nothing is written when it does not open. Then: the account in the vault (admins only), the
     component of the type Database service with its Environments row, and its reading set and done, as Components, Edit, NDB does.
     """
-    fqdn, ip, login = _check(body, "NDB")
+    fqdn, ip, _ = _check(body, "NDB")
+    login, password, have = _who(c, body)
     url = f"https://{fqdn}"
     try:
-        ndb.read(url, login, body.password, web.published_cas(c.s))
+        ndb.read(url, login, password, web.published_cas(c.s))
     except net.Refused as e:
         raise Stop(400, f"{fqdn} did not open with this account: {e}") from None
-    a = _account(c, login, body.password, f"Read-only, to read {fqdn} (First start)")
+    a = have or _account(c, login, password, f"Read-only, to read {fqdn} (First start)")
     x = _component(c, "Database service", fqdn, ip, "", body.env)
     _link(c, a, x)
     from .ndb import NdbIn, set_ndb

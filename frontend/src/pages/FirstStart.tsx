@@ -7,13 +7,14 @@ import { compHref } from '../core/router';
 import { S, toast } from '../core/state';
 import { certLink } from '../kit';
 import type { FirstStartEnvironmentsDone, FirstStartPrismDone } from '../core/answers';
-import type { ChangeEvent } from 'react';
+import { type ChangeEvent, useEffect, useState } from 'react';
+import type { CertificatesInspectDone } from '../core/answers';
 
 export interface FirstStartState {
   d: null | FirstStart | FirstStartPrismDone | FirstStartEnvironmentsDone;
   busy: boolean;
-  pc: { fqdn: string; ip: string; region: string; env: string; login: string; password: string; add: boolean };
-  vc: { fqdn: string; ip: string; env: string; login: string; password: string; add: boolean };
+  pc: { fqdn: string; ip: string; region: string; env: string; login: string; password: string; add: boolean; acc?: string };
+  vc: { fqdn: string; ip: string; env: string; login: string; password: string; add: boolean; acc?: string };
   pcNote: string;
   vcNote: string;
   pcLines: any[];
@@ -45,6 +46,7 @@ interface SmallForm {
   addText: string;
   cant: boolean;
   note: string;
+  addr: string; // 2.6f: for the link to its certificates
   lines: string[];
   add: () => Promise<void>;
 }
@@ -58,11 +60,18 @@ interface SmallRow {
 type SmallUrl = '/api/first-start/ndb' | '/api/first-start/central' | '/api/first-start/security';
 
 // 2.6c: the fields of the three short forms (Jerem, 20 December 2026, 21:49: "For the init task can we add also ndb, Nutanix central, flow security central and nkp clusters ?")
+// 2.6f (Jerem, 22 December 2026, 06:40: "can we have an option to select an existing accounts in vault ?"): the accounts IT Factory may read with
+// by itself: no approval, one password for every environment
+const vaultAccounts = () => [
+  { value: '', label: 'Type a new one' },
+  ...(S.accounts || []).filter((a) => !a.approval && (a.has || []).includes('')).map((a) => ({ value: String(a.id), label: String(a.name) + ' · from the vault' })),
+];
+
 const SMALL: Record<string, { what: string; url: SmallUrl; fields: string[]; text: string; login?: string }> = {
   ndb: {
     what: 'NDB',
     url: '/api/first-start/ndb',
-    fields: ['fqdn', 'ip', 'env', 'login', 'password', 'add'],
+    fields: ['fqdn', 'ip', 'env', 'acc', 'login', 'password', 'add'],
     text: 'Read it, then add it',
     login: 'An account of NDB that may read, such as svc-itf-ro.',
   },
@@ -82,8 +91,8 @@ export class FirstStart extends Base<FirstStartState> {
   state: FirstStartState = {
     d: null,
     busy: false,
-    pc: { fqdn: '', ip: '', region: '', env: '', login: '', password: '', add: true },
-    vc: { fqdn: '', ip: '', env: '', login: '', password: '', add: true },
+    pc: { fqdn: '', ip: '', region: '', env: '', login: '', password: '', add: true, acc: '' },
+    vc: { fqdn: '', ip: '', env: '', login: '', password: '', add: true, acc: '' },
     pcNote: '',
     vcNote: '',
     pcLines: [], // 2.5a: what came with the last one added
@@ -120,6 +129,9 @@ export class FirstStart extends Base<FirstStartState> {
       ...v('Ip', f.ip, (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => up({ ip: e.target.value.trim().slice(0, 45) })),
       ...v('Region', f.region, (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => up({ region: e.target.value.slice(0, 60) })),
       ...v('Env', f.env || d.envs[0] || '', (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => up({ env: e.target.value })),
+      ...v('Acc', f.acc || '', (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => up({ acc: e.target.value })),
+      [k + 'Accs']: vaultAccounts(),
+      [k + 'Typed']: !f.acc,
       ...v('Login', f.login, (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => up({ login: e.target.value.trim().slice(0, 256) })),
       ...v('Password', f.password, (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => up({ password: e.target.value.slice(0, 1000) })),
       ...v('Found', f.add, (e: ChangeEvent<HTMLInputElement>) => up({ add: e.target.checked })),
@@ -129,7 +141,7 @@ export class FirstStart extends Base<FirstStartState> {
       [k + 'LoginHint']: pc
         ? 'A read-only account of Prism Central, such as svc-itf-ro@emeagso2026.local.'
         : 'A read-only account of vCenter: the role Read-only, at the top of the inventory, propagated.',
-      [k + 'CantAdd']: st.busy || !f.fqdn || !f.login || !f.password,
+      [k + 'CantAdd']: st.busy || !f.fqdn || (!f.acc && (!f.login || !f.password)),
       [k + 'AddText']: 'Read it, then add it',
       [k + 'Note']: st[k + 'Note'],
       [k + 'Lines']: st[k + 'Lines'],
@@ -179,10 +191,11 @@ export class FirstStart extends Base<FirstStartState> {
       ...extra,
     });
     const all: Record<string, SmallField> = {
-      fqdn: box('fqdn', 'Name (FQDN)', { mono: true }),
+      fqdn: box('fqdn', 'Name (FQDN) or address', { mono: true }),
       ip: box('ip', 'Address', { mono: true, optional: true }),
       env: box('env', 'Environment', { value: env, options: d.envs.map((x) => ({ value: x, label: x })) }),
       on: box('on', 'Runs on', { value: on, options: pcs.map((x) => ({ value: x.id, label: x.name })), none: 'Add a Prism Central first, above.' }),
+      acc: box('acc', 'Account', { options: vaultAccounts(), hint: 'One of the vault that opens without approval, or a new one.' }),
       login: box('login', 'User name', { mono: true, hint: def.login }),
       password: box('password', 'Password', { secret: true, hint: 'Kept only in the vault, sealed, for admins.' }),
       add: {
@@ -195,21 +208,23 @@ export class FirstStart extends Base<FirstStartState> {
         on: (e) => up({ add: (e.target as HTMLInputElement).checked }),
       },
     };
-    const need = def.fields.filter((x) => ['fqdn', 'login', 'password', 'on'].includes(x));
+    const typed = !str('acc'),
+      need = def.fields.filter((x) => ['fqdn', 'on'].includes(x) || (typed && ['login', 'password'].includes(x)));
     return {
       id: 'fs-' + k + '-go',
       title: 'Add ' + (def.what === 'NDB' ? 'an' : 'a') + ' ' + def.what,
-      fields: def.fields.map((x) => all[x]),
+      fields: def.fields.filter((x) => typed || !['login', 'password'].includes(x)).map((x) => all[x]),
       addText: def.text,
       cant: st.busy || need.some((x) => !(x === 'on' ? on : str(x))),
       note: st.smallNote[k] || '',
+      addr: str('fqdn'),
       lines: st.smallLines[k] || [],
       add: async () => {
         const body = {
           fqdn: str('fqdn'),
           ip: str('ip'),
           env,
-          ...(k === 'ndb' ? { region: '', login: str('login'), password: str('password'), add: !!f.add } : {}),
+          ...(k === 'ndb' ? { region: '', acc: str('acc'), login: typed ? str('login') : '', password: typed ? str('password') : '', add: !!f.add } : {}),
           ...(k === 'central' ? { on } : {}),
         };
         this.setState({ busy: true, smallNote: { ...st.smallNote, [k]: (k === 'ndb' ? 'Reading ' : 'Adding ') + body.fqdn + (k === 'ndb' ? ' with this account…' : '…') } });
@@ -445,16 +460,16 @@ function View(v: Vals) {
                       <div className="row wrap gap-12">
                         <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
                           <label htmlFor={s?.pcIdFqdn} className="w-500">
-                            Name (FQDN)
+                            Name (FQDN) or address
                           </label>
-                          <input id={s?.pcIdFqdn} type="text" autoComplete="off" value={s?.pcFqdn} onChange={s?.pcOnFqdn} className="field mono" />
+                          <input id={s?.pcIdFqdn} type="text" data-lpignore="true" data-1p-ignore="true" autoComplete="off" value={s?.pcFqdn} onChange={s?.pcOnFqdn} className="field mono" />
                         </div>
                         <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
                           <label htmlFor={s?.pcIdIp} className="w-500">
                             {'Address '}
                             <span className="w-400 muted">(optional)</span>
                           </label>
-                          <input id={s?.pcIdIp} type="text" autoComplete="off" value={s?.pcIp} onChange={s?.pcOnIp} className="field mono" />
+                          <input id={s?.pcIdIp} type="text" data-lpignore="true" data-1p-ignore="true" autoComplete="off" value={s?.pcIp} onChange={s?.pcOnIp} className="field mono" />
                         </div>
                       </div>
                       <div className="row wrap gap-12">
@@ -463,7 +478,7 @@ function View(v: Vals) {
                             {'Region '}
                             <span className="w-400 muted">(such as a datacenter)</span>
                           </label>
-                          <input id={s?.pcIdRegion} type="text" autoComplete="off" value={s?.pcRegion} onChange={s?.pcOnRegion} className="field" />
+                          <input id={s?.pcIdRegion} type="text" data-lpignore="true" data-1p-ignore="true" autoComplete="off" value={s?.pcRegion} onChange={s?.pcOnRegion} className="field" />
                         </div>
                         <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
                           <label htmlFor={s?.pcIdEnv} className="w-500">
@@ -478,22 +493,37 @@ function View(v: Vals) {
                           </select>
                         </div>
                       </div>
-                      <div className="row wrap gap-12">
-                        <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
-                          <label htmlFor={s?.pcIdLogin} className="w-500">
-                            User name
-                          </label>
-                          <input id={s?.pcIdLogin} type="text" autoComplete="off" value={s?.pcLogin} onChange={s?.pcOnLogin} className="field mono" />
-                          <span className="fs-14 muted">{s?.pcLoginHint}</span>
-                        </div>
-                        <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
-                          <label htmlFor={s?.pcIdPassword} className="w-500">
-                            Password
-                          </label>
-                          <input id={s?.pcIdPassword} type="password" autoComplete="off" value={s?.pcPassword} onChange={s?.pcOnPassword} className="field" />
-                          <span className="fs-14 muted">Kept only in the vault, sealed, for admins.</span>
-                        </div>
+                      <div className="min-0 col gap-6" style={{ maxWidth: '480px' }}>
+                        <label htmlFor={s?.pcIdAcc} className="w-500">
+                          Account
+                        </label>
+                        <select id={s?.pcIdAcc} value={s?.pcAcc} onChange={s?.pcOnAcc} className="field">
+                          {(s?.pcAccs || []).map((o: { value: string; label: string }) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="fs-14 muted">One of the vault that opens without approval, or a new one.</span>
                       </div>
+                      {s?.pcTyped ? (
+                        <div className="row wrap gap-12">
+                          <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
+                            <label htmlFor={s?.pcIdLogin} className="w-500">
+                              User name
+                            </label>
+                            <input id={s?.pcIdLogin} type="text" autoComplete="off" value={s?.pcLogin} onChange={s?.pcOnLogin} className="field mono" />
+                            <span className="fs-14 muted">{s?.pcLoginHint}</span>
+                          </div>
+                          <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
+                            <label htmlFor={s?.pcIdPassword} className="w-500">
+                              Password
+                            </label>
+                            <input id={s?.pcIdPassword} type="password" autoComplete="off" value={s?.pcPassword} onChange={s?.pcOnPassword} className="field" />
+                            <span className="fs-14 muted">Kept only in the vault, sealed, for admins.</span>
+                          </div>
+                        </div>
+                      ) : null}
                       <label htmlFor={s?.pcIdFound} className="row top gap-10">
                         <input
                           id={s?.pcIdFound}
@@ -521,6 +551,7 @@ function View(v: Vals) {
                         <span role="status" className="fs-14 muted">
                           {s?.pcNote}
                         </span>
+                        {typeof s?.pcNote === 'string' && s?.pcFqdn ? <CertFix key={s.pcNote} err={s.pcNote} addr={s.pcFqdn + ':9440'} again={s?.pcAdd} /> : null}
                       </div>
                       {s?.pcHasLines ? (
                         <ul aria-label="What came with it" className="m-0 col gap-4" style={{ paddingLeft: '20px' }}>
@@ -564,16 +595,16 @@ function View(v: Vals) {
                       <div className="row wrap gap-12">
                         <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
                           <label htmlFor={s?.vcIdFqdn} className="w-500">
-                            Name (FQDN)
+                            Name (FQDN) or address
                           </label>
-                          <input id={s?.vcIdFqdn} type="text" autoComplete="off" value={s?.vcFqdn} onChange={s?.vcOnFqdn} className="field mono" />
+                          <input id={s?.vcIdFqdn} type="text" data-lpignore="true" data-1p-ignore="true" autoComplete="off" value={s?.vcFqdn} onChange={s?.vcOnFqdn} className="field mono" />
                         </div>
                         <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
                           <label htmlFor={s?.vcIdIp} className="w-500">
                             {'Address '}
                             <span className="w-400 muted">(optional)</span>
                           </label>
-                          <input id={s?.vcIdIp} type="text" autoComplete="off" value={s?.vcIp} onChange={s?.vcOnIp} className="field mono" />
+                          <input id={s?.vcIdIp} type="text" data-lpignore="true" data-1p-ignore="true" autoComplete="off" value={s?.vcIp} onChange={s?.vcOnIp} className="field mono" />
                         </div>
                       </div>
                       <div className="row wrap gap-12">
@@ -590,22 +621,37 @@ function View(v: Vals) {
                           </select>
                         </div>
                       </div>
-                      <div className="row wrap gap-12">
-                        <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
-                          <label htmlFor={s?.vcIdLogin} className="w-500">
-                            User name
-                          </label>
-                          <input id={s?.vcIdLogin} type="text" autoComplete="off" value={s?.vcLogin} onChange={s?.vcOnLogin} className="field mono" />
-                          <span className="fs-14 muted">{s?.vcLoginHint}</span>
-                        </div>
-                        <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
-                          <label htmlFor={s?.vcIdPassword} className="w-500">
-                            Password
-                          </label>
-                          <input id={s?.vcIdPassword} type="password" autoComplete="off" value={s?.vcPassword} onChange={s?.vcOnPassword} className="field" />
-                          <span className="fs-14 muted">Kept only in the vault, sealed, for admins.</span>
-                        </div>
+                      <div className="min-0 col gap-6" style={{ maxWidth: '480px' }}>
+                        <label htmlFor={s?.vcIdAcc} className="w-500">
+                          Account
+                        </label>
+                        <select id={s?.vcIdAcc} value={s?.vcAcc} onChange={s?.vcOnAcc} className="field">
+                          {(s?.vcAccs || []).map((o: { value: string; label: string }) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="fs-14 muted">One of the vault that opens without approval, or a new one.</span>
                       </div>
+                      {s?.vcTyped ? (
+                        <div className="row wrap gap-12">
+                          <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
+                            <label htmlFor={s?.vcIdLogin} className="w-500">
+                              User name
+                            </label>
+                            <input id={s?.vcIdLogin} type="text" autoComplete="off" value={s?.vcLogin} onChange={s?.vcOnLogin} className="field mono" />
+                            <span className="fs-14 muted">{s?.vcLoginHint}</span>
+                          </div>
+                          <div className="min-0 col gap-6" style={{ flex: '1 1 220px' }}>
+                            <label htmlFor={s?.vcIdPassword} className="w-500">
+                              Password
+                            </label>
+                            <input id={s?.vcIdPassword} type="password" autoComplete="off" value={s?.vcPassword} onChange={s?.vcOnPassword} className="field" />
+                            <span className="fs-14 muted">Kept only in the vault, sealed, for admins.</span>
+                          </div>
+                        </div>
+                      ) : null}
                       <label htmlFor={s?.vcIdFound} className="row top gap-10">
                         <input
                           id={s?.vcIdFound}
@@ -633,6 +679,7 @@ function View(v: Vals) {
                         <span role="status" className="fs-14 muted">
                           {s?.vcNote}
                         </span>
+                        {typeof s?.vcNote === 'string' && s?.vcFqdn ? <CertFix key={s.vcNote} err={s.vcNote} addr={s.vcFqdn} again={s?.vcAdd} /> : null}
                       </div>
                       {s?.vcHasLines ? (
                         <ul aria-label="What came with it" className="m-0 col gap-4" style={{ paddingLeft: '20px' }}>
@@ -779,7 +826,15 @@ function SmallAdd({ f, list, hasList }: { f: SmallForm; list: SmallRow[]; hasLis
                   </span>
                 )
               ) : (
-                <input id={x.id} type={x.secret ? 'password' : 'text'} autoComplete="off" value={String(x.value)} onChange={x.on} className={x.mono ? 'field mono' : 'field'} />
+                <input
+                  id={x.id}
+                  type={x.secret ? 'password' : 'text'}
+                  autoComplete="off"
+                  data-lpignore={x.name === 'login' || x.secret ? undefined : 'true'}
+                  value={String(x.value)}
+                  onChange={x.on}
+                  className={x.mono ? 'field mono' : 'field'}
+                />
               )}
               {x.hint ? <span className="fs-14 muted">{x.hint}</span> : null}
             </div>
@@ -800,6 +855,7 @@ function SmallAdd({ f, list, hasList }: { f: SmallForm; list: SmallRow[]; hasLis
         <span role="status" className="fs-14 muted">
           {f.note}
         </span>
+        {f.addr ? <CertFix key={f.note} err={f.note} addr={f.addr} again={f.add} /> : null}
       </div>
       {f.lines.length ? (
         <ul aria-label="What came with it" className="m-0 col gap-4" style={{ paddingLeft: '20px' }}>
@@ -811,5 +867,91 @@ function SmallAdd({ f, list, hasList }: { f: SmallForm; list: SmallRow[]; hasLis
         </ul>
       ) : null}
     </div>
+  );
+}
+
+// 2.6f (Jerem, 22 December 2026, 07:05: "can automaticaly accept the certificates without going to certificates ? so we will be able to use ips and
+// fqdn both"): when a step cannot read a server for its certificate, the step reads what the server sends and fixes it there, one press, the
+// fingerprint shown: the password of the account goes to whatever answers, so nothing is trusted without a look.
+const CERT_ERR = /trusted CA|for another name/i;
+
+function CertFix({ err, addr, again }: { err: string; addr: string; again?: () => unknown }) {
+  const [t, setT] = useState<CertificatesInspectDone | null>(null),
+    [busy, setBusy] = useState(false),
+    [why, setWhy] = useState('');
+  const bad = CERT_ERR.test(err || '');
+  useEffect(() => {
+    if (!bad) return;
+    call('POST', '/api/certificates/inspect', { address: addr })
+      .then(setT)
+      .catch((e) => setWhy(errorText(e)));
+  }, [bad, addr]);
+  if (!bad) return null;
+  const go = async (what: () => Promise<unknown>) => {
+    setBusy(true);
+    const ok = await what();
+    setBusy(false);
+    if (ok && again) again();
+  };
+  const ca = t ? (t.certs.find((x) => x.ca && !x.published && x.pem) ?? (t.found ? { ...t.found, ca: true } : null)) : null;
+  const BOX = { padding: 14, borderRadius: 12, border: '1px solid #e2c48a', background: '#fff8ea' } as const;
+  if (!t)
+    return why ? (
+      <p className="m-0 fs-14" style={BOX}>
+        {why}
+        {certLink(err, addr)}
+      </p>
+    ) : (
+      <p className="m-0 fs-14 muted">Reading the certificates of {addr}…</p>
+    );
+  if (t.trusted)
+    return (
+      <div className="row wrap middle gap-10" style={BOX}>
+        <span>IT Factory trusts {addr} now.</span>
+        {again ? (
+          <button type="button" className="btn dark" onClick={() => again()}>
+            Read again
+          </button>
+        ) : null}
+      </div>
+    );
+  if (ca)
+    return (
+      <div role="group" aria-label="Its certificate authority" className="col gap-8" style={BOX}>
+        <span>
+          Its certificate is signed by <b>{ca.name}</b>, which IT Factory does not trust yet. Compare its SHA-256 fingerprint with your PKI:
+        </span>
+        <span className="mono break" style={{ fontSize: 13, userSelect: 'all' }}>
+          {ca.fp}
+        </span>
+        <div>
+          <button type="button" className="btn dark" disabled={busy} onClick={() => go(() => act('POST', '/api/certificates/trust', { pem: ca.pem, source: 'First start, ' + addr }))}>
+            Trust it and read again
+          </button>
+        </div>
+      </div>
+    );
+  if (t.could.length)
+    return (
+      <div role="group" aria-label="The name of its certificate" className="col gap-8" style={BOX}>
+        <span>
+          Its certificate is for <b className="mono">{t.could[0]}</b>, not for <span className="mono">{t.host}</span>. IT Factory can still call {t.host} and check its certificate for that name.
+        </span>
+        <div>
+          <button type="button" className="btn dark" disabled={busy} onClick={() => go(() => act('POST', '/api/certificates/names', { address: addr, name: t.could[0] }))}>
+            Check it for {t.could[0]} and read again
+          </button>
+        </div>
+      </div>
+    );
+  return (
+    <p className="m-0 fs-14" style={BOX}>
+      {t.ownSigned
+        ? 'It signed its own certificate: give it one signed by your PKI, then trust your PKI here.'
+        : t.missing
+          ? 'It does not send the certificate authority that signed it (' + t.missing + '): publish it from your PKI.'
+          : t.why}
+      {certLink(err, addr)}
+    </p>
   );
 }

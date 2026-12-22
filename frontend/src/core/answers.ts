@@ -703,6 +703,8 @@ export interface CertificatesInspectDone {
   missing: string;
   found: CertificatesInspectFound | null;
   ownSigned: boolean;
+  could: string[]; // 2.6f: names of its certificate, trusted, that IT Factory may check it for
+  named: string; // 2.6f: the name it is checked for now, else ''
 }
 export interface CertificatesInspectFound {
   name: string;
@@ -6010,6 +6012,9 @@ export interface Answers {
   'POST /api/calls': CallsDone;
   'POST /api/certificates/inspect': CertificatesInspectDone;
   'POST /api/certificates/trust': { state: State; names: string[] };
+  'GET /api/certificates/names': { names: { address: string; name: string }[] };
+  'POST /api/certificates/names': { state: State; address: string; name: string };
+  'DELETE /api/certificates/names/{}': { state: State };
   'POST /api/certs': { state: State; names: string[] };
   'DELETE /api/certs/{}': AccountsGone;
   'PUT /api/certs/{}/file': AccountsGone;

@@ -285,9 +285,9 @@ def _host_port(address: str) -> tuple[str, int]:
         raise Stop(400, "The port must be a number from 1 to 65535.") from None
 
 
-def _chain(host: str, port: int, ctx: ssl.SSLContext) -> list[bytes]:
-    """The certificates the server sends, as DER, in its order: its own first. Raises if ctx refuses them."""
-    with socket.create_connection((host, port), timeout=10) as raw, ctx.wrap_socket(raw, server_hostname=host) as tls:
+def _chain(host: str, port: int, ctx: ssl.SSLContext, name: str = "") -> list[bytes]:
+    """The certificates the server sends, as DER, in its order: its own first. Raises if ctx refuses them (checked for name, else host)."""
+    with socket.create_connection((host, port), timeout=10) as raw, ctx.wrap_socket(raw, server_hostname=name or host) as tls:
         return tls.get_unverified_chain() or []
 
 
@@ -362,11 +362,15 @@ def inspect(body: InspectIn, c: Ctx = Depends(admin)):
         raise Stop(400, f"{host}:{port} cannot be reached. {web.why(e)}") from None
     if not chain:
         raise Stop(400, f"{host}:{port} sent no certificate.")
+    cas = web.published_cas(c.s)
+    named = web.NAMES.get(host.lower(), "")
     try:
-        _chain(host, port, web.tls(web.published_cas(c.s)))
+        _chain(host, port, web.tls(cas), web.concrete(named) if named else "")
         trusted, why = True, ""
     except (OSError, ssl.SSLError) as e:
         trusted, why = False, web.why(e)
+    # 2.6f: signed by a trusted CA, but for a name and not this address: the names it may be checked for
+    could = [] if trusted else _names_ok(host, port, cas, chain[0])
     published = set(c.s.scalars(select(Certificate.pem).where(Certificate.kind == "CA")))  # kept as pki.pem() writes them
     subjects = {x509.load_pem_x509_certificate(p.encode()).subject for p in published}
 
@@ -381,7 +385,7 @@ def inspect(body: InspectIn, c: Ctx = Depends(admin)):
     own = _own_ca(host, port, look, last) if missing else None  # 2.5c: a vCenter gives its CA on its own page
     leaf = chain[0]
     c.audit("Certificates of a server read", f"{host}:{port}", "trusted" if trusted else why)
-    return c.done(host=host, port=port, trusted=trusted, why=why, certs=rows, missing=missing, found=row(own) | {"at": f"https://{host}:{port}{VMCA}"} if own else None,
+    return c.done(host=host, port=port, trusted=trusted, why=why, certs=rows, missing=missing, could=could, named=named, found=row(own) | {"at": f"https://{host}:{port}{VMCA}"} if own else None,
                   ownSigned=leaf.subject == leaf.issuer and not pki.is_ca(leaf))
 
 
@@ -410,3 +414,74 @@ def trust(body: TrustIn, c: Ctx = Depends(admin)):
         raise Stop(409, "This certificate authority is already published.")
     c.audit("Certificate published", ", ".join(names), f"read from {body.source[:200]}, SHA-256 {_fingerprint(cas[0])}" if body.source else f"SHA-256 {_fingerprint(cas[0])}")
     return c.done(names=names)
+
+
+
+# ---------- 2.6f: a server called by its address, its certificate checked for a name of it
+
+def _names_ok(host: str, port: int, cas: str, leaf: x509.Certificate) -> list[str]:
+    """The DNS names of its certificate for which the whole chain is trusted (none when the CA is not trusted)."""
+    _, dns, _ = pki.names_of(leaf)
+    out = []
+    for n in [d for d in dns if "*" not in d or (d.startswith("*.") and "*" not in d[2:])][:10]:  # a name, or *.domain
+        try:
+            _chain(host, port, web.tls(cas), web.concrete(n))
+            out.append(n)
+        except (OSError, ssl.SSLError):
+            continue
+    return out
+
+
+class NameIn(BaseModel):
+    """What the browser sends to POST /api/certificates/names."""
+    address: str = Field(min_length=3, max_length=300)
+    name: str = Field(min_length=1, max_length=253)
+
+
+@router.get("/certificates/names")
+def names(c: Ctx = Depends(admin)):
+    """GET /api/certificates/names: the addresses whose certificate is checked for a name. Admins only."""
+    return {"names": [{"address": k, "name": v} for k, v in sorted(web.read_names(c.s).items())]}
+
+
+@router.post("/certificates/names")
+def set_name(body: NameIn, c: Ctx = Depends(admin)):
+    """POST /api/certificates/names: IT Factory calls this address, and checks its certificate for this name. Admins only.
+
+    Only a name that its certificate has, and for which IT Factory trusts it now. Activity: "Certificate name set".
+    """
+    host, port = _host_port(body.address)
+    name = body.name.strip().rstrip(".").lower()
+    try:
+        web.check_target(f"https://{host}:{port}/")
+    except web.Refused as e:
+        raise Stop(400, str(e)) from None
+    look = ssl.create_default_context()
+    look.check_hostname, look.verify_mode = False, ssl.CERT_NONE  # noqa: S323  reading what the server sends, not trusting it
+    try:
+        leaf = x509.load_der_x509_certificate(_chain(host, port, look)[0])
+    except (OSError, ssl.SSLError, IndexError) as e:
+        raise Stop(400, f"{host}:{port} cannot be reached. {web.why(e) if isinstance(e, Exception) else ''}") from None
+    if name not in _names_ok(host, port, web.published_cas(c.s), leaf):
+        _, dns, _ = pki.names_of(leaf)
+        raise Stop(400, f"Its certificate is not trusted for {name}." + (f" It names {', '.join(dns[:5])}." if dns else " It names no server."))
+    from ..core import get_setting, put_setting
+    now_ = {**get_setting(c.s, web.NAMES_KEY, {}), host.lower(): name}
+    put_setting(c.s, web.NAMES_KEY, now_)
+    c.audit("Certificate name set", host, f"its certificate checked for {name}")
+    web.read_names(c.s)
+    return c.done(address=host, name=name)
+
+
+@router.delete("/certificates/names/{address}")
+def drop_name(address: str, c: Ctx = Depends(admin)):
+    """DELETE /api/certificates/names/{address}: its certificate is checked for its address again. Activity: "Certificate name removed"."""
+    from ..core import get_setting, put_setting
+    now_ = get_setting(c.s, web.NAMES_KEY, {})
+    if address.lower() not in now_:
+        raise Stop(404, f"{address} is checked for its own address already.")
+    name = now_.pop(address.lower())
+    put_setting(c.s, web.NAMES_KEY, now_)
+    c.audit("Certificate name removed", address, f"was checked for {name}")
+    web.read_names(c.s)
+    return c.done()

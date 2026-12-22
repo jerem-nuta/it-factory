@@ -12,8 +12,40 @@ from .net import Refused
 from .tables import Certificate
 
 
+NAMES_KEY = "tlsnames"  # 2.6f: {address: name}: a server called by its address, its certificate checked for that name
+NAMES: dict[str, str] = {}  # the same, as last read: every call reads the published CAs first, and this with them
+
+
 def published_cas(s) -> str:
+    read_names(s)
     return "\n".join(s.scalars(select(Certificate.pem).where(Certificate.kind == "CA")))
+
+
+def read_names(s) -> dict[str, str]:
+    """2.6f (Jerem, 22 December 2026, 06:51: "we may sometimes needs to use the ip and not fqdn"): the addresses an admin set in Certificates."""
+    from .tables import Setting  # here: tables imports nothing of web, but keep web light for the scripts
+    global NAMES  # replaced whole, never emptied in place: other threads read it while it changes
+    row = s.get(Setting, NAMES_KEY)
+    NAMES = {str(k).lower(): str(v).lower() for k, v in ((row.value if row else {}) or {}).items()}
+    return dict(NAMES)
+
+
+def concrete(name: str) -> str:
+    """A name a certificate is checked for: *.nutanix.local (Jerem's NDB, 22 December 2026, 07:09) is checked as it-factory.nutanix.local."""
+    return "it-factory" + name[1:] if name.startswith("*.") else name
+
+
+def name_for(host: str) -> str:
+    """The name its certificate is checked for: the one set for this address, else the address itself."""
+    got = NAMES.get((host or "").lower().strip("[]"))
+    return concrete(got) if got else host
+
+
+def _named(request: httpx.Request) -> None:
+    """An address set in Certificates: the certificate is checked for its name (sent as SNI too), the call still goes to the address."""
+    name = NAMES.get(request.url.host.lower())
+    if name:
+        request.extensions["sni_hostname"] = concrete(name)
 
 
 def tls(cas: str) -> ssl.SSLContext:
@@ -26,7 +58,7 @@ def tls(cas: str) -> ssl.SSLContext:
 
 
 def client(cas: str, timeout: float = 20, proxies: bool = False) -> httpx.Client:
-    return httpx.Client(verify=tls(cas), timeout=timeout, follow_redirects=False, trust_env=proxies)
+    return httpx.Client(verify=tls(cas), timeout=timeout, follow_redirects=False, trust_env=proxies, event_hooks={"request": [_named]})
 
 
 def why(e: Exception) -> str:

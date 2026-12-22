@@ -167,7 +167,7 @@ export const when = (iso: string, long?: boolean) => {
 
 // 2.5c: a server whose certificate authority is not trusted yet: a link to the page that reads it there and trusts it
 export const certLink = (err: string, url: string) =>
-  /trusted CA/i.test(err || '') && url ? (
+  /trusted CA|for another name/i.test(err || '') && url ? (
     <a href={'#CertAdmin/' + encodeURIComponent(url.trim().replace(/^https:\/\//, ''))} style={{ marginLeft: 8, color: 'inherit', fontWeight: 650 }}>
       Look at its certificates
     </a>

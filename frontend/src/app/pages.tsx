@@ -1,5 +1,5 @@
 // The pages, each in a file of its own that the browser reads the first time the page is opened, then keeps.
-import type { ComponentType } from 'react';
+import { Component, Fragment, type ComponentType, type ReactNode } from 'react';
 
 export interface PageProps {
   page: string;
@@ -99,32 +99,103 @@ const here = new Map<string, Page>();
 export const isPage = (p: string): p is PageName => Object.hasOwn(FILES, p);
 export const isOpen = (p: string) => here.has(p);
 
-// After an update the files have new names: a tab that was open before asks for one that is gone, and reads the new version once.
+// After an update the files have new names: a tab that was open before asks for one that is gone, and reads the new version.
+// 2.6f (Jerem, 22 December 2026, 06:52: a dark page on Certificates): once a minute at most; else the page says so, with Reload, never an empty screen.
 const AGAIN = 'it-factory-read-again';
-function readAgain() {
+const failed = new Map<string, string>(); // a page whose file did not come, and why
+function readAgain(): boolean {
   try {
-    if (sessionStorage.getItem(AGAIN)) return;
-    sessionStorage.setItem(AGAIN, '1');
+    if (Date.now() - Number(sessionStorage.getItem(AGAIN) || 0) < 60_000) return false;
+    sessionStorage.setItem(AGAIN, String(Date.now()));
   } catch (e) {
-    return;
+    return false;
   }
   location.reload();
+  return true;
 }
 
 export async function openPage(p: string) {
   if (here.has(p) || !isPage(p)) return;
   try {
     here.set(p, await FILES[p]());
-    sessionStorage.removeItem(AGAIN);
+    failed.delete(p);
   } catch (e) {
-    if (!here.has(p)) readAgain();
+    if (!here.has(p)) failed.set(p, e instanceof Error ? e.message : String(e));
+  }
+}
+
+const BOX = { maxWidth: 560, margin: '0 24px', padding: '28px 30px', borderRadius: 16, background: '#ffffff', color: '#1f2430', font: "400 16px/1.5 'Onest','Segoe UI',sans-serif" } as const;
+
+function Stopped({ title, text, why, again }: { title: string; text: string; why: string; again?: () => void }) {
+  return (
+    <div className="wait" role="alert">
+      <div style={BOX}>
+        <h1 style={{ margin: '0 0 8px', fontSize: 22 }}>{title}</h1>
+        <p style={{ margin: '0 0 12px' }}>{text}</p>
+        {why ? <p style={{ margin: '0 0 18px', fontSize: 13, color: '#55607f', wordBreak: 'break-word' }}>{why}</p> : null}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <button type="button" className="btn dark" onClick={() => location.reload()}>
+            Reload
+          </button>
+          {again ? (
+            <button type="button" className="btn" onClick={again}>
+              Try again
+            </button>
+          ) : null}
+          <a href="#" className="btn" style={{ textDecoration: 'none' }} onClick={() => setTimeout(() => location.reload())}>
+            Home page
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// A page that breaks while it is drawn says so, with Reload, in place of an empty screen
+// 2.6f: drawn again once by itself first (an extension that wrote into the page is gone then), then it says so
+class Kept extends Component<{ page: string; children: ReactNode }, { why: string; n: number }> {
+  state = { why: '', n: 0 };
+  last = 0;
+  static getDerivedStateFromError(e: unknown) {
+    return { why: e instanceof Error ? e.message : String(e) };
+  }
+  componentDidCatch(e: unknown) {
+    console.error('IT Factory, page ' + this.props.page, e);
+    if (Date.now() - this.last > 10_000) {
+      this.last = Date.now();
+      this.setState({ why: '', n: this.state.n + 1 });
+    }
+  }
+  render() {
+    if (this.state.why)
+      return <Stopped title="This page stopped" text="Something on this page went wrong while it was drawn. Reload it; if it comes back, send this line to your admin." why={this.state.why} />;
+    return <Fragment key={this.state.n}>{this.props.children}</Fragment>;
   }
 }
 
 // The page, or a word while its file comes: then draw() draws it
 export function thePage(p: string, key: string, draw: () => void) {
   const Page = here.get(p);
-  if (Page) return <Page key={key} page={p} />;
+  if (Page)
+    return (
+      <Kept key={key} page={p}>
+        <Page page={p} />
+      </Kept>
+    );
+  if (failed.has(p)) {
+    if (readAgain()) return <div className="wait">Opening</div>;
+    return (
+      <Stopped
+        title="This page cannot be opened"
+        text="Its file did not come. IT Factory was perhaps updated since this tab opened, or the network dropped: Reload reads the new version."
+        why={failed.get(p) || ''}
+        again={() => {
+          failed.delete(p);
+          draw();
+        }}
+      />
+    );
+  }
   openPage(p).then(draw);
   return <div className="wait">Opening</div>;
 }
