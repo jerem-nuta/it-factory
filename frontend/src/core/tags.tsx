@@ -12,6 +12,7 @@ export interface CatMenuState {
   q: string;
   main: null | string;
   into: null | string;
+  tall: number; // 2.6i: the height it had, which it keeps while it is open
 }
 export interface CatMenuProps {
   taken: string[];
@@ -22,36 +23,6 @@ export interface CatMenuProps {
   id?: any;
   cfg?: NameKind;
   t?: { ink: string; soft: string; line: string; accent: string; muted: string; pick: string; rule: string };
-}
-
-export interface CatMenuState {
-  q: string;
-  main: null | string;
-  into: null | string;
-}
-
-export interface CatMenuState {
-  q: string;
-  main: null | string;
-  into: null | string;
-}
-
-export interface CatMenuState {
-  q: string;
-  main: null | string;
-  into: null | string;
-}
-
-export interface CatMenuState {
-  q: string;
-  main: null | string;
-  into: null | string;
-}
-
-export interface CatMenuState {
-  q: string;
-  main: null | string;
-  into: null | string;
 }
 export interface TagStyleO {
   minHeight: number;
@@ -75,8 +46,14 @@ export interface TagStyleO2 {
 }
 
 export class CatMenu extends React.Component<CatMenuProps, CatMenuState> {
-  state: CatMenuState = { q: '', main: null, into: null };
+  state: CatMenuState = { q: '', main: null, into: null, tall: 0 };
   box = React.createRef<HTMLDivElement>();
+  /** 2.6i (Jerem, 22 December 2026, 18:27, a video): a family opens on a click, never because the mouse passes over it. A shorter list let the
+   * page slide, which put another family under the mouse, which opened in turn, without end. So the menu does not get shorter while it is open. */
+  show(o: { main: string } | { q: string }) {
+    const h = this.box.current?.offsetHeight || 0;
+    this.setState((st) => ({ ...st, ...o, tall: Math.max(st.tall, h) }));
+  }
   outside = (e: MouseEvent) => {
     const at = e.target as Element | null;
     if (!this.props.done || !at || !at.isConnected || this.box.current?.contains(at) || at.closest('[aria-expanded="true"]')) return;
@@ -195,7 +172,7 @@ export class CatMenu extends React.Component<CatMenuProps, CatMenuState> {
           }
           this.move(e);
         }}
-        style={{ padding: 14, borderRadius: 16, background: t.soft, display: 'flex', flexDirection: 'column', gap: 10 }}
+        style={{ padding: 14, borderRadius: 16, background: t.soft, display: 'flex', flexDirection: 'column', gap: 10, boxSizing: 'border-box', minHeight: s.tall || undefined }}
       >
         <label htmlFor={id + '-q'} style={{ fontWeight: 500, fontSize: 15 }}>
           {(create as any) ? 'Find or create a ' + cfg.noun : 'Find a ' + cfg.noun}
@@ -206,7 +183,7 @@ export class CatMenu extends React.Component<CatMenuProps, CatMenuState> {
           autoComplete="off"
           autoFocus
           value={s.q}
-          onChange={(e) => this.setState({ q: e.target.value.slice(0, 40) })}
+          onChange={(e) => this.show({ q: e.target.value.slice(0, 40) })}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && q) {
               e.preventDefault();
@@ -306,9 +283,8 @@ export class CatMenu extends React.Component<CatMenuProps, CatMenuState> {
                     data-col="main"
                     aria-expanded={on}
                     aria-controls={id + '-sub'}
-                    onClick={() => this.setState({ main: m })}
-                    onMouseEnter={() => this.setState({ main: m })}
-                    onFocus={() => this.setState({ main: m })}
+                    onClick={() => this.show({ main: m })}
+                    onFocus={() => this.show({ main: m })}
                     style={btn({ background: on ? t.ink : '#ffffff', color: on ? '#ffffff' : t.ink, fontWeight: on ? 600 : 500 })}
                   >
                     <span style={{ overflowWrap: 'anywhere' }}>{m}</span>

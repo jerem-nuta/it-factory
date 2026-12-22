@@ -671,3 +671,7 @@ IT operations (Jerem, 18 December 09:53 to 11:00; fifteen screens shown before a
 - **What it opens is words, not a link** (`accfor.py`). AWX is no component, so words are enough for everything; the words of a component (`accfor.words`) follow it when it is renamed (`accfor.follow`). The words are in clear, like the description: they name a system, not a person.
 - **A user that each system has for itself is never shared** (`accfor.OWN`: admin, administrator, root, nutanix, administrator@vsphere.local). First start keeps one for each system even when the password is the same, because changing one does not change the other. A service account with the same password stays one account.
 - **Nothing is filled in the accounts already there** by the update. `accfor.fill` does it when an admin saves the reading of a component with such an account, and only when no other component is read with it.
+
+## 37. Decisions of 2.6i
+
+- **Nothing opens because the mouse passes** (Jerem, 22 December 2026, 18:27, a video). What opens on hover changes the height of the page, the page slides, and something else is under the mouse. The families of `CatMenu` open on a click, or on the focus of the keyboard, and the menu never gets shorter while it is open (`show`, `tall`).
