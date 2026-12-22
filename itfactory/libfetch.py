@@ -19,10 +19,26 @@ from .net import Refused
 from .tables import LibraryFile, new_id
 
 SITES = {  # the only names called; a redirect elsewhere is refused
-    "ftp.postgresql.org": "PostgreSQL", "cdn.mysql.com": "MySQL", "dev.mysql.com": "MySQL", "archive.mariadb.org": "MariaDB", "fastdl.mongodb.org": "MongoDB",
-    "github.com": "etcd, pgvector, pgBackRest", "codeload.github.com": "GitHub's archives", "objects.githubusercontent.com": "GitHub's files", "release-assets.githubusercontent.com": "GitHub's files",
-    "download.osgeo.org": "PostGIS, GEOS, PROJ, GDAL", "pypi.org": "Patroni", "files.pythonhosted.org": "Patroni", "www.haproxy.org": "HAProxy", "www.keepalived.org": "Keepalived",
-    "download.rockylinux.org": "Rocky Linux", "dl.rockylinux.org": "Rocky Linux", "yum.oracle.com": "Oracle Linux", "linux.oracle.com": "Oracle Linux", "releases.ubuntu.com": "Ubuntu", "cloud-images.ubuntu.com": "Ubuntu",
+    "ftp.postgresql.org": "PostgreSQL",
+    "cdn.mysql.com": "MySQL",
+    "dev.mysql.com": "MySQL",
+    "archive.mariadb.org": "MariaDB",
+    "fastdl.mongodb.org": "MongoDB",
+    "github.com": "etcd, pgvector, pgBackRest",
+    "codeload.github.com": "GitHub's archives",
+    "objects.githubusercontent.com": "GitHub's files",
+    "release-assets.githubusercontent.com": "GitHub's files",
+    "download.osgeo.org": "PostGIS, GEOS, PROJ, GDAL",
+    "pypi.org": "Patroni",
+    "files.pythonhosted.org": "Patroni",
+    "www.haproxy.org": "HAProxy",
+    "www.keepalived.org": "Keepalived",
+    "download.rockylinux.org": "Rocky Linux",
+    "dl.rockylinux.org": "Rocky Linux",
+    "yum.oracle.com": "Oracle Linux",
+    "linux.oracle.com": "Oracle Linux",
+    "releases.ubuntu.com": "Ubuntu",
+    "cloud-images.ubuntu.com": "Ubuntu",
 }
 # product: [(what, address, where its SHA-256 is)]. {v} the version, {m} its first two numbers, {a} its first number
 KNOWN: dict[str, list[tuple[str, str, str]]] = {
@@ -31,18 +47,32 @@ KNOWN: dict[str, list[tuple[str, str, str]]] = {
     "mariadb": [("Source", "https://archive.mariadb.org/mariadb-{v}/source/mariadb-{v}.tar.gz", "https://archive.mariadb.org/mariadb-{v}/source/sha256sums.txt")],
     "mongodb": [("Source", "https://fastdl.mongodb.org/src/mongodb-src-r{v}.tar.gz", "{url}.sha256")],
     "pgvector": [("Source", "https://github.com/pgvector/pgvector/archive/refs/tags/v{v}.tar.gz", "")],
-    "postgis": [("PostGIS", "https://download.osgeo.org/postgis/source/postgis-{v}.tar.gz", ""), ("GEOS", "https://download.osgeo.org/geos/geos-{v}.tar.bz2", ""),
-                ("PROJ", "https://download.osgeo.org/proj/proj-{v}.tar.gz", ""), ("GDAL", "https://download.osgeo.org/gdal/{v}/gdal-{v}.tar.xz", "")],
+    "postgis": [
+        ("PostGIS", "https://download.osgeo.org/postgis/source/postgis-{v}.tar.gz", ""),
+        ("GEOS", "https://download.osgeo.org/geos/geos-{v}.tar.bz2", ""),
+        ("PROJ", "https://download.osgeo.org/proj/proj-{v}.tar.gz", ""),
+        ("GDAL", "https://download.osgeo.org/gdal/{v}/gdal-{v}.tar.xz", ""),
+    ],
     "patroni": [("Python package", "pypi:patroni", "pypi")],
-    "etcd": [("Release file", "https://github.com/etcd-io/etcd/releases/download/v{v}/etcd-v{v}-linux-amd64.tar.gz", "https://github.com/etcd-io/etcd/releases/download/v{v}/SHA256SUMS")],
+    "etcd": [
+        ("Release file", "https://github.com/etcd-io/etcd/releases/download/v{v}/etcd-v{v}-linux-amd64.tar.gz", "https://github.com/etcd-io/etcd/releases/download/v{v}/SHA256SUMS")
+    ],
     "haproxy": [("Source", "https://www.haproxy.org/download/{m}/src/haproxy-{v}.tar.gz", "{url}.sha256")],
     "keepalived": [("Source", "https://www.keepalived.org/software/keepalived-{v}.tar.gz", "")],
     "pgbackrest": [("Source", "https://github.com/pgbackrest/pgbackrest/archive/release/{v}.tar.gz", "")],
-    "rocky": [("DVD ISO", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/Rocky-{v}-x86_64-dvd.iso", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/CHECKSUM"),
-              ("Cloud disk image", "https://download.rockylinux.org/pub/rocky/{a}/images/x86_64/Rocky-{a}-GenericCloud-Base.latest.x86_64.qcow2", "{url}.CHECKSUM")],
+    "rocky": [
+        ("DVD ISO", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/Rocky-{v}-x86_64-dvd.iso", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/CHECKSUM"),
+        ("Cloud disk image", "https://download.rockylinux.org/pub/rocky/{a}/images/x86_64/Rocky-{a}-GenericCloud-Base.latest.x86_64.qcow2", "{url}.CHECKSUM"),
+    ],
     "oraclelinux": [("DVD ISO", "https://yum.oracle.com/ISOS/OracleLinux/OL{a}/u{b}/x86_64/OracleLinux-R{a}-U{b}-x86_64-dvd.iso", "")],
-    "ubuntu": [("Server ISO", "https://releases.ubuntu.com/{v}/ubuntu-{v}-live-server-amd64.iso", "https://releases.ubuntu.com/{v}/SHA256SUMS"),
-               ("Cloud disk image", "https://cloud-images.ubuntu.com/releases/{m}/release/ubuntu-{m}-server-cloudimg-amd64.img", "https://cloud-images.ubuntu.com/releases/{m}/release/SHA256SUMS")],
+    "ubuntu": [
+        ("Server ISO", "https://releases.ubuntu.com/{v}/ubuntu-{v}-live-server-amd64.iso", "https://releases.ubuntu.com/{v}/SHA256SUMS"),
+        (
+            "Cloud disk image",
+            "https://cloud-images.ubuntu.com/releases/{m}/release/ubuntu-{m}-server-cloudimg-amd64.img",
+            "https://cloud-images.ubuntu.com/releases/{m}/release/SHA256SUMS",
+        ),
+    ],
 }
 VERSION = re.compile(r"^\d{1,4}(\.\d{1,4}){0,3}$")
 INLINE = False  # tests
@@ -77,7 +107,14 @@ def client(s) -> httpx.Client:
     if CLIENT is not None:
         return CLIENT(s)
     proxy = library.rules(s)["proxy"]
-    return httpx.Client(verify=web.tls(web.published_cas(s)), timeout=httpx.Timeout(30, read=120), follow_redirects=False, trust_env=False, proxy=proxy or None, headers={"User-Agent": "IT-Factory-library"})
+    return httpx.Client(
+        verify=web.tls(web.published_cas(s)),
+        timeout=httpx.Timeout(30, read=120),
+        follow_redirects=False,
+        trust_env=False,
+        proxy=proxy or None,
+        headers={"User-Agent": "IT-Factory-library"},
+    )
 
 
 def _open(cl: httpx.Client, url: str) -> httpx.Response:
@@ -134,8 +171,22 @@ def start(c: Ctx, f: dict) -> str:
     d = library.disk()
     if not d["ok"]:
         raise Stop(503, d["why"])
-    x = LibraryFile(id=new_id(), product=p, version=v, kind=a["what"] if a["what"] in library.PRODUCTS[p]["kinds"] else "ISO" if "ISO" in a["what"] else "Disk image" if "image" in a["what"] else "Source",
-                    platform="", name=(url.rsplit("/", 1)[-1] or p)[:200], size=0, sha=sha, state="part", server=tasks.me(), way="fetch", url=url, by=c.me, meta={"sums": a["sums"] if url == a["url"] else ""})
+    x = LibraryFile(
+        id=new_id(),
+        product=p,
+        version=v,
+        kind=a["what"] if a["what"] in library.PRODUCTS[p]["kinds"] else "ISO" if "ISO" in a["what"] else "Disk image" if "image" in a["what"] else "Source",
+        platform="",
+        name=(url.rsplit("/", 1)[-1] or p)[:200],
+        size=0,
+        sha=sha,
+        state="part",
+        server=tasks.me(),
+        way="fetch",
+        url=url,
+        by=c.me,
+        meta={"sums": a["sums"] if url == a["url"] else ""},
+    )
     c.s.add(x)
     c.s.flush()
     c.audit("Library fetch started", f"{library.PRODUCTS[p]['label']} {v}", url)
@@ -170,6 +221,7 @@ def run(tid: str, fid: str) -> None:
         with cl:
             if url.startswith("pypi:"):
                 import json
+
                 doc = json.loads(_text(cl, f"https://pypi.org/pypi/{url[5:]}/{x.version}/json"))
                 one = next((u for u in doc.get("urls", []) if u.get("packagetype") == "bdist_wheel"), None) or next(iter(doc.get("urls", [])), None)
                 if not one:
@@ -187,6 +239,7 @@ def run(tid: str, fid: str) -> None:
                 if total > min(room, library.BIGGEST):
                     raise Refused(f"Not enough room: this file needs {total / 1e9:.1f} GB.")
                 import hashlib
+
                 h, n = hashlib.sha256(), 0
                 with open(p, "wb") as out:
                     for piece in r.iter_bytes(1 << 20):
@@ -211,7 +264,9 @@ def run(tid: str, fid: str) -> None:
                 raise Refused(f"This file is in the library already: {same.name}.")
             x = s.get(LibraryFile, fid)
             x.name, x.size, x.sha, x.url = name, n, got, url
-            x.meta = {"sum": why or f"as first seen on {urlsplit(url).hostname}, {dt.date.today():%-d %B %Y}: this project publishes no SHA-256"} | ({} if want else {"first": True})
+            x.meta = {"sum": why or f"as first seen on {urlsplit(url).hostname}, {dt.date.today():%-d %B %Y}: this project publishes no SHA-256"} | (
+                {} if want else {"first": True}
+            )
             library.keep(s, x)
             record(s, x.by, "", "Library file kept", name, f"{library.PRODUCTS[x.product]['label']} {x.version}, SHA-256 {got[:16]}… {x.meta['sum']}")
             s.commit()

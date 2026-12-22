@@ -1,5 +1,6 @@
-"""2.6g: Applications, Software library, and its rules in Administration (samples 1 to 9 of 2.6g). See library.py, libfetch.py, libimages.py,
-buildsets.py and buildvm.py.
+"""2.6g: Applications, Software library, and its rules in Administration (samples 1 to 9 of 2.6g).
+
+See library.py, libfetch.py, libimages.py, buildsets.py and buildvm.py.
 
 Who sees the menu sees the products open to everyone, and those given to one of their AD groups. Who manages it uploads, fetches, retires,
 copies to Prism Central and builds. Deleting a kept file takes two of them. A download goes through a link that ends.
@@ -25,11 +26,13 @@ router = APIRouter()
 
 class FormIn(BaseModel):
     """A form of the library: its fields are checked one by one where they are used."""
+
     form: dict = Field(default_factory=dict)
 
 
 class Rules(BaseModel):
     """Administration, Software library."""
+
     hours: int = Field(6, ge=1, le=168)
     keep: int = Field(3, ge=1, le=50)
     warn: int = Field(80, ge=50, le=95)
@@ -68,22 +71,80 @@ def _build(c: Ctx, build_id: str) -> LibraryBuild:
 def file_view(s, x: LibraryFile, boss: bool) -> dict:
     """One line of a product."""
     m = x.meta
-    out = {"id": x.id, "product": x.product, "version": x.version, "kind": x.kind, "platform": x.platform, "name": x.name, "size": x.size, "sha": x.sha, "state": x.state, "way": x.way, "by": x.by, "at": x.at.isoformat(),
-           "downloads": x.downloads, "sum": m.get("sum", ""), "first": bool(m.get("first")), "release": m.get("release", ""), "patch": m.get("patch", ""), "from": m.get("from", ""), "on": m.get("on", []),
-           "missing": library.there(x) if x.state in ("kept", "retired") else "", "image": x.name.lower().endswith(library.IMAGES)}
+    out = {
+        "id": x.id,
+        "product": x.product,
+        "version": x.version,
+        "kind": x.kind,
+        "platform": x.platform,
+        "name": x.name,
+        "size": x.size,
+        "sha": x.sha,
+        "state": x.state,
+        "way": x.way,
+        "by": x.by,
+        "at": x.at.isoformat(),
+        "downloads": x.downloads,
+        "sum": m.get("sum", ""),
+        "first": bool(m.get("first")),
+        "release": m.get("release", ""),
+        "patch": m.get("patch", ""),
+        "from": m.get("from", ""),
+        "on": m.get("on", []),
+        "missing": library.there(x) if x.state in ("kept", "retired") else "",
+        "image": x.name.lower().endswith(library.IMAGES),
+    }
     if boss:
-        out |= {"url": x.url, "have": len(m.get("have", [])), "parts": library.parts(x.size), "why": m.get("why") or (f"Its SHA-256 is {m['got'][:16]}…, not the one given." if m.get("got") else ""), "ask": m.get("ask"), "used": library.used_by(s, x) if x.state in ("kept", "retired") else []}
+        out |= {
+            "url": x.url,
+            "have": len(m.get("have", [])),
+            "parts": library.parts(x.size),
+            "why": m.get("why") or (f"Its SHA-256 is {m['got'][:16]}…, not the one given." if m.get("got") else ""),
+            "ask": m.get("ask"),
+            "used": library.used_by(s, x) if x.state in ("kept", "retired") else [],
+        }
     return out
 
 
 def build_view(x: LibraryBuild, whole: bool = False) -> dict:
     """A build: its steps and where it is; whole: its log and its files too."""
     m = x.meta
-    out = {"id": x.id, "kit": x.kit, "system": x.system, "label": buildsets.SYSTEMS.get(x.system, {}).get("label", x.system), "vm": x.vm, "state": x.state, "at": x.at.isoformat(), "end": x.done.isoformat() if x.done else "", "by": x.by, "byName": m.get("byName", ""),
-           "for": m.get("for", "image"), "phase": m.get("phase", ""), "why": m.get("why", ""), "seconds": sum(m.get("done", {}).values()), "key": bool(m.get("key")), "file": buildsets.file(x.kit, x.system)}
+    out = {
+        "id": x.id,
+        "kit": x.kit,
+        "system": x.system,
+        "label": buildsets.SYSTEMS.get(x.system, {}).get("label", x.system),
+        "vm": x.vm,
+        "state": x.state,
+        "at": x.at.isoformat(),
+        "end": x.done.isoformat() if x.done else "",
+        "by": x.by,
+        "byName": m.get("byName", ""),
+        "for": m.get("for", "image"),
+        "phase": m.get("phase", ""),
+        "why": m.get("why", ""),
+        "seconds": sum(m.get("done", {}).values()),
+        "key": bool(m.get("key")),
+        "file": buildsets.file(x.kit, x.system),
+    }
     if whole:
-        out |= {"steps": [{"k": s["k"], "t": s["t"], "why": s["why"], "sec": m.get("done", {}).get(s["k"])} for s in m.get("steps", [])], "cur": m.get("cur", ""), "since": (m.get("since") or {}).get(m.get("cur", "")), "tail": m.get("tail", []), "log": x.log[-6000:],
-                "disks": m.get("disks", {}), "os": m.get("os", ""), "cpu": m.get("cpu", 0), "fp": m.get("fp", ""), "user": m.get("user", ""), "after": m.get("after", ""), "packed": m.get("packed", ""), "packWhy": m.get("packWhy", ""), "script": x.script if x.state != "running" else "", "runbook": x.runbook}
+        out |= {
+            "steps": [{"k": s["k"], "t": s["t"], "why": s["why"], "sec": m.get("done", {}).get(s["k"])} for s in m.get("steps", [])],
+            "cur": m.get("cur", ""),
+            "since": (m.get("since") or {}).get(m.get("cur", "")),
+            "tail": m.get("tail", []),
+            "log": x.log[-6000:],
+            "disks": m.get("disks", {}),
+            "os": m.get("os", ""),
+            "cpu": m.get("cpu", 0),
+            "fp": m.get("fp", ""),
+            "user": m.get("user", ""),
+            "after": m.get("after", ""),
+            "packed": m.get("packed", ""),
+            "packWhy": m.get("packWhy", ""),
+            "script": x.script if x.state != "running" else "",
+            "runbook": x.runbook,
+        }
     return out
 
 
@@ -97,13 +158,47 @@ def look(c: Ctx = Depends(signed_in)):
     files = [file_view(c.s, x, boss) for x in c.s.scalars(select(LibraryFile).where(LibraryFile.product.in_(seen), LibraryFile.state.in_(states)).order_by(LibraryFile.at.desc()))]
     builds = [build_view(x) for x in c.s.scalars(select(LibraryBuild).order_by(LibraryBuild.at.desc()).limit(60))] if "postgresql" in seen else []
     d = library.disk()
-    return {"manage": boss, "hours": r["hours"], "warn": r["warn"], "disk": d if boss or not d["ok"] else {k: d[k] for k in ("ok", "why")}, "groups": library.GROUPS,
-            "products": [{"key": k, "label": p["label"], "group": p["group"], "about": p["about"], "kinds": p["kinds"], "note": library.note(r, k), "who": library.seen_by(r, k), "fetch": [w for w, _, _ in libfetch.KNOWN.get(k, [])]} for k, p in library.PRODUCTS.items() if k in seen],
-            "files": files, "builds": builds, "ndb": buildsets.NDB,
-            "sets": [{"key": k, "label": v["label"], "profile": v["profile"], "holds": v["holds"], "note": v["note"], "systems": [{"key": y, "label": z["label"], "listed": buildsets.SAYS[(k, y)][0], "says": buildsets.SAYS[(k, y)][1]} for y, z in buildsets.SYSTEMS.items()]} for k, v in buildsets.KITS.items()] if "postgresql" in seen else []}
+    return {
+        "manage": boss,
+        "hours": r["hours"],
+        "warn": r["warn"],
+        "disk": d if boss or not d["ok"] else {k: d[k] for k in ("ok", "why")},
+        "groups": library.GROUPS,
+        "products": [
+            {
+                "key": k,
+                "label": p["label"],
+                "group": p["group"],
+                "about": p["about"],
+                "kinds": p["kinds"],
+                "note": library.note(r, k),
+                "who": library.seen_by(r, k),
+                "fetch": [w for w, _, _ in libfetch.KNOWN.get(k, [])],
+            }
+            for k, p in library.PRODUCTS.items()
+            if k in seen
+        ],
+        "files": files,
+        "builds": builds,
+        "ndb": buildsets.NDB,
+        "sets": [
+            {
+                "key": k,
+                "label": v["label"],
+                "profile": v["profile"],
+                "holds": v["holds"],
+                "note": v["note"],
+                "systems": [{"key": y, "label": z["label"], "listed": buildsets.SAYS[(k, y)][0], "says": buildsets.SAYS[(k, y)][1]} for y, z in buildsets.SYSTEMS.items()],
+            }
+            for k, v in buildsets.KITS.items()
+        ]
+        if "postgresql" in seen
+        else [],
+    }
 
 
 # ---------- upload
+
 
 @router.post("/api/library/guess")
 def guess(body: FormIn, c: Ctx = Depends(signed_in)):
@@ -135,6 +230,7 @@ def finish(file_id: str, c: Ctx = Depends(signed_in)):
 
 # ---------- what is done with a file
 
+
 @router.post("/api/library/files/{file_id}/link")
 def link(file_id: str, body: FormIn, c: Ctx = Depends(signed_in)):
     """A link to this file, for this file only. The licence note is given with it."""
@@ -145,7 +241,13 @@ def link(file_id: str, body: FormIn, c: Ctx = Depends(signed_in)):
     token, until = library.link(c, x, hours)
     c.audit("Library link made", x.name, f"{library.PRODUCTS[x.product]['label']} {x.version}, until {until:%d %b %H:%M} UTC")
     url = f"{libimages.base()}/library/f/{token}"
-    return _ok(c, url=url, until=until.isoformat(), curl=f"curl -fSo {x.name} '{url}'\necho '{x.sha}  {x.name}' | sha256sum -c", cloudinit=f"  - [bash, -c, \"curl -fsSo /opt/src/{x.name} '{url}' && echo '{x.sha}  /opt/src/{x.name}' | sha256sum -c\"]")
+    return _ok(
+        c,
+        url=url,
+        until=until.isoformat(),
+        curl=f"curl -fSo {x.name} '{url}'\necho '{x.sha}  {x.name}' | sha256sum -c",
+        cloudinit=f"  - [bash, -c, \"curl -fsSo /opt/src/{x.name} '{url}' && echo '{x.sha}  /opt/src/{x.name}' | sha256sum -c\"]",
+    )
 
 
 @router.post("/api/library/files/{file_id}/retire")
@@ -195,6 +297,7 @@ def delete(file_id: str, body: FormIn, c: Ctx = Depends(signed_in)):
 
 # ---------- the project sites, and Prism Central
 
+
 @router.post("/api/library/address")
 def address(body: FormIn, c: Ctx = Depends(signed_in)):
     """The address of a version on the site of its project, before anything is called."""
@@ -241,6 +344,7 @@ def from_prism(body: FormIn, c: Ctx = Depends(signed_in)):
 
 # ---------- the build sets
 
+
 @router.get("/api/library/sets/{kit}/{system}")
 def kit(kit: str, system: str, c: Ctx = Depends(signed_in)):
     """A build set on a system: its steps, its script, and what NDB says of it."""
@@ -248,10 +352,24 @@ def kit(kit: str, system: str, c: Ctx = Depends(signed_in)):
     if (kit, system) not in buildsets.SAYS or not library.sees(c, "postgresql"):
         raise Stop(404, "There is no such set.")
     text = buildsets.script(kit, system)
-    packs = [{"id": x.id, "name": x.name, "at": x.at.isoformat(), "size": x.size} for x in c.s.scalars(select(LibraryFile).where(LibraryFile.kind == "Source pack", LibraryFile.state == "kept").order_by(LibraryFile.at.desc()))
-             if x.platform == buildsets.SYSTEMS[system]["label"] and x.name.startswith(f"sources-{kit}-{system}-") and not library.there(x)]
-    return {"kit": kit, "system": system, "label": buildsets.SYSTEMS[system]["label"], "listed": buildsets.SAYS[(kit, system)][0], "says": buildsets.says(kit, system), "file": buildsets.file(kit, system), "script": text,
-            "steps": [x | {"cmd": buildsets.body(text, "do_" + x["k"])} for x in buildsets.steps(text)], "packs": packs, "proxy": library.rules(c.s)["proxy"] if menus.manages(c, "library") else "", "manage": menus.manages(c, "library")}
+    packs = [
+        {"id": x.id, "name": x.name, "at": x.at.isoformat(), "size": x.size}
+        for x in c.s.scalars(select(LibraryFile).where(LibraryFile.kind == "Source pack", LibraryFile.state == "kept").order_by(LibraryFile.at.desc()))
+        if x.platform == buildsets.SYSTEMS[system]["label"] and x.name.startswith(f"sources-{kit}-{system}-") and not library.there(x)
+    ]
+    return {
+        "kit": kit,
+        "system": system,
+        "label": buildsets.SYSTEMS[system]["label"],
+        "listed": buildsets.SAYS[(kit, system)][0],
+        "says": buildsets.says(kit, system),
+        "file": buildsets.file(kit, system),
+        "script": text,
+        "steps": [x | {"cmd": buildsets.body(text, "do_" + x["k"])} for x in buildsets.steps(text)],
+        "packs": packs,
+        "proxy": library.rules(c.s)["proxy"] if menus.manages(c, "library") else "",
+        "manage": menus.manages(c, "library"),
+    }
 
 
 @router.post("/api/library/hostkey")
@@ -309,12 +427,22 @@ def build_file(build_id: str, what: str, c: Ctx = Depends(signed_in)):
 
 # ---------- Administration, Software library
 
+
 @router.get("/api/admin/library")
 def rules(c: Ctx = Depends(admin)):
     """The rules: the folder and its room, who sees what, the project sites, the links."""
     r = library.rules(c.s)
-    return {"disk": library.disk(), "folder": str(library.folder()), "hours": r["hours"], "keep": r["keep"], "warn": r["warn"], "proxy": r["proxy"], "ndb": buildsets.NDB, "sites": [{"host": h, "for": w} for h, w in libfetch.SITES.items()],
-            "products": [{"key": k, "label": p["label"], "group": p["group"], "groups": library.seen_by(r, k), "note": library.note(r, k)} for k, p in library.PRODUCTS.items()]}
+    return {
+        "disk": library.disk(),
+        "folder": str(library.folder()),
+        "hours": r["hours"],
+        "keep": r["keep"],
+        "warn": r["warn"],
+        "proxy": r["proxy"],
+        "ndb": buildsets.NDB,
+        "sites": [{"host": h, "for": w} for h, w in libfetch.SITES.items()],
+        "products": [{"key": k, "label": p["label"], "group": p["group"], "groups": library.seen_by(r, k), "note": library.note(r, k)} for k, p in library.PRODUCTS.items()],
+    }
 
 
 @router.put("/api/admin/library")
@@ -348,14 +476,21 @@ def groups(q: str = "", c: Ctx = Depends(admin)):
 
 # ---------- the links
 
+
 @router.api_route("/library/f/{token}", methods=["GET", "HEAD"], include_in_schema=False)
 def take(token: str, request: Request):
     """The file of a link that has not ended: for a person, a VM or a Prism Central. It takes a part of it too (Range)."""
     with session() as s:
         x = library.opened(s, token, request.client.host if request.client else "") if not config.READONLY else None
         if x is None:
-            return JSONResponse({"error": "This link has ended, or it was never made. Make a new one in Applications, Software library."}, status_code=404, headers={"Cache-Control": "no-store"})
+            return JSONResponse(
+                {"error": "This link has ended, or it was never made. Make a new one in Applications, Software library."}, status_code=404, headers={"Cache-Control": "no-store"}
+            )
         p, name, sha = library.path(x), x.name, x.sha
         s.commit()
     kind = "application/octet-stream"
-    return FileResponse(p, media_type=kind, headers={"Content-Disposition": f'attachment; filename="{re.sub(chr(34), "", name)}"', "X-SHA256": sha, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    return FileResponse(
+        p,
+        media_type=kind,
+        headers={"Content-Disposition": f'attachment; filename="{re.sub(chr(34), "", name)}"', "X-SHA256": sha, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+    )

@@ -49,6 +49,7 @@ LOG_MAX = 1_500_000
 
 # ---------- SSH
 
+
 def target(host: str, port: int) -> None:
     """A name or an address of the lab, never this server itself."""
     if not HOST.match(host) or not 0 < port < 65536:
@@ -64,13 +65,14 @@ def target(host: str, port: int) -> None:
 
 
 def print_of(key) -> str:
-    """The fingerprint of a host key, written as ssh writes it: SHA256:…"""
+    """The fingerprint of a host key, written as ssh writes it (SHA256:…)."""
     return "SHA256:" + base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
 
 
 def host_key(host: str, port: int) -> dict:
     """The SSH key a VM shows, before any user or password is sent."""
     import paramiko
+
     target(host, port)
     t = None
     try:
@@ -99,6 +101,7 @@ class _Same:
 def private_key(text: str):
     """A private key pasted by the person, or the one of a build."""
     import paramiko
+
     for kind in (paramiko.Ed25519Key, paramiko.ECDSAKey, paramiko.RSAKey):
         try:
             return kind.from_private_key(io.StringIO(text.strip() + "\n"))
@@ -114,12 +117,23 @@ class Vm:
 
     def __init__(self, host: str, port: int, user: str, fp: str, password: str = "", key: str = ""):
         import paramiko
+
         self.host, self.user, self.password, self.way = host, user, password, ""
         self.cl = paramiko.SSHClient()
         self.cl.set_missing_host_key_policy(_Same(fp))
         try:
-            self.cl.connect(host, port=port, username=user, password=password or None, pkey=private_key(key) if key else None, timeout=15, banner_timeout=20, auth_timeout=20,
-                            allow_agent=False, look_for_keys=False)
+            self.cl.connect(
+                host,
+                port=port,
+                username=user,
+                password=password or None,
+                pkey=private_key(key) if key else None,
+                timeout=15,
+                banner_timeout=20,
+                auth_timeout=20,
+                allow_agent=False,
+                look_for_keys=False,
+            )
         except paramiko.AuthenticationException:
             self.cl.close()
             raise Refused(f"{host} refused the user {user}, or its {'key' if key else 'password'}.") from None
@@ -140,7 +154,7 @@ class Vm:
         out, err, end = b"", b"", time.monotonic() + timeout
         try:
             ch.exec_command(command)
-            for piece in ([data] if isinstance(data, bytes) else data):
+            for piece in [data] if isinstance(data, bytes) else data:
                 if piece:
                     ch.sendall(piece)
                     end = time.monotonic() + timeout
@@ -204,6 +218,7 @@ class Vm:
 
 # ---------- the check
 
+
 def _signin(f: dict) -> tuple[str, int, str, str, str, str]:
     host, port, user = str(f.get("host") or "").strip(), int(f.get("port") or 22), str(f.get("user") or "").strip()
     if not USER.match(user):
@@ -229,7 +244,7 @@ def check(f: dict) -> dict:
     env = " ".join(_words(_env(f, kit)))
     try:
         with Vm(host, port, user, fp, password, key) as vm:
-            code, rel, _ = vm.run(". /etc/os-release; echo \"$ID|$VERSION_ID|$PRETTY_NAME\"", timeout=20)
+            code, rel, _ = vm.run('. /etc/os-release; echo "$ID|$VERSION_ID|$PRETTY_NAME"', timeout=20)
             i, v, name = (rel.strip().split("|") + ["", "", ""])[:3]
             system = next((k for k, y in buildsets.SYSTEMS.items() if y["id"] == i and (v == y["major"] or v.startswith(y["major"] + "."))), "")
             if not system:
@@ -248,9 +263,24 @@ def check(f: dict) -> dict:
     lines = [{"s": x[2:4], "t": x[8:]} for x in text.splitlines() if re.match(r"  (OK|KO|LOOK) ", x)]
     for x in lines:
         x["s"] = {"OK": "ok", "KO": "bad", "LO": "look"}[x["s"]]
-    return {"system": system, "os": name, "hostname": one.get("name", ""), "cpu": int(one.get("cpu") or 0), "memory": int(one.get("memory") or 0), "gcc": one.get("gcc", ""), "python": one.get("python", ""),
-            "sudo": sudo, "disks": disks, "lines": lines, "ready": code == 0 and not busy, "busy": busy, "says": buildsets.says(kit, system), "listed": buildsets.SAYS[(kit, system)][0],
-            "steps": buildsets.steps(buildsets.script(kit, system), f.get("aim") == "server"), "plan": plan_of(text)}
+    return {
+        "system": system,
+        "os": name,
+        "hostname": one.get("name", ""),
+        "cpu": int(one.get("cpu") or 0),
+        "memory": int(one.get("memory") or 0),
+        "gcc": one.get("gcc", ""),
+        "python": one.get("python", ""),
+        "sudo": sudo,
+        "disks": disks,
+        "lines": lines,
+        "ready": code == 0 and not busy,
+        "busy": busy,
+        "says": buildsets.says(kit, system),
+        "listed": buildsets.SAYS[(kit, system)][0],
+        "steps": buildsets.steps(buildsets.script(kit, system), f.get("aim") == "server"),
+        "plan": plan_of(text),
+    }
 
 
 def plan_of(text: str) -> dict:
@@ -299,6 +329,7 @@ def _words(names: dict[str, str]) -> list[str]:
 
 # ---------- the build
 
+
 def change(bid: str, fn) -> LibraryBuild:
     """Change the row of a build, alone on it."""
     with db.session() as s:
@@ -316,6 +347,7 @@ def _key() -> tuple[str, str]:
     """A key made for one build: (private, public)."""
     from cryptography.hazmat.primitives import serialization as z
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
     k = Ed25519PrivateKey.generate()
     return (k.private_bytes(z.Encoding.PEM, z.PrivateFormat.OpenSSH, z.NoEncryption()).decode(), k.public_key().public_bytes(z.Encoding.OpenSSH, z.PublicFormat.OpenSSH).decode())
 
@@ -339,12 +371,42 @@ def start(c: Ctx, f: dict) -> str:
     if c.s.scalars(select(LibraryBuild).where(LibraryBuild.vm == host, LibraryBuild.state == "running")).first():
         raise Stop(409, f"A build runs on {host} already.")
     script, priv_pub = buildsets.script(kit, system), _key()
-    settings = "\n".join([f"SET={kit}", *_words(env), "CONFIRM=FORMAT", *([f"SOURCES_URL=file://{HOME}/sources.tar.gz"] if pack else [f"PACK={HOME}/sources.tar.gz"] if f.get("keep") else [])]) + "\n"
-    x = LibraryBuild(id=new_id(), kit=kit, system=system, vm=host, state="running", by=c.me, script=script, runbook="", log="",
-                     meta={"port": port, "user": user, "fp": fp, "for": "server" if kit == "pg18" and f.get("aim") == "server" else "image", "phase": "start", "steps": buildsets.steps(script, kit == "pg18" and f.get("aim") == "server"),
-                           "done": {}, "cur": "", "tail": [], "os": str(f.get("os") or "")[:80], "cpu": int(f.get("cpu") or 0), "byName": c.name, "keep": bool(f.get("keep")) and not pack,
-                           "disks": {k: list(f.get(k) or []) for k in ("software", "data", "logs")} if f.get("layout") == "named" else {}, "files": [pack.sha] if pack else [], "pack": pack.id if pack else "",
-                           "haproxy": EXTRA.get("HAPROXY", "")})
+    settings = (
+        "\n".join(
+            [f"SET={kit}", *_words(env), "CONFIRM=FORMAT", *([f"SOURCES_URL=file://{HOME}/sources.tar.gz"] if pack else [f"PACK={HOME}/sources.tar.gz"] if f.get("keep") else [])]
+        )
+        + "\n"
+    )
+    x = LibraryBuild(
+        id=new_id(),
+        kit=kit,
+        system=system,
+        vm=host,
+        state="running",
+        by=c.me,
+        script=script,
+        runbook="",
+        log="",
+        meta={
+            "port": port,
+            "user": user,
+            "fp": fp,
+            "for": "server" if kit == "pg18" and f.get("aim") == "server" else "image",
+            "phase": "start",
+            "steps": buildsets.steps(script, kit == "pg18" and f.get("aim") == "server"),
+            "done": {},
+            "cur": "",
+            "tail": [],
+            "os": str(f.get("os") or "")[:80],
+            "cpu": int(f.get("cpu") or 0),
+            "byName": c.name,
+            "keep": bool(f.get("keep")) and not pack,
+            "disks": {k: list(f.get(k) or []) for k in ("software", "data", "logs")} if f.get("layout") == "named" else {},
+            "files": [pack.sha] if pack else [],
+            "pack": pack.id if pack else "",
+            "haproxy": EXTRA.get("HAPROXY", ""),
+        },
+    )
     x.meta = x.meta | {"key": base64.b64encode(crypto.box().seal(priv_pub[0], f"build:{x.id}")).decode()}
     c.s.add(x)
     c.s.flush()
@@ -355,7 +417,11 @@ def start(c: Ctx, f: dict) -> str:
     except Refused as e:
         raise Stop(502, str(e)) from None
     n = len((x.meta["disks"].get("software") or []) + (x.meta["disks"].get("data") or []) + (x.meta["disks"].get("logs") or []))
-    c.audit("Build started", f"{kit} on {host}", f"{buildsets.SYSTEMS[system]['label']}, {f'{n} disks formatted: ' + ', '.join(d for v in x.meta['disks'].values() for d in v) if n else 'no disk formatted'}. Host key {fp}")
+    c.audit(
+        "Build started",
+        f"{kit} on {host}",
+        f"{buildsets.SYSTEMS[system]['label']}, {f'{n} disks formatted: ' + ', '.join(d for v in x.meta['disks'].values() for d in v) if n else 'no disk formatted'}. Host key {fp}",
+    )
     _task(c.s, x, c.me, c.name)
     c.s.commit()
     _go(x.id)
@@ -374,7 +440,10 @@ def _install(vm: Vm, script: str, settings: str, pub: str) -> None:
             i = tarfile.TarInfo(name)
             i.size, i.mode = len(text.encode()), mode
             t.addfile(i, io.BytesIO(text.encode()))
-    put = f"test ! -e {HOME} || {{ echo 'another build of IT Factory is on this VM' >&2; exit 1; }}; umask 077; mkdir -p {HOME}; tar -x --no-same-owner -C {HOME} -f - && {HOME}/ctl.sh first {shlex.quote(vm.user)}"
+    put = (
+        f"test ! -e {HOME} || {{ echo 'another build of IT Factory is on this VM' >&2; exit 1; }}; "
+        f"umask 077; mkdir -p {HOME}; tar -x --no-same-owner -C {HOME} -f - && {HOME}/ctl.sh first {shlex.quote(vm.user)}"
+    )
     code, out, err = vm.root(f"bash -c {shlex.quote(put)}", pile.getvalue(), timeout=60)
     if code or "ready" not in out:
         raise Refused(f"The files of the build could not be put on the VM: {(err.strip() or out.strip())[-240:]}")
@@ -494,11 +563,17 @@ def _run(bid: str, w: tasks.Work) -> None:
                 b.log = (b.log + more)[-LOG_MAX:]
                 mm.update(done=st["done"], cur=cur if out == "run.out" else "", tail=st["tail"] if st.get("log") == cur else [], size=mm.get("size", 0) + len(more.encode()))
                 mm.setdefault("since", {}).setdefault(cur, time.time())
+
             change(bid, put)
             w.step(names.get(cur, "The final tests"), len(st["done"]) + 1, len(order) + 2)
             if st.get("code", "") != "" and st.get("unit") != "active":
                 rest = _status(ask(f"status {size + len(more.encode())}"))[1]
-                change(bid, lambda b, mm: (setattr(b, "log", (b.log + rest)[-LOG_MAX:]), mm.update(size=mm.get("size", 0) + len(rest.encode()))))
+
+                def last(b, mm, rest=rest):
+                    b.log = (b.log + rest)[-LOG_MAX:]
+                    mm["size"] = mm.get("size", 0) + len(rest.encode())
+
+                change(bid, last)
                 return int(st["code"])
             if st.get("unit") != "active" and st.get("code", "") == "":
                 time.sleep(2)
@@ -572,15 +647,39 @@ def _pieces(p, w):
 
 def _end(bid: str, out: str) -> None:
     """The runbook is made, the build is good."""
+
     def put(b, m):
         when = b.at.strftime("%-d %B %Y")
-        b.runbook = buildsets.runbook(b.kit, b.system, b.script, out, m["after"], m["done"], {"day": when, "host": b.vm, "system": m.get("os") or buildsets.SYSTEMS[b.system]["label"], "by": m.get("byName") or b.by,
-                                                                                               "cpu": m.get("cpu") or "?", "for": m["for"], "haproxy": m.get("haproxy")})
+        b.runbook = buildsets.runbook(
+            b.kit,
+            b.system,
+            b.script,
+            out,
+            m["after"],
+            m["done"],
+            {
+                "day": when,
+                "host": b.vm,
+                "system": m.get("os") or buildsets.SYSTEMS[b.system]["label"],
+                "by": m.get("byName") or b.by,
+                "cpu": m.get("cpu") or "?",
+                "for": m["for"],
+                "haproxy": m.get("haproxy"),
+            },
+        )
         b.state, b.done = "good", now()
         m.update(phase="done", why="")
+
     x = change(bid, put)
     with db.session() as s:
-        record(s, x.by, "", "Build good", f"{x.kit} on {x.vm}", f"{buildsets.SYSTEMS[x.system]['label']}, in {buildsets.time_of(sum(x.meta['done'].values()))}; its runbook and its script are kept with it")
+        record(
+            s,
+            x.by,
+            "",
+            "Build good",
+            f"{x.kit} on {x.vm}",
+            f"{buildsets.SYSTEMS[x.system]['label']}, in {buildsets.time_of(sum(x.meta['done'].values()))}; its runbook and its script are kept with it",
+        )
         s.commit()
 
 
@@ -593,8 +692,21 @@ def _take_pack(bid: str, ask, w) -> None:
             d = library.disk()
             if not d["ok"] or int(size) > d["free"] - 2 * 1024**3:
                 raise Refused(d["why"] or "not enough room in the library")
-            f = LibraryFile(id=new_id(), product="postgresql", version="18.6", kind="Source pack", platform=buildsets.SYSTEMS[b.system]["label"], name=f"sources-{b.kit}-{b.system}-{b.at:%Y%m%d}.tar.gz", size=int(size),
-                            sha=sha, state="part", server=tasks.me(), way="build", by=b.by, meta={"sum": "computed on the VM of the build; each source in it was compared there"})
+            f = LibraryFile(
+                id=new_id(),
+                product="postgresql",
+                version="18.6",
+                kind="Source pack",
+                platform=buildsets.SYSTEMS[b.system]["label"],
+                name=f"sources-{b.kit}-{b.system}-{b.at:%Y%m%d}.tar.gz",
+                size=int(size),
+                sha=sha,
+                state="part",
+                server=tasks.me(),
+                way="build",
+                by=b.by,
+                meta={"sum": "computed on the VM of the build; each source in it was compared there"},
+            )
             s.add(f)
             s.flush()
             fid, p = f.id, library.path(f)
@@ -611,7 +723,8 @@ def _take_pack(bid: str, ask, w) -> None:
             s.commit()
         change(bid, lambda b, m: m.update(files=[*m.get("files", []), sha], packed=fid))
     except Exception as e:
-        change(bid, lambda b, m: m.update(packWhy=(str(e) if isinstance(e, Refused) else type(e).__name__)[:200]))
+        said = (str(e) if isinstance(e, Refused) else type(e).__name__)[:200]
+        change(bid, lambda b, m: m.update(packWhy=said))
 
 
 def _download(bid: str, p, w) -> None:
@@ -630,6 +743,7 @@ def _download(bid: str, p, w) -> None:
 
 
 # ---------- the buttons of a build
+
 
 def stop(c: Ctx, x: LibraryBuild) -> None:
     """Stop after this look: the unit of the VM is stopped, the VM is left as it is."""

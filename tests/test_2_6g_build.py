@@ -142,9 +142,9 @@ def test_each_set_has_its_script_on_each_system(kit, system, tmp_path):
     assert ("do_patroni" in text) == (kit == "pg18-ha") and ("do_server" in text) == (kit == "pg18")
     p = tmp_path / buildsets.file(kit, system)
     p.write_text(text)
-    assert subprocess.run(["bash", "-n", str(p)], capture_output=True).returncode == 0
-    if shutil.which("shellcheck"):
-        r = subprocess.run(["shellcheck", "-S", "warning", str(p), str(buildsets.HERE / "ctl.sh")], capture_output=True, text=True)
+    assert subprocess.run([shutil.which("bash"), "-n", str(p)], capture_output=True).returncode == 0
+    if check := shutil.which("shellcheck"):
+        r = subprocess.run([check, "-S", "warning", str(p), str(buildsets.HERE / "ctl.sh")], capture_output=True, text=True)
         assert r.returncode == 0, r.stdout
     names = [s["k"] for s in buildsets.steps(text)]
     line = re.search(r"^steps\(\)\{.*?\n?.*$", text, re.M).group(0)

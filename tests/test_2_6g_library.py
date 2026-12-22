@@ -294,6 +294,9 @@ def test_the_red_button_closes_the_links_too(admin, anyone, monkeypatch):
     from itfactory import red
     monkeypatch.setattr(red, "closed_menu", lambda s: "library")
     assert anyone.get(path).status_code == 404
+    monkeypatch.undo()
+    monkeypatch.setattr(red, "closed_all", lambda s: True)
+    assert anyone.get(path).status_code == 404
 
 
 def test_files_of_the_folder_follow_their_rows(admin):

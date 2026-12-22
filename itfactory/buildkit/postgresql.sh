@@ -29,6 +29,7 @@ LAYOUT="${LAYOUT:-auto}"; JOBS="${JOBS:-$(nproc)}"; PROXY="${PROXY:-}"
 SOFTWARE_DISK="${SOFTWARE_DISK:-}"; DATA_DISKS="${DATA_DISKS:-}"; LOG_DISKS="${LOG_DISKS:-}"; CONFIRM="${CONFIRM:-}"; SOURCES_URL="${SOURCES_URL:-}"; FOR="${FOR:-image}"; PACK="${PACK:-}"
 [ -z "$PROXY" ] || export http_proxy="$PROXY" https_proxy="$PROXY"
 export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem; do [ ! -f $f ] || export PIP_CERT=$f; done   # pip trusts what the system trusts
 
 SRC=/opt/src                    # the sources, removed at the end
 PG=/opt/pgsql/18                # PostgreSQL and its extensions, on the software disk
@@ -208,7 +209,7 @@ sources_ha(){
     echo "$(grep -oE '^[0-9a-f]{64}' haproxy.sum)  haproxy-$HAPROXY.tar.gz" | sha256sum --quiet -c - && ok "haproxy $HAPROXY, SHA-256"
     rm -rf haproxy && mkdir haproxy && tar -xzf haproxy-$HAPROXY.tar.gz -C haproxy --strip-components=1
   else
-    rm -rf haproxy; git -c advice.detachedHead=false clone -q --depth 1 -b "v$HAPROXY" https://github.com/haproxy/haproxy haproxy; warn "haproxy $HAPROXY from GitHub"
+    [ -f haproxy/Makefile ] || git -c advice.detachedHead=false clone -q --depth 1 -b "v$HAPROXY" https://github.com/haproxy/haproxy haproxy; warn "haproxy $HAPROXY from GitHub"
   fi
   grep . <<< "$PATRONI_PACKAGES" > patroni.txt; grep -E '^(setuptools|wheel|packaging)==' patroni.txt > tools.txt
   [ "$(ls python | wc -l)" -lt "$(wc -l < patroni.txt)" ] || { ( cd python; while read -r _ h; do echo "${h#--hash=sha256:}"; done < ../patroni.txt | sort > ../want; sha256sum ./* | cut -d' ' -f1 | sort > ../have; ); cmp -s want have && { ok "patroni $PATRONI and its packages: $(ls python | wc -l) files, SHA-256"; return 0; }; }

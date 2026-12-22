@@ -36,7 +36,13 @@ ORACLE, MICROSOFT = "Lab use, under your Oracle agreement.", "Lab use, under you
 
 # label, group, what it is, kinds (the first is proposed), note said before a download, open: every person with the menu sees it from the start
 PRODUCTS: dict[str, dict] = {
-    "oracle": {"label": "Oracle Database", "group": "vendor", "about": "Installers, release updates, OPatch, OJVM", "kinds": ["Release update", "Installer", "OPatch", "OJVM", "One-off patch"], "note": ORACLE},
+    "oracle": {
+        "label": "Oracle Database",
+        "group": "vendor",
+        "about": "Installers, release updates, OPatch, OJVM",
+        "kinds": ["Release update", "Installer", "OPatch", "OJVM", "One-off patch"],
+        "note": ORACLE,
+    },
     "sqlserver": {"label": "SQL Server", "group": "vendor", "about": "ISOs and cumulative updates", "kinds": ["ISO", "Cumulative update"], "note": MICROSOFT},
     "windows": {"label": "Windows Server", "group": "vendor", "about": "ISOs", "kinds": ["ISO", "Disk image"], "note": MICROSOFT},
     "virtio": {"label": "Nutanix VirtIO", "group": "vendor", "about": "The drivers of Windows on AHV", "kinds": ["ISO", "Installer"], "note": ""},
@@ -95,6 +101,7 @@ def boss(c: Ctx) -> None:
 
 # ---------- the folder
 
+
 def folder() -> pathlib.Path:
     """The folder of the files."""
     return pathlib.Path(config.LIBRARY_DIR)
@@ -111,9 +118,21 @@ def disk() -> dict:
     """The room of the disk of the library, and what is wrong with the folder, if anything."""
     f = folder()
     if not f.is_dir():
-        return {"ok": False, "why": f"The folder {f} is not there: docker-compose.yml of this version gives it (Kubernetes: library.size in the values of Helm).", "total": 0, "free": 0, "used": 0}
+        return {
+            "ok": False,
+            "why": f"The folder {f} is not there: docker-compose.yml of this version gives it (Kubernetes: library.size in the values of Helm).",
+            "total": 0,
+            "free": 0,
+            "used": 0,
+        }
     if not os.access(f, os.W_OK):
-        return {"ok": False, "why": f"IT Factory cannot write in {f}: on the server, sudo chown 10001:10001 on the folder of LIBRARY_DIR (Kubernetes: library.size in the values of Helm).", "total": 0, "free": 0, "used": 0}
+        return {
+            "ok": False,
+            "why": f"IT Factory cannot write in {f}: on the server, sudo chown 10001:10001 on the folder of LIBRARY_DIR (Kubernetes: library.size in the values of Helm).",
+            "total": 0,
+            "free": 0,
+            "used": 0,
+        }
     d = shutil.disk_usage(f)
     return {"ok": True, "why": "", "total": d.total, "free": d.free, "used": d.used}
 
@@ -130,18 +149,29 @@ def there(x: LibraryFile) -> str:
 
 RULES: list[tuple[str, str, str]] = [  # pattern on the name, product, kind
     (r"^p(?P<patch>\d{7,9})_(?P<ver>\d+)_(?P<plat>[A-Za-z0-9-]+)\.zip$", "oracle", "Release update"),
-    (r"^LINUX\.X64_(?P<ver>\d{2})\d*_db_home\.zip$", "oracle", "Installer"), (r"^LINUX\.X64_(?P<ver>\d{2})\d*_grid_home\.zip$", "oracle", "Installer"),
-    (r"^SQLServer(?P<ver>20\d\d)-KB(?P<patch>\d+)-x64\.exe$", "sqlserver", "Cumulative update"), (r"^(?:enu_)?sql_?server_(?P<ver>20\d\d).*\.iso$", "sqlserver", "ISO"),
+    (r"^LINUX\.X64_(?P<ver>\d{2})\d*_db_home\.zip$", "oracle", "Installer"),
+    (r"^LINUX\.X64_(?P<ver>\d{2})\d*_grid_home\.zip$", "oracle", "Installer"),
+    (r"^SQLServer(?P<ver>20\d\d)-KB(?P<patch>\d+)-x64\.exe$", "sqlserver", "Cumulative update"),
+    (r"^(?:enu_)?sql_?server_(?P<ver>20\d\d).*\.iso$", "sqlserver", "ISO"),
     (r"^SQLServer(?P<ver>20\d\d).*\.iso$", "sqlserver", "ISO"),
-    (r"^Nutanix-VirtIO-(?P<ver>[\d.]+\d)(?:-[a-z0-9]+)*\.(?:iso|msi)$", "virtio", "ISO"), (r"windows_server_(?P<ver>20\d\d).*\.iso$", "windows", "ISO"),
-    (r"^postgresql-(?P<ver>[\d.]+\d)\.tar\.\w+$", "postgresql", "Source"), (r"^mysql-(?:boost-)?(?P<ver>[\d.]+\d)\.tar\.\w+$", "mysql", "Source"),
-    (r"^mariadb-(?P<ver>[\d.]+\d)\.tar\.\w+$", "mariadb", "Source"), (r"^mongodb-database-tools-.*-(?P<ver>[\d.]+\d)\.\w+$", "mongodb", "Tools"),
-    (r"^mongo(?:db-src)?-r?(?P<ver>[\d.]+\d)\.tar\.\w+$", "mongodb", "Source"), (r"^pgvector-v?(?P<ver>[\d.]+\d)\.tar\.\w+$", "pgvector", "Source"),
-    (r"^(?:postgis|geos|proj|gdal)-v?(?P<ver>[\d.]+\d)\.tar\.\w+$", "postgis", "Source"), (r"^etcd-v(?P<ver>[\d.]+\d)-linux-amd64\.tar\.gz$", "etcd", "Release file"),
-    (r"^haproxy-(?P<ver>[\d.]+\d)\.tar\.gz$", "haproxy", "Source"), (r"^keepalived-(?P<ver>[\d.]+\d)\.tar\.gz$", "keepalived", "Source"),
-    (r"^pgbackrest-(?:release-)?(?P<ver>[\d.]+\d)\.tar\.gz$", "pgbackrest", "Source"), (r"^patroni-(?P<ver>[\d.]+\d)[-.].*$", "patroni", "Python package"),
-    (r"^Rocky-(?P<ver>[\d.]+\d)-x86_64.*\.iso$", "rocky", "ISO"), (r"^Rocky-(?P<ver>\d+)-GenericCloud.*\.qcow2$", "rocky", "Disk image"),
-    (r"^OracleLinux-R(?P<ver>\d+-U\d+)-.*\.iso$", "oraclelinux", "ISO"), (r"^ubuntu-(?P<ver>\d\d\.\d\d[\d.]*)-.*\.iso$", "ubuntu", "ISO"),
+    (r"^Nutanix-VirtIO-(?P<ver>[\d.]+\d)(?:-[a-z0-9]+)*\.(?:iso|msi)$", "virtio", "ISO"),
+    (r"windows_server_(?P<ver>20\d\d).*\.iso$", "windows", "ISO"),
+    (r"^postgresql-(?P<ver>[\d.]+\d)\.tar\.\w+$", "postgresql", "Source"),
+    (r"^mysql-(?:boost-)?(?P<ver>[\d.]+\d)\.tar\.\w+$", "mysql", "Source"),
+    (r"^mariadb-(?P<ver>[\d.]+\d)\.tar\.\w+$", "mariadb", "Source"),
+    (r"^mongodb-database-tools-.*-(?P<ver>[\d.]+\d)\.\w+$", "mongodb", "Tools"),
+    (r"^mongo(?:db-src)?-r?(?P<ver>[\d.]+\d)\.tar\.\w+$", "mongodb", "Source"),
+    (r"^pgvector-v?(?P<ver>[\d.]+\d)\.tar\.\w+$", "pgvector", "Source"),
+    (r"^(?:postgis|geos|proj|gdal)-v?(?P<ver>[\d.]+\d)\.tar\.\w+$", "postgis", "Source"),
+    (r"^etcd-v(?P<ver>[\d.]+\d)-linux-amd64\.tar\.gz$", "etcd", "Release file"),
+    (r"^haproxy-(?P<ver>[\d.]+\d)\.tar\.gz$", "haproxy", "Source"),
+    (r"^keepalived-(?P<ver>[\d.]+\d)\.tar\.gz$", "keepalived", "Source"),
+    (r"^pgbackrest-(?:release-)?(?P<ver>[\d.]+\d)\.tar\.gz$", "pgbackrest", "Source"),
+    (r"^patroni-(?P<ver>[\d.]+\d)[-.].*$", "patroni", "Python package"),
+    (r"^Rocky-(?P<ver>[\d.]+\d)-x86_64.*\.iso$", "rocky", "ISO"),
+    (r"^Rocky-(?P<ver>\d+)-GenericCloud.*\.qcow2$", "rocky", "Disk image"),
+    (r"^OracleLinux-R(?P<ver>\d+-U\d+)-.*\.iso$", "oraclelinux", "ISO"),
+    (r"^ubuntu-(?P<ver>\d\d\.\d\d[\d.]*)-.*\.iso$", "ubuntu", "ISO"),
     (r"^ubuntu-(?P<ver>\d\d\.\d\d)-.*cloudimg.*\.(?:img|qcow2)$", "ubuntu", "Disk image"),
 ]
 
@@ -158,11 +188,17 @@ def guess(name: str) -> dict:
             if product == "oraclelinux":
                 v = v.replace("-U", ".")
             return {"product": product, "version": v, "kind": kind, "platform": (g.get("plat") or "").replace("-", " ").replace("x86 64", "x86-64"), "patch": g.get("patch") or ""}
-    return {"product": "golden" if name.lower().endswith(".qcow2") else "other", "version": "", "kind": "Disk image" if name.lower().endswith((".qcow2", ".img")) else "ISO" if name.lower().endswith(".iso") else "File",
-            "platform": "", "patch": ""}
+    return {
+        "product": "golden" if name.lower().endswith(".qcow2") else "other",
+        "version": "",
+        "kind": "Disk image" if name.lower().endswith((".qcow2", ".img")) else "ISO" if name.lower().endswith(".iso") else "File",
+        "platform": "",
+        "patch": "",
+    }
 
 
 # ---------- a file comes in
+
 
 def begin(c: Ctx, f: dict) -> LibraryFile:
     """A new upload, or the same one that was cut: same person, name, size and SHA-256."""
@@ -186,8 +222,11 @@ def begin(c: Ctx, f: dict) -> LibraryFile:
     same = c.s.scalars(select(LibraryFile).where(LibraryFile.sha == sha, LibraryFile.state.in_(("kept", "retired")))).first()
     if same is not None:
         raise Stop(409, f"This file is in the library already: {same.name}, {PRODUCTS.get(same.product, {}).get('label', same.product)} {same.version}.", file=same.id)
-    old = c.s.scalars(select(LibraryFile).where(LibraryFile.sha == sha, LibraryFile.name == name, LibraryFile.size == size, LibraryFile.state == "part",
-                                                LibraryFile.server == tasks.me(), LibraryFile.way == "upload")).first()
+    old = c.s.scalars(
+        select(LibraryFile).where(
+            LibraryFile.sha == sha, LibraryFile.name == name, LibraryFile.size == size, LibraryFile.state == "part", LibraryFile.server == tasks.me(), LibraryFile.way == "upload"
+        )
+    ).first()
     if old is not None and path(old).is_file():
         return old
     d = disk()
@@ -196,9 +235,21 @@ def begin(c: Ctx, f: dict) -> LibraryFile:
     coming = sum(x.size for x in c.s.scalars(select(LibraryFile).where(LibraryFile.state == "part", LibraryFile.server == tasks.me())))
     if size + coming > d["free"] - 2 * 1024**3:
         raise Stop(507, f"Not enough room: this file needs {size / 1e9:.1f} GB, and the disk has {d['free'] / 1e9:.1f} GB free ({coming / 1e9:.1f} GB of it for other uploads).")
-    x = LibraryFile(id=new_id(), product=p, version=str(f["version"]).strip(), kind=str(f.get("kind") or PRODUCTS[p]["kinds"][0]).strip(), platform=str(f.get("platform") or "").strip(), name=name,
-                    size=size, sha=sha, state="part", server=tasks.me(), way="upload", by=c.me,
-                    meta={"have": [], "sum": str(f.get("sum") or "typed by hand")[:200], "release": str(f.get("release") or "").strip(), "patch": str(f.get("patch") or "").strip()})
+    x = LibraryFile(
+        id=new_id(),
+        product=p,
+        version=str(f["version"]).strip(),
+        kind=str(f.get("kind") or PRODUCTS[p]["kinds"][0]).strip(),
+        platform=str(f.get("platform") or "").strip(),
+        name=name,
+        size=size,
+        sha=sha,
+        state="part",
+        server=tasks.me(),
+        way="upload",
+        by=c.me,
+        meta={"have": [], "sum": str(f.get("sum") or "typed by hand")[:200], "release": str(f.get("release") or "").strip(), "patch": str(f.get("patch") or "").strip()},
+    )
     c.s.add(x)
     c.s.flush()
     path(x).touch(mode=0o600)
@@ -282,7 +333,10 @@ def compare(tid: str, fid: str) -> None:
                 s.add(_refused(x, got))
                 record(s, x.by, "", "Library file refused", x.name, f"{label} {x.version}: its SHA-256 is {got[:16]}…, not {want[:16]}…. Nothing was kept")
             s.commit()
-        w.end("done" if got == want else "failed", "The SHA-256 is the one given." if got == want else "The SHA-256 is not the one given: nothing was kept. Download the file again from its vendor.")
+        w.end(
+            "done" if got == want else "failed",
+            "The SHA-256 is the one given." if got == want else "The SHA-256 is not the one given: nothing was kept. Download the file again from its vendor.",
+        )
     except Exception as e:
         with db.session() as s:
             s.execute(update(LibraryFile).where(LibraryFile.id == fid, LibraryFile.state == "checking").values(state="part"))
@@ -292,8 +346,22 @@ def compare(tid: str, fid: str) -> None:
 
 def _refused(x: LibraryFile, got: str) -> LibraryFile:
     """A refused file stays in the list for a week, without its bytes, so that who uploaded it sees why."""
-    return LibraryFile(id=new_id(), product=x.product, version=x.version, kind=x.kind, platform=x.platform, name=x.name, size=x.size, sha=x.sha, state="refused", server=x.server,
-                       way=x.way, url=x.url, by=x.by, meta={"got": got})
+    return LibraryFile(
+        id=new_id(),
+        product=x.product,
+        version=x.version,
+        kind=x.kind,
+        platform=x.platform,
+        name=x.name,
+        size=x.size,
+        sha=x.sha,
+        state="refused",
+        server=x.server,
+        way=x.way,
+        url=x.url,
+        by=x.by,
+        meta={"got": got},
+    )
 
 
 def keep(s, x: LibraryFile) -> None:
@@ -306,14 +374,23 @@ def keep(s, x: LibraryFile) -> None:
     x.meta = {k: v for k, v in x.meta.items() if k != "have"}
     if x.kind in ("Release update", "Cumulative update"):
         most = int(rules(s)["keep"])
-        same = [y for y in s.scalars(select(LibraryFile).where(LibraryFile.product == x.product, LibraryFile.version == x.version, LibraryFile.kind == x.kind, LibraryFile.platform == x.platform,
-                                                              LibraryFile.state == "kept").order_by(LibraryFile.at.desc()))]
+        same = [
+            y
+            for y in s.scalars(
+                select(LibraryFile)
+                .where(
+                    LibraryFile.product == x.product, LibraryFile.version == x.version, LibraryFile.kind == x.kind, LibraryFile.platform == x.platform, LibraryFile.state == "kept"
+                )
+                .order_by(LibraryFile.at.desc())
+            )
+        ]
         for y in same[most:]:
             y.state, y.changed = "retired", now()
             record(s, x.by, "", "Library file retired", y.name, f"The last {most} updates of {PRODUCTS[y.product]['label']} {y.version} are kept")
 
 
 # ---------- a file goes out
+
 
 def link(c: Ctx, x: LibraryFile, hours: int | None = None, build: str = "") -> tuple[str, dt.datetime]:
     """A link to this file: (its token, until when). Only the SHA-256 of the token is kept."""
@@ -333,8 +410,9 @@ def opened(s, token: str, ip: str) -> LibraryFile | None:
     if not re.fullmatch(r"[A-Za-z0-9_-]{40,60}", token):
         return None
     from . import red
+
     k = s.scalars(select(LibraryLink).where(LibraryLink.hash == hashlib.sha256(token.encode()).hexdigest())).first()
-    if k is None or k.until < now() or red.closed_menu(s) == "library":
+    if k is None or k.until < now() or red.closed_all(s) or red.closed_menu(s) == "library":
         return None
     x = s.get(LibraryFile, k.file)
     if x is None or x.state not in ("kept", "retired") or there(x):
@@ -348,9 +426,11 @@ def opened(s, token: str, ip: str) -> LibraryFile | None:
 
 # ---------- retire, delete, every hour
 
+
 def used_by(s, x: LibraryFile) -> list[str]:
     """What uses this file: the builds made with it."""
     from .tables import LibraryBuild
+
     return [f"{b.kit} on {b.system}, {b.at:%d %b %Y}" for b in s.scalars(select(LibraryBuild).where(LibraryBuild.meta.op("?")("files"))) if x.sha in (b.meta.get("files") or [])]
 
 
@@ -381,6 +461,7 @@ _told: dict[str, float] = {}
 def tick() -> None:
     """Each minute, of which one an hour works: what was left is removed, and a disk that fills up is said once a day (Activity and syslog)."""
     import time
+
     t = time.monotonic()
     if t - _told.get("tidy", -9e9) < 3600:
         return

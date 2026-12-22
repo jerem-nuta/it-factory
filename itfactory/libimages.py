@@ -27,7 +27,11 @@ STREAM = None  # tests: gives the bytes of an image of a pretended Prism Central
 
 def prisms(s) -> list[dict]:
     """The Prism Centrals that have an address for their readings."""
-    return [{"id": e.id, "name": e.name} for e in s.scalars(select(Element).where(Element.kind == "Prism Central").order_by(Element.name)) if ((e.meta or {}).get("prism") or {}).get("url")]
+    return [
+        {"id": e.id, "name": e.name}
+        for e in s.scalars(select(Element).where(Element.kind == "Prism Central").order_by(Element.name))
+        if ((e.meta or {}).get("prism") or {}).get("url")
+    ]
 
 
 def where(s, pc_id: str) -> dict:
@@ -37,16 +41,27 @@ def where(s, pc_id: str) -> dict:
             st, ans, _ = get("GET", "/api/clustermgmt/v4.0/config/clusters?$page=0&$limit=100")
             if st != 200:
                 raise Refused(prismwrite.why(st, ans, "read its clusters"))
-            clusters = [{"id": str(x.get("extId")), "name": str(x.get("name"))} for x in ans.get("data") or []
-                        if "PRISM_CENTRAL" not in str((x.get("config") or {}).get("clusterFunction") or "")]
+            clusters = [
+                {"id": str(x.get("extId")), "name": str(x.get("name"))}
+                for x in ans.get("data") or []
+                if "PRISM_CENTRAL" not in str((x.get("config") or {}).get("clusterFunction") or "")
+            ]
             images, page = [], 0
             while page < 20:
                 st, ans, _ = get("GET", f"{IMAGES}?$page={page}&$limit=100")
                 if st != 200:
                     raise Refused(prismwrite.why(st, ans, "read its images"))
                 rows = ans.get("data") or []
-                images += [{"id": str(x.get("extId")), "name": str(x.get("name") or ""), "iso": x.get("type") == "ISO_IMAGE", "size": int(x.get("sizeBytes") or 0),
-                            "sha": str((x.get("checksum") or {}).get("hexDigest") or "") if len(str((x.get("checksum") or {}).get("hexDigest") or "")) == 64 else ""} for x in rows]
+                images += [
+                    {
+                        "id": str(x.get("extId")),
+                        "name": str(x.get("name") or ""),
+                        "iso": x.get("type") == "ISO_IMAGE",
+                        "size": int(x.get("sizeBytes") or 0),
+                        "sha": str((x.get("checksum") or {}).get("hexDigest") or "") if len(str((x.get("checksum") or {}).get("hexDigest") or "")) == 64 else "",
+                    }
+                    for x in rows
+                ]
                 page += 1
                 if len(rows) < 100:
                     break
@@ -82,8 +97,14 @@ def add(c: Ctx, x: LibraryFile, f: dict) -> str:
     if any(k not in known for k in clusters):
         raise Stop(400, "A cluster is not on this Prism Central.")
     token, until = library.link(c, x, 6)
-    doc = {"name": name, "description": str(f.get("description") or "")[:1000], "type": "ISO_IMAGE" if x.name.lower().endswith(".iso") else "DISK_IMAGE",
-           "checksum": {"$objectType": "vmm.v4.content.ImageSha256Checksum", "hexDigest": x.sha}, "source": {"$objectType": "vmm.v4.content.UrlSource", "url": f"{base()}/library/f/{token}"}, "clusterLocationExtIds": clusters}
+    doc = {
+        "name": name,
+        "description": str(f.get("description") or "")[:1000],
+        "type": "ISO_IMAGE" if x.name.lower().endswith(".iso") else "DISK_IMAGE",
+        "checksum": {"$objectType": "vmm.v4.content.ImageSha256Checksum", "hexDigest": x.sha},
+        "source": {"$objectType": "vmm.v4.content.UrlSource", "url": f"{base()}/library/f/{token}"},
+        "clusterLocationExtIds": clusters,
+    }
     c.audit("Image sent to Prism Central", name, f"{x.name} to {pc.name}, on {', '.join(known[k] for k in clusters)}, from a link that ends {until:%d %b %H:%M} UTC")
     tid = tasks.begin(c.s, "library", x.id, f"{name} to {pc.name}", by=c.me, by_name=c.name, total=100)
     c.s.commit()
@@ -100,13 +121,26 @@ def _add(tid: str, fid: str, pc_id: str, pc: str, doc: dict, who: str) -> None:
     try:
         with db.session() as s, itops.writer(s, pc_id) as get:
             st, ans = prismdr._send(get, "POST", IMAGES, doc, {})
-            r = prismwrite.follow(get, ans, wait=6 * 3600, tell=lambda pct: w.count(pct, 100)) if 200 <= st < 300 else {"state": "failed", "detail": prismwrite.why(st, ans, "add this image")}
+            r = (
+                prismwrite.follow(get, ans, wait=6 * 3600, tell=lambda pct: w.count(pct, 100))
+                if 200 <= st < 300
+                else {"state": "failed", "detail": prismwrite.why(st, ans, "add this image")}
+            )
         good = r["state"] != "failed"
-        said = f"{doc['name']} is on {pc}." if good else r["detail"] + " If it speaks of a certificate or a download: this Prism Central must trust the CA of IT Factory, and reach " + base() + "."
+        said = (
+            f"{doc['name']} is on {pc}."
+            if good
+            else r["detail"] + " If it speaks of a certificate or a download: this Prism Central must trust the CA of IT Factory, and reach " + base() + "."
+        )
         with db.session() as s:
             if good:
                 x = s.get(LibraryFile, fid)
-                x.meta = x.meta | {"on": [*[o for o in x.meta.get("on", []) if (o["pc"], o["name"]) != (pc, doc["name"])], {"pc": pc, "name": doc["name"], "at": dt.datetime.now(dt.UTC).isoformat()[:16]}]}
+                x.meta = x.meta | {
+                    "on": [
+                        *[o for o in x.meta.get("on", []) if (o["pc"], o["name"]) != (pc, doc["name"])],
+                        {"pc": pc, "name": doc["name"], "at": dt.datetime.now(dt.UTC).isoformat()[:16]},
+                    ]
+                }
             record(s, who, "", "Image on Prism Central" if good else "Image refused by Prism Central", doc["name"], said[:600])
             s.commit()
         w.end("done" if good else "failed", said[:500])
@@ -133,8 +167,22 @@ def copy(c: Ctx, f: dict) -> str:
         raise Stop(409, "This image is in the library already: same SHA-256.")
     ext = ".iso" if i["iso"] else ".qcow2"
     name = "".join(ch if ch.isalnum() or ch in "._+~()-" else "-" for ch in i["name"]).lstrip("._+~()-")[:180] or "image"
-    x = LibraryFile(id=new_id(), product=p, version=v, kind="ISO" if i["iso"] else "Disk image", platform="", name=name if name.lower().endswith(library.IMAGES) else name + ext, size=i["size"], sha=i["sha"], state="part",
-                    server=tasks.me(), way="prism", url="", by=c.me, meta={"from": pc.name, "sum": f"kept by {pc.name}" if i["sha"] else f"as first seen on {pc.name}: it kept none"} | ({} if i["sha"] else {"first": True}))
+    x = LibraryFile(
+        id=new_id(),
+        product=p,
+        version=v,
+        kind="ISO" if i["iso"] else "Disk image",
+        platform="",
+        name=name if name.lower().endswith(library.IMAGES) else name + ext,
+        size=i["size"],
+        sha=i["sha"],
+        state="part",
+        server=tasks.me(),
+        way="prism",
+        url="",
+        by=c.me,
+        meta={"from": pc.name, "sum": f"kept by {pc.name}" if i["sha"] else f"as first seen on {pc.name}: it kept none"} | ({} if i["sha"] else {"first": True}),
+    )
     c.s.add(x)
     c.s.flush()
     c.audit("Image copied from Prism Central", i["name"], f"From {pc.name} to the library, {i['size'] / 1e9:.1f} GB")
