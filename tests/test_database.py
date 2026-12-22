@@ -66,15 +66,19 @@ def as_made_by(data: bytes, **change) -> bytes:
     return crypto.lock(gzip.compress(json.dumps(file).encode()), "a long password")
 
 
+def without(table: dict, column: str) -> dict:
+    """The rows of a table without one column."""
+    at = table["columns"].index(column)
+    cut = lambda row: row[:at] + row[at + 1:]  # noqa: E731
+    return {"columns": cut(table["columns"]), "rows": [cut(r) for r in table["rows"]]}
+
+
 NEWER = ("prism_change", "cleanup_ask", "library_file", "library_link", "library_build")
 
 
 def before_it_operations(content: dict) -> dict:
-    """What 2.4f wrote (tables 0026): no changes in Prism Central, no Clean up asks (2.5g), no library (2.6g), and people without their role."""
-    people = content["person"]
-    at = people["columns"].index("role")
-    cut = lambda row: row[:at] + row[at + 1:]  # noqa: E731
-    return {k: v for k, v in content.items() if k not in NEWER} | {"person": {"columns": cut(people["columns"]), "rows": [cut(r) for r in people["rows"]]}}
+    """What 2.4f wrote (tables 0026): no changes in Prism Central, no Clean up asks (2.5g), no library (2.6g), accounts without what they open (2.6h), and people without their role."""
+    return {k: v for k, v in content.items() if k not in NEWER} | {"person": without(content["person"], "role"), "account": without(content["account"], "use")}
 
 
 def test_a_backup_of_an_older_version_is_brought_up_to_this_one(maint, user):

@@ -52,7 +52,7 @@ def credentials(s, cfg: dict) -> tuple[str, str]:
     if a is None or row is None:
         raise Refused("The account chosen to read vCenter, or its password for this environment, is not in the vault any more.")
     if a.approval:
-        raise Refused(f"{a.name} needs an approval to open: choose a read-only account that does not.")
+        raise Refused(f"{a.label} needs an approval to open: choose a read-only account that does not.")
     return a.name, crypto.box().unseal(row.secret, f"account password:{a.id}:{cfg['env']}")
 
 

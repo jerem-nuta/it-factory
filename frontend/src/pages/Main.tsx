@@ -87,11 +87,13 @@ export class Main extends Base<MainState> {
         const cats = uniq(a.cats.concat(mine.flatMap((x) => x.cats))),
           hit = hosts.find((x) => x.f.toLowerCase().includes(q) || x.ip.includes(q));
         const ok =
-          (hosts.length || s.env === all) && s.fc.every((c) => cats.includes(c)) && (!q || (a.name + ' ' + a.desc).toLowerCase().includes(q) || hit || cats.some((c) => c.toLowerCase().includes(q)));
+          (hosts.length || s.env === all) &&
+          s.fc.every((c) => cats.includes(c)) &&
+          (!q || (a.name + ' ' + a.use + ' ' + a.desc).toLowerCase().includes(q) || hit || cats.some((c) => c.toLowerCase().includes(q)));
         return { a, mine, hosts, hit, cats, ok };
       })
       .filter((x) => x.ok);
-    const cur = found.find((x) => x.a.name === S.sel) || found[0];
+    const cur = found.find((x) => x.a.id === S.sel) || found[0];
     const add = (o: { server: string }, t: string) => act('POST', `/api/accounts/${cur.a.id}/add`, o, t),
       addCat = (c: any) => add({ category: c } as any, 'Category added'),
       // 2.6d (Jerem, 21 December 2026, 07:41): "add a save button to leave it because you can't or need to change"
@@ -100,9 +102,10 @@ export class Main extends Base<MainState> {
     const rows = found.map(({ a, mine, hosts, hit, cats }) => {
       const x = (q && hit) || hosts[0],
         more = hosts.length - 1,
-        on = !!cur && cur.a.name === a.name;
+        on = !!cur && cur.a.id === a.id;
       return {
         name: a.name,
+        use: a.use,
         restricted: !!a.restricted,
         host: x ? x.f : 'No server yet',
         sub: x ? x.ip + (more ? ', plus ' + more + ' more' : '') : '',
@@ -111,7 +114,7 @@ export class Main extends Base<MainState> {
         on,
         bg: on ? '#e3e9ff' : '#ffffff',
         pick: () => {
-          S.sel = a.name;
+          S.sel = a.id;
           go_({ pe: '', apForm: false, apWhy: '' });
         },
       };
@@ -191,6 +194,7 @@ export class Main extends Base<MainState> {
       rows,
       hasRows: rows.length > 0,
       noRows: rows.length === 0,
+      selUse: cur ? cur.a.use : '',
       canClear: S.accounts.length > 0,
       emptyTitle: S.accounts.length ? 'Nothing matches this search' : 'No service account yet',
       emptyText: S.accounts.length ? 'Check the spelling, or search in every environment.' : S.role === 'Admin' ? 'Use the Add button to create the first one.' : 'An admin has not added any yet.',
@@ -377,6 +381,7 @@ function View(v: Vals) {
                           </span>
                           <span className="col top gap-2">
                             <span className="w-600">{r?.name}</span>
+                            {r?.use ? <span className="fs-14 muted break">{r.use}</span> : null}
                             {r?.restricted ? (
                               <span className="w-600" style={{ background: '#ffd9a8', color: '#5a3300', fontSize: '13px', padding: '0 8px', borderRadius: '6px' }}>
                                 Admins only
@@ -420,6 +425,12 @@ function View(v: Vals) {
                 <h2 className="m-0" style={{ fontSize: '26px', lineHeight: '1.2', letterSpacing: '-0.02em' }}>
                   {(v.sel as any)?.name}
                 </h2>
+                {v.selUse ? (
+                  <p className="m-0 muted">
+                    {'For '}
+                    <span className="w-600 ink">{v.selUse}</span>
+                  </p>
+                ) : null}
                 <p className="m-0 muted">{(v.sel as any)?.desc}</p>
               </div>
               {v.isAdmin ? (

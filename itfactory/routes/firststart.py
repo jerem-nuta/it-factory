@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from ..answer import APIRouter
-from .. import config, crypto, itops, ndb, net, prism, vcenter, web
+from .. import accfor, config, crypto, itops, ndb, net, prism, vcenter, web
 from ..core import Ctx, Stop, admin, general, get_setting, maint_group, put_setting
 from ..tables import Account, AccountPassword, AccountServer, Dependency, Directory, Element, GroupRight, LocalAccount, SecSource, Server, new_id
 from . import components, vault
@@ -228,26 +228,34 @@ def _who(c: Ctx, body: PlaceIn) -> tuple[str, str, Account | None]:
         if a is None or row is None:
             raise Stop(400, "This account of the vault has no password for every environment: choose another, or type one.")
         if a.approval:
-            raise Stop(409, f"{a.name} needs an approval to open: IT Factory cannot read with it by itself. Choose an account that does not.")
+            raise Stop(409, f"{a.label} needs an approval to open: IT Factory cannot read with it by itself. Choose an account that does not.")
         return a.name, crypto.box().unseal(row.secret, f"account password:{a.id}:"), a
     if not body.login.strip() or not body.password:
         raise Stop(400, "Type the user name and the password, or choose an account of the vault.")
     return body.login.strip(), body.password, None
 
 
-def _account(c: Ctx, login: str, password: str, why: str) -> Account:
-    """The vault account of this user name: a new one (admins only), or the one already there when its password is the same."""
-    a = c.s.scalar(select(Account).where(Account.name == login))  # the name is sealed with AES-SIV: the same text gives the same value
+def _account(c: Ctx, login: str, password: str, why: str, kind: str, fqdn: str) -> Account:
+    """The vault account typed: the one already there when its password is the same, or a new one (admins only).
+
+    2.6h: a service account reads several of them. An admin, a root or an administrator@vsphere.local belongs to one system: it is kept
+    for this one, and so is a user name that the vault has with another password.
+    """
+    same = lambda a: (r := c.s.get(AccountPassword, (a.id, ""))) is not None and crypto.box().unseal(r.secret, f"account password:{a.id}:") == password  # noqa: E731
+    use = accfor.words(kind, fqdn if _is_ip(fqdn) else fqdn.split(".")[0])
+    own = bool(accfor.OWN.search(login))
+    there = list(c.s.scalars(select(Account).where(Account.name == login)))  # the name is sealed with AES-SIV: the same text gives the same value
+    a = next((a for a in there if a.use.lower() == use.lower()), None)
+    if a is not None and not same(a):
+        raise Stop(409, f"{a.label} is in the vault already, with another password. Type the one kept in the vault, or change it in the vault first.")
+    if a is None and not own:
+        a = next((a for a in there if same(a)), None)
     if a is not None:
-        row = c.s.get(AccountPassword, (a.id, ""))
-        same = row is not None and crypto.box().unseal(row.secret, f"account password:{a.id}:") == password
-        if not same:
-            raise Stop(409, f"{a.name} is in the vault already, with another password. Type the one kept in the vault, or change it in the vault first.")
         if a.approval:
-            raise Stop(409, f"{a.name} needs an approval to open: IT Factory cannot read with it. Choose an account that does not.")
+            raise Stop(409, f"{a.label} needs an approval to open: IT Factory cannot read with it. Choose an account that does not.")
         return a
     a = Account()
-    vault._save(c, a, vault.AccountIn(name=login, desc=why[:300], restricted=True, pwMode="one", passwords={"": password}), True)
+    vault._save(c, a, vault.AccountIn(name=login, use=use if own or there else "", desc=why[:300], restricted=True, pwMode="one", passwords={"": password}), True)
     return a
 
 
@@ -287,7 +295,7 @@ def add_prism(body: PlaceIn, c: Ctx = Depends(admin)):
         prism.read(url, login, password, web.published_cas(c.s), central=True)
     except (prism.Refused, net.Refused) as e:
         raise Stop(400, f"{fqdn} did not open with this account: {e}") from None
-    a = have or _account(c, login, password, f"Read-only, to read {fqdn} (First start)")
+    a = have or _account(c, login, password, f"Read-only, to read {fqdn} (First start)", "Prism Central", fqdn)
     x = _component(c, "Prism Central", fqdn, ip, body.region, body.env)
     _link(c, a, x)
     out = components.set_prism(x.id, components.PrismIn(url=url, acc=a.id, env="", on=True, add=body.add), c)
@@ -308,7 +316,7 @@ def add_vcenter(body: PlaceIn, c: Ctx = Depends(admin)):
         vcenter.check(url, login, password, web.published_cas(c.s))
     except net.Refused as e:
         raise Stop(400, f"{fqdn} did not open with this account: {e}") from None
-    a = have or _account(c, login, password, f"Read-only, to read {fqdn} (First start)")
+    a = have or _account(c, login, password, f"Read-only, to read {fqdn} (First start)", "vCenter", fqdn)
     x = _component(c, "vCenter", fqdn, ip, "", body.env)
     _link(c, a, x)
     out = vcenters.set_vcenter(x.id, vcenters.VcIn(url=url, acc=a.id, env="", on=True, add=body.add), c)
@@ -332,7 +340,7 @@ def add_ndb(body: PlaceIn, c: Ctx = Depends(admin)):
         ndb.read(url, login, password, web.published_cas(c.s))
     except net.Refused as e:
         raise Stop(400, f"{fqdn} did not open with this account: {e}") from None
-    a = have or _account(c, login, password, f"Read-only, to read {fqdn} (First start)")
+    a = have or _account(c, login, password, f"Read-only, to read {fqdn} (First start)", "Database service", fqdn)
     x = _component(c, "Database service", fqdn, ip, "", body.env)
     _link(c, a, x)
     from .ndb import NdbIn, set_ndb

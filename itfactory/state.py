@@ -46,10 +46,10 @@ def accounts(c: Ctx) -> list[dict]:
     for account_id, env in s.execute(select(AccountPassword.account_id, AccountPassword.env)):
         keys.setdefault(account_id, []).append(env)
     out = []
-    for a in sorted(s.scalars(select(Account)), key=lambda a: a.name.lower()):  # names are encrypted: sorted here
+    for a in sorted(s.scalars(select(Account)), key=lambda a: (a.name.lower(), a.use.lower())):  # names are encrypted: sorted here
         if not access.can_see(c, a):
             continue
-        x = {"id": a.id, "name": a.name, "desc": a.descr, "cats": a.cats, "restricted": a.restricted, "pwMode": a.pw_mode, "has": keys.get(a.id, []),
+        x = {"id": a.id, "name": a.name, "use": a.use, "desc": a.descr, "cats": a.cats, "restricted": a.restricted, "pwMode": a.pw_mode, "has": keys.get(a.id, []),
              "key": a.public_key, "hasKey": a.secret is not None, "srv": links.get(a.id, []), "teams": a.teams, "approval": a.approval}
         if c.is_admin:
             x["seenNote"] = a.seen_note
@@ -72,7 +72,7 @@ def workflows(c: Ctx) -> dict:
         mine, answer = x.who == c.me, access.can_answer(c, x, a)
         if not (c.is_admin or mine or answer):
             continue
-        asks.append({"id": x.id, "account": a.id, "acc": a.name, "who": x.who, "whoName": nm(x.who), "why": x.why, "hours": x.hours, "status": x.status, "by": x.by,
+        asks.append({"id": x.id, "account": a.id, "acc": a.label, "who": x.who, "whoName": nm(x.who), "why": x.why, "hours": x.hours, "status": x.status, "by": x.by,
                      "byName": nm(x.by), "note": x.note, "how": x.how, "at": access.ms(x.at), "until": access.ms(x.until), "mine": mine, "canAnswer": answer,
                      "seeable": access.can_see(c, a)})
     seen = lambda k: k.startswith("s|") or (k[2:] in accs and access.can_see(c, accs[k[2:]]))  # noqa: E731

@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { errorText } from '../core/words';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
@@ -64,7 +65,7 @@ type SmallUrl = '/api/first-start/ndb' | '/api/first-start/central' | '/api/firs
 // by itself: no approval, one password for every environment
 const vaultAccounts = () => [
   { value: '', label: 'Type a new one' },
-  ...(S.accounts || []).filter((a) => !a.approval && (a.has || []).includes('')).map((a) => ({ value: String(a.id), label: String(a.name) + ' · from the vault' })),
+  ...(S.accounts || []).filter((a) => !a.approval && (a.has || []).includes('')).map((a) => ({ value: String(a.id), label: accName(a) + (a.use ? ', from the vault' : ' · from the vault') })),
 ];
 
 const SMALL: Record<string, { what: string; url: SmallUrl; fields: string[]; text: string; login?: string }> = {

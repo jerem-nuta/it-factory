@@ -308,9 +308,10 @@ def test_edit_moves_the_addresses_and_typed_ipmi_passwords_become_vault_accounts
     assert r.status_code == 200, r.text
     t = taken(admin, dl.build)
     assert "10.210.0.41" not in t and t["10.210.0.141"]["host"] == "bk-paris-01-1" and t["10.210.0.52"]["host"] == "bk-paris-01"
-    accs = {a["name"]: a for a in admin.state()["accounts"]}
-    assert {"ipmi-bk-paris-01-2", "ipmi-bk-paris-01-3"} <= set(accs) and accs["ipmi-bk-paris-01-2"]["restricted"]
-    assert the_def(admin, did)["ipmiPer"] == [dl.ipmi_acc, accs["ipmi-bk-paris-01-2"]["id"], accs["ipmi-bk-paris-01-3"]["id"]]
+    accs = {a["use"]: a for a in admin.state()["accounts"]}  # 2.6h: the IPMI user, for this node
+    two, three = accs["IPMI of bk-paris-01-2"], accs["IPMI of bk-paris-01-3"]
+    assert two["restricted"] and two["name"] == three["name"] == the_def(admin, did)["ipmiUser"]
+    assert the_def(admin, did)["ipmiPer"] == [dl.ipmi_acc, two["id"], three["id"]]
     assert TYPED not in whole_database() and TYPED not in json.dumps(admin.state())
     assert admin.delete(f"/api/cluster-defs/{did}").status_code == 200
     assert "10.210.0.141" not in taken(admin, dl.build)
@@ -373,8 +374,8 @@ def test_deploy_with_a_foundation_vm_then_destroy(admin, user, carol, dl):
     pe_pw = dl.fake.pe_pw
     assert pe_pw != deploycl.PE_DEFAULT and len(pe_pw) == 24
     # the password: in the vault for admins, in My secrets of who booked; never in a run, Activity or the database in clear
-    acc_ = next(a for a in admin.state()["accounts"] if a["name"] == "bk-paris-01-admin")
-    assert acc_["restricted"] and admin.post(f"/api/accounts/{acc_['id']}/reveal", json={"env": "", "how": "show"}).json()["value"] == pe_pw
+    acc_ = next(a for a in admin.state()["accounts"] if a["use"] == "Prism Element bk-paris-01")
+    assert acc_["restricted"] and acc_["name"] == "admin" and admin.post(f"/api/accounts/{acc_['id']}/reveal", json={"env": "", "how": "show"}).json()["value"] == pe_pw
     sec = next(s for s in user.state()["secrets"] if s["name"].startswith("bk-paris-01 admin"))
     assert user.post(f"/api/secrets/{sec['id']}/reveal", json={"how": "show"}).json()["value"] == pe_pw
     assert not any(s["name"].startswith("bk-paris-01 admin") for s in carol.state()["secrets"])
@@ -382,9 +383,9 @@ def test_deploy_with_a_foundation_vm_then_destroy(admin, user, carol, dl):
     for pw in (pe_pw, IPMI_PW, *dl.fake.ipmi_pw.values()):
         assert pw not in everything
     # the IPMI passwords changed through Redfish, each in its vault account; the cluster now uses one account per node
-    accs = {a["name"]: a["id"] for a in admin.state()["accounts"]}
+    accs = {a["use"]: a["id"] for a in admin.state()["accounts"]}
     assert set(dl.fake.ipmi_pw) == {"10.68.61.61", "10.68.61.62", "10.68.61.63"}
-    assert the_def(admin, did)["ipmiMode"] == "node" and the_def(admin, did)["ipmiPer"] == [accs[f"ipmi-bk-paris-01-{k}"] for k in (1, 2, 3)]
+    assert the_def(admin, did)["ipmiMode"] == "node" and the_def(admin, did)["ipmiPer"] == [accs[f"IPMI of bk-paris-01-{k}"] for k in (1, 2, 3)]
     # in Components and Environments, with its addresses
     els = {e["name"]: e for e in admin.state()["elements"]}
     assert els["bk-paris-01"]["kind"] == "AHV cluster" and els["bk-paris-01-2"]["kind"] == "Node" and els["bk-paris-01-3-cvm"]["kind"] == "CVM"
@@ -404,7 +405,7 @@ def test_deploy_with_a_foundation_vm_then_destroy(admin, user, carol, dl):
                                                  'bash -lc "/usr/local/nutanix/cluster/bin/cluster destroy"']
     assert {c[:3] for c in dl.fake.ssh_calls} == {("10.210.0.45", "nutanix", deploycl.CVM_DEFAULT)}
     names = {e["name"] for e in admin.state()["elements"]}
-    assert not any(n.startswith("bk-paris-01") for n in names) and "bk-paris-01-admin" not in {a["name"] for a in admin.state()["accounts"]}
+    assert not any(n.startswith("bk-paris-01") for n in names) and "Prism Element bk-paris-01" not in {a["use"] for a in admin.state()["accounts"]}
     assert not any(s["name"].startswith("bk-paris-01 admin") for s in user.state()["secrets"])
     t = taken(admin, dl.build)
     assert t["10.210.0.52"]["host"] == "bk-paris-01" and "to deploy" in t["10.210.0.52"]["fn"]
@@ -434,7 +435,7 @@ def test_reimage_with_a_foundation_vm_and_keep(admin, user, dl):
     assert admin.post(f"/api/bookings/{bid}/finish", json={"how": "keep"}).status_code == 200
     x = run(admin, bid)
     assert x["run"]["state"] == "ok" and x["ended"] == "keep" and dl.fake.pe_pw not in (first, deploycl.PE_DEFAULT)
-    acc_ = next(a for a in admin.state()["accounts"] if a["name"] == "bk-paris-01-admin")
+    acc_ = next(a for a in admin.state()["accounts"] if a["use"] == "Prism Element bk-paris-01")
     assert admin.post(f"/api/accounts/{acc_['id']}/reveal", json={"env": "", "how": "show"}).json()["value"] == dl.fake.pe_pw
     assert not any(s["name"].startswith("bk-paris-01 admin") for s in user.state()["secrets"])
     d = the_def(user, did)

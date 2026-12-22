@@ -227,7 +227,7 @@ def test_continue_after_the_cluster_was_created_uses_the_password_kept_sealed(ad
     assert x["run"]["state"] == "ok" and x["run"]["what"] == "continue" and not x["run"]["canContinue"], (x["run"]["text"], x["run"]["steps"])
     st = {s["k"]: s for s in x["run"]["steps"]}
     assert st["admin"]["t"] == "The password of admin was already the new one" and st["Vault"]["st"] == "ok"
-    acc_ = next(a for a in admin.state()["accounts"] if a["name"] == "bk-paris-01-admin")
+    acc_ = next(a for a in admin.state()["accounts"] if a["use"] == "Prism Element bk-paris-01")
     assert admin.post(f"/api/accounts/{acc_['id']}/reveal", json={"env": "", "how": "show"}).json()["value"] == pe_pw
     assert "pend" not in deploycl.dep_of_id(bid)  # gone once in the vault
     assert any("Cluster deployment continued" in a for a in audit())
@@ -297,7 +297,7 @@ def test_the_version_check_before_a_failover(tmp_path):
     assert out.returncode == 3 and "newer than IT Factory" in out.stdout and "install the same version" in out.stdout
     sql("UPDATE alembic_version SET version_num = '0019'")
     word, have, mine = db.compare(db.db.engine)
-    assert (word, have, mine) == ("older", "0019", "0029")
+    assert (word, have, mine) == ("older", "0019", "0030")
 
 
 def test_pool_sizes_come_from_the_environment(monkeypatch):

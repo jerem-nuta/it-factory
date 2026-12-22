@@ -137,9 +137,9 @@ def settings(body: SettingsIn, c: Ctx = Depends(admin)):
         if a is None:
             raise Stop(400, "This vault account does not exist.")
         if a.approval:
-            raise Stop(400, f"{a.name} needs an approval to open: choose an account without approval.")
+            raise Stop(400, f"{a.label} needs an approval to open: choose an account without approval.")
     put_setting(c.s, "dr", {"acc": body.acc, "testBase": body.testBase})
-    c.audit("Disaster recovery settings changed", c.s.get(Account, body.acc).name if body.acc else "no account", f"test VLANs from {body.testBase}")
+    c.audit("Disaster recovery settings changed", c.s.get(Account, body.acc).label if body.acc else "no account", f"test VLANs from {body.testBase}")
     return _done(c)
 
 

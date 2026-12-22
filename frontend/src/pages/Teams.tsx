@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
 import { Icon } from '../core/icons';
@@ -51,7 +52,7 @@ export class Teams extends Base<TeamsState> {
           accounts:
             S.accounts
               .filter((a) => (a.teams || []).includes(x.id))
-              .map((a) => a.name)
+              .map(accName)
               .join(', ') || 'None yet',
           edit: () => this.setState({ d: { ...x }, del: false, add: null, aq: '' }),
         })),

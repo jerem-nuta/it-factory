@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { errorText } from '../core/words';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
@@ -792,7 +793,7 @@ export class DemandForms extends Base<DemandFormsState> {
         onAuth: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => upS(i, { auth: e.target.value } as any),
         needAcc: st.auth !== 'none',
         acc: st.acc,
-        accOpts: [{ v: '', t: accs.length ? 'Choose an account' : 'No account without approval has a password' }].concat(accs.map((a) => ({ v: a.id, t: a.name + (a.desc ? ', ' + a.desc : '') }))),
+        accOpts: [{ v: '', t: accs.length ? 'Choose an account' : 'No account without approval has a password' }].concat(accs.map((a) => ({ v: a.id, t: accName(a) + (a.desc ? ', ' + a.desc : '') }))),
         onAcc: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
           const a = accs.find((x) => x.id === e.target.value);
           upS(i, { acc: e.target.value, env: a ? a.has[0] : '' } as any);
@@ -1092,7 +1093,7 @@ export class DemandForms extends Base<DemandFormsState> {
             call={call}
             toast={toast}
             curlRead={curlRead}
-            accounts={S.accounts.map((x) => ({ id: x.id, name: x.name }))}
+            accounts={S.accounts.map((x) => ({ id: x.id, name: accName(x) }))}
             onCancel={() => this.setState({ sample: false })}
             onDone={(f: any) => (this.setState({ sample: false }), this.edit(f))}
           />

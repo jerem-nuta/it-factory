@@ -1,3 +1,4 @@
+import { accName } from './core/accounts';
 import { errorText } from './core/words';
 // 2.4a: reading a vCenter (itfactory/vcenter.py), as a Prism Central is read. In the component's form (Edit), for a vCenter: its
 // address, a vault account that opens without approval (the vCenter role Read-only), read at each automatic scan or not; Save and
@@ -271,7 +272,7 @@ export function VcenterSetup({
             ].concat(
               accs.map((x: any) => (
                 <option key={x.id} value={x.id}>
-                  {x.name + (x.desc ? ', ' + x.desc : '')}
+                  {accName(x) + (x.desc ? ', ' + x.desc : '')}
                 </option>
               )),
             )}

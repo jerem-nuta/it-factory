@@ -70,7 +70,7 @@ def delete_team(team_id: str, c: Ctx = Depends(admin)):
     if t is None:
         raise Stop(404, "This team does not exist.")
     # deleting a team in use would show its accounts to everyone, or leave projects without owner
-    used = [a.name for a in c.s.scalars(select(Account)) if team_id in (a.teams or []) or (a.approval or {}).get("by") == team_id]
+    used = [a.label for a in c.s.scalars(select(Account)) if team_id in (a.teams or []) or (a.approval or {}).get("by") == team_id]
     used += [p.title for p in c.s.scalars(select(Project).where(Project.owner_team == team_id))]
     if used:
         raise Stop(409, f"Used by {', '.join(used[:5])}. Change {'it' if len(used) == 1 else 'them'} first.")
@@ -107,7 +107,7 @@ def ask(body: AskIn, c: Ctx = Depends(signed_in)):
     if c.s.scalar(select(AccessRequest).where(AccessRequest.account_id == a.id, AccessRequest.who == c.me, AccessRequest.status.in_(["wait", "open"]))):
         raise Stop(409, "You already asked for this account.")
     c.s.add(AccessRequest(account_id=a.id, who=c.me, why=body.why.strip(), hours=body.hours))
-    c.audit("Access asked", a.name, f"{body.hours} h: {body.why.strip()}")
+    c.audit("Access asked", a.label, f"{body.hours} h: {body.why.strip()}")
     return c.done()
 
 
@@ -136,7 +136,7 @@ def approve(ask_id: str, c: Ctx = Depends(signed_in)):
     if x.status != "wait":
         raise Stop(409, "Someone already answered this request.")
     x.status, x.by, x.until = "open", c.me, now() + dt.timedelta(hours=x.hours)
-    c.audit("Access approved", a.name, f"for {x.who}, {x.hours} h")
+    c.audit("Access approved", a.label, f"for {x.who}, {x.hours} h")
     return c.done()
 
 
@@ -152,7 +152,7 @@ def refuse(ask_id: str, body: Answer, c: Ctx = Depends(signed_in)):
     if x.status != "wait":
         raise Stop(409, "Someone already answered this request.")
     x.status, x.by, x.note = "refused", c.me, body.note.strip()
-    c.audit("Access refused", a.name, f"for {x.who}: {x.note}")
+    c.audit("Access refused", a.label, f"for {x.who}: {x.note}")
     return c.done()
 
 
@@ -166,7 +166,7 @@ def cancel(ask_id: str, c: Ctx = Depends(signed_in)):
     if x.who != c.me or x.status != "wait":
         raise Stop(409, "This request cannot be cancelled.")
     x.status = "cancelled"
-    c.audit("Access request cancelled", a.name)
+    c.audit("Access request cancelled", a.label)
     return c.done()
 
 
@@ -182,7 +182,7 @@ def close(ask_id: str, c: Ctx = Depends(signed_in)):
     if x.status != "open":
         raise Stop(409, "This access is already closed.")
     x.status, x.how, x.until = "ended", f"closed by {c.name}", now()
-    c.audit("Access closed", a.name, f"for {x.who}")
+    c.audit("Access closed", a.label, f"for {x.who}")
     return c.done()
 
 

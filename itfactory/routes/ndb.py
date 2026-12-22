@@ -9,7 +9,7 @@ from fastapi import Depends
 from pydantic import BaseModel, Field
 
 from ..answer import APIRouter
-from .. import ndb, ndbform, tasks, views
+from .. import accfor, ndb, ndbform, tasks, views
 from ..automation import _account
 from ..companymap import World
 from ..core import Ctx, Stop, admin, client_ip, get_setting
@@ -70,6 +70,7 @@ def set_ndb(component_id: str, body: NdbIn, c: Ctx = Depends(admin)):
     except Refused as e:
         raise Stop(400, str(e)) from None
     x.meta = {**(x.meta or {}), "ndb": {**((x.meta or {}).get("ndb") or {}), "url": url, "acc": body.acc, "env": body.env, "on": body.on, "add": body.add}}
+    accfor.fill(c, body.acc, x)
     c.audit("NDB reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}")
     return _read(c, x)
 

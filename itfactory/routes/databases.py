@@ -235,7 +235,7 @@ def admin_view(c: Ctx = Depends(admin)):
     for e in c.s.scalars(select(Element).where(Element.meta.op("?")("ndb"))):
         cfg = (e.meta or {}).get("ndb") or {}
         acc = c.s.get(Account, cfg.get("acc") or "") if cfg.get("acc") else None
-        servers.append({"id": e.id, "name": e.name, "env": e.env or "", "url": bool(cfg.get("url")), "account": acc.name if acc else "",
+        servers.append({"id": e.id, "name": e.name, "env": e.env or "", "url": bool(cfg.get("url")), "account": acc.label if acc else "",
                         "version": next((x.get("version", "") for x in (e.meta or {}).get("vers") or [] if x.get("product") == "NDB"), "")})
     made = list(get_setting(c.s, ndbmake.KEY, {}).values())
     return {"servers": sorted(servers, key=lambda x: x["name"].lower()), "rules": ndbmake.rules(c.s), "defaults": ndbmake.DEFAULTS, "tags": list(ndbmake.TAGS),

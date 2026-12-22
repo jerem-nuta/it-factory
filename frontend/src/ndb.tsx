@@ -1,5 +1,6 @@
 // 2.3c: NDB read into the map and the subnets. The form of an NDB server in the component's page (Edit): its address, a vault
 // account that may read it (read only, no approval), read again at each automatic scan or not; Save and read now, Read now.
+import { accName } from './core/accounts';
 import React from 'react';
 import { USER, kit, n_of, when } from './kit';
 import type { Account } from './core/answers';
@@ -115,7 +116,7 @@ export function NdbSetup({
             ].concat(
               accs.map((a: any) => (
                 <option key={a.id} value={a.id}>
-                  {a.name}
+                  {accName(a)}
                 </option>
               )),
             )}

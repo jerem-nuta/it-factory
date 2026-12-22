@@ -1,4 +1,5 @@
 import { Shell } from '../app/Shell';
+import { accName, useChoices } from '../core/accounts';
 import type { Shown } from '../core/shown';
 import { Icon } from '../core/icons';
 import { act } from '../core/api';
@@ -15,6 +16,7 @@ import type { StateApproval } from '../core/answers';
 export interface EditAccountD {
   id: string;
   name: string;
+  use: string;
   desc: string;
   cats: string[];
   restricted: boolean;
@@ -31,6 +33,7 @@ export interface EditAccountState {
   vis?: string;
   add?: any;
   aq?: string;
+  find?: boolean; // the components proposed under For
   showPw?: any;
   imp?: boolean;
   impText?: string;
@@ -67,7 +70,7 @@ export class EditAccount extends Base<EditAccountState> {
       key: { do: 'keep', text: '' },
       d: (a
         ? ({ ...a, teams: a.teams ?? [], approval: a.approval ?? null } as any)
-        : { name: '', desc: '', cats: [], restricted: false, pwMode: 'one', has: [], key: '', srv: [], teams: [], approval: null }) as any,
+        : { name: '', use: '', desc: '', cats: [], restricted: false, pwMode: 'one', has: [], key: '', srv: [], teams: [], approval: null }) as any,
     };
   }
   async save() {
@@ -79,6 +82,7 @@ export class EditAccount extends Base<EditAccountState> {
       `/api/accounts${(this as any).old ? '/' + (this as any).old.id : ''}`,
       {
         name: d!.name.trim(),
+        use: d!.use.trim(),
         desc: d!.desc,
         cats: d!.cats,
         restricted: s.vis === 'adm',
@@ -92,17 +96,25 @@ export class EditAccount extends Base<EditAccountState> {
       'Account saved',
     );
     if (r) {
-      S.sel = d!.name.trim();
+      S.sel = S.editId || ('id' in r ? r.id : '');
       go('Main');
     } else this.setState({ busy: false });
   }
   renderVals() {
     const s = this.state,
       d = s.d,
-      up = (o: { name: string } | { desc: string } | { approval: { by: string; max: number } | null } | { pwMode: string }) => this.setState((st: any) => ({ d: { ...st.d, ...o } })),
-      mine = S.servers.filter((x) => d!.srv.includes(x.id)),
+      up = (o: { name: string } | { use: string; srv?: string[] } | { desc: string } | { approval: { by: string; max: number } | null } | { pwMode: string }) =>
+        this.setState((st: any) => ({ d: { ...st.d, ...o } })),
+      srv = d!.srv,
+      mine = S.servers.filter((x) => srv.includes(x.id)),
       envs = S.envNames.filter((e) => mine.some((x) => x.env === e));
-    const taken = S.accounts.some((a) => a.name === d!.name.trim() && a !== (this as any).old && a.id !== (this as any).old?.id),
+    // 2.6h: the same user name may be there for something else: AWX, each Prism Central
+    const user = d!.name.trim(),
+      use = d!.use,
+      was = S.accounts.find((a) => a.id === S.editId),
+      useKey = (t: string) => t.trim().split(/\s+/).join(' ').toLowerCase(),
+      same = S.accounts.filter((a) => user && a.name === user && a.id !== S.editId),
+      taken = same.some((a) => useKey(a.use) === useKey(use)),
       addCat = (c: any) => up({ cats: uniq(d!.cats.concat(c)) } as any),
       byEnv = d!.pwMode === 'env';
     const put = (k: string, v: string) => this.setState((st: any) => ({ pw: { ...st.pw, [k]: v } }));
@@ -121,11 +133,30 @@ export class EditAccount extends Base<EditAccountState> {
       show: () => this.setState({ showPw: { ...s.showPw, [k]: !s.showPw[k] } }),
     });
     return {
-      title: (this as any).old ? 'Edit ' + (this as any).old.name : 'New service account',
+      title: was ? 'Edit ' + accName(was) : 'New service account',
       exists: !!(this as any).old,
       taken,
       name: d!.name,
       onName: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => up({ name: e.target.value }),
+      use,
+      onUse: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => {
+        up({ use: e.target.value.slice(0, 120) });
+        this.setState({ find: true });
+      },
+      useFind: () => this.setState({ find: true }),
+      uses: s.find
+        ? useChoices(use).map((x) => ({
+            ...x,
+            pick: () => {
+              const row = S.servers.find((v) => x.at.includes(v.f.toLowerCase())); // its row in Environments: where the account is used
+              up({ use: x.use, srv: row ? uniq(srv.concat(row.id)) : srv });
+              this.setState({ find: false });
+            },
+          }))
+        : [],
+      others: same.filter((a) => a.use).map((a) => a.use),
+      bare: same.some((a) => !a.use),
+      takenText: accName({ name: user, use: use.trim() }) + ' is in the vault already.' + (use.trim() ? '' : ' Say below what this one opens.'),
       desc: d!.desc,
       onDesc: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => up({ desc: e.target.value }),
       visAll: s.vis === 'all',
@@ -182,14 +213,14 @@ export class EditAccount extends Base<EditAccountState> {
         ),
         menu: <CatMenu taken={d!.cats} pick={addCat} create={addCat as any} t={RED_T} done={() => this.setState({ add: null, aq: '' })} />,
       },
-      cs: this.combo('cs', S.servers.filter((x) => !d!.srv.includes(x.id)).map(srvOpt), (id) => up({ srv: d!.srv.concat(id) } as any), null, 'Add new servers in Environments.'),
+      cs: this.combo('cs', S.servers.filter((x) => !srv.includes(x.id)).map(srvOpt), (id) => up({ srv: srv.concat(id) } as any), null, 'Add new servers in Environments.'),
       envs: envs.map((env) => ({
         env,
         hosts: mine
           .filter((x) => x.env === env)
           .map((x) => ({ ...x, info: [x.ip, ...x.cats].join(', '), label: 'Remove ' + x.f, remove: () => up({ srv: d!.srv.filter((i: any) => i !== x.id) } as any) })),
       })),
-      cantSave: !d!.name.trim() || taken || s.busy || (s.vis === 'team' && !d!.teams.filter(teamName).length),
+      cantSave: !user || taken || s.busy || (s.vis === 'team' && !d!.teams.filter(teamName).length),
       save: () => this.save(),
       delLabel: s.del ? 'Click again to delete' : 'Delete account',
       del: async () => {
@@ -213,18 +244,56 @@ function View(v: Vals) {
               <h2 className="h2">Account</h2>
               <div className="min-0 col gap-6" style={{ flex: '0 0 auto' }}>
                 <label htmlFor="an" className="w-500">
-                  Name
+                  User name
                 </label>
-                <input id="an" type="text" value={v.name} onChange={v.onName} className="field" />
+                <input id="an" type="text" value={v.name} onChange={v.onName} autoCapitalize="none" autoComplete="off" spellCheck={false} data-lpignore="true" className="field" />
               </div>
               {v.taken ? (
                 <p role="alert" className="m-0 bad">
-                  Another account already has this name.
+                  {v.takenText}
                 </p>
               ) : null}
               <div className="min-0 col gap-6" style={{ flex: '0 0 auto' }}>
+                <label htmlFor="au" className="w-500">
+                  For
+                </label>
+                <input id="au" type="text" value={v.use} onChange={v.onUse} onFocus={v.useFind} autoComplete="off" data-lpignore="true" aria-describedby="au-h" className="field" />
+                {v.uses.length ? (
+                  <div role="group" aria-label="Components" className="panel col gap-2">
+                    {v.uses.map((x, i) => (
+                      <button key={i} type="button" onClick={x.pick} className="suggestion">
+                        <span className="accent row">
+                          <Icon name="plus" size={18} />
+                        </span>
+                        <span className="min-0">
+                          <span className="block w-600 break">{x.use}</span>
+                          <span className="block fs-14 muted">{x.sub}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <p id="au-h" className="m-0 fs-14 muted">
+                  What this account opens: a component of your list, or your own words, such as AWX. Leave it empty for a service account that opens several.
+                </p>
+              </div>
+              {!v.taken && (v.others.length || v.bare) ? (
+                <div role="status" className="fs-15" style={{ background: '#fdf0ee', borderRadius: '12px', padding: '12px 16px' }}>
+                  <b className="w-600">{v.name.trim()}</b>
+                  {' is in the vault already'}
+                  {v.others.length ? (
+                    <>
+                      {' for '}
+                      <b className="w-600">{v.others.slice(0, 4).join(', ')}</b>
+                      {v.others.length > 4 ? ' and ' + (v.others.length - 4) + ' more' : ''}
+                    </>
+                  ) : null}
+                  {'. This one is another account, with its own password, its own rights and its own Activity.'}
+                </div>
+              ) : null}
+              <div className="min-0 col gap-6" style={{ flex: '0 0 auto' }}>
                 <label htmlFor="ad" className="w-500">
-                  What it is for
+                  Description
                 </label>
                 <input id="ad" type="text" value={v.desc} onChange={v.onDesc} className="field" />
               </div>

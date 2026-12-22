@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
 import { call } from '../core/api';
@@ -16,7 +17,7 @@ export class Operations extends Base {
   }
   renderVals() {
     return {
-      itopsView: <ItopsView key={'itops' + location.hash} call={call} toast={toast} set={set} accounts={S.accounts.filter((a) => !a.approval).map((a) => ({ id: a.id, name: a.name }))} />,
+      itopsView: <ItopsView key={'itops' + location.hash} call={call} toast={toast} set={set} accounts={S.accounts.filter((a) => !a.approval).map((a) => ({ id: a.id, name: accName(a) }))} />,
     };
   }
 }

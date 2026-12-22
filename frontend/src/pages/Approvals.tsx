@@ -127,7 +127,7 @@ export class Approvals extends Base<ApprovalsState> {
         sub: 'Until ' + clock(x.until as any) + '. Approved by ' + x.byName + '.',
         mine: x.mine && x.seeable,
         use: () => {
-          S.sel = x.acc;
+          S.sel = x.account;
         },
         cl: 'Close ' + x.acc + ' for ' + x.whoName,
         close: guard(() => act('POST', `/api/asks/${x.id}/close`, undefined, 'Access closed')),

@@ -54,7 +54,7 @@ def _subnets(s, cid: str) -> list[dict]:
 
 def _full(s, x: CloudAccount) -> dict:
     """Everything about an account: for admins (company accounts), and for its owner (their own)."""
-    vault = {a.id: a.name for a in s.scalars(select(Account).where(Account.id.in_(x.vault or [""])))}
+    vault = {a.id: a.label for a in s.scalars(select(Account).where(Account.id.in_(x.vault or [""])))}
     place = s.get(Place, x.place) if x.place else None
     return {"id": x.id, "provider": x.provider, "name": x.name, "ids": x.ids or {}, "regions": x.regions or [], "envs": x.envs or [], "team": x.team, "seen": x.seen,
             "console": x.console, "vault": [{"id": i, "name": vault.get(i, "an account removed")} for i in x.vault or []], "secrets": list(x.secrets or []),
@@ -134,7 +134,7 @@ def clouds(c: Ctx = Depends(admin)):
     rows = s.scalars(select(CloudAccount).order_by(CloudAccount.name)).all()
     return {"providers": providers(s), "accounts": [_full(s, x) for x in rows if not x.owner],
             "personal": [_exists(x) for x in rows if x.owner], "teams": [{"id": t.id, "name": t.name} for t in s.scalars(select(Team).order_by(Team.name))],
-            "places": _sites(s), "vault": [{"id": a.id, "name": a.name} for a in s.scalars(select(Account).order_by(Account.name))],
+            "places": _sites(s), "vault": [{"id": a.id, "name": a.label} for a in s.scalars(select(Account).order_by(Account.name, Account.use))],
             "free": [{"id": n.id, "cidr": n.cidr, "name": n.name} for n in s.scalars(select(Subnet).where(Subnet.cloud == "").order_by(Subnet.lo).limit(2000))]}
 
 

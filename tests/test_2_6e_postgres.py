@@ -4,8 +4,9 @@ import json
 
 import pytest
 from conftest import audit
+from sqlalchemy import select
 from itfactory import crypto, db, directory, ndbmake, tasks
-from itfactory.tables import Element, PersonalSecret
+from itfactory.tables import Account, Element, PersonalSecret
 
 PROFILES = [
     {"id": "sw-16", "name": "PostgreSQL 16", "type": "Software", "engineType": "postgres_database", "topology": "ALL",
@@ -124,6 +125,9 @@ def test_a_single_vm_with_the_owners_own_login(ndb, carol):
     assert pw[0].isalpha() and not set("^';") & set(pw) and body["vmPassword"] != pw and body["sshPublicKey"].startswith("ssh-ed25519 ")
     with db.session() as s:  # saved before they were sent: in her My secrets, and in the vault for admins
         mine = {p.name: (p.public, crypto.box().unseal(p.secret, f"personal secret:{p.id}")) for p in s.query(PersonalSecret).filter(PersonalSecret.owner == "carol@lab.test")}
+    with db.session() as s:
+        a = s.scalar(select(Account).where(Account.use == "PostgreSQL orders"))
+    assert a.name == "postgres" and a.restricted  # 2.6h: Copy user name gives the user of the database
     assert mine["orders database"] == ("postgres", pw) and mine["orders VM"][1] == body["vmPassword"] and mine["orders SSH key"][0] == body["sshPublicKey"]
     patch = next(c for c in fake.calls if c[0] == "PATCH")
     assert patch[2] == {"tags": [{"tagId": "t-owner", "tagName": "Owner", "value": "carol@lab.test"}, {"tagId": "t-env", "tagName": "Environment", "value": "Staging"}]}

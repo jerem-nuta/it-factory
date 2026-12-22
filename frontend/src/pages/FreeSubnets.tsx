@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { errorText } from '../core/words';
 import { Shell } from '../app/Shell';
 import { act, call } from '../core/api';
@@ -205,7 +206,7 @@ export class FreeSubnets extends Base<FreeSubnetsState> {
       onAskTime: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => upAsk({ time: e.target.value }),
       askAcc: ask.prismAcc,
       onAskAcc: (e: React.ChangeEvent<HTMLSelectElement, HTMLSelectElement>) => upAsk({ prismAcc: e.target.value }),
-      accOpts: [{ v: '', t: 'None: give without creating in Prism' }].concat(S.accounts.filter((a) => !a.approval).map((a) => ({ v: a.id, t: a.name }))),
+      accOpts: [{ v: '', t: 'None: give without creating in Prism' }].concat(S.accounts.filter((a) => !a.approval).map((a) => ({ v: a.id, t: accName(a) }))),
       askDns: <Values id="fs-dns" one="DNS server" many="DNS servers" add="Add a DNS server" list={ask.dns} onList={(l: any) => upAsk({ dns: l } as any)} most={6} ph="10.68.40.11" wrong={notIp} />,
       askDomain: ask.domain,
       onAskDomain: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => upAsk({ domain: e.target.value }),

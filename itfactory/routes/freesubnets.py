@@ -235,7 +235,7 @@ def save_ask(body: AskIn, c: Ctx = Depends(admin)):
         if a is None:
             raise Stop(400, "This vault account does not exist any more.")
         if a.approval:
-            raise Stop(400, f"{a.name} needs an approval to open: IT Factory cannot use it by itself. Choose an account without approval.")
+            raise Stop(400, f"{a.label} needs an approval to open: IT Factory cannot use it by itself. Choose an account without approval.")
     dns = [d.strip() for d in body.dns if d.strip()]
     if any(not net.is_v4(d) for d in dns):
         raise Stop(400, "DNS servers: IPv4 addresses, such as 10.68.40.11.")

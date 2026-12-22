@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
 import { Icon } from '../core/icons';
@@ -53,7 +54,7 @@ export class Environments extends Base<EnvironmentsState> {
     const s = this.state,
       q = s.q.trim().toLowerCase(),
       A = S.accounts;
-    const acc = (x: Server | null) => A.filter((a) => a.srv.includes(x!.id)).map((a) => a.name);
+    const acc = (x: Server | null) => A.filter((a) => a.srv.includes(x!.id)).map(accName);
     const up_ = new Map(S.servers.map((x) => [x.id, srvParent(x)])),
       top = S.servers.filter((x) => !up_.get(x.id));
     // nodes first, then what runs on them (a CVM depends on its node), then by name
@@ -75,7 +76,7 @@ export class Environments extends Base<EnvironmentsState> {
       isNew = editing && !s.draft!.id,
       sel = pickd && (found.includes(pickd) || (pickUp && found.includes(pickUp))) ? pickd : found[0] || top[0] || S.servers[0],
       cur: any = editing ? s.draft : sel || { f: '', ip: '', env: '', cats: [] },
-      curAcc = isNew ? cur!.acc : acc(cur);
+      curAcc = isNew ? cur!.acc : A.filter((a) => a.srv.includes(cur!.id)).map((a) => a.id);
     const curUp = !editing && sel && up_.get(sel.id),
       curParts = editing || !sel ? [] : partsOf(sel),
       curComp = !editing && sel && compOfF(sel.f);
@@ -93,7 +94,8 @@ export class Environments extends Base<EnvironmentsState> {
     };
     const body = (x: null | Server) => ({ f: x!.f, ip: x!.ip, env: x!.env, cats: x!.cats }),
       upd = (o: { cats: string[] } | { f: string } | { env: string }) => this.setState((st: any) => ({ draft: { ...st.draft, ...o } }));
-    const link = (n: any) => (isNew ? upd({ acc: cur.acc.concat(n) } as any) : act('POST', `/api/accounts/${A.find((a) => a.name === n)!.id}/add`, { server: cur!.id }, n + ' added to this server'));
+    const link = (n: any) =>
+      isNew ? upd({ acc: cur.acc.concat(n) } as any) : act('POST', `/api/accounts/${n}/add`, { server: cur!.id }, A.filter((a) => a.id === n).map(accName) + ' added to this server');
     const names = uniq(this.catNames().concat(cur!.cats)),
       addCat = (c: any) => (editing ? upd({ cats: uniq(cur!.cats.concat(c)) }) : act('PUT', `/api/servers/${cur!.id}`, { ...body(cur), cats: uniq(cur!.cats.concat(c)) }, 'Category added')),
       // 2.0d: an admin takes a category off the server, as it was added
@@ -103,7 +105,7 @@ export class Environments extends Base<EnvironmentsState> {
           : editing
             ? upd({ cats: cur!.cats.filter((x: any) => x !== c) })
             : act('PUT', `/api/servers/${cur!.id}`, { ...body(cur), cats: cur!.cats.filter((x: any) => x !== c) }, 'Category ' + c + ' removed from ' + cur!.f),
-      linked = A.filter((a) => curAcc.includes(a.name));
+      linked = A.filter((a) => curAcc.includes(a.id));
     const clComp = !editing && sel && isClusterRow(sel) ? compOfF(sel.f) : null;
     return {
       kinds: [
@@ -148,7 +150,7 @@ export class Environments extends Base<EnvironmentsState> {
       })),
       ca: this.combo(
         'ca',
-        A.filter((a) => !curAcc.includes(a.name)).map((a) => ({ id: a.name, name: a.name, sub: a.restricted ? 'Admins only' : a.desc })),
+        A.filter((a) => !curAcc.includes(a.id)).map((a) => ({ id: a.id, name: accName(a), sub: a.restricted ? 'Admins only' : a.desc })),
         link,
         null,
         'Add new accounts in the vault.',
@@ -187,17 +189,18 @@ export class Environments extends Base<EnvironmentsState> {
       hasCur: editing || !!sel,
       linked: linked.map((a) => ({
         ...a,
+        name: accName(a),
         open: () => {
-          S.sel = a.name;
+          S.sel = a.id;
         },
         canUnlink: S.role === 'Admin',
-        ul: 'Remove ' + a.name + ' from this server',
+        ul: 'Remove ' + accName(a) + ' from this server',
         unlink: () =>
           readOnly()
             ? roToast()
             : isNew
-              ? upd({ acc: (cur.acc || []).filter((n: any) => n !== a.name) } as any)
-              : act('DELETE', `/api/accounts/${a.id}/servers/${cur!.id}`, undefined, a.name + ' no longer works on ' + cur!.f),
+              ? upd({ acc: (cur.acc || []).filter((n: any) => n !== a.id) } as any)
+              : act('DELETE', `/api/accounts/${a.id}/servers/${cur!.id}`, undefined, accName(a) + ' no longer works on ' + cur!.f),
       })),
       noAcc: linked.length === 0,
       editing,
@@ -226,12 +229,7 @@ export class Environments extends Base<EnvironmentsState> {
       cantSave: !cur!.f.trim() || !cur!.ip.trim(),
       saveNew: async () => {
         const d = s.draft,
-          r = await act(
-            d!.id ? 'PUT' : 'POST',
-            `/api/servers${d!.id ? '/' + d!.id : ''}`,
-            { ...body(d), acc: ((d! as any).acc || []).map((n: any) => A.find((a) => a.name === n)?.id).filter(Boolean) },
-            'Server saved',
-          );
+          r = await act(d!.id ? 'PUT' : 'POST', `/api/servers${d!.id ? '/' + d!.id : ''}`, { ...body(d), acc: (d! as any).acc || [] }, 'Server saved');
         if (r) {
           S.srvSel = d!.id || r.id;
           this.setState({ draft: null, add: null, q: '', fc: [] });

@@ -1,3 +1,4 @@
+import { accName } from './core/accounts';
 import { errorText } from './core/words';
 // 2.3c, Disaster recovery (Jerem, 16 December 13:07 to 14:34, as the 2.4 sample showed it): for admins the overview, the
 // recovery plans with their network mappings, the subnet pairs, the requests to answer and the settings; for everyone their
@@ -537,7 +538,7 @@ function Settings({
                 .filter((a: any) => !a.approval)
                 .map((a: any) => (
                   <option key={a.id} value={a.id}>
-                    {a.name}
+                    {accName(a)}
                   </option>
                 )),
             )}

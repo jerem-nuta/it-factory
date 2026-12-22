@@ -58,11 +58,16 @@ def seed(admin: Browser, user: Browser, carol: Browser) -> dict:
     srv = {x["f"]: x["id"] for x in st["servers"]}
     acc = lambda body: a("POST", "/api/accounts", body)["id"]  # noqa: E731
     acc({"name": "svc-gitlab-runner", "desc": "Registers the CI runners", "passwords": {"": "Demo-Runner-Passw0rd-1"}, "srv": [srv["gitlab.emeagso2026.local"]]})
-    acc({"name": "root (harbor)", "desc": "Local root of the registry VM", "passwords": {"": "Demo-Harbor-Passw0rd-2"}, "srv": [srv["harbor.emeagso2026.local"]]})
+    acc({"name": "root", "use": "Container registry harbor", "desc": "Local root of the registry VM", "passwords": {"": "Demo-Harbor-Passw0rd-2"}, "srv": [srv["harbor.emeagso2026.local"]]})
     backup = acc({"name": "svc-backup", "desc": "Nightly backups of the databases", "passwords": {"": "Demo-Backup-Passw0rd-3"}, "srv": [srv["dc01.emeagso2026.local"]],
                   "approval": {"by": "", "max": 4}})
     prism_ro = acc({"name": "svc-prism-ro", "desc": "Viewer in Prism Central", "passwords": {"": "Demo-Viewer-Passw0rd-4"}})
     prism_net = acc({"name": "svc-prism-net", "desc": "Creates the subnets in Prism Central (Network Infra Admin)", "passwords": {"": "Demo-Net-Passw0rd-5"}})
+    for use, desc, pw, ip in (("AWX", "Local administrator of AWX", "Demo-Awx-Passw0rd-7", ""), ("Prism Central pc-workload1", "Local administrator, for emergencies", "Demo-Pc1-Passw0rd-8", "10.68.40.100"),
+                              ("Prism Central pc-workload2", "Local administrator, for emergencies", "Demo-Pc2-Passw0rd-9", "10.68.40.101")):  # 2.6h
+        name = use.split()[-1].lower() + ".emeagso2026.local"
+        at = [a("POST", "/api/servers", {"f": name, "ip": ip, "env": "Production", "cats": []})["id"]] if ip else []
+        acc({"name": "admin", "use": use, "desc": desc, "passwords": {"": pw}, "srv": at, "restricted": True})
     acc({"name": "svc-vcenter-net", "desc": "Creates the port groups in vCenter (IT operations)", "passwords": {"": "Demo-Net-Passw0rd-6"}})  # 2.5d
 
     def cluster(name, base, env):

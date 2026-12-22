@@ -3,7 +3,7 @@
 import datetime as dt
 import secrets
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB as Json
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -118,8 +118,10 @@ class Server(Base):
 
 class Account(Base):
     __tablename__ = "account"
+    __table_args__ = (UniqueConstraint("name", "use", name="uq_account_name_use"),)
     id: Mapped[str] = Id()
-    name: Mapped[str] = mapped_column(Name(), unique=True)
+    name: Mapped[str] = mapped_column(Name())  # the user name: IT Factory signs in with it alone
+    use: Mapped[str] = mapped_column(String(120), default="", server_default="")  # 2.6h: what it opens (accfor.py), such as "Prism Central pc-1"
     descr: Mapped[str] = mapped_column(String(300), default="")
     cats: Mapped[list] = mapped_column(Json, default=list)
     restricted: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -132,6 +134,11 @@ class Account(Base):
     # 2.2, rotation in AD: {"on", "every", "day", "from", "to", "seen", "mode", "dn", "b", "used": [...], "runs": [...], "next"}; no secret
     rotate: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
     pending: Mapped[str | None] = mapped_column(Sealed("account.pending"))  # 2.2: a new password during a rotation, until AD and the applications have it
+
+    @property
+    def label(self) -> str:
+        """The account as people read it: its user name, and what it opens."""
+        return f"{self.name} · {self.use}" if self.use else self.name
 
 
 class AccountPassword(Base):

@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { Shell } from '../app/Shell';
 import { Icon } from '../core/icons';
 import { Fragment } from 'react';
@@ -512,7 +513,7 @@ export class Projects extends Base<ProjectsState> {
           acc: k.startsWith('a|'),
           text: !k.startsWith('a|'),
           go: () => {
-            S.sel = linkName(k);
+            S.sel = k.slice(2);
           },
         })),
         noLinks: !x.links.length,
@@ -572,7 +573,7 @@ export class Projects extends Base<ProjectsState> {
               ? 'The estimated due date is before the start.'
               : '';
       const opts = S.accounts
-        .map((a) => ({ id: 'a|' + a.id, name: a.name, sub: 'Account' + (a.desc ? ', ' + a.desc : '') }))
+        .map((a) => ({ id: 'a|' + a.id, name: accName(a), sub: 'Account' + (a.desc ? ', ' + a.desc : '') }))
         .concat(S.servers.map((v) => ({ id: 's|' + v.id, name: v.f, sub: 'Server, ' + v.env })))
         .filter((o) => !f.links.includes(o.id));
       fv = {

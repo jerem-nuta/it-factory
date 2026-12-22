@@ -288,11 +288,11 @@ def stops(s, pc: Element, acc: str, areas: set[str]) -> str:
             with itops.writer(s, pc.id, acc) as get:
                 row = look(s, pc.id, acc, get, a.name)
     if row.get("can") is False and itops.setting(s).get("sure") != acc:
-        return f"{a.name} only reads on {pc.name}: {_said(row['roles'])}. Choose another account in IT operations, Settings, or give it Prism Admin in {pc.name}."
+        return f"{a.label} only reads on {pc.name}: {_said(row['roles'])}. Choose another account in IT operations, Settings, or give it Prism Admin in {pc.name}."
     if row.get("can") is not True:
         for k, x in (row.get("no") or {}).items():
             if k in areas:
-                return (f"{pc.name} refused {a.name} the last time it wrote this, {_when(x['at'])}" + (f" ({x['said']})" if x["said"] else "")
+                return (f"{pc.name} refused {a.label} the last time it wrote this, {_when(x['at'])}" + (f" ({x['said']})" if x["said"] else "")
                         + f". Give it Prism Admin in {pc.name}, then press Test it in IT operations, Settings, or choose another account there.")
     return ""
 

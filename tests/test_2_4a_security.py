@@ -261,7 +261,7 @@ def test_a_2_3c_database_opens_with_its_data_and_security_fills_at_the_next_read
         command.downgrade(db._alembic(c), "0023")
     assert db.revision(engine) == "0023" and "sec_policy" not in inspect(engine).get_table_names()
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0029"
+    assert db.revision(engine) == db.newest_revision() == "0030"
     assert admin.state()["elements"] == before["elements"] and user.state()["elements"] == before_user["elements"]
     assert admin.get("/api/security/map").json()["read"] is False  # empty until the next reading
     assert admin.post(f"/api/components/{pc}/prism/read").json()["ok"]

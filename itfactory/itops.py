@@ -423,7 +423,7 @@ def _with(s, st: dict) -> str:
     if own_step(st) or st["do"] in ("network", "setting"):
         return ""
     a = s.get(Account, (setting(s).get("accVc") if in_vcenter(st) else account(s)) or "")
-    return a.name if a is not None else ""
+    return a.label if a is not None else ""
 
 
 def run(change_id: str, by: str, ip: str, tid: str) -> None:
@@ -760,7 +760,7 @@ def _reader(c: Ctx, acc: str) -> None:
             rows.append((pc.name, maywrite.look(c.s, pc.id, acc, get, a.name)))
     rows = [(n, r) for n, r in rows if r["can"] is not None]
     if rows and all(r["can"] is False for _n, r in rows):
-        raise Stop(409, f"{a.name} only reads: its role on {rows[0][0]} is {' and '.join(rows[0][1]['roles'])}. Choose an account with the role Prism Admin.")
+        raise Stop(409, f"{a.label} only reads: its role on {rows[0][0]} is {' and '.join(rows[0][1]['roles'])}. Choose an account with the role Prism Admin.")
 
 
 def save_settings(c: Ctx, acc: str, approve_: dict, ask: dict | None = None, acc_vc: str | None = None, sure: bool = False) -> PrismChange | None:
@@ -798,7 +798,7 @@ def save_settings(c: Ctx, acc: str, approve_: dict, ask: dict | None = None, acc
         c.audit("IT operations settings changed", ", ".join(on) if on else "the account that writes", f"another admin approves in {', '.join(on)}" if on else "")
     if vc != cfg.get("accVc", ""):
         a = c.s.get(Account, vc) if vc else None
-        c.audit("IT operations settings changed", "the account that writes in vCenter", a.name if a else "none")
+        c.audit("IT operations settings changed", "the account that writes in vCenter", a.label if a else "none")
     if not off:
         return None
     from . import itopsplan
@@ -869,7 +869,7 @@ def view(c: Ctx, x: PrismChange, full: bool = False) -> dict:
         # 2.5d: the accounts of its steps, one in Prism Central, one in vCenter; none when it is written in IT Factory only
         prism_ = any(o["do"] != "network" and not own_step(o) and not in_vcenter(o) for o in steps)
         used = [account(c.s) if prism_ else "", setting(c.s).get("accVc") or "" if any(in_vcenter(o) for o in steps) else ""]
-        now_ = [a.name for a in (c.s.get(Account, i) for i in dict.fromkeys(used) if i) if a is not None]
+        now_ = [a.label for a in (c.s.get(Account, i) for i in dict.fromkeys(used) if i) if a is not None]
         out["accNames"] = list(dict.fromkeys(o["with"] for o in steps if o.get("with"))) or now_  # 2.6b: the one it was written with, not the one chosen since
         out["accNow"] = now_
     return out
@@ -887,11 +887,11 @@ def everything(c: Ctx) -> dict:
         "ask": itopsask.setting(c.s),
         "acc": cfg.get("acc") or "",
         "accUsed": acc,
-        "accName": a.name if a else "",
+        "accName": a.label if a else "",
         "accReads": maywrite.only_reads(c.s, acc),  # 2.6b: where it only reads
         "sure": bool(acc) and cfg.get("sure") == acc,
         "accVc": cfg.get("accVc") or "",
-        "accVcName": v.name if (v := c.s.get(Account, cfg.get("accVc") or "")) is not None else "",
+        "accVcName": v.label if (v := c.s.get(Account, cfg.get("accVc") or "")) is not None else "",
         "vcs": sum(1 for e in c.s.scalars(select(Element).where(Element.kind == "vCenter")) if ((e.meta or {}).get("vc") or {}).get("url")),
         "approve": {e: bool((cfg.get("approve") or {}).get(e)) for e in ENVS},
         "setBy": cfg.get("by") or {},

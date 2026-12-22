@@ -10,7 +10,7 @@ from fastapi import Depends
 from pydantic import BaseModel, Field
 
 from ..answer import APIRouter
-from .. import tasks, vcenter
+from .. import accfor, tasks, vcenter
 from ..core import Ctx, Stop, admin, client_ip
 from ..net import Refused
 from ..tables import Element
@@ -73,6 +73,7 @@ def set_vcenter(component_id: str, body: VcIn, c: Ctx = Depends(admin)):
     except Refused as e:
         raise Stop(400, str(e)) from None
     x.meta = {**(x.meta or {}), "vc": {**((x.meta or {}).get("vc") or {}), **cfg}}
+    accfor.fill(c, body.acc, x)
     c.audit("vCenter reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}" + (", adding what the readings find" if body.add else ""))
     if tasks.live(c.s, "vcenter", x.id):
         raise Stop(409, f"{x.name} is being read now. Wait for the end: the Running tasks panel shows it.")

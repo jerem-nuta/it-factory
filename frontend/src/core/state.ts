@@ -170,7 +170,7 @@ export const CFG: Record<'cat' | 'type', NameKind> = {
       ).sort((a, b) => a.localeCompare(b)),
     usedBy: (n) => [
       ['server', 'servers', S.servers.filter((x) => x.cats.includes(n)).map((x) => x.f)],
-      ['account', 'accounts', S.accounts.filter((a) => a.cats.includes(n)).map((a) => a.name)],
+      ['account', 'accounts', S.accounts.filter((a) => a.cats.includes(n)).map((a) => (a.use ? a.name + ' · ' + a.use : a.name))],
       ['component', 'components', S.elements.filter((c) => tagsOf(c).includes(n)).map((c) => c.name)],
     ],
   },

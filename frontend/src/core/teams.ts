@@ -1,3 +1,4 @@
+import { accName } from './accounts';
 import { gName } from './nets';
 import { S, me, short, uniq } from './state';
 import type { Account, Subnet } from './answers';
@@ -8,7 +9,7 @@ export const whoAnswers = (a: Account): string => (a.approval && a.approval.by &
 
 export const linkName = (k: string): string => {
   const [kind, id] = [k.slice(0, 1), k.slice(2)];
-  return kind === 'a' ? (S.accounts.find((a) => a.id === id) || { name: 'A hidden account' }).name : (S.servers.find((v) => v.id === id) || { f: id }).f;
+  return kind === 'a' ? accName(S.accounts.find((a) => a.id === id) || { name: 'A hidden account' }) : (S.servers.find((v) => v.id === id) || { f: id }).f;
 };
 
 // ---------- network

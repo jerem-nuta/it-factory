@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { errorText } from '../core/words';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
@@ -195,7 +196,7 @@ export class ClusterDeploy extends Base<ClusterDeployState> {
       saved = JSON.stringify(m) === JSON.stringify(this.base()),
       upM = (o: { fvm?: string; fc?: string; fcAcc?: string; img?: string; reg?: boolean }) => this.setState({ m: { ...m, ...o }, chk: null }),
       pcs = S.elements.filter((e) => e.kind === 'Prism Central').map((e) => ({ id: e.id, name: e.name })),
-      accs = S.accounts.filter((a) => !a.approval).map((a) => ({ id: a.id, name: a.name })),
+      accs = S.accounts.filter((a) => !a.approval).map((a) => ({ id: a.id, name: accName(a) })),
       used = (k: string) =>
         dv.defs
           .filter((d) => d.meth === k)
@@ -961,7 +962,7 @@ function View(v: Vals) {
                   <span className="w-600">A new one at each deployment</span>
                   <span className="block fs-14 muted">
                     {'Recommended. Saved in the vault as '}
-                    {(v.f as any)?.name}-admin, admins only, and in My secrets of who booked it; changed again when the booking ends.
+                    admin · Prism Element {(v.f as any)?.name}, admins only, and in My secrets of who booked it; changed again when the booking ends.
                   </span>
                 </span>
               </label>
@@ -1096,7 +1097,7 @@ function View(v: Vals) {
               />
               <span>
                 <span className="w-600">After deployment, give each node a new IPMI password</span>
-                <span className="block fs-14 muted">{'Through Redfish; kept in the vault as ipmi-<node>, admins only.'}</span>
+                <span className="block fs-14 muted">{'Through Redfish; kept in the vault for IPMI of each node, admins only.'}</span>
               </span>
             </label>
             <div className="scroll-x">

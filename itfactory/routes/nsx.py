@@ -6,7 +6,7 @@ from fastapi import Depends
 from pydantic import BaseModel, Field
 
 from ..answer import APIRouter
-from .. import nsx, prism, tasks
+from .. import accfor, nsx, prism, tasks
 from ..automation import _account
 from ..core import Ctx, Stop, admin, client_ip, get_setting, put_setting
 from ..net import Refused
@@ -55,6 +55,7 @@ def set_nsx(component_id: str, body: NsxIn, c: Ctx = Depends(admin)):
     except Refused as e:
         raise Stop(400, str(e)) from None
     x.meta = {**(x.meta or {}), "nsx": {**((x.meta or {}).get("nsx") or {}), "url": url, "acc": body.acc, "env": body.env, "on": body.on, "add": body.add}}
+    accfor.fill(c, body.acc, x)
     c.audit("NSX reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}, {'adds what it finds' if body.add else 'adds nothing'}")
     return _read(c, x)
 

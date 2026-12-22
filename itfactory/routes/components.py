@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, or_, select
 
 from ..answer import APIRouter
-from .. import config, net, pace, prism, tags, tasks, web
+from .. import accfor, config, net, pace, prism, tags, tasks, web
 from ..core import Ctx, Stop, admin, client_ip
 from ..tables import Dependency, Element, Server, Setting, Subnet, Team, new_id
 
@@ -432,7 +432,9 @@ def change_component(component_id: str, body: ComponentIn, c: Ctx = Depends(admi
     Activity: "Component changed".
     """
     x = _component(c, component_id)
+    before = accfor.words(x.kind, x.name)
     _fill(c, x, body)
+    accfor.follow(c, before, x)  # 2.6h: the accounts that are for it
     # Its cluster follows the switches of its NICs; a cluster saved alone keeps those of its nodes
     linked = _link(c, x, body)  # writes what it needs and what needs it
     sw = follow_switches(c, x.part) + follow_switches(c, x.id)
@@ -557,6 +559,7 @@ def set_prism(component_id: str, body: PrismIn, c: Ctx = Depends(admin)):
     except prism.Refused as e:
         raise Stop(400, str(e)) from None
     x.meta = {**(x.meta or {}), "prism": {**((x.meta or {}).get("prism") or {}), **cfg}}
+    accfor.fill(c, body.acc, x)
     c.audit("Prism reading set", x.name, f"{url}, {'at each automatic scan' if body.on else 'by hand only'}" + (", adding what the readings find" if cfg["add"] else "")
             + (f", {body.at_once} call{'s' if body.at_once > 1 else ''} at a time" if body.at_once else ""))
     return _read_now(c, x)

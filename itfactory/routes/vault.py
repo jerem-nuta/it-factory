@@ -9,7 +9,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from ..answer import APIRouter
-from .. import access, config, crypto, kubeconfig, net, pki, readonly, state
+from .. import access, accfor, config, crypto, kubeconfig, net, pki, readonly, state
 from ..core import Ctx, Stop, admin, signed_in
 from ..tables import Account, AccountPassword, AccountServer, IpAddress, PersonalSecret, Server, Team, now
 
@@ -39,6 +39,7 @@ class Key(BaseModel):
 class AccountIn(BaseModel):
     """What the browser sends to POST /api/accounts and PUT /api/accounts/{account_id}."""
     name: str = Field(min_length=1, max_length=120)
+    use: str | None = Field(None, max_length=120)  # 2.6h: what it opens; None: as it is
     desc: str = Field("", max_length=300)
     cats: list[str] = Category
     restricted: bool = False
@@ -69,12 +70,18 @@ def _save(c: Ctx, a: Account, body: AccountIn, new: bool) -> None:
     a.approval = None if body.restricted or body.approval is None else {"by": body.approval.by, "max": body.approval.max}
     if not a.name:
         raise Stop(400, "Enter a name.")
+    if body.use is not None or new:
+        a.use = accfor.clean(body.use or "")
+    with s.no_autoflush:
+        same = accfor.find(s, a.name, a.use)
+    if same is not None and same is not a:
+        raise Stop(409, f"{same.label} is in the vault already. Say what this one opens, such as the name of its Prism Central." if not a.use else f"{same.label} is in the vault already.")
     if new:
         s.add(a)
     try:
         s.flush()
     except IntegrityError:
-        raise Stop(409, "Another account already has this name.") from None
+        raise Stop(409, "Another account already has this user name, for the same thing.") from None
     keep = [""] if body.pwMode == "one" else config.ENVIRONMENTS
     s.execute(delete(AccountPassword).where(AccountPassword.account_id == a.id, AccountPassword.env.not_in(keep)))
     changed = []
@@ -106,7 +113,7 @@ def _save(c: Ctx, a: Account, body: AccountIn, new: bool) -> None:
     _link(c, a, body.srv)
     detail = [f"password changed for {', '.join(changed)}" if changed else "", {"new": "new SSH key", "import": "SSH key imported", "remove": "SSH key removed"}.get(body.key.do, ""),
               "admins only" if a.restricted else "", "seen by some teams" if a.teams else "", "approval needed" if a.approval else ""]
-    c.audit("Account created" if new else "Account changed", a.name, ", ".join(x for x in detail if x))
+    c.audit("Account created" if new else "Account changed", a.label, ", ".join(x for x in detail if x))
 
 
 def _link(c: Ctx, a: Account, servers: list[str]) -> None:
@@ -137,7 +144,7 @@ def delete_account(account_id: str, c: Ctx = Depends(admin)):
     Activity: "Account deleted".
     """
     a = _seen(c, account_id)
-    c.audit("Account deleted", a.name)
+    c.audit("Account deleted", a.label)
     c.s.delete(a)
     return c.done()
 
@@ -154,14 +161,14 @@ def add_to_account(account_id: str, body: Add, c: Ctx = Depends(admin)):
     a = _seen(c, account_id)
     if body.category.strip():
         a.cats = clean([*a.cats, body.category])
-        c.audit("Account changed", a.name, f"category {body.category.strip()} added")
+        c.audit("Account changed", a.label, f"category {body.category.strip()} added")
     if body.server:
         x = c.s.get(Server, body.server)
         if x is None:
             raise Stop(404, "This server does not exist.")
         if c.s.get(AccountServer, (a.id, x.id)) is None:
             c.s.add(AccountServer(account_id=a.id, server_id=x.id))
-            c.audit("Account changed", a.name, f"server {x.f} added")
+            c.audit("Account changed", a.label, f"server {x.f} added")
     return c.done()
 
 
@@ -172,7 +179,7 @@ def remove_from_account(account_id: str, body: Add, c: Ctx = Depends(admin)):
     k = body.category.strip()
     if k and k in a.cats:
         a.cats = [x for x in a.cats if x != k]
-        c.audit("Account changed", a.name, f"category {k} removed")
+        c.audit("Account changed", a.label, f"category {k} removed")
     return c.done()
 
 
@@ -184,7 +191,7 @@ def remove_server(account_id: str, server_id: str, c: Ctx = Depends(admin)):
     if link is not None:
         x = c.s.get(Server, server_id)
         c.s.delete(link)
-        c.audit("Account changed", a.name, f"server {x.f if x else server_id} removed")
+        c.audit("Account changed", a.label, f"server {x.f if x else server_id} removed")
     return c.done()
 
 
@@ -220,10 +227,10 @@ def reveal(account_id: str, body: Reveal, c: Ctx = Depends(signed_in)):
         raise Stop(404, "This account has no password yet.")
     action = "Password shown" if body.how == "show" else "Password copied"
     if config.READONLY:  # 2.4b: Activity and syslog take the line first; the keeper opens it for this person
-        readonly.first_the_line(c, action, a.name, body.env)
+        readonly.first_the_line(c, action, a.label, body.env)
         return {"value": crypto.box().unseal(row.secret, f"account password:{a.id}:{body.env}")}
     value = crypto.box().unseal(row.secret, f"account password:{a.id}:{body.env}")
-    c.audit(action, a.name, body.env)
+    c.audit(action, a.label, body.env)
     c.s.commit()
     return {"value": value}
 
@@ -239,13 +246,13 @@ def private_key(account_id: str, c: Ctx = Depends(signed_in)):
     if a.secret is None:
         raise Stop(404, "IT Factory only has the public key of this account.")
     if config.READONLY:  # 2.4b: the line first
-        readonly.first_the_line(c, "SSH private key downloaded", a.name)
+        readonly.first_the_line(c, "SSH private key downloaded", a.label)
         value = crypto.box().unseal(a.secret, f"account key:{a.id}")
-        return {"name": re.sub(r"[^A-Za-z0-9._-]+", "-", a.name) + ".key", "value": value}
+        return {"name": re.sub(r"[^A-Za-z0-9._-]+", "-", a.label) + ".key", "value": value}
     value = crypto.box().unseal(a.secret, f"account key:{a.id}")
-    c.audit("SSH private key downloaded", a.name)
+    c.audit("SSH private key downloaded", a.label)
     c.s.commit()
-    return {"name": re.sub(r"[^A-Za-z0-9._-]+", "-", a.name) + ".key", "value": value}
+    return {"name": re.sub(r"[^A-Za-z0-9._-]+", "-", a.label) + ".key", "value": value}
 
 
 # ---------- environments

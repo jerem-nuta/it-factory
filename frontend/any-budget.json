@@ -1,6 +1,6 @@
 {
- "any": 6612,
- "sure": 1059,
+ "any": 6607,
+ "sure": 1057,
  "files": {
   "app/App.tsx": [
    21,
@@ -243,7 +243,7 @@
    6
   ],
   "pages/CompEdit.tsx": [
-   313,
+   312,
    8
   ],
   "pages/CompPage.tsx": [
@@ -279,11 +279,11 @@
    0
   ],
   "pages/EditAccount.tsx": [
-   37,
-   51
+   33,
+   49
   ],
   "pages/Environments.tsx": [
-   27,
+   26,
    36
   ],
   "pages/Export.tsx": [
@@ -331,7 +331,7 @@
    0
   ],
   "pages/Main.tsx": [
-   52,
+   53,
    12
   ],
   "pages/MaintAdmins.tsx": [

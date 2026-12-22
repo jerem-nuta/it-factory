@@ -62,11 +62,12 @@ def test_a_prism_central_is_read_before_anything_is_written(admin, fake_prism, m
     r2 = admin.post("/api/first-start/prism", json={**body, "fqdn": "pc02.lab.test", "ip": "", "password": PW})
     assert r2.status_code == 200 and r2.json()["ok"], r2.text
     assert len(rows(Account)) == 1 and len(rows(Element, kind="Prism Central")) == 2
-    # the same name twice, or the account of the vault with another password: refused
+    # the same name twice: refused. The user name of the vault with another password: another account, for this Prism Central (2.6h)
     assert admin.post("/api/first-start/prism", json={**body, "password": PW}).status_code == 409
-    monkeypatch.setattr(prism, "read", lambda *a, **k: {})
+    read = prism.read
+    monkeypatch.setattr(prism, "read", lambda url, login, password, *a, **k: read(url, login, PW, *a, **k))
     r = admin.post("/api/first-start/prism", json={**body, "fqdn": "pc03.lab.test", "password": "another-one"})
-    assert r.status_code == 409 and "another password" in r.json()["error"]
+    assert r.status_code == 200 and sorted((x.name, x.use) for x in rows(Account)) == [("svc-prism-ro", ""), ("svc-prism-ro", "Prism Central pc03")]
     assert admin.post("/api/first-start/prism", json={**body, "fqdn": "-bad name"}).status_code in (400, 422)
 
 

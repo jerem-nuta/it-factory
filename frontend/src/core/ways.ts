@@ -1,3 +1,4 @@
+import { accName } from './accounts';
 import { errorText } from './words';
 import { call } from './api';
 import { copyLater, copyText, download } from './browser';
@@ -136,11 +137,11 @@ export function signIn(c: Comp, w: Way, k: number) {
     sign: true,
     many: accs.length > 1,
     acc: a.id,
-    accs: accs.map((x) => ({ v: x.id, t: x.name + (x.approval ? ' (approval)' : '') })),
+    accs: accs.map((x) => ({ v: x.id, t: accName(x) + (x.approval ? ' (approval)' : '') })),
     onAcc: (e: React.ChangeEvent<HTMLSelectElement, HTMLSelectElement>) => set({ signAs: { ...(S.signAs || {}), [key]: e.target.value } }),
     selAl: 'The account to sign in to ' + c.name + ' with ' + wayName(w),
     copyUser: () => copyText(a.name, 'User name'),
-    cuAl: 'Copy the user name ' + a.name,
+    cuAl: 'Copy the user name ' + accName(a),
     copyPw: async () => {
       const got = await copyLater(async () => {
         try {

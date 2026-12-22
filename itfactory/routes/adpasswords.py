@@ -153,7 +153,7 @@ def save(body: AdpwIn, c: Ctx = Depends(admin)):
             if a is None:
                 raise Stop(400, "This vault account does not exist any more.")
             if a.approval:
-                raise Stop(400, f"{a.name} needs an approval to open: IT Factory cannot use it by itself. Choose an account without approval.")
+                raise Stop(400, f"{a.label} needs an approval to open: IT Factory cannot use it by itself. Choose an account without approval.")
         dirs[dir_id] = {"acc": x.acc, "ous": ous}
     if (body.reset or body.rot) and not any(v["acc"] and v["ous"] for v in dirs.values()):
         raise Stop(400, "Resets and rotation need the account that resets and at least one OU.")

@@ -257,7 +257,7 @@ def _account(s, st: dict) -> tuple[str, str]:
     if a is None or row is None:
         raise Refused(f"{st.get('name', 'A step')}: the vault account, or its password for this environment, is not in the vault any more.")
     if a.approval:
-        raise Refused(f"{st.get('name', 'A step')}: {a.name} needs an approval to open, so IT Factory cannot use it by itself. Choose an account without approval.")
+        raise Refused(f"{st.get('name', 'A step')}: {a.label} needs an approval to open, so IT Factory cannot use it by itself. Choose an account without approval.")
     return a.name, crypto.box().unseal(row.secret, f"account password:{a.id}:{st.get('env', '')}")
 
 
@@ -709,7 +709,7 @@ def _as(s, steps: list[dict], typed: str | None) -> str:
     if typed is not None and typed != "":
         return f"as {typed} (typed for this run)"
     accounts = sorted({st.get("acc", "") for st in steps if st.get("auth") != "none"} - {""})
-    names = ", ".join(a.name for a in s.scalars(select(Account).where(Account.id.in_(accounts)))) if accounts else ""
+    names = ", ".join(a.label for a in s.scalars(select(Account).where(Account.id.in_(accounts)))) if accounts else ""
     return f"as {names}" if names else ""
 
 

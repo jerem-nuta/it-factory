@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { errorText } from '../core/words';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
@@ -408,7 +409,7 @@ export class CompEdit extends Base<CompEditState> {
         const x = accs.find((y) => y.id === e.target.value);
         up({ acc: e.target.value, env: x ? x.has[0] : '' });
       },
-      accs: [{ v: '', t: accs.length ? 'Choose an account' : 'No account without approval has a password' }].concat(accs.map((x) => ({ v: x.id, t: x.name + (x.desc ? ', ' + x.desc : '') }))),
+      accs: [{ v: '', t: accs.length ? 'Choose an account' : 'No account without approval has a password' }].concat(accs.map((x) => ({ v: x.id, t: accName(x) + (x.desc ? ', ' + x.desc : '') }))),
       env: p.env,
       envs,
       hasEnvs: envs.length > 1,

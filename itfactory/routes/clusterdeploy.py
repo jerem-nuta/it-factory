@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from ..answer import APIRouter
-from .. import crypto, deploycl, net
+from .. import accfor, crypto, deploycl, net
 from ..core import Ctx, Stop, admin, client_ip, put_setting, signed_in
 from ..tables import Account, AccountPassword, Booking, ClusterDef, Element, Subnet, new_id, now
 from .bookings import LIVE, history, note, today
@@ -142,7 +142,7 @@ def change_settings(body: SettingsIn, c: Ctx = Depends(admin)):
     if after != before:
         pc = c.s.get(Element, body.fc) if body.fc else None
         acc = c.s.get(Account, body.fcAcc) if body.fcAcc else None
-        c.audit("Cluster deployment settings changed", "", f"Foundation VM {fvm or 'none'}; Foundation Central on {pc.name if pc else 'none'} as {acc.name if acc else 'nobody'}; "
+        c.audit("Cluster deployment settings changed", "", f"Foundation VM {fvm or 'none'}; Foundation Central on {pc.name if pc else 'none'} as {acc.label if acc else 'nobody'}; "
                 f"images {img or 'none'}; ZTF registers the clusters: {'yes' if body.reg else 'no'}")
     return c.done()
 
@@ -215,7 +215,7 @@ class DefIn(BaseModel):
     ipmiMode: str = Field("same", pattern="^(same|node)$")
     ipmiAcc: str = Field("", max_length=32)
     ipmiPer: list[str] = Field(default_factory=list, max_length=4)  # vault account ids, one per node
-    ipmiNew: list[str] = Field(default_factory=list, max_length=4)  # or a password typed once: it becomes the vault account ipmi-<node>
+    ipmiNew: list[str] = Field(default_factory=list, max_length=4)  # or a password typed once: it becomes the vault account of the IPMI of <node>
     ipmiRotate: bool = False
     adm: str = Field("gen", pattern="^(gen|acc)$")
     admAcc: str = Field("", max_length=32)
@@ -306,10 +306,9 @@ def _fill(c: Ctx, d: ClusterDef, body: DefIn, old: ClusterDef | None) -> list[st
             elif len(typed) >= 8:
                 if len(typed) > 200:
                     raise Stop(400, f"IPMI of {node}: this password is too long.")
-                aname = f"ipmi-{node}"
-                a = s.scalar(select(Account).where(Account.name == aname))
+                a = accfor.kept(s, user, f"IPMI of {node}", f"ipmi-{node}")
                 if a is None:
-                    a = Account(id=new_id(), name=aname, descr=f"IPMI ({user}) of {node}", cats=[], restricted=True, pw_mode="one", teams=[])
+                    a = Account(id=new_id(), name=user, use=f"IPMI of {node}", descr=f"IPMI ({user}) of {node}", cats=[], restricted=True, pw_mode="one", teams=[])
                     s.add(a)
                     s.flush()
                 row = s.get(AccountPassword, (a.id, ""))
@@ -319,7 +318,7 @@ def _fill(c: Ctx, d: ClusterDef, body: DefIn, old: ClusterDef | None) -> list[st
                 else:
                     s.add(AccountPassword(account_id=a.id, env="", secret=sealed))
                 per.append(a.id)
-                made.append(aname)
+                made.append(a.label)
             else:
                 raise Stop(400, f"IPMI of {node}: choose its vault account, or type its password (8 characters at least).")
         d.ipmi_acc, d.ipmi_per = "", per

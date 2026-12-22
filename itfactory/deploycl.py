@@ -16,8 +16,8 @@ Each bookable cluster (Administration, Cluster deployment) uses one of three met
 After the cluster is created, for every method: Prism Element answers on its virtual IP (its self-signed certificate
 is kept as first seen, and every later call checks it); the default password of admin is changed
 (POST /PrismGateway/services/rest/v1/utils/change_default_system_password); the new password goes into the vault as
-<cluster>-admin (admins only) and into My secrets of the person who booked; the data services IP is set; optionally a
-new IPMI password on each node, through Redfish, kept in the vault as ipmi-<node>; then the cluster is added to
+admin · Prism Element <cluster> (admins only) and into My secrets of the person who booked; the data services IP is set; optionally a
+new IPMI password on each node, through Redfish, kept in the vault for IPMI of <node>; then the cluster is added to
 Components and Environments.
 
 End of a booking: keep it (a new admin password, and it is offered no more), destroy the cluster from its first CVM
@@ -44,7 +44,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
-from . import automation, crypto, db, net, tasks, web, ztf
+from . import accfor, automation, crypto, db, net, tasks, web, ztf
 from .core import get_setting, record
 from .net import Refused
 from .tables import Account, AccountPassword, Booking, ClusterDef, Element, IpAddress, PersonalSecret, Server, Subnet, new_id, now
@@ -956,7 +956,7 @@ def _after(run: Run, booking_id: str, d: ClusterDef, sel: list[dict], lab: Lab, 
         i = run.step("Vault", "Keeps the password of admin")
         acc, sec = _keep_admin(booking_id, d, pe_pw, who, by)
         run.keep(acc=acc, secret=sec, pend=None)
-        run.set(i, f"In the vault as {d.name}-admin (admins only), and in My secrets of {who_name} as {d.name} admin" if d.adm == "gen"
+        run.set(i, f"In the vault as admin · Prism Element {d.name} (admins only), and in My secrets of {who_name} as {d.name} admin" if d.adm == "gen"
                 else f"The vault account of admin is used; also in My secrets of {who_name} as {d.name} admin", "ok")
         i = run.step("DSIP", f"Sets the data services IP {d.dsip}")
         st, doc, _ = _http(c, "PUT", base + "/v2.0/cluster", auth, {"cluster_external_data_services_ipaddress": d.dsip})
@@ -1000,14 +1000,14 @@ def dep_of_id(booking_id: str) -> dict:
 
 
 def _keep_admin(booking_id: str, d: ClusterDef, pe_pw: str, who: str, by: str) -> tuple[str, str]:
-    """<cluster>-admin in the vault (admins only), and a personal secret of who booked. Gives their ids."""
+    """The account admin · Prism Element <cluster> in the vault (admins only; <cluster>-admin until 2.6g), and a personal secret of who booked. Gives their ids."""
     box = crypto.box()
     with db.session() as s:
         acc_id = d.adm_acc if d.adm == "acc" else ""
         if d.adm == "gen":
-            a = s.scalar(select(Account).where(Account.name == f"{d.name}-admin"))
+            a = accfor.kept(s, "admin", f"Prism Element {d.name}", f"{d.name}-admin")
             if a is None:
-                a = Account(id=new_id(), name=f"{d.name}-admin", descr=f"admin of Prism Element {d.name}, deployed by IT Factory for a booking", cats=[],
+                a = Account(id=new_id(), name="admin", use=f"Prism Element {d.name}", descr=f"admin of Prism Element {d.name}, deployed by IT Factory for a booking", cats=[],
                             restricted=True, pw_mode="one", teams=[])
                 s.add(a)
                 s.flush()
@@ -1025,13 +1025,13 @@ def _keep_admin(booking_id: str, d: ClusterDef, pe_pw: str, who: str, by: str) -
         x = PersonalSecret(id=new_id(), owner=who, name=f"{d.name} admin (Prism Element https://{d.vip}:9440)"[:120], type="password", public="")
         x.secret = box.seal(pe_pw, f"personal secret:{x.id}")
         s.add(x)
-        record(s, by, "", "Cluster password saved", f"{d.name}-admin", f"admin of Prism Element; shared with {who}")
+        record(s, by, "", "Cluster password saved", f"admin · Prism Element {d.name}", f"admin of Prism Element; shared with {who}")
         s.commit()
         return acc_id, x.id
 
 
 def _rotate_ipmi(run: Run, d: ClusterDef, sel: list[dict], lab: Lab) -> list[str]:
-    """A new IPMI password on each node through Redfish, kept in the vault as ipmi-<node>; the cluster then uses one account per node."""
+    """A new IPMI password on each node through Redfish, kept in the vault for IPMI of <node>; the cluster then uses one account per node."""
     left, per = [], list(ipmi_accounts(d))
     pins = dict(d.pins)
     for x in sel:
@@ -1060,9 +1060,10 @@ def _rotate_ipmi(run: Run, d: ClusterDef, sel: list[dict], lab: Lab) -> list[str
             left.append(f"IPMI of {x['name']} not changed")
             continue
         with db.session() as s:
-            a = s.scalar(select(Account).where(Account.name == f"ipmi-{x['name']}"))
+            a = accfor.kept(s, d.ipmi_user, f"IPMI of {x['name']}", f"ipmi-{x['name']}")
             if a is None:
-                a = Account(id=new_id(), name=f"ipmi-{x['name']}", descr=f"IPMI ({d.ipmi_user}) of {x['name']}, changed by IT Factory", cats=[], restricted=True, pw_mode="one", teams=[])
+                a = Account(id=new_id(), name=d.ipmi_user, use=f"IPMI of {x['name']}", descr=f"IPMI of {x['name']}, changed by IT Factory", cats=[],
+                            restricted=True, pw_mode="one", teams=[])
                 s.add(a)
                 s.flush()
             row = s.get(AccountPassword, (a.id, ""))
@@ -1071,12 +1072,12 @@ def _rotate_ipmi(run: Run, d: ClusterDef, sel: list[dict], lab: Lab) -> list[str
                 row.secret, row.changed = sealed, now()
             else:
                 s.add(AccountPassword(account_id=a.id, env="", secret=sealed))
-            per[x["i"]] = a.id
+            per[x["i"]], said = a.id, a.label
             cd = s.get(ClusterDef, d.id)
             cd.ipmi_mode, cd.ipmi_per, cd.pins = "node", list(per), {**(cd.pins or {}), **pins}
             s.commit()
         lab.ipmi_pw[x["i"]] = pw
-        run.set(i, f"Changed; in the vault as ipmi-{x['name']}", "ok")
+        run.set(i, f"Changed; in the vault as {said}", "ok")
     return left
 
 
@@ -1172,7 +1173,7 @@ def _keep(run: Run, booking_id: str, d: ClusterDef, dep: dict, cur: str, pins: d
                 if row:
                     row.secret, row.changed = crypto.box().seal(new, f"account password:{dep['acc']}:"), now()
                 s.commit()
-            run.set(i, f"Changed; the new one is in the vault as {d.name}-admin", "ok")
+            run.set(i, f"Changed; the new one is in the vault as admin · Prism Element {d.name}", "ok")
         except (Refused, httpx.HTTPError) as e:
             run.set(i, f"Not changed: {e if isinstance(e, Refused) else web.why(e)} Change it by hand, then in the vault.", "warn")
     i = run.step("IT Factory", "Ends the booking")
@@ -1273,7 +1274,7 @@ def _clean(run: Run, booking_id: str, d: ClusterDef, dep: dict, by: str, how: st
             record(s, by, "", "Component deleted", cl.name, f"AHV cluster and its parts, at the end of its booking ({how})")
         if d.adm == "gen" and dep.get("acc") and (a := s.get(Account, dep["acc"])):
             s.delete(a)
-            gone.append(f"{d.name}-admin")
+            gone.append(a.label)
         if dep.get("secret") and (x := s.get(PersonalSecret, dep["secret"])):
             s.delete(x)
         s.flush()

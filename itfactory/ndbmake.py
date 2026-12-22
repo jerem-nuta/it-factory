@@ -25,7 +25,7 @@ import time
 
 import httpx
 
-from . import crypto, db, tasks, web
+from . import accfor, crypto, db, tasks, web
 from .core import Stop, get_setting, put_setting, record
 from .net import Refused
 from .tables import Account, AccountPassword, Element, PersonalSecret, new_id, now
@@ -308,8 +308,8 @@ def _save_passwords(s, x: dict, db_pw: str, vm_pw: str) -> str:
     """The two passwords, in the vault (admins only) and in the owner's My secrets, before NDB has them. Gives the SSH public key to send."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ed25519
-    name = f"{x['name']}-postgres"
-    a = Account(id=new_id(), name=f"{name}@{x['ndb'][:8]}", descr=f"PostgreSQL {x['name']}, made by NDB for {x['owner']}", restricted=True, pw_mode="one", cats=["Database"])
+    use = accfor.free(s, "postgres", accfor.words("PostgreSQL", x["name"]), getattr(s.get(Element, x["ndb"]), "name", x["ndb"][:8]))
+    a = Account(id=new_id(), name="postgres", use=use, descr=f"PostgreSQL {x['name']}, made by NDB for {x['owner']}", restricted=True, pw_mode="one", cats=["Database"])
     s.add(a)
     s.flush()
     s.add(AccountPassword(account_id=a.id, env="", secret=crypto.box().seal(db_pw, f"account password:{a.id}:")))

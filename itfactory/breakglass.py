@@ -123,7 +123,7 @@ def view(c: Ctx) -> dict:
     for a in accounts:
         mine = pws.get(a.id, [])
         newest = max((p.changed for p in mine), default=None)
-        rows.append({"id": a.id, "name": a.name, "descr": a.descr, "where": [x.f for x in servers.get(a.id, [])][:4], "more": max(0, len(servers.get(a.id, [])) - 4),
+        rows.append({"id": a.id, "name": a.label, "descr": a.descr, "where": [x.f for x in servers.get(a.id, [])][:4], "more": max(0, len(servers.get(a.id, [])) - 4),
                      "envs": [p.env or "Same everywhere" for p in mine], "key": a.secret is not None, "approval": bool(a.approval),
                      "changed": newest.isoformat(timespec="seconds") if newest else "", "in": a.id in ids,
                      "since": bool(last) and a.id in last.get("marks", {}) and last["marks"][a.id] != _mark(a, mine)})
@@ -218,7 +218,7 @@ def make(c: Ctx, body: dict) -> tuple[str, str]:
     rows = []
     for i in ids:
         a = accounts[i]
-        rows.append({"name": a.name, "descr": a.descr, "servers": [{"f": x.f, "ip": x.ip, "env": x.env} for x in servers.get(i, [])],
+        rows.append({"name": a.name, "use": a.use, "descr": a.descr, "servers": [{"f": x.f, "ip": x.ip, "env": x.env} for x in servers.get(i, [])],
                      "passwords": [{"env": p.env, "value": box.unseal(p.secret, f"account password:{a.id}:{p.env}")} for p in pws.get(i, [])],
                      "key": box.unseal(a.secret, f"account key:{a.id}") if a.secret is not None else "", "public": a.public_key})
     key_text, key_id = _key_text()
@@ -365,7 +365,7 @@ SCRIPT = r"""
     v.append(top);
     for (const a of d.accounts) {
       const s = el('section');
-      s.append(el('h2', '', a.name));
+      s.append(el('h2', '', a.name + (a.use ? ' · ' + a.use : '')));
       if (a.descr) s.append(el('p', 'meta', a.descr));
       const dl = el('dl');
       if (a.servers.length) {

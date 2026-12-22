@@ -1088,7 +1088,7 @@ def sources(c: Ctx) -> dict:
         if x.kind == "k8s":  # 2.4c: a Kubernetes cluster, read with its own ServiceAccount
             meta = x.meta or {}
             acc = s.get(Account, meta["account"]) if meta.get("account") else None
-            out.append({"id": x.id, "kind": "k8s", "name": x.name, "ref": "", "url": meta.get("url", ""), "account": acc.name if acc else "",
+            out.append({"id": x.id, "kind": "k8s", "name": x.name, "ref": "", "url": meta.get("url", ""), "account": acc.label if acc else "",
                         "version": meta.get("version", ""), "at": x.at.isoformat(timespec="minutes") if x.at else "", "took": x.took, "calls": x.calls,
                         "found": x.found or {}, "auto": True, "error": meta.get("err", ""), "user": meta.get("user", "")})
             continue
@@ -1096,7 +1096,7 @@ def sources(c: Ctx) -> dict:
         cfg = ((e.meta or {}).get("prism") or {}) if e is not None else {}
         acc = s.get(Account, cfg["acc"]) if cfg.get("acc") else None
         vers = {v.get("product"): v.get("version") for v in ((e.meta or {}).get("vers") or [])} if e is not None else {}
-        out.append({"id": x.id, "kind": x.kind, "name": x.name, "ref": x.ref, "url": cfg.get("url", ""), "account": acc.name if acc else "",
+        out.append({"id": x.id, "kind": x.kind, "name": x.name, "ref": x.ref, "url": cfg.get("url", ""), "account": acc.label if acc else "",
                     "version": vers.get("Prism Central", ""), "at": x.at.isoformat(timespec="minutes") if x.at else "", "took": x.took, "calls": x.calls,
                     "found": x.found or {}, "auto": bool(cfg.get("on")), "error": cfg.get("err", "")})
     names = {x["id"]: x["name"] for x in out}

@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { errorText } from '../core/words';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
@@ -121,7 +122,7 @@ export class AdPasswords extends Base<AdPasswordsState> {
           ouId: 'ap-ou-' + d.id,
           acc: x.acc,
           onAcc: (e: React.ChangeEvent<HTMLSelectElement, HTMLSelectElement>) => up({ acc: e.target.value }),
-          accs: [{ v: '', t: 'None: no resets, no rotation' }].concat(free.map((y) => ({ v: y.id, t: y.name }))),
+          accs: [{ v: '', t: 'None: no resets, no rotation' }].concat(free.map((y) => ({ v: y.id, t: accName(y) }))),
           ous: (
             <Values
               id={'ap-ou-' + d.id}

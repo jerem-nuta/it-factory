@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
 import { Icon } from '../core/icons';
@@ -69,7 +70,7 @@ export function popRows(kind: string, n: any, cfg: NameKind) {
     return S.accounts
       .filter((a) => a.cats.includes(n))
       .map((a) => ({
-        name: a.name,
+        name: accName(a),
         desc: a.desc || '',
         srv: a.srv
           .map((id) => S.servers.find((v) => v.id === id)?.f)

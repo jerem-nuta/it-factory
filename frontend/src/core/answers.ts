@@ -5,6 +5,7 @@ import type { Lib, LibBuildOne, LibCheck, LibForm, LibKit, LibRules } from './li
 export interface Account {
   id: string;
   name: string;
+  use: string;
   desc: string;
   cats: string[];
   restricted: boolean;
@@ -452,6 +453,7 @@ export interface BusinessUse {
 export interface CallsAccount {
   id: string;
   name: string;
+  use: string;
   desc: string;
   cats: string[];
   restricted: boolean;

@@ -1,3 +1,4 @@
+import { accName } from '../core/accounts';
 import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
 import { Icon } from '../core/icons';
@@ -393,10 +394,10 @@ export class CompPage extends Base<CompPageState> {
       .filter((a) => a.srv.some((id) => servers.includes(id)))
       .map((a) => ({
         t: 'Service account',
-        v: a.name,
+        v: accName(a),
         href: '#Main',
         open: () => {
-          S.sel = a.name;
+          S.sel = a.id;
         },
       }))
       .concat(

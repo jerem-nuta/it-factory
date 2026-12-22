@@ -701,7 +701,7 @@ export class Bookings extends Base<BookingsState> {
             ':9440, as admin. ' +
             (b.who === me()
               ? 'Its password is in My secrets, as ' + d.name + ' admin.'
-              : 'Its password is in My secrets of ' + b.whoName + (admin ? ', and in the vault as ' + d.name + '-admin.' : '.'))
+              : 'Its password is in My secrets of ' + b.whoName + (admin ? ', and in the vault as admin · Prism Element ' + d.name + '.' : '.'))
           : '',
       wait: !admin && !made && !running && !ended && b.st === 'booked' ? 'An admin deploys it before the first day. This page shows each step while it goes on.' : '',
       canDeploy,
