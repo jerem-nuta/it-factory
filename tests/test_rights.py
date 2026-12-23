@@ -56,6 +56,8 @@ USERS = {
     "GET /api/storage", "GET /api/storage/vms", "GET /api/backups",  # 2.3c: Storage, Backup and replication, cut for each person inside
     "GET /api/business", "POST /api/business/requests",  # 2.3c: the Business view, for the members of the business group (checked inside)
     "POST /api/lint",  # 2.3c: Check what people paste, as they type
+    # 2.7a: the clusters of NKP, cut for each person inside; who may press Read now is checked inside (test_2_7a_nkp.py)
+    "GET /api/kubernetes", "GET /api/kubernetes/one", "POST /api/kubernetes/read",
     # 2.4a, Security: the Map and Protections cut for each person inside; Sources and changes and Read now for admins and the Security right
     "GET /api/security/map", "GET /api/security/find", "GET /api/security/protections", "GET /api/security/policies/{policy_id}",
     "GET /api/security/sources", "POST /api/security/sources/{source_id}/read",
