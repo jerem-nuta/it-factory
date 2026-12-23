@@ -2519,6 +2519,21 @@ function Clean({ call, toast, done, first, reads }: { call: any; toast: any; don
             muted('Each one is on the page of its cluster, Volume groups. To let IT Factory know a Kubernetes cluster, add it in Security, Sources.'),
           )
         : null}
+      {(d.refused || []).length
+        ? card(
+            'Containers left out',
+            'soft',
+            <b>Prism Central refused to delete {d.refused.length === 1 ? 'this container' : 'these containers'}</b>,
+            <ul style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 15 }}>
+              {d.refused.map((x: { name: string; on: string; why: string }) => (
+                <li key={x.on + x.name}>
+                  {x.name} on {x.on}: {x.why}.
+                </li>
+              ))}
+            </ul>,
+            muted('Nutanix Files, Objects or a project may hold it, though nothing is in it. Take it out there first. It is listed again 30 days after the refusal.'),
+          )
+        : null}
       {card(
         'What is not listed',
         'soft',

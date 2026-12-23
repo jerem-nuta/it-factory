@@ -348,6 +348,9 @@ class Prisms:
             why = "The volume group is attached"
         if part == "ctrs" and any((d["backingInfo"].get("storageContainer") or {}).get("extId") == ext for v in pc.db["vms"].values() for d in v["disks"]):
             why = "The storage container is not empty"
+        if part == "ctrs" and x.get("_group"):  # 2.7b, as Jerem's lab said on 23 December 2026, 21:56
+            return 500, {"data": {"error": [{"message": f"Failed to delete the Storage Container with the containerExtId - {ext} due to - Storage container {ext} is referenced by a "
+                                                        "resource group. Remove the reference before deleting."}]}}, {}
         if part == "cats":
             uses = [p for p in pc.db["pps"].values() if ext in (p.get("categoryIds") or [])] + [p for p in pc.db["pols"].values() if ext in json.dumps(p)]
             if uses or any(c["extId"] == ext for v in pc.db["vms"].values() for c in v["categories"]):

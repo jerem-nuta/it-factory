@@ -352,3 +352,22 @@ def test_a_container_is_offered_only_when_it_is_seen_empty(lab, admin, w):
     assert any("the volume group pvc-1 has disks in old-ctr" in x for x in errors), errors
     errors = look(admin, items=[{"what": "container", "pc": lab["pc-vortirgen"], "id": u("ctr blanchefleur objectsd8317067b371b41a96a98004b9b4fd130")}])["errors"]
     assert any("is made by Objects, Nutanix Files or Prism itself" in x for x in errors), errors
+
+
+def test_a_container_of_files_is_never_offered_and_a_refused_one_is_remembered(lab, admin, w):
+    """Jerem, 23 December 2026, 21:56: "Prism Central answered 500 when asked to delete NTNX_FilesMH_ctr (...) is referenced by a resource group"."""
+    b = w.pcs[fakepc.P2]
+    old = b.db["ctrs"][u("ctr blanchefleur old-ctr")]
+    b.put("ctrs", copy.deepcopy(old) | {"extId": u("ntnx"), "containerExtId": u("ntnx"), "name": "NTNX_FilesMH_ctr"})
+    b.put("ctrs", old | {"_group": True})
+    reads(admin, lab)
+    offered = lambda: {r["name"] for r in unused(admin)["rows"] if r["what"] == "container"}
+    assert "old-ctr" in offered() and "NTNX_FilesMH_ctr" not in offered() and unused(admin)["refused"] == []
+    errors = look(admin, items=[{"what": "container", "pc": lab["pc-vortirgen"], "id": u("ntnx")}])["errors"]
+    assert any("is made by Objects, Nutanix Files or Prism itself" in x for x in errors), errors
+    x = go(admin, items=[{"what": "container", "pc": lab["pc-vortirgen"], "id": u("ctr blanchefleur old-ctr")}], typed="old-ctr")
+    assert "referenced by a resource group" in str(x) and there(w, fakepc.P2, "ctrs", "old-ctr")
+    got = unused(admin)
+    assert "old-ctr" not in offered() and [(r["name"], r["on"], r["why"]) for r in got["refused"]] == [("old-ctr", "blanchefleur", "a resource group uses it")]
+    sql("UPDATE prism_change SET changed = changed - interval '31 days'")
+    assert "old-ctr" in offered() and unused(admin)["refused"] == []
