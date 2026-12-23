@@ -365,11 +365,11 @@ def scheduler() -> None:
         while True:
             # jobs left by a server that stopped; scans and Prism readings; this copy is alive, S3 export; requests for this server's updater; PostgreSQL;
             # 2.6e: the backups kept after a database is deleted; 2.6g: the disk of the Software library; 2.6j: the DevOps tools;
-            # 2.6k: the DNS records of Active Directory, every night
+            # 2.6k: the DNS records of Active Directory, every night; 2.7a: the state of the Kubernetes nodes, every minute
             from . import pgcare
             from .routes.addons import sync_keep
-            from . import adrecords, devops, library, ndbmake
-            for job in (tasks.sweep, tick, replication.tick, sync_keep, pgcare.tick, ndbmake.tick, library.tick, devops.tick, adrecords.tick):
+            from . import adrecords, devops, library, ndbmake, nkp
+            for job in (tasks.sweep, tick, replication.tick, sync_keep, pgcare.tick, ndbmake.tick, library.tick, devops.tick, adrecords.tick, nkp.tick):
                 try:
                     job()
                 except Exception:  # noqa: BLE001, S110  a database that is moving or down: try again in a minute

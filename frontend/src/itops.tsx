@@ -1026,7 +1026,7 @@ function NewSubnet({ call, toast, done, demand }: { call: any; toast: any; done:
             : null,
           r && !f.ext
             ? label(
-                'Who sees it in Network',
+                'RBAC settings in Network',
                 pick(f.who, put('who') as any, [['admins', 'The admins only'], ['all', 'Everyone'], ...((d && d.teams) || []).map((x: any) => [x.id, 'The team ' + x.name])]),
                 '',
                 220,

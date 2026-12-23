@@ -75,7 +75,7 @@ class Stand:
         self.data = data or cluster()
         self.calls = []
 
-    def __call__(self, method, url, token, cas, body=None, timeout=20):
+    def __call__(self, method, url, token, cas, body=None, timeout=20, accept=""):
         path = url.split("6443", 1)[1].split("?", 1)[0]
         self.calls.append((method, path))
         if token != TOKEN:

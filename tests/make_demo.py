@@ -905,6 +905,33 @@ def two_seven_a(admin) -> list[str]:
     return ["c:" + e["id"] for e in st["elements"]] + ["s:" + x["id"] for x in st["servers"]] + ["e:" + e for e in st["envNames"]] + vms
 
 
+def nkp_lab(admin, monkeypatch) -> list[str]:
+    """2.7a: a management cluster of NKP with three others: nkp-prod, read since 2.4c, nkp-edge with a node that does not answer, nkp-staging."""
+    import fakenkp
+
+    from itfactory import k8s, nkp
+    prod = k8s.http  # the stand-in of nkp-prod (two_four_d)
+    dom, lab = "emeagso2026.local", lambda x: x.replace("198.51.100.", "10.68.45.").replace("192.0.2.", "10.68.45.1").replace("lab.example", dom)
+    lay = {"nkp-mgmt": ("default", "2.19.0", "1.36.2", f"nkp-mgmt-api.{dom}", ("10.68.45.101", "10.68.45.110"), "k8s-mgmt", "k8s-mgmt", [("md-0", 4, None, None)], 10, "vortigern"),
+           "nkp-prod": ("app-owners", "2.18.0", "1.31.4", f"nkp-prod-api.{dom}", ("10.68.44.200", "10.68.44.209"), "Default", "default-container", [("general", 2, None, None), ("batch", None, 1, 5)], 30, "anna"),
+           "nkp-edge": ("platform", "2.18.0", "1.35.0", "10.68.45.140", ("10.68.45.141", "10.68.45.142"), "k8s-edge", "k8s-edge", [("md-0", 3, None, None)], 50, "vortigern"),
+           "nkp-staging": ("app-owners", "2.19.0", "1.36.2", "10.68.45.160", ("10.68.45.161", "10.68.45.165"), "k8s-stg", "k8s-stg", [("md-0", 3, None, None)], 70, "vortigern")}
+    monkeypatch.setattr(fakenkp, "LAB", lay)
+    monkeypatch.setattr(fakenkp, "CONTROL", {"nkp-staging": 1, "nkp-prod": 1})
+    was = fakenkp.names
+    monkeypatch.setattr(fakenkp, "names", lambda n: [("cp-1", "cp", "10.68.44.10"), ("worker-1", "general", "10.68.44.11"), ("worker-2", "general", "10.68.44.12"), ("worker-3", "batch", "10.68.44.13")]
+                        if n == "nkp-prod" else [(x, p, lab(i)) for x, p, i in was(n)])
+    fake = fakenkp.Nkp()
+    sick = next(m for m in fake.machines("nkp-edge") if m["status"]["nodeRef"]["name"] == "nkp-edge-md-0-2")
+    sick["status"]["conditions"][0] |= {"status": "Unknown", "message": "Kubelet stopped posting node status", "lastTransitionTime": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=12)).isoformat(timespec="seconds")}
+    monkeypatch.setattr(k8s, "http", lambda method, url, *a, **k: (prod if "nkp-prod-api" in url else fake)(method, url, *a, **k))
+    ok(admin.post("/api/security/k8s", json={"name": "nkp-mgmt", "url": f"https://nkp-mgmt-api.{dom}:6443", "ca": "", "token": fakenkp.TOKEN}))
+    ok(admin.post("/api/kubernetes/read", json={}))
+    nkp.read_live()
+    anna = next(e["id"] for e in admin.state()["elements"] if e["name"] == "anna")
+    return ["/api/kubernetes", *(f"/api/clusters/{anna}/vms/vm-nkp-prod-{n}" for n in ("cp-1", "worker-1", "worker-2", "worker-3"))] + [f"/api/kubernetes/one?ref={urllib.parse.quote(r['id'], safe='')}" for r in ok(admin.get("/api/kubernetes"))["rows"]]
+
+
 def access_answers(b: Browser, refs: list[str]) -> dict:
     """What the card Access of each thing answers this person, when it has a line."""
     got = {}
@@ -951,6 +978,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     adm += two_six_j(admin, monkeypatch)
     dns, dns_looks = two_six_k(admin, user, monkeypatch)
     refs = two_seven_a(admin)
+    adm += nkp_lab(admin, monkeypatch)
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
             "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + ["/api/map/apps"] + map_pages(user)) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}

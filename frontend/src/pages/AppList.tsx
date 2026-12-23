@@ -17,13 +17,11 @@ interface Row {
   on?: string;
   version?: string;
   product?: string;
-  nkp?: boolean;
   icon?: string; // 2.6j: the engine of a database
-  manages?: string[];
 }
 const KIND: Record<string, [kind: string, title: string, lead: string]> = {
   Databases: ['databases', 'Databases', 'The databases of NDB that you or your team own, and those typed in Components.'],
-  Kubernetes: ['kubernetes', 'Kubernetes', 'The Kubernetes clusters, NKP ones included, with what each management cluster deployed. Read only.'],
+  Kubernetes: ['kubernetes', 'Kubernetes', 'The Kubernetes clusters, those of NKP first: their versions, their node pools, the state of their nodes.'],
   ObjectStores: ['objects', 'Object storage', 'Nutanix Objects: the versions each Prism Central and cluster runs, and the object stores typed in Components.'],
   FileServers: ['files', 'Files', 'Nutanix Files: the versions each Prism Central and cluster runs, and the file servers typed in Components.'],
   AiServices: ['ai', 'AI', 'Nutanix Enterprise AI: the versions each Prism Central and cluster runs, and what is typed in Components.'],
@@ -121,7 +119,7 @@ function Rows({ rows, page, until }: { rows: Row[]; page: string; until: string 
       <table aria-label="List" style={{ width: '100%', borderCollapse: 'collapse', minWidth: '720px' }}>
         <thead>
           <tr>
-            {[product ? 'What' : 'Name', product ? 'On' : 'Runs on', 'Version', 'Environment', page === 'Kubernetes' ? 'Manages' : 'Team'].map((h) => (
+            {[product ? 'What' : 'Name', product ? 'On' : 'Runs on', 'Version', 'Environment', 'Team'].map((h) => (
               <th key={h} scope="col" className="muted w-500" style={{ ...TH, fontSize: 13 }}>
                 {h}
               </th>
@@ -140,17 +138,12 @@ function Rows({ rows, page, until }: { rows: Row[]; page: string; until: string 
                 ) : (
                   <b>{product ? r.product : r.name}</b>
                 )}
-                {page === 'Kubernetes' && r.nkp ? (
-                  <span className="w-600" style={{ fontSize: 12, marginLeft: 8, padding: '2px 8px', borderRadius: 7, background: 'var(--soft)' }}>
-                    NKP
-                  </span>
-                ) : null}
                 {r.desc ? <small className="block muted">{r.desc}</small> : null}
               </td>
               <td style={TD}>{r.on || '—'}</td>
               <td style={TD}>{r.version || '—'}</td>
               <td style={TD}>{r.env || '—'}</td>
-              <td style={TD}>{page === 'Kubernetes' ? (r.manages || []).join(', ') || '—' : r.team || '—'}</td>
+              <td style={TD}>{r.team || '—'}</td>
             </tr>
           ))}
         </tbody>

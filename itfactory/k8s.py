@@ -20,7 +20,7 @@ import time
 import httpx
 from sqlalchemy import delete, select
 
-from . import apps, k8sinv, security, web
+from . import apps, k8sinv, nkp, security, web
 from .core import Stop
 from .tables import SecChange, SecGroup, SecMember, SecPolicy, SecRule, SecSource, SecWorkload
 from .tables import new_id, now
@@ -55,8 +55,17 @@ rules:
   resources: [ciliumnetworkpolicies, ciliumclusterwidenetworkpolicies]
   verbs: [get, list, watch]
 - apiGroups: [cluster.x-k8s.io]
-  resources: [clusters]
-  verbs: [get, list]
+  resources: [clusters, machinedeployments, machines]
+  verbs: [get, list, watch]
+- apiGroups: [clusters.nkp.nutanix.com]
+  resources: [nkpclusters]
+  verbs: [get, list, watch]
+- apiGroups: [upgrade.nkp.nutanix.com]
+  resources: [upgradeplans]
+  verbs: [get, list, watch]
+- apiGroups: [policy]
+  resources: [poddisruptionbudgets]
+  verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -115,10 +124,10 @@ class Refused(Exception):
     """The cluster said no, or did not answer: said in words, once."""
 
 
-def http(method: str, url: str, token: str, cas: str, body: dict | None = None, timeout: float = 20) -> tuple[int, dict]:
+def http(method: str, url: str, token: str, cas: str, body: dict | None = None, timeout: float = 20, accept: str = "application/json") -> tuple[int, dict]:
     """One call to the API server: (status, JSON). Replaced in the tests by a stand-in API server."""
     with web.client(cas, timeout=timeout) as c:
-        r = c.request(method, url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"}, json=body)
+        r = c.request(method, url, headers={"Authorization": f"Bearer {token}", "Accept": accept}, json=body)
     try:
         return r.status_code, (r.json() if r.content else {})
     except ValueError:
@@ -132,11 +141,11 @@ class Api:
         self.url, self.cas, self.token = url.rstrip("/"), cas, token
         self.calls = 0
 
-    def call(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+    def call(self, method: str, path: str, body: dict | None = None, accept: str = "") -> tuple[int, dict]:
         """One call, counted; a 401 or no answer is said once."""
         self.calls += 1
         try:
-            st, data = http(method, self.url + path, self.token, self.cas, body)
+            st, data = http(method, self.url + path, self.token, self.cas, body, **({"accept": accept, "timeout": 12} if accept else {}))
         except httpx.HTTPError as e:
             raise Refused(web.why(e)) from None
         if st == 401:
@@ -196,11 +205,11 @@ def test(api: Api) -> dict:
     missing = [k for k, v in lists.items() if not v]
     if missing:
         problems.append("It may not list " + ", ".join(missing) + ": apply the YAML again (step 1).")
-    more = {k: _optional(api, INVENTORY[k] + "?limit=1") is not None for k in ("nodes", "pvs", "classes", "node_metrics")}  # 2.4d, not required
+    more = {k: optional(api, INVENTORY[k] + "?limit=1") is not None for k in ("nodes", "pvs", "classes", "node_metrics")}  # 2.4d, not required
     return {"ok": not problems, "user": who, "problems": problems, "lists": lists, "found": found, "more": more}
 
 
-def _optional(api: Api, path: str) -> list | None:
+def optional(api: Api, path: str) -> list | None:
     """A list the reading can do without: None when it cannot be read (not allowed, not there, or the metrics API not answering)."""
     try:
         return api.items(path)
@@ -208,6 +217,16 @@ def _optional(api: Api, path: str) -> list | None:
         if str(e).startswith("The cluster refused the token"):
             raise
         return None
+
+
+def table(api: Api, path: str) -> dict | None:
+    """2.7a: a list as the table that kubectl shows, a few short words for each line; None when the account may not list it."""
+    st, data = api.call("GET", path, accept="application/json;as=Table;v=v1;g=meta.k8s.io,application/json")
+    if st in (403, 404):
+        return None
+    if st != 200:
+        raise Refused(f"The cluster answered {st} to GET {path.split('?', 1)[0]}.")
+    return data
 
 
 def fetch(api: Api) -> dict:
@@ -222,8 +241,9 @@ def fetch(api: Api) -> dict:
     got["netpols"] = netpols
     got["extras"] = {k: sum(len(api.items(p) or []) for p in paths) for k, paths in EXTRAS.items()}
     for k, path in INVENTORY.items():  # 2.4d
-        got[k] = _optional(api, path)
-    got["capi"] = next((x for x in (_optional(api, p) for p in CAPI) if x is not None), None)
+        got[k] = optional(api, path)
+    got["capi"] = next((x for x in (optional(api, p) for p in CAPI) if x is not None), None)
+    nkp.fetch(lambda p: optional(api, p), got)  # 2.7a: the machines of a management cluster, its upgrades, and what holds a node
     got["took"], got["calls"] = round(time.monotonic() - started, 1), api.calls
     return got
 

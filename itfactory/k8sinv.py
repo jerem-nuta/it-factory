@@ -134,6 +134,7 @@ def _cni(raw: dict) -> dict:
 
 def inventory(raw: dict) -> dict:
     """The nodes, pods, storage and network of one reading: what the Dependency map shows inside a cluster."""
+    from . import nkp  # 2.7a: what a management cluster says of those it manages
     deploys = {(_meta(d).get("namespace"), _meta(d).get("name")) for d in raw.get("deployments") or []}
     pod_use = {}
     for x in raw.get("pod_metrics") or []:
@@ -223,7 +224,7 @@ def inventory(raw: dict) -> dict:
     return {"at": now().isoformat(timespec="minutes"), "version": versions.most_common(1)[0][0] if versions else "",
             "nodes": nodes, "pods": pods, "services": services, "namespaces": namespaces,
             "classes": classes, "pending": pending, "vols": vols, "drivers": sorted(_meta(d).get("name", "") for d in raw.get("csidrivers") or []),
-            "cni": _cni(raw), "kube": kube["ip"] if kube else "", "capi": _capi(raw.get("capi")),
+            "cni": _cni(raw), "kube": kube["ip"] if kube else "", "capi": _capi(raw.get("capi")), "nkp": nkp.managed(raw), "held": nkp.held(raw),
             "read": {k: raw.get(k) is not None for k in ("nodes", "node_metrics", "pvs", "pvcs", "classes", "csidrivers")}}
 
 
@@ -235,7 +236,7 @@ def keep(s, src: SecSource, raw: dict) -> None:
 def forget(s, sid: str) -> None:
     """A cluster removed from Security: its inventory and its namespace teams go too."""
     from .tables import Setting
-    for k in (key(sid), teams_key(sid)):
+    for k in (key(sid), teams_key(sid), f"nkp_live:{sid}"):
         row = s.get(Setting, k)
         if row is not None:
             s.delete(row)

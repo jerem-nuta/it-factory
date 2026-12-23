@@ -19,7 +19,7 @@ const FILES = {
   Library: () => import('../pages/Library').then((m) => m.Library), // 2.6g
   LibraryBuild: () => import('../pages/LibraryBuild').then((m) => m.LibraryBuild), // 2.6g
   LibraryAdmin: () => import('../pages/LibraryAdmin').then((m) => m.LibraryAdmin), // 2.6g
-  Kubernetes: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
+  Kubernetes: () => import('../pages/Kubernetes').then((m) => m.Kubernetes), // 2.7a
   ObjectStores: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   FileServers: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e
   AiServices: () => import('../pages/AppList').then((m) => m.AppList), // 2.6e

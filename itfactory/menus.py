@@ -56,7 +56,7 @@ MENUS: dict[str, Menu] = {
     # 2.6e (Jerem, 21 December 2026, 18:32 and 19:45: "an entry with applications ndb, nkp and others catégories mask or not based on the
     # profile"; "Yes objects files, any new addons, nai"): the group Applications. A new service is a line here, hidden until it is given.
     "databases": Menu("Databases", ("Databases", "NewDatabase"), ("/apps/databases", "/databases"), manage=True, group="Applications"),
-    "kubernetes": Menu("Kubernetes", ("Kubernetes",), ("/apps/kubernetes",), start="hidden", group="Applications"),
+    "kubernetes": Menu("Kubernetes", ("Kubernetes",), ("/apps/kubernetes", "/kubernetes"), start="hidden", group="Applications"),
     "objects": Menu("Object storage", ("ObjectStores",), ("/apps/objects",), start="hidden", group="Applications"),
     "files": Menu("Files", ("FileServers",), ("/apps/files",), start="hidden", group="Applications"),
     "ai": Menu("AI", ("AiServices",), ("/apps/ai",), start="hidden", group="Applications"),

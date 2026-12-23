@@ -4,6 +4,7 @@
 import type { AdDnsAnswer, AdDnsChange, AdDnsCheck, AdDnsFill, AdDnsForm, AdDnsLook } from './addns';
 import type { Note, NoteForm } from './journal';
 import type { DevIcon, DevOne, DevTools } from './devops';
+import type { KubeList, KubeOne } from './nkp';
 import type { Lib, LibBuildOne, LibCheck, LibForm, LibKit, LibRules, LibVersions } from './library';
 export interface Account {
   id: string;
@@ -5998,6 +5999,10 @@ export interface Answers {
   'POST /api/addns/{}/check': AdDnsCheck;
   'GET /api/addns/{}/network': AdDnsFill;
   'POST /api/addns/{}/network': { nets: number; ips: number };
+  'GET /api/kubernetes': KubeList; // 2.7a
+  'GET /api/kubernetes/one': KubeOne;
+  'POST /api/kubernetes/read': { ok: boolean; bad: string[] };
+  'POST /api/kubernetes/add': { ok: boolean; id: string };
   'GET /api/devops': DevTools;
   'POST /api/devops': DevOne;
   'GET /api/devops/{}': DevOne;
@@ -7579,6 +7584,8 @@ export interface Takes {
   'POST /api/addns/changes/{}/{}': { reason?: string };
   'PUT /api/addns/{}': AdDnsForm;
   'POST /api/addns/{}/network': { keys: string[]; cidrs: string[] };
+  'POST /api/kubernetes/read': { ref?: string };
+  'POST /api/kubernetes/add': { ref: string };
   'POST /api/devops': LibForm;
   'PUT /api/devops/{}': LibForm;
   'PUT /api/devops-every': { every: number };
