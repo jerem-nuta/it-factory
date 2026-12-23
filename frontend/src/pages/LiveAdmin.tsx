@@ -24,7 +24,7 @@ const LIMITS: [string, string, string, string][] = [
   ['vmLat', 'The disks of a VM answer in', 'ms', 'Only when it asks at least 20 reads and writes a second'],
   ['vmReady', 'A VM waits for a processor', '%', ''],
   ['vmCpu', 'CPU of a VM', '%', '0 as critical: never critical'],
-  ['vmMem', 'Memory of a VM', '%', 'As its guest tools say it'],
+  ['vmMem', 'Memory of a VM', '%', 'On AHV as its guest tools say it, on ESXi the memory it works with'],
   ['vmBack', 'Memory a host takes back from a VM', 'MB', ''],
   ['vmDrop', 'Packets a VM loses', 'a minute', ''],
   ['end', 'End of the API key and of the licence of HYCU', 'days before', ''],
