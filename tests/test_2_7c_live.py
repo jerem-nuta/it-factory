@@ -346,6 +346,12 @@ def test_syslog_and_prometheus_are_told(lab, pcs, monkeypatch):
     with db.session() as s:
         got = {n: rows for n, _w, rows in live.metrics(s)}
     assert got["itfactory_live_enabled"] == [({}, 1)] and ({"source": "pc-anna", "kind": "Prism"}, 1) in got["itfactory_live_source_up"] and ({"cluster": "anna"}, 0.39) in got["itfactory_live_cluster_cpu_ratio"]
+    assert all(x["severity"] in ("critical", "warning", "info") for x, _n in got["itfactory_live_alerts"]) and got["itfactory_live_alerts"]
+    import pathlib
+    import re
+    board = (pathlib.Path(live.__file__).parent / "monitoring" / "grafana-dashboard.json").read_text()
+    asked = set(re.findall(r"itfactory_live_\w+", board))
+    assert len(asked) == 7 and asked <= set(got) | {"itfactory_live_cluster_disk_latency_seconds"}
 
 
 def test_the_red_button_stops_it(lab, monkeypatch):

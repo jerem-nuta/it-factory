@@ -10,6 +10,7 @@ import { copyText } from '../core/browser';
 import { brOf, clusterDraftOf, isNx, nxMode } from '../core/clusters';
 import { byName, elOf, isClusterRoot, isCvm, isFabric, treeActs, treeFolders } from '../core/comps';
 import { demWhen } from '../core/dates';
+import { seesPage } from '../core/menus';
 import { LOOK, keep, kept, lookAgain } from '../core/kept';
 import { cidrOf, gib, ip2n, isV4, plainNum, split } from '../core/nets';
 import { BLUE, Base, RED_T } from '../core/page';
@@ -286,11 +287,17 @@ export function capacityOf(c: Comp) {
       rf: x.rf ? 'RF' + x.rf : '—',
       save: [x.comp ? 'compression' : '', x.dedup && x.dedup !== 'NONE' ? 'deduplication' : '', x.ec && x.ec !== 'OFF' ? 'erasure coding' : ''].filter(Boolean).join(', ') || 'none',
     }));
-  const when = [cap.at, sto.at].filter(Boolean).sort().pop();
+  const when = [cap.at, sto.at].filter(Boolean).sort().pop(),
+    vc = cap.vc || null, // 2.7c: on ESXi its own vCenter gives the numbers
+    live = seesPage('Live') && (vc || cap.statsAt || cap.cpuPct != null);
   return {
     hasCap: true,
     capNote:
+      (vc
+        ? 'CPU, memory and storage read from vCenter, ' + demWhen(Date.parse(vc.at)) + (sto.at ? '. Containers and volume groups from Prism Central, ' + demWhen(Date.parse(sto.at)) : '') + '.'
+        : '') ||
       'Read from Prism Central, ' + demWhen(Date.parse(when)) + (cap.statsAt ? '. Usage: the last hour.' : cap.cpuPct == null && cap.at ? '. Prism gave no usage: only what the nodes have.' : '.'),
+    live: live ? '#Live/cluster/' + encodeURIComponent(c.id) : '',
     capTiles: tiles,
     hasConts: conts.length > 0,
     conts,
@@ -1327,6 +1334,11 @@ function View(v: Vals) {
                 {v.hasVmLink ? (
                   <a href="#Network" onClick={v.openVms} className="w-600" style={{ alignSelf: 'flex-start' }}>
                     {v.vmLink}
+                  </a>
+                ) : null}
+                {v.live ? (
+                  <a href={v.live} className="w-600" style={{ alignSelf: 'flex-start' }}>
+                    See it in Live monitoring
                   </a>
                 ) : null}
               </section>

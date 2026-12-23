@@ -599,7 +599,8 @@ def metrics(s) -> list[tuple]:
     out.append(("itfactory_live_source_up", "1 when the source answered its last look.", [({"source": e.name, "kind": BY[way_of(e)]}, int(bool(x.get("at")) and not x.get("err"))) for e, x in src]))
     by = (LiveAlert.sev, LiveAlert.by, LiveAlert.env)
     n = s.execute(select(*by, func.count()).where(LiveAlert.ended.is_(None)).group_by(*by).order_by(*by)).all()
-    out.append(("itfactory_live_alerts", "Open alerts, by severity, source and environment.", [({"severity": a, "from": b, "environment": c}, k) for a, b, c, k in n]))
+    said = {"crit": "critical", "warn": "warning"}
+    out.append(("itfactory_live_alerts", "Open alerts, by severity, source and environment.", [({"severity": said.get(a, a), "from": b, "environment": c}, k) for a, b, c, k in n]))
     for f, name, words, by in (("cpu", "cpu_ratio", "CPU used, 0 to 1", 1000), ("mem", "memory_ratio", "memory used, 0 to 1", 1000),
                                ("lat", "disk_latency_seconds", "how long its disks take to answer", 1e6), ("iops", "iops", "reads and writes a second", 1)):
         rows = {names[cid]: c["now"][f] / by for _e, x in src for cid, c in (x.get("cl") or {}).items() if cid in names and (c.get("now") or {}).get(f, -1) >= 0}

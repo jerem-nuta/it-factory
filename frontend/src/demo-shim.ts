@@ -20,6 +20,7 @@ function moved(x: any, ms: number, days: number): any {
     return isNaN(t) ? x : new Date(t + ms).toISOString().replace('.000Z', x.endsWith('Z') ? 'Z' : '+00:00');
   }
   if (Array.isArray(x)) return x.map((y: any): any => moved(y, ms, days));
+  if (x && Array.isArray(x.f) && Array.isArray(x.p)) return { f: x.f, p: x.p.map(([t, ...v]: number[]) => [t + ms, ...v]) }; // 2.7c: the points of a chart
   if (x && typeof x === 'object')
     return Object.fromEntries(Object.entries(x).map(([k, y]): any => [k, typeof y === 'number' && y > 1.6e12 && (k === 'at' || k === 'closed') ? y + ms : moved(y, ms, days)]));
   return x;
@@ -76,6 +77,24 @@ function read(rec: any, path: string, query: string) {
     }
     if (of) return answer(200, of.body);
   }
+  const live = rec['GET /api/live/vms?view=all&q=&sort=&up=false&page=0'];
+  if (path === '/api/live/vms' && live) {
+    // 2.7c: the VMs of live monitoring, chosen and ordered here as the server does
+    const p = new URLSearchParams(query),
+      d: import('./core/live').LiveVms = live.body,
+      view = p.get('view') || 'look',
+      q = (p.get('q') || '').trim().toLowerCase(),
+      sort = p.get('sort') || '',
+      way = p.get('up') === 'true' ? 1 : -1,
+      by = (x: (typeof d.rows)[number]): string | number => (sort === 'name' ? x.n : sort === 'cluster' ? x.cluster : (x.v?.[['cpu', 'mem', 'lat', 'iops', 'bw', 'net'].indexOf(sort)] ?? -1)),
+      rows = d.rows.filter(
+        (x) =>
+          (view === 'look' ? x.alert : view === 'prod' ? x.env === 'Production' : view === 'big' ? x.big !== null : true) &&
+          [x.n, x.team, x.cluster, x.env, x.host].join('\n').toLowerCase().includes(q),
+      );
+    if (sort) rows.sort((a, b) => (by(a) < by(b) ? -way : by(a) > by(b) ? way : 0));
+    return answer(200, { ...d, rows, total: rows.length, page: 0 });
+  }
   const dns = rec['GET /api/addns'];
   if (path === '/api/addns' && dns) {
     // 2.6k: the DNS records, searched here as the server does
@@ -113,7 +132,7 @@ function read(rec: any, path: string, query: string) {
   }
   const asked = new URLSearchParams(query),
     of = (q: URLSearchParams) => q.get('id') || q.get('ref'),
-    same = /^\/api\/map\/(region|site|rack|focus)$/.test(path); // 2.5c: a place or a component of the map opens on its own data, never on that of another one
+    same = /^\/api\/(map\/(region|site|rack|focus)|live\/(vm|cluster))$/.test(path); // 2.5c: a place or a component of the map opens on its own data, never on that of another one
   const hit =
     rec['GET ' + path + query] ||
     rec[
@@ -277,6 +296,11 @@ window.fetch = async (input: any, o = {}) => {
   if (path === '/api/itops/names/lock' && rec['GET /api/itops/names']) {
     note('Demo: this change is not saved. Nothing leaves this window.'); // 2.5d: the page shows the names again, as they were
     return answer(200, rec['GET /api/itops/names'].body);
+  }
+  if (path === '/api/live/vm/now') return answer(200, { v: null, disks: [], err: '', at: '' }); // 2.7c: the numbers of the last look stay
+  if (/^\/api\/admin\/live(\/.*)?$/.test(path) && rec['GET /api/admin/live']) {
+    note('Demo: nothing is read and nothing is saved.');
+    return answer(200, rec['GET /api/admin/live'].body);
   }
   if (path === '/api/ops-ask/policy/seen' && rec.SEEN) {
     const on = new Set((JSON.parse((o.body || '{}') as any).vms || []).map((v: any) => v.tier));

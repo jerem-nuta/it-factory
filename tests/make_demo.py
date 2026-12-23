@@ -1114,6 +1114,25 @@ def two_five_d(w, u) -> None:
     volume_groups(w)  # some that nothing uses: Clean up offers their delete, and says why the others are left
 
 
+def two_seven_c(admin, carol, monkeypatch, ids, pcs, vc) -> dict:
+    """2.7c: live monitoring, as an admin and as an owner see it, on the lab of livelab.py. The key of HYCU is never recorded."""
+    import fakehycu
+    import livelab
+    from fakepc import u
+    from itfactory import livepages
+    livelab.hycu(admin)
+    livelab.fill(ids, pcs, vc, fakehycu.Hycu().install(monkeypatch))
+    monkeypatch.setattr(livepages.menus, "sees", lambda c, key: True)
+    pay = urllib.parse.quote(f"v:{ids['anna']}:{u('vm pay-db-01')}", safe="")
+    vms = "/api/live/vms?view=all&q=&sort=&up=false&page=0"
+    paths = ["/api/live", vms, "/api/live/backups", "/api/live/history?days=1&what=all&q=", *(f"/api/live/vm?ref={pay}&hours={h}" for h in (6, 24))]
+    more = [f"/api/live/cluster?id={ids[n]}&hours={h}" for n in ("anna", "vsphere-dmz", "angharad", "vortirgen", "blanchefleur") for h in ((6, 24) if n == "anna" else (6,))]
+    others = [f"/api/live/vm?ref={urllib.parse.quote(x['ref'], safe='')}&hours=6" for x in ok(admin.get(vms))["rows"] if x["n"] in ("crm-app-01", "crm-db-01", "dmz-proxy-01", "jenkins-01")]
+    out = {"admin": record(admin, [*paths, "/api/live/clusters", "/api/admin/live", *more, *others]), "user": record(carol, paths)}
+    assert all(x["status"] == 200 for r in out.values() for x in r.values()) and fakehycu.API_KEY not in json.dumps(out)
+    return out
+
+
 def test_make_demo_operations(admin, monkeypatch):
     """2.5a: IT operations and what people ask, as serve_25a.py shows them, put in the three recordings of test_make_demo (run after it)."""
     import conftest
@@ -1130,7 +1149,7 @@ def test_make_demo_operations(admin, monkeypatch):
     monkeypatch.setattr(itops, "INLINE", True)
     monkeypatch.setattr(dr, "INLINE", True)
     two_five_d(w, u)
-    fakevc.lab_vcenter().install(monkeypatch)  # 2.5d: a vCenter with its standard vSwitches and its dvSwitch
+    vcs = fakevc.lab_vcenter().install(monkeypatch)  # 2.5d: a vCenter with its standard vSwitches and its dvSwitch
     ids = fakepc.lab(admin)
     with db.session() as s:  # 2.5d: the address of each cluster: Clean up never offers the network they have it in
         from itfactory.tables import Element
@@ -1186,6 +1205,7 @@ def test_make_demo_operations(admin, monkeypatch):
     mine = ok(owner.get("/api/cleanup/asks")) if owner else {"asks": []}
     asks = record(owner, ["/api/cleanup/asks"] + [f"/api/cleanup/asks/{a['id']}" for a in mine.get("asks", [])]) if owner else {}
     print("demo clean up:", len(owned), "owned of", len(idle), "; the owner who answers:", who, "; asks:", len(mine.get("asks", [])))
+    lives = two_seven_c(admin, carol, monkeypatch, ids, w, vcs)
     both = {"LOOK": {"status": 200, "body": out}, "CHANGE": {"status": 200, "body": {"": back, "container": done, "delete": waits, "enforce": waits, "out": waits, "protect": waits, "clean": waits}}, "TESTED": {"status": 200, "body": tested},
             "TRIED": {"status": 200, "body": tried}, "SEEN": {"status": 200, "body": seen}}
     for role in ("admin", "maint", "user"):
@@ -1194,6 +1214,10 @@ def test_make_demo_operations(admin, monkeypatch):
         st = rec["GET /api/state"]["body"]
         st["dem"]["opsAsk"] = admin.state()["dem"]["opsAsk"]
         rec |= forms | {"SEEN": both["SEEN"]} | (asks if role == ("admin" if who == "alice" else "user") else {})  # 2.5g: the page of demands of the owner shows what is asked
+        anna = next(e["id"] for e in st["elements"] if e["name"] == "anna")  # 2.7c: the same cluster as in the recording of the first lab
+        rec |= json.loads(json.dumps(lives["user" if role == "user" else "admin"], ensure_ascii=False).replace(ids["anna"], anna))
+        if role == "user":
+            st["menus"]["mine"]["live"] = "sees"
         if role != "user":
             acc = next(a["id"] for a in st["accounts"] if a["name"] == "svc-prism-net")  # the account that writes, in the vault of the sample lab
             st["opsN"] = 1

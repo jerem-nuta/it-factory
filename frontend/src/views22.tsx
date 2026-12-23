@@ -1470,6 +1470,7 @@ export function VmPage({ cl, id, close, back, backLabel, load, go }: { cl: any; 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
         {back ? btn(backLabel, back, { small: true }) : null}
         {d.pc && go.prism(d.pc.id) ? btn('Open in Prism Central', () => window.open(go.prism(d.pc.id), '_blank', 'noopener'), { small: true }) : null}
+        {go.live ? btn('Live monitoring', () => go.live(cl, id), { small: true }) : null}
         {hint('Read from ' + (d.pc ? d.pc.name : 'its Prism') + (d.at ? ' on ' + when(d.at) : '') + '.')}
       </div>
     </Dialog>

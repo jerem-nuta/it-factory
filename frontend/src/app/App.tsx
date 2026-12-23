@@ -4,7 +4,7 @@ import { act, call, cookieMessage, load } from '../core/api';
 import { adDate, daysUntil, endText } from '../core/dates';
 import { keep, look } from '../core/kept';
 import { MAINT_PAGES, RED, TITLES, compHref, go, keepAfter, takeAfter } from '../core/router';
-import { hiddenMenu, managesPage } from '../core/menus';
+import { hiddenMenu, managesPage, seesPage } from '../core/menus';
 import { S, nOf, set, setRoot, toast } from '../core/state';
 import { LockedPage, roBanner } from '../keys';
 import { Closed } from '../pages/Closed';
@@ -164,6 +164,13 @@ export function overlay() {
     },
     cluster: (id: string) => set({ over: { k: 'cl', id, tab: 'ov' } }),
     vm: (cl: any, id: string) => set({ over: { k: 'vm', cl, id, from: o } }),
+    // 2.7c: this VM in Live monitoring, for who sees that menu
+    live: seesPage('Live')
+      ? (cl: string, id: string) => {
+          set({ over: null });
+          location.hash = '#Live/vm/' + encodeURIComponent(`v:${cl}:${id}`);
+        }
+      : null,
     prism: (id: string) => {
       const pc = S.elements.find((e) => e.id === id);
       return (pc && (pc.meta as any)?.prism?.url) || '';
