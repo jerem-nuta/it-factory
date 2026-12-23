@@ -9,6 +9,7 @@ export const MENU_PAGES: Record<string, string[]> = {
   recovery: ['Recovery'],
   backups: ['Backups'],
   storage: ['Storage'],
+  live: ['Live'], // 2.7c
   network: ['Network', 'SubnetAsk'],
   booking: ['Bookings'],
   secrets: ['MySecrets'],
@@ -29,6 +30,7 @@ export const MENU_ADMIN: Record<string, string[]> = {
   clouds: ['Clouds'],
   library: ['LibraryAdmin'], // 2.6g
   devops: ['IconAdmin'], // 2.6j
+  live: ['LiveAdmin'], // 2.7c
 };
 
 export function menuOf(page: string): string {

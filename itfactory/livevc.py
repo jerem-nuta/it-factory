@@ -112,6 +112,8 @@ def _hosts(content, types, job: Job, seen: Seen) -> dict[str, dict]:
         state = ["bad", "Does not answer"] if on == "notResponding" else ["bad", "Disconnected"] if on == "disconnected" else ["warn", "In maintenance"] if maint else ["ok", "Running"]
         rows[o._moId] = {"id": o._moId, "n": str(p.get("name") or o._moId)[:120], "cl": getattr(p.get("parent"), "_moId", ""), "mhz": mhz, "size": size, "state": state,
                          "used": [cpu, mem << 20] if here and not maint else None, "cpu": whole(cpu / mhz, 1000) if here else -1, "mem": whole((mem << 20) / size, 1000) if here else -1}
+    known = {c["id"] for c in job.more.get("known") or []}  # the clusters of this vCenter, in Components or not: a host with another parent stands alone
+    seen.at["alone"] = [{k: h[k] for k in ("id", "n", "cpu", "mem", "state")} for h in rows.values() if h["cl"] not in known and h["cl"] not in job.clusters]
     for ext, cl in job.clusters.items():
         mine = [h for h in rows.values() if h["cl"] == ext]
         if not mine:

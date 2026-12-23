@@ -437,7 +437,7 @@ export function StorageView({
         const on = [x.cluster, ...(x.also || [])].sort().join(', ');
         return x.name + ' on ' + on + (x.ok === false ? ' is not reachable, vCenter says' : ' is ' + x.pct + '% full');
       }),
-    ...d.clusters.filter(hot).map((x: any) => (x.phys && (x.phys.pct || 0) > (x.pct || 0) ? 'the Nutanix disks of ' + x.name + ' are ' + x.phys.pct + '% full' : x.name + ' is ' + x.pct + '% full')),
+    ...d.clusters.filter(hot).map((x: any) => (x.phys && (x.phys.pct || 0) > (x.pct || 0) ? 'The Nutanix disks of ' + x.name + ' are ' + x.phys.pct + '% full' : x.name + ' is ' + x.pct + '% full')),
   ].filter((x) => !once.has(x) && once.add(x));
   const w = q.trim().toLowerCase();
   const containers = d.containers.filter((r: any) => !w || [r.name, r.cluster, r.pc, r.site, r.type].join(' ').toLowerCase().includes(w));
@@ -474,7 +474,7 @@ export function StorageView({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
       {alert.length ? (
         <p role="alert" style={{ margin: 0, padding: 12, borderRadius: 12, background: C.amberBg, color: C.amber }}>
-          {alert.join('; ').replace(/^./, (x) => x.toUpperCase()) + '.'}
+          {alert.join('; ') + '.'}
         </p>
       ) : null}
       {d.admin ? null : muted('Where your VMs keep their disks. The capacity is seen by admins.')}

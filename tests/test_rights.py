@@ -53,6 +53,10 @@ USERS = {
     "GET /api/map/apps",  # 2.5e: the Application view; what is of other teams is locked, as everywhere on the map
     # 2.3c, Disaster recovery: anyone asks for their own VMs, cancels their own request, takes out the VM they own (checked inside)
     "GET /api/dr", "POST /api/dr/requests", "POST /api/dr/requests/{request_id}/cancel", "POST /api/dr/out",
+    # 2.7c: live monitoring: who sees the menu, cut for each person inside; who manages it is checked inside (test_2_7c_pages.py)
+    "GET /api/live", "GET /api/live/clusters", "GET /api/live/cluster", "GET /api/live/vms", "GET /api/live/vm", "POST /api/live/vm/now", "GET /api/live/backups", "GET /api/live/history",
+    "POST /api/live/alerts/{alert_id}/seen", "GET /api/admin/live", "PUT /api/admin/live", "PUT /api/admin/live/own/{component_id}", "POST /api/admin/live/read", "POST /api/admin/live/hycu",
+    "DELETE /api/admin/live/hycu/{component_id}",
     "GET /api/storage", "GET /api/storage/vms", "GET /api/backups",  # 2.3c: Storage, Backup and replication, cut for each person inside
     "GET /api/business", "POST /api/business/requests",  # 2.3c: the Business view, for the members of the business group (checked inside)
     "POST /api/lint",  # 2.3c: Check what people paste, as they type
@@ -97,7 +101,7 @@ def needs(route, what, seen=None):
 
 
 def fill(path):
-    for name in ("task_id", "name", "job_id", "account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id", "team_id", "ask_id", "project_id", "link_id", "file_id", "policy_id", "source_id", "cloud_id", "change_id"):
+    for name in ("task_id", "name", "job_id", "account_id", "server_id", "secret_id", "request_id", "cert_id", "subnet_id", "model_id", "env_id", "form_id", "dir_id", "component_id", "team_id", "ask_id", "project_id", "link_id", "file_id", "policy_id", "source_id", "cloud_id", "change_id", "alert_id"):
         path = path.replace("{%s}" % name, "0" * 16)
     return path.replace("{ip}", "10.0.0.1").replace("{part}", "cert")
 

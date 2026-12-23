@@ -154,7 +154,7 @@ def test_a_vm_with_slow_disks_or_no_processor_is_said_after_a_while(lab, pcs):
     for k in range(1, 4):
         look(T + 5 * k * MIN)
     got = alerts(kind="vm")
-    assert got["pay-db-01: slow disks"] == ("warn", "Production", "pay-db-01") and got["crm-app-01: cPU at its limit".replace("cPU", "cPU")][0] == "warn"
+    assert got["pay-db-01: slow disks"] == ("warn", "Production", "pay-db-01") and got["crm-app-01: CPU at its limit"][0] == "warn"
     assert got["web-02: waits for a processor"][0] == "crit" and not any("web-01:" in k for k in got)
     pcs.load.clear()
     look(T + 20 * MIN)

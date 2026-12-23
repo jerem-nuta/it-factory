@@ -21,7 +21,7 @@ def lines(admin, group, **levels):
 
 
 def test_nothing_changes_until_an_admin_says_so(admin, user):
-    new = {"kubernetes", "objects", "files", "ai", "library", "devops"}  # 2.6e, 2.6g, 2.6j: new menus start hidden
+    new = {"live", "kubernetes", "objects", "files", "ai", "library", "devops"}  # 2.6e, 2.6g, 2.6j: new menus start hidden
     assert {k: v for k, v in mine(user).items() if k not in new} == dict.fromkeys(set(mine(user)) - new, "sees") and set(mine(admin).values()) == {"manages"}
     assert {mine(user)[k] for k in new} == {"hidden"}
     assert user.get("/api/dr").status_code == 200 and user.get("/api/backups").status_code == 200

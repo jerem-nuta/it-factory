@@ -20,6 +20,7 @@ import contextlib
 import datetime as dt
 import logging
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -38,7 +39,7 @@ FIELDS = {"c": ("cpu", "mem", "lat", "iops", "bw", "sto"), "h": ("cpu", "mem", "
           "v": ("cpu", "mem", "lat", "iops", "bw", "net", "ready", "back", "drop")}
 MOST = 2_000_000_000  # an Integer of PostgreSQL holds a little more
 # [a warning from, critical from (0: never), for how many minutes]
-RULES = {"hostCpu": [80, 95, 10], "hostMem": [80, 95, 10], "store": [80, 90, 0], "end": [30, 7, 0],
+RULES = {"hostCpu": [80, 95, 10], "hostMem": [80, 95, 10], "store": [85, 95, 0], "end": [30, 7, 0],
          "vmLat": [10, 20, 5], "vmReady": [5, 10, 10], "vmCpu": [90, 0, 15], "vmMem": [95, 0, 15], "vmBack": [64, 0, 10], "vmDrop": [60, 0, 10]}
 DEFAULT = {"on": False, "off": [], "rules": RULES, "own": {}, "days": {"m": 7, "h": 90}, "backup": {"Production": 24, "Staging": 72}}
 EACH_VM, EACH_BACKUP = dt.timedelta(minutes=5), dt.timedelta(minutes=15)
@@ -386,7 +387,7 @@ def _vm_loads(al: Alerts, held: Held, job: Job, seen: Seen) -> dict[str, list]:
             continue
         say[ref] = [k for k, _lv, _t in got]
         k, lv, since = got[0]
-        al.on(ref, "vm", "crit" if any(x[1] == "crit" for x in got) else lv, f"{vm['n']}: {VM_WORDS[k][0].lower()}{VM_WORDS[k][1:]}", ". ".join(vm_text(x[0], v) for x in got),
+        al.on(ref, "vm", "crit" if any(x[1] == "crit" for x in got) else lv, f"{vm['n']}: {VM_WORDS[k] if k == 'cpu' else VM_WORDS[k].lower()}", ". ".join(vm_text(x[0], v) for x in got),
               first=min(x[2] for x in got), meta={"k": [x[0] for x in got]}, cl=cl, obj=ref, name=vm["n"], env=env)
     return say
 
@@ -409,6 +410,8 @@ def job_of(s, e: Element, t: dt.datetime, cfg: dict) -> Job:
     else:
         login, password = (prism if way == "prism" else vcenter).credentials(s, c)
     job = Job(e.id, way, e.name, c["url"], login, password, web.published_cas(s), t, cfg, prism.at_a_time(c), get_setting(s, state_key(e.id), {}) or {}, more=dict(c))
+    if way == "vc":
+        job.more["known"] = [{"id": x["id"]} for x in (get_setting(s, vcenter.inv_key(e), {}) or {}).get("clusters") or []]
     kept = vmlists.every(s)
     rows = list(s.scalars(select(Element).where(Element.kind.in_((*prism.NX_KINDS, "VMware cluster")))))
     live_vc = {x.id for x in s.scalars(select(Element).where(Element.kind == "vCenter")) if way_of(x) and x.id not in cfg["off"]}
@@ -458,7 +461,7 @@ def _one(eid: str, t: dt.datetime, force: bool = False) -> bool:
             job, why = None, str(x)
         s.commit()
         name, by = e.name, BY[way_of(e)]
-    seen = None
+    seen, begun = None, time.monotonic()
     if job is not None:
         try:
             seen = looker(job.way).look(job)
@@ -467,7 +470,7 @@ def _one(eid: str, t: dt.datetime, force: bool = False) -> bool:
         except Exception as x:  # noqa: BLE001  one source never stops the others, and its page says what happened
             log.exception("Live monitoring of %s", name)
             why = f"IT Factory could not read what it said: {x.__class__.__name__}"
-    took = round((now() - t).total_seconds(), 1)
+    took = round(time.monotonic() - begun, 1)
     with db.session() as s:
         if s.get(Element, eid) is None:
             return False

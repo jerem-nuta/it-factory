@@ -51,6 +51,7 @@ export const USER: Line[] = [
       e('Backups', 'Backup and replication', 'replication'),
       e('Recovery', 'Disaster recovery', 'disaster-recovery', ['drN', 'waiting for an admin']),
       e('Environments', 'Environments', 'server'),
+      e('Live', 'Live monitoring', 'activity'), // 2.7c
       e('Storage', 'Storage', 'storage-2'),
     ],
   },
@@ -79,6 +80,7 @@ export const ADMIN: Line[] = [
       e('ClusterDeploy', 'Cluster deployment', 'cluster-booking'),
       e('Types', 'Component types', 'infrastructure'),
       e('CompAdmin', 'Components', 'infrastructure'),
+      e('LiveAdmin', 'Live monitoring', 'activity'), // 2.7c
       e('Places', 'Places and links', 'infrastructure'),
     ],
   },

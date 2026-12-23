@@ -44,6 +44,8 @@ MENUS: dict[str, Menu] = {
     "security": Menu("Security", ("Security",), ("/security",), manage=True, note="Manages is the Security right: every rule"),
     "recovery": Menu("Disaster recovery", ("Recovery",), ("/dr",), (), ("/dr",), manage=True, note="Manages answers its requests"),
     "backups": Menu("Backup and replication", ("Backups",), ("/backups",)),
+    # 2.7c (Jerem, 23 December 2026, 22:15): hidden until an admin gives it; each person sees what is on their own VMs
+    "live": Menu("Live monitoring", ("Live",), ("/live",), ("LiveAdmin",), ("/admin/live",), manage=True, start="hidden"),
     "storage": Menu("Storage", ("Storage",), ("/storage",)),
     "network": Menu("Network", ("Network", "SubnetAsk"), ("/subnets/", "/subnet-requests", "/vms"),
                     ("NetAdmin", "SubnetEdit", "SubnetImport", "FreeSubnets", "Dns", "Vpcs"),

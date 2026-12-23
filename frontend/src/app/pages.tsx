@@ -36,6 +36,8 @@ const FILES = {
   Keys: () => import('../pages/Keys').then((m) => m.Keys),
   Minute: () => import('../pages/Minute').then((m) => m.Minute),
   Business: () => import('../pages/Business').then((m) => m.Business),
+  Live: () => import('../pages/Live').then((m) => m.Live), // 2.7c
+  LiveAdmin: () => import('../pages/LiveAdmin').then((m) => m.LiveAdmin),
   Storage: () => import('../pages/Storage').then((m) => m.Storage),
   Backups: () => import('../pages/Backups').then((m) => m.Backups),
   Recovery: () => import('../pages/Recovery').then((m) => m.Recovery),

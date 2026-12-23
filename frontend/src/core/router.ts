@@ -36,6 +36,7 @@ export const RED = [
   'LibraryAdmin', // 2.6g
   'KubeAdmin', // 2.7b
   'IconAdmin', // 2.6j
+  'LiveAdmin', // 2.7c
   'CertAdmin',
   'EditAccount',
   'Activity',
@@ -72,6 +73,8 @@ export const TITLES: Record<string, string> = {
   Minute: 'Restore to any minute',
   Business: 'Business view',
   Storage: 'Storage',
+  Live: 'Live monitoring', // 2.7c
+  LiveAdmin: 'Live monitoring, administration',
   Backups: 'Backup and replication',
   Recovery: 'Disaster recovery',
   Deployment: 'Deployment and recovery',

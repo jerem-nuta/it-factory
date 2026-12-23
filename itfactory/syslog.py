@@ -20,7 +20,8 @@ FACILITIES = {"user": 1, "daemon": 3, "auth": 4, "authpriv": 10, **{f"local{i}":
 PORTS = {"tls": 6514, "tcp": 514, "udp": 514}
 SIGNIN = {"Signed in", "Signed out", "Sign-in refused", "Emergency sign-in", "Directory not available",
           "Phone code turned on", "Phone code changed", "Phone code turned off", "Phone code reset", "New recovery codes"}
-SEVERITY = {"Emergency sign-in": 1, "Directory not available": 3, "Sign-in refused": 4, "Syslog test": 6}
+SEVERITY = {"Emergency sign-in": 1, "Directory not available": 3, "Sign-in refused": 4, "Syslog test": 6,
+            "Critical alert": 2, "Warning alert": 4, "Alert over": 6}  # 2.7c: live monitoring
 HOST_RE = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$|^\d{1,3}(\.\d{1,3}){3}$|^[0-9a-f:]+$", re.I)
 DEFAULT = {"on": False, "host": "", "port": 6514, "proto": "tls", "fac": "local0", "what": "all", "cc": False, "cert": ""}
 PEN = "32473"  # the private enterprise number that RFC 5612 sets aside for examples and documentation

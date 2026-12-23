@@ -375,6 +375,9 @@ def numbers(s) -> str:
             if "conns" in d:
                 metric("itfactory_db_connections", "gauge", "Connections to the database of IT Factory.", [({}, d["conns"])])
                 metric("itfactory_db_size_bytes", "gauge", "Size of the database of IT Factory.", [({}, d["size"])])
+    from .. import live  # 2.7c
+    for name, words, rows in live.metrics(s):
+        metric(name, "gauge", words, rows)
     js = tasks.summary(s)
     metric("itfactory_jobs", "gauge", "Jobs queued and running, by kind.", [({"kind": j["kind"], "state": j["state"]}, j["n"]) for j in js["live"]])
     metric("itfactory_job_failures_last_day", "gauge", "Jobs failed or lost in the last 24 hours, by kind.", [({"kind": f["kind"]}, f["n"]) for f in js["failed"]])

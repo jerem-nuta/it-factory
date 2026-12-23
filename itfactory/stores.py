@@ -32,6 +32,16 @@ def _store(d: dict, vc: str, also: tuple | list = ()) -> dict:
             "ref": f"{vc}/{d['id']}" if d.get("id") else "", "also": sorted(also), "pool": d.get("nas", "") in vcenter.CVM_NET}
 
 
+def _fresh(w: World, vc: str, inv: dict, rows: list[dict]) -> list[dict]:
+    """The datastores of the last reading, with their room of the last minute when live monitoring reads this vCenter."""
+    from .live import state_key
+    st = get_setting(w.c.s, state_key(vc), {}) or {}
+    if not st.get("stores") or st.get("err") or str(st.get("at") or "") < str(inv.get("at") or ""):
+        return rows
+    now = {x["id"]: x for x in st["stores"]}
+    return [d | {"cap": n["size"], "free": n["free"], "ok": n["ok"]} if (n := now.get(d.get("id"))) else d for d in rows]
+
+
 def _of_vcenter(w: World, e) -> tuple[str, dict, dict] | None:
     """2.7c: (its vCenter, the last reading, this cluster in it), for a cluster on ESXi; also one of Nutanix, which its vCenter sees too."""
     if e.kind not in ("VMware cluster", "Nutanix ESXi cluster"):
@@ -63,7 +73,7 @@ def _boxes(w: World, e) -> list[dict]:
                 where.setdefault(d["id"], []).append(x["name"])
     ctr = {x["name"].lower(): x for x in boxes}
     out = []
-    for d in cl["ds"]:
+    for d in _fresh(w, vc, inv, cl["ds"]):
         x = ctr.pop(d["name"].lower(), None) if str(d.get("type", "")).upper().startswith("NFS") else None
         out.append(_store(d, vc, where.get(d.get("id"), [])) | ({k: x.get(k) for k in ("id", "rf", "comp", "dedup", "ec")} | {"disk": x.get("used"), "pool": True} if x else {}))
     return out + list(ctr.values())  # a container that no host has mounted
@@ -79,8 +89,10 @@ def _alone(w: World) -> list[dict]:
     """2.7c: the hosts of each vCenter outside every cluster, with their datastores. For admins: they are no component of IT Factory."""
     out = []
     for vc in (x for x in w.els.values() if x.kind == "vCenter"):
-        for h in (get_setting(w.c.s, vcenter.inv_key(vc), {}) or {}).get("alone") or []:
-            out.append({"vc": vc, "id": f"{vc.id}/{h['id']}", "name": h["name"], "vms": h.get("vms") or 0, "lost": h.get("dsLost") or 0, "ds": [_store(d, vc.id) for d in h.get("ds") or []]})
+        inv = get_setting(w.c.s, vcenter.inv_key(vc), {}) or {}
+        for h in inv.get("alone") or []:
+            ds = [_store(d, vc.id) for d in _fresh(w, vc.id, inv, h.get("ds") or [])]
+            out.append({"vc": vc, "id": f"{vc.id}/{h['id']}", "name": h["name"], "vms": h.get("vms") or 0, "lost": h.get("dsLost") or 0, "ds": ds})
     return out
 
 

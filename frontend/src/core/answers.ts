@@ -5,6 +5,7 @@ import type { AdDnsAnswer, AdDnsChange, AdDnsCheck, AdDnsFill, AdDnsForm, AdDnsL
 import type { Note, NoteForm } from './journal';
 import type { DevIcon, DevOne, DevTools } from './devops';
 import type { KubeList, KubeOne } from './nkp';
+import type { LiveAlert, LiveBackups, LiveClusters, LiveNow, LiveOne, LivePast, LiveSettings, LiveVmNow, LiveVmOne, LiveVms } from './live';
 import type { Images, ImgCheck, RegAdmin } from './images';
 import type { KubeAdminView, KubeChange, KubeChangeOne, KubeChoices, KubeForm, KubeLook, KubeRight, Kind as KubeKind } from './kube';
 import type { Lib, LibBuildOne, LibCheck, LibForm, LibKit, LibRules, LibVersions } from './library';
@@ -6002,6 +6003,21 @@ export interface Answers {
   'POST /api/addns/{}/check': AdDnsCheck;
   'GET /api/addns/{}/network': AdDnsFill;
   'POST /api/addns/{}/network': { nets: number; ips: number };
+  'GET /api/live': LiveNow; // 2.7c
+  'GET /api/live/clusters': LiveClusters;
+  'GET /api/live/cluster': LiveOne;
+  'GET /api/live/vms': LiveVms;
+  'GET /api/live/vm': LiveVmOne;
+  'POST /api/live/vm/now': LiveVmNow;
+  'GET /api/live/backups': LiveBackups;
+  'GET /api/live/history': LivePast;
+  'POST /api/live/alerts/{}/seen': LiveAlert;
+  'GET /api/admin/live': LiveSettings;
+  'PUT /api/admin/live': LiveSettings;
+  'PUT /api/admin/live/own/{}': { ok: boolean };
+  'POST /api/admin/live/read': LiveSettings;
+  'POST /api/admin/live/hycu': LiveSettings;
+  'DELETE /api/admin/live/hycu/{}': LiveSettings;
   'GET /api/kubernetes': KubeList; // 2.7a
   'GET /api/kubernetes/one': KubeOne;
   'POST /api/kubernetes/read': { ok: boolean; bad: string[] };
