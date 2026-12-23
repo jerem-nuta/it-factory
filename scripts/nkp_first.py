@@ -177,7 +177,7 @@ def make(job: dict) -> dict:
     network(job["net"])
     p = subprocess.Popen([at("nkp"), "create", "cluster", "nutanix", *args, "--self-managed"], env=env, cwd=WORK, stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-    here, hide = 1, [x for x in secret.values() if x]
+    here, hide = 1, sorted((v for k, v in secret.items() if v and k.endswith("password")), key=len, reverse=True)  # not the user name: "admin" is in many lines
     last = ""
     for x in p.stdout:
         x = ANSI.sub("", x).rstrip()
