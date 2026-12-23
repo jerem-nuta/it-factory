@@ -116,7 +116,7 @@ def test_version_1_0b_is_upgraded_without_losing_anything(admin):
         c.execute(text("INSERT INTO dependency (element_id, needs_id, kind) VALUES ('e2', 'e1', 'stop')"))
     db.migrate(engine)
     with engine.connect() as c:
-        assert db.revision(engine) == db.newest_revision() == "0033"
+        assert db.revision(engine) == db.newest_revision() == "0034"
         assert [tuple(r) for r in c.execute(text("SELECT name, part, groups, net FROM element ORDER BY name"))] == [("ahv-prod", None, [], []), ("k8s-prod", None, [], [])]
         assert c.scalar(text("SELECT count(*) FROM dependency")) == 1
     engine.dispose()
