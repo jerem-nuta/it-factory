@@ -115,7 +115,9 @@ ok_server(){
 do_clean(){
   { echo "$SET, built on $(date '+%Y-%m-%d %H:%M') on $(. /etc/os-release; echo "$PRETTY_NAME")"; echo "$SOURCES"; echo "$FILES"; } | grep . > $SOFT/BUILD.txt
   cd /; rm -rf $SRC $TRY; if [ "$SYSTEM" = ubuntu ]; then apt-get clean; else dnf clean all -q; fi
+  chown -R $DBUSER: $SOFT                 # NDB: the software belongs to the user who runs the database
 }
+ok_owner(){ [ "$(stat -c %U $SOFT/bin)" = "$DBUSER" ] && ok "$SOFT belongs to $DBUSER, as NDB asks" || ko "$SOFT does not belong to $DBUSER: sudo chown -R $DBUSER: $SOFT"; }
 ok_clean(){ if [ -e $SRC ]; then ko "the sources are still in $SRC: the step clean did not run"; elif [ -s $SOFT/BUILD.txt ]; then ok "the sources are gone; $SOFT/BUILD.txt says what was built"; else ko "$SOFT/BUILD.txt is missing"; fi; }
 
 # ------------------------------------------------------------------------------------------------------ the checks before
@@ -140,7 +142,7 @@ validate(){ # every test is done, also after one that is KO
   group(){ FAILS=0; "$@" || FAILS=$((FAILS+1)); n=$((n+1)); [ $FAILS = 0 ] || bad=$((bad+1)); }
   for s in $(steps); do case $s in sources|packages|test|test-ha|clean|off) ;; *) group "ok_$s";; esac; done
   [ "$FOR" = server ] || group services_are_off
-  group ok_clean
+  group ok_clean; group ok_owner
   libraries(){ [ -z "$(ldd "$1" | grep "not found")" ] && ok "$1 finds its libraries" || ko "$1 misses a library"; }
   for s in $PROGRAMS; do group libraries "$s"; done
   [ $bad = 0 ] && say "ALL GOOD: $n groups of tests" || { say "$bad of $n groups of tests are KO"; return 1; }

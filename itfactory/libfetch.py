@@ -137,11 +137,11 @@ def address(product: str, what: str, version: str) -> dict:
     raise Stop(400, "Choose the file.")
 
 
-def allowed(url: str) -> str:
-    """An address of one of the sites, over HTTPS; else a refusal."""
+def allowed(url: str, also: str = "") -> str:
+    """An address of one of the sites, over HTTPS; else a refusal. also: the domain of a vendor, for the download of a person who signed in there."""
     u = urlsplit(url)
     host = (u.hostname or "").lower()
-    known = host in SITES or host.endswith(".mariadb.org")  # its archive sends to one of its own servers, and the name of that one changes
+    known = host in SITES or host.endswith(".mariadb.org") or bool(also and host.endswith("." + also))  # its archive sends to one of its own servers, and the name of that one changes
     if u.scheme == "http" and known:
         raise Refused(f"{u.hostname} sends to an address without HTTPS, so nothing was read. Download the file on your PC, compare its SHA-256, then use Upload.")
     if u.scheme != "https" or u.username or (u.port or 443) != 443 or not known:
@@ -164,10 +164,12 @@ def client(s) -> httpx.Client:
     )
 
 
-def _open(cl: httpx.Client, url: str) -> httpx.Response:
-    """A streamed answer, its redirects followed one by one, each on a known site."""
+def _open(cl: httpx.Client, url: str, also: str = "", auth: str = "") -> httpx.Response:
+    """A streamed answer, its redirects followed one by one, each on a known site. auth goes to the first site only, never to where it sends."""
+    first = urlsplit(url).hostname
     for _ in range(6):
-        r = cl.send(cl.build_request("GET", allowed(url)), stream=True)
+        h = {"Authorization": auth} if auth and urlsplit(url).hostname == first else {}
+        r = cl.send(cl.build_request("GET", allowed(url, also), headers=h), stream=True)
         if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
             url = urljoin(url, r.headers["location"])
             r.close()
@@ -267,8 +269,11 @@ def _name(url: str, version: str, product: str, head: httpx.Headers) -> str:
     return name if library.NAME.match(name) else f"{product}-{version}"
 
 
-def run(tid: str, fid: str) -> None:
-    """The fetch: the SHA-256 published first, then the file, compared as it comes in."""
+def run(tid: str, fid: str, vendor: tuple[str, str, str] | None = None) -> None:
+    """The fetch: the SHA-256 published first, then the file, compared as it comes in.
+
+    vendor (2.7b): (address, authorization, domain) of a download that a person was given by Oracle. They stay in memory: the row keeps the plain address.
+    """
     w = tasks.Work(tid)
     with db.session() as s:
         x = s.get(LibraryFile, fid)
@@ -307,9 +312,11 @@ def run(tid: str, fid: str) -> None:
                 if not want and x.product != "oraclelinux":  # Oracle does not have this file for every release: then it is kept as first seen, and the list says so
                     raise Refused(f"{urlsplit(x.meta['sums']).path[-100:]} does not hold the SHA-256 of this file.")
                 why = f"published on {urlsplit(x.meta['sums']).hostname}" if want else ""
-            r = _open(cl, url)
+            r = _open(cl, *(vendor[0], vendor[2], vendor[1]) if vendor else (url,))
             try:
-                name, total = _name(url, x.version, x.product, r.headers), int(r.headers.get("content-length") or 0)
+                name, total = x.name if vendor else _name(url, x.version, x.product, r.headers), int(r.headers.get("content-length") or 0)
+                if vendor and "html" in r.headers.get("content-type", ""):
+                    raise Refused("Oracle answered with a page, not with the file: the token or the script has ended. Take new ones on its site.")
                 room = library.disk()["free"] - 2 * 1024**3
                 if total > min(room, library.BIGGEST):
                     raise Refused(f"Not enough room: this file needs {total / 1e9:.1f} GB.")
@@ -339,9 +346,9 @@ def run(tid: str, fid: str) -> None:
                 raise Refused(f"This file is in the library already: {same.name}.")
             x = s.get(LibraryFile, fid)
             x.name, x.size, x.sha, x.url = name, n, got, url
-            x.meta = {"sum": why or f"as first seen on {urlsplit(url).hostname}, {dt.date.today():%-d %B %Y}: this project publishes no SHA-256"} | (
-                {} if want or among else {"first": True}
-            )
+            no = "not compared with the SHA-256 of its page" if vendor else "this project publishes no SHA-256"
+            seen = f"as first seen on {urlsplit(url).hostname}, {dt.date.today():%-d %B %Y}: {no}"
+            x.meta = {"sum": why or seen} | ({} if want or among else {"first": True})
             library.keep(s, x)
             record(s, x.by, "", "Library file kept", name, f"{library.PRODUCTS[x.product]['label']} {x.version}, SHA-256 {got[:16]}… {x.meta['sum']}")
             s.commit()

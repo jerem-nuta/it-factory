@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from ..answer import APIRouter
-from .. import access, crypto
+from .. import access, crypto, lint
 from ..core import Ctx, Stop, admin, put_setting, signed_in
 from ..tables import (AccessRequest, Account, DueRequest, Person, Project, ProjectFile, ProjectLink, ProjectLog, ProjectRequest, ProjectRequestFile, Server,
                       Team, new_id, now)
@@ -669,7 +669,8 @@ def text_default(body: TextIn, c: Ctx = Depends(admin)):
 # ---------- links and files of a project
 
 FILE_MAX = 10 * 1024 * 1024
-FILE_KINDS = ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "vsd", "vsdx", "drawio", "png", "jpg", "jpeg", "svg", "txt", "md", "csv")
+FILE_KINDS = ("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "vsd", "vsdx", "drawio", "png", "jpg", "jpeg", "svg", "txt", "md", "csv", "sh", "yaml", "yml")
+SCRIPTS = ("sh", "yaml", "yml")  # 2.7b (Jerem, 23 December 2026, 21:03): "add the possibility to upload .sh files or .yaml on project"
 
 
 @router.post("/projects/{project_id}/links")
@@ -708,12 +709,20 @@ def _file(file: UploadFile) -> tuple[str, bytes]:
     """A document or a diagram up to 10 MB, with a safe name."""
     name = re.sub(r"[^\w .()-]+", "_", (file.filename or "file").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]).strip()[:200] or "file"
     if name.rpartition(".")[2].lower() not in FILE_KINDS:
-        raise Stop(400, "Use a document or a diagram: PDF, Word, Excel, PowerPoint, Visio, draw.io, PNG, JPG, SVG, text or CSV.")
+        raise Stop(400, "Use a document or a diagram: PDF, Word, Excel, PowerPoint, Visio, draw.io, PNG, JPG, SVG, text, CSV, or a .sh or .yaml file.")
     data = file.file.read(FILE_MAX + 1)
     if len(data) > FILE_MAX:
         raise Stop(400, "This file is larger than 10 MB.")
     if not data:
         raise Stop(400, "This file is empty.")
+    if name.rpartition(".")[2].lower() in SCRIPTS:  # everybody who sees the project reads it: a password has its place in the vault
+        try:
+            text = data.decode()
+        except UnicodeDecodeError:
+            raise Stop(400, "This is not a text file.") from None
+        found = next((x for x in lint.secrets(text) if x["level"] == "error"), None)
+        if found:
+            raise Stop(400, f"Line {found['line']}: {found['msg']} Everybody who sees the project would read it.")
     return name, data
 
 

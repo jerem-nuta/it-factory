@@ -18,7 +18,7 @@ import secrets
 import shutil
 import threading
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from . import config, db, menus, tasks
 from .core import Ctx, Stop, get_setting, put_setting, record
@@ -31,34 +31,38 @@ INLINE = False  # tests: the SHA-256 in the request instead of a thread
 SHA = re.compile(r"^[0-9a-f]{64}$")
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+~()-]{0,199}$")
 WORD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._+()/-]{0,59}$")
-GROUPS = {"vendor": "Vendor files", "source": "Database sources", "part": "Extensions and high availability", "os": "Operating systems and disk images", "cli": "Command line tools"}
+# 2.7b (Jerem, 23 December 2026, 20:54): "a different view for the registry : distributions (isos, qcow,ova) with different system (family linux redhat,
+# oracle linux, rocky linux, ubuntu, microsoft ), and applications (family based : database (oracle, postgresql, ...) third party apps etc ..."
+DISTROS = {"redhat": "Red Hat family", "debian": "Ubuntu", "microsoft": "Microsoft", "lab": "Made in the lab"}
+FAMILIES = {"db": "Databases", "part": "Database extensions and high availability", "nutanix": "Nutanix", "cli": "Command line tools", "third": "Third party applications"}
+GROUPS = DISTROS | FAMILIES
 BUSL = "Business Source License: read what it allows. OpenTofu runs the same files, under an open source licence."
-ORACLE, MICROSOFT = "Lab use, under your Oracle agreement.", "Lab use, under your Microsoft agreement."
+ORACLE, MICROSOFT, REDHAT = "Lab use, under your Oracle agreement.", "Lab use, under your Microsoft agreement.", "Lab use, under your Red Hat subscription."
 
 # label, group, what it is, kinds (the first is proposed), note said before a download, open: every person with the menu sees it from the start
 PRODUCTS: dict[str, dict] = {
     "oracle": {
         "label": "Oracle Database",
-        "group": "vendor",
+        "group": "db",
         "about": "Installers, release updates, OPatch, OJVM",
         "kinds": ["Release update", "Installer", "OPatch", "OJVM", "One-off patch"],
         "note": ORACLE,
     },
-    "sqlserver": {"label": "SQL Server", "group": "vendor", "about": "ISOs and cumulative updates", "kinds": ["ISO", "Cumulative update"], "note": MICROSOFT},
-    "windows": {"label": "Windows Server", "group": "vendor", "about": "ISOs", "kinds": ["ISO", "Disk image"], "note": MICROSOFT},
-    "virtio": {"label": "Nutanix VirtIO", "group": "vendor", "about": "The drivers of Windows on AHV", "kinds": ["ISO", "Installer"], "note": ""},
+    "sqlserver": {"label": "SQL Server", "group": "db", "about": "ISOs and cumulative updates", "kinds": ["ISO", "Cumulative update"], "note": MICROSOFT},
+    "windows": {"label": "Windows Server", "group": "microsoft", "about": "ISOs", "kinds": ["ISO", "Disk image", "OVA"], "note": MICROSOFT},
+    "virtio": {"label": "Nutanix VirtIO", "group": "nutanix", "about": "The drivers of Windows on AHV", "kinds": ["ISO", "Installer"], "note": ""},
     # 2.7a (Jerem, 23 December 2026, 11:58: "CAN we add the nkp cli directly on the factory ?"): kept here first, run by IT Factory in 2.7b
     "nkp": {
         "label": "Nutanix Kubernetes Platform",
-        "group": "vendor",
+        "group": "nutanix",
         "about": "The program nkp, its bundle without internet, the image of the nodes",
         "kinds": ["Program", "Bundle", "Disk image"],
         "note": "Lab use, under your Nutanix agreement.",
     },
-    "postgresql": {"label": "PostgreSQL", "group": "source", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
-    "mysql": {"label": "MySQL", "group": "source", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
-    "mariadb": {"label": "MariaDB", "group": "source", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
-    "mongodb": {"label": "MongoDB", "group": "source", "about": "Its programs, as MongoDB builds them, and source archives", "kinds": ["Program", "Source", "Tools"], "note": "", "open": True},
+    "postgresql": {"label": "PostgreSQL", "group": "db", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
+    "mysql": {"label": "MySQL", "group": "db", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
+    "mariadb": {"label": "MariaDB", "group": "db", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
+    "mongodb": {"label": "MongoDB", "group": "db", "about": "Its programs, as MongoDB builds them, and source archives", "kinds": ["Program", "Source", "Tools"], "note": "", "open": True},
     "pgvector": {"label": "pgvector", "group": "part", "about": "Vectors for AI", "kinds": ["Source"], "note": "", "open": True},
     "postgis": {"label": "PostGIS", "group": "part", "about": "With GEOS, PROJ and GDAL", "kinds": ["Source"], "note": "", "open": True},
     "patroni": {"label": "Patroni", "group": "part", "about": "With its Python packages", "kinds": ["Python package"], "note": "", "open": True},
@@ -66,10 +70,11 @@ PRODUCTS: dict[str, dict] = {
     "haproxy": {"label": "HAProxy", "group": "part", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
     "keepalived": {"label": "Keepalived", "group": "part", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
     "pgbackrest": {"label": "pgBackRest", "group": "part", "about": "Backups to Nutanix Objects", "kinds": ["Source"], "note": "", "open": True},
-    "rocky": {"label": "Rocky Linux", "group": "os", "about": "DVD and minimal ISOs, cloud disk images", "kinds": ["ISO", "Disk image"], "note": "", "open": True},
-    "oraclelinux": {"label": "Oracle Linux", "group": "os", "about": "For Oracle Database", "kinds": ["ISO", "Disk image"], "note": "", "open": True},
-    "ubuntu": {"label": "Ubuntu Server", "group": "os", "about": "ISOs, cloud disk images", "kinds": ["ISO", "Disk image"], "note": "", "open": True},
-    "golden": {"label": "Golden images", "group": "os", "about": "The images made in the lab, qcow2", "kinds": ["Disk image"], "note": ""},
+    "rhel": {"label": "Red Hat Enterprise Linux", "group": "redhat", "about": "Upload only: its site asks for an account", "kinds": ["ISO", "Disk image", "OVA"], "note": REDHAT},
+    "rocky": {"label": "Rocky Linux", "group": "redhat", "about": "DVD and minimal ISOs, cloud disk images", "kinds": ["ISO", "Disk image", "OVA"], "note": "", "open": True},
+    "oraclelinux": {"label": "Oracle Linux", "group": "redhat", "about": "For Oracle Database", "kinds": ["ISO", "Disk image", "OVA"], "note": "", "open": True},
+    "ubuntu": {"label": "Ubuntu Server", "group": "debian", "about": "ISOs, cloud disk images", "kinds": ["ISO", "Disk image", "OVA"], "note": "", "open": True},
+    "golden": {"label": "Golden images", "group": "lab", "about": "The images made in the lab", "kinds": ["Disk image", "OVA"], "note": ""},
     # 2.6j, the command line tools of DevOps tools
     "ansible": {"label": "Ansible", "group": "cli", "about": "ansible-core, a Python package", "kinds": ["Python package"], "note": "", "open": True},
     "opentofu": {"label": "OpenTofu", "group": "cli", "about": "Runs Terraform files, open source", "kinds": ["Program"], "note": "", "open": True},
@@ -77,15 +82,66 @@ PRODUCTS: dict[str, dict] = {
     "packer": {"label": "Packer", "group": "cli", "about": "Builds images", "kinds": ["Program"], "note": BUSL, "open": True},
     "kubectl": {"label": "kubectl", "group": "cli", "about": "Kubernetes from the command line", "kinds": ["Program"], "note": "", "open": True},
     "helm": {"label": "Helm", "group": "cli", "about": "Charts of Kubernetes", "kinds": ["Program", "Chart"], "note": "", "open": True},
-    "other": {"label": "Other", "group": "os", "about": "Anything else", "kinds": ["File", "ISO", "Disk image", "Source"], "note": ""},
+    "other": {"label": "Other", "group": "third", "about": "Anything else", "kinds": ["File", "ISO", "Disk image", "Source"], "note": ""},
 }
 IMAGES = (".iso", ".qcow2", ".img", ".raw", ".vmdk")  # what a Prism Central takes
-DEFAULTS = {"hours": 6, "keep": 3, "warn": 80, "proxy": "", "products": {}}
+DEFAULTS = {"hours": 6, "keep": 3, "warn": 80, "proxy": "", "products": {}, "apps": {}}
 
 
 def rules(s) -> dict:
     """The setting: hours of a link, updates kept of each version, the warning of the disk, the proxy, and by product who sees it and its note."""
-    return DEFAULTS | get_setting(s, KEY, {})
+    r = DEFAULTS | get_setting(s, KEY, {})
+    _own(r["apps"])
+    return r
+
+
+OWN = "app-"  # the key of an application that the lab added begins with it
+
+
+def _own(apps: dict) -> None:
+    """2.7b: the applications that the lab added are products like the others, in this process too. They are in the setting, read at each request of the library."""
+    for k in [k for k in PRODUCTS if k.startswith(OWN) and k not in apps]:
+        PRODUCTS.pop(k, None)
+    for k, a in apps.items():
+        if k not in PRODUCTS:
+            PRODUCTS[k] = {"label": a["label"], "group": a["group"], "about": "Added by the lab", "kinds": ["Installer", "Program", "Source", "Patch", "ISO", "Disk image", "OVA", "File"], "note": ""}
+
+
+def groups(r: dict) -> dict[str, str]:
+    """The families: those of IT Factory, then those the lab typed."""
+    return GROUPS | {a["group"]: a["family"] for a in r["apps"].values() if a["group"] not in GROUPS}
+
+
+def add_app(c: Ctx, f: dict) -> str:
+    """An application of the lab, in a family that is there or a new one. Gives its key. Activity: "Library application added"."""
+    boss(c)
+    name, fam = (" ".join(str(f.get(k) or "").split()) for k in ("label", "family"))
+    if not WORD.match(name) or not WORD.match(fam):
+        raise Stop(400, "Type a name and a family: letters, digits and spaces, 60 at most.")
+    r = rules(c.s)
+    if any(p["label"].lower() == name.lower() for p in PRODUCTS.values()):
+        raise Stop(409, f"{name} is in the library already.")
+    if len(r["apps"]) >= 200:
+        raise Stop(400, "200 applications at most.")
+    known = groups(r)
+    g = next((k for k, x in known.items() if x.lower() == fam.lower() and k not in DISTROS), "") or "f-" + new_id()[:12]
+    k = OWN + new_id()[:16]
+    put_setting(c.s, KEY, {x: r[x] for x in DEFAULTS} | {"apps": r["apps"] | {k: {"label": name, "group": g, "family": known.get(g, fam)}}})
+    c.audit("Library application added", name, known.get(g, fam))
+    return k
+
+
+def drop_app(c: Ctx, k: str) -> None:
+    """Take an application of the lab off the list, when it has no file. Activity: "Library application removed"."""
+    boss(c)
+    r = rules(c.s)
+    if k not in r["apps"]:
+        raise Stop(404, "This application was not added by the lab.")
+    if c.s.scalars(select(LibraryFile.id).where(LibraryFile.product == k, LibraryFile.state != "refused")).first():
+        raise Stop(409, "It still has files: retire and delete them first.")
+    c.s.execute(delete(LibraryFile).where(LibraryFile.product == k))
+    put_setting(c.s, KEY, {x: r[x] for x in DEFAULTS} | {"apps": {x: v for x, v in r["apps"].items() if x != k}})
+    c.audit("Library application removed", r["apps"][k]["label"])
 
 
 def note(r: dict, product: str) -> str:
@@ -113,6 +169,7 @@ def boss(c: Ctx) -> None:
     """Only who manages the library goes on."""
     if not menus.manages(c, "library"):
         raise Stop(403, "Only who manages the Software library can do this.")
+    rules(c.s)  # 2.7b: the applications of the lab are known to this process
 
 
 # ---------- the folder
@@ -167,6 +224,8 @@ RULES: list[tuple[str, str, str]] = [  # pattern on the name, product, kind
     (r"^p(?P<patch>\d{7,9})_(?P<ver>\d+)_(?P<plat>[A-Za-z0-9-]+)\.zip$", "oracle", "Release update"),
     (r"^LINUX\.X64_(?P<ver>\d{2})\d*_db_home\.zip$", "oracle", "Installer"),
     (r"^LINUX\.X64_(?P<ver>\d{2})\d*_grid_home\.zip$", "oracle", "Installer"),
+    (r"^V982(?:063|068)-01\.zip$", "oracle", "Installer"),  # 2.7b: database and Grid Infrastructure 19.3, as Oracle Software Delivery Cloud names them
+    (r"^V\d{6,8}-\d\d(?:_\dof\d)?\.zip$", "oracle", "Installer"),
     (r"^SQLServer(?P<ver>20\d\d)-KB(?P<patch>\d+)-x64\.exe$", "sqlserver", "Cumulative update"),
     (r"^(?:enu_)?sql_?server_(?P<ver>20\d\d).*\.iso$", "sqlserver", "ISO"),
     (r"^SQLServer(?P<ver>20\d\d).*\.iso$", "sqlserver", "ISO"),
@@ -190,6 +249,12 @@ RULES: list[tuple[str, str, str]] = [  # pattern on the name, product, kind
     (r"^patroni-(?P<ver>[\d.]+\d)[-.].*$", "patroni", "Python package"),
     (r"^Rocky-(?P<ver>[\d.]+\d)-x86_64.*\.iso$", "rocky", "ISO"),
     (r"^Rocky-(?P<ver>\d+)-GenericCloud.*\.qcow2$", "rocky", "Disk image"),
+    (r"^rhel-(?:baseos-)?(?P<ver>\d+\.\d+).*\.iso$", "rhel", "ISO"),
+    (r"^rhel-(?P<ver>\d+\.\d+).*\.(?:qcow2|img)$", "rhel", "Disk image"),
+    (r"^rhel-(?P<ver>\d+\.\d+).*\.ova$", "rhel", "OVA"),
+    (r"^Rocky-(?P<ver>[\d.]+\d).*\.ova$", "rocky", "OVA"),
+    (r"^OL(?P<ver>\d+U\d+)_x86_64.*\.ova$", "oraclelinux", "OVA"),
+    (r"^ubuntu-(?P<ver>\d\d\.\d\d)-.*\.ova$", "ubuntu", "OVA"),
     (r"^OracleLinux-R(?P<ver>\d+-U\d+)-.*\.iso$", "oraclelinux", "ISO"),
     (r"^OL(?P<ver>\d+U\d+)_x86_64-kvm.*\.qcow2$", "oraclelinux", "Disk image"),
     (r"^ubuntu-(?P<ver>\d\d\.\d\d[\d.]*)-.*\.iso$", "ubuntu", "ISO"),
@@ -203,16 +268,16 @@ def guess(name: str) -> dict:
         m = re.search(pat, name, re.I)
         if m:
             g = m.groupdict()
-            v = g.get("ver") or ""
+            v = g.get("ver") or ("19c" if name.startswith("V982") else "")
             if product == "oracle":
                 v = f"{int(v[:2])}c" if v[:2].isdigit() else v
             if product == "oraclelinux":
                 v = v.replace("-", "").replace("U", ".")
             return {"product": product, "version": v, "kind": kind, "platform": (g.get("plat") or "").replace("-", " ").replace("x86 64", "x86-64"), "patch": g.get("patch") or ""}
     return {
-        "product": "golden" if name.lower().endswith(".qcow2") else "other",
+        "product": "golden" if name.lower().endswith((".qcow2", ".ova")) else "other",
         "version": "",
-        "kind": "Disk image" if name.lower().endswith((".qcow2", ".img")) else "ISO" if name.lower().endswith(".iso") else "File",
+        "kind": "OVA" if name.lower().endswith(".ova") else "Disk image" if name.lower().endswith((".qcow2", ".img")) else "ISO" if name.lower().endswith(".iso") else "File",
         "platform": "",
         "patch": "",
     }
@@ -502,5 +567,5 @@ def tick() -> None:
 def save(c: Ctx, r: dict) -> None:
     """Administration, Software library: the rules. Activity: "Software library changed"."""
     before = rules(c.s)
-    put_setting(c.s, KEY, r)
+    put_setting(c.s, KEY, r | {"apps": before["apps"]})
     c.audit("Software library changed", "", ", ".join(k for k in r if r[k] != before.get(k)) or "nothing")

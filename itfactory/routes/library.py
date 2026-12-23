@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import buildsets, buildvm, config, directory, libfetch, libimages, library, libversions, menus, registry
+from .. import buildsets, buildvm, config, directory, libfetch, libimages, liboracle, library, libversions, menus, registry
 from ..answer import APIRouter
 from ..core import Ctx, Stop, admin, signed_in
 from ..db import session
@@ -154,7 +154,7 @@ def look(c: Ctx = Depends(signed_in)):
     """The library: the products this person sees, their files, the build sets and their last builds."""
     _seen(c)
     r, boss = library.rules(c.s), menus.manages(c, "library")
-    seen = [k for k in library.PRODUCTS if library.sees(c, k, r)]
+    seen = [k for k in list(library.PRODUCTS) if library.sees(c, k, r)]
     states = ("kept", "retired", "part", "checking", "refused") if boss else ("kept",)
     files = [file_view(c.s, x, boss) for x in c.s.scalars(select(LibraryFile).where(LibraryFile.product.in_(seen), LibraryFile.state.in_(states)).order_by(LibraryFile.at.desc()))]
     sets = [k for k, v in buildsets.KITS.items() if v["product"] in seen]
@@ -166,7 +166,8 @@ def look(c: Ctx = Depends(signed_in)):
         "hours": r["hours"],
         "warn": r["warn"],
         "disk": d if boss or not d["ok"] else {k: d[k] for k in ("ok", "why")},
-        "groups": library.GROUPS,
+        "groups": library.groups(r),
+        "distros": list(library.DISTROS),  # 2.7b: the families of the view Distributions; the others are applications
         "products": [
             {
                 "key": k,
@@ -178,8 +179,9 @@ def look(c: Ctx = Depends(signed_in)):
                 "who": library.seen_by(r, k),
                 "fetch": [w for w, _, _ in libfetch.KNOWN.get(k, [])],
                 "like": libfetch.LIKE.get(k, ""),
+                "own": k.startswith(library.OWN),
             }
-            for k, p in library.PRODUCTS.items()
+            for k, p in list(library.PRODUCTS.items())
             if k in seen
         ],
         "files": files,
@@ -200,6 +202,35 @@ def look(c: Ctx = Depends(signed_in)):
             if k in sets
         ],
     }
+
+
+@router.post("/api/library/apps")
+def add_app(body: FormIn, c: Ctx = Depends(signed_in)):
+    """Add an application of the lab to the library: POST /api/library/apps. Activity: "Library application added"."""
+    return _ok(c, key=library.add_app(c, body.form))
+
+
+@router.delete("/api/library/apps/{key}")
+def drop_app(key: str, c: Ctx = Depends(signed_in)):
+    """Take it off, when it has no file: DELETE /api/library/apps/{key}. Activity: "Library application removed"."""
+    library.drop_app(c, key)
+    return _ok(c)
+
+
+# ---------- the downloads of Oracle (2.7b)
+
+
+@router.post("/api/library/oracle/look")
+def oracle_look(body: FormIn, c: Ctx = Depends(signed_in)):
+    """The files that the script of Oracle names: POST /api/library/oracle/look. Nothing is called, nothing is kept."""
+    library.boss(c)
+    return {"files": liboracle.look(c.s, str(body.form.get("script") or ""))}
+
+
+@router.post("/api/library/oracle")
+def oracle_fetch(body: FormIn, c: Ctx = Depends(signed_in)):
+    """Fetch the files chosen, with the access token of the person: POST /api/library/oracle. The script and the token stay in memory only."""
+    return _ok(c, tasks=liboracle.start(c, body.form))
 
 
 # ---------- upload
@@ -454,7 +485,7 @@ def rules(c: Ctx = Depends(admin)):
         "proxy": r["proxy"],
         "ndb": buildsets.NDB,
         "sites": [{"host": h, "for": w} for h, w in libfetch.SITES.items()],
-        "products": [{"key": k, "label": p["label"], "group": p["group"], "groups": library.seen_by(r, k), "note": library.note(r, k)} for k, p in library.PRODUCTS.items()],
+        "products": [{"key": k, "label": p["label"], "group": p["group"], "groups": library.seen_by(r, k), "note": library.note(r, k)} for k, p in list(library.PRODUCTS.items())],
     }
 
 

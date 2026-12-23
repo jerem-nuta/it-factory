@@ -495,7 +495,9 @@ ok_server(){
 do_clean(){
   { echo "$SET, built on $(date '+%Y-%m-%d %H:%M') on $(. /etc/os-release; echo "$PRETTY_NAME")"; echo "$SOURCES"; [ "$SET" = pg18 ] || { echo "$SOURCES_HA"; echo "etcd $ETCD"; echo "haproxy $HAPROXY"; echo "$PATRONI_PACKAGES"; }; } | grep . > /opt/pgsql/BUILD.txt
   cd /; rm -rf $SRC $TRY; if [ "$SYSTEM" = ubuntu ]; then apt-get clean; else dnf clean all -q; fi
+  chown -R postgres: $PG                 # NDB: the software belongs to the user who runs the database
 }
+ok_owner(){ [ "$(stat -c %U $PG/bin)" = "postgres" ] && ok "$PG belongs to postgres, as NDB asks" || ko "$PG does not belong to postgres: sudo chown -R postgres: $PG"; }
 ok_clean(){ [ ! -e $SRC ] && [ -s /opt/pgsql/BUILD.txt ] && ok "the sources are gone; /opt/pgsql/BUILD.txt says what was built"; }
 
 # ------------------------------------------------------------------------------------------------------ the checks before
@@ -530,7 +532,7 @@ validate(){ # every test is done, also after one that is KO
   group(){ FAILS=0; "$@" || FAILS=$((FAILS+1)); n=$((n+1)); [ $FAILS = 0 ] || bad=$((bad+1)); }
   for s in $(steps); do case $s in sources|packages|test|test-ha|clean|off) ;; *) group "ok_$s";; esac; done
   [ "$FOR" = server ] || group services_are_off
-  group ok_clean
+  group ok_clean; group ok_owner
   libraries(){ [ -z "$(ldd "$1" | grep "not found")" ] && ok "$1 finds its libraries" || ko "$1 misses a library"; }
   for s in $PG/bin/postgres /usr/local/bin/pgbackrest $([ "$SET" = pg18 ] || echo /usr/local/sbin/haproxy /usr/local/sbin/keepalived); do group libraries "$s"; done
   [ $bad = 0 ] && say "ALL GOOD: $n groups of tests" || { say "$bad of $n groups of tests are KO"; return 1; }

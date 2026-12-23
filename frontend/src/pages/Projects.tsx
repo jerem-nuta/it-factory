@@ -192,7 +192,7 @@ export const hostText = (url: string) => {
 
 export const okUrl = (u: string) => /^https?:\/\/[^\s/]+\.[^\s]*$/.test(u);
 
-export const FILE_TYPES = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.vsd,.vsdx,.drawio,.png,.jpg,.jpeg,.svg,.txt,.md,.csv';
+export const FILE_TYPES = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.vsd,.vsdx,.drawio,.png,.jpg,.jpeg,.svg,.txt,.md,.csv,.sh,.yaml,.yml';
 
 export const stOf = (x: IsMineX | StOfX) => {
   const k = isLate(x) ? 'late' : x.status,

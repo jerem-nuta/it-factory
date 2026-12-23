@@ -9,20 +9,27 @@ import { F } from './Library';
 
 // 2.7b (Jerem, 23 December 2026, 12:24: "But I thought to add this fonction to our repository"). Samples 1 to 3 of demo-2.7b.
 // #Library/images: the versions of NKP and the other images. #Library/images/load: a version comes in, and how far it is.
-export const LibTabs = ({ images }: { images: boolean }) => (
+export type LibView = 'distros' | 'apps' | 'images' | 'sets';
+export const LibTabs = ({ on, images, sets }: { on: LibView; images: boolean; sets: boolean }) => (
   <div role="group" aria-label="Software library" style={SEG}>
-    {[
-      ['#Library', 'Files and build sets', !images],
-      ['#Library/images', 'Container images', images],
-    ].map(([to, l, on]) => (
-      <a key={String(to)} href={String(to)} aria-current={on ? 'true' : undefined} className="row middle ink" style={{ ...SEGB(!!on), textDecoration: 'none' }}>
-        {l}
-      </a>
-    ))}
+    {(
+      [
+        ['distros', '#Library', 'Distributions', true],
+        ['apps', '#Library/apps', 'Applications', true],
+        ['images', '#Library/images', 'Container images', images],
+        ['sets', '#Library/sets', 'Build sets', sets],
+      ] as const
+    )
+      .filter((x) => x[3])
+      .map(([k, to, l]) => (
+        <a key={k} href={to} aria-current={k === on ? 'true' : undefined} className="row middle ink" style={{ ...SEGB(k === on), textDecoration: 'none' }}>
+          {l}
+        </a>
+      ))}
   </div>
 );
 
-export function Images({ at }: { at: string }) {
+export function Images({ at, sets }: { at: string; sets: boolean }) {
   const [v, setV] = useState<All | null>(null),
     [err, setErr] = useState('');
   const read = useCallback(async (quiet = false) => {
@@ -42,7 +49,7 @@ export function Images({ at }: { at: string }) {
   }, [busy, read]);
   return (
     <>
-      {at === 'load' ? null : <LibTabs images />}
+      {at === 'load' ? null : <LibTabs on="images" images sets={sets} />}
       {err ? (
         <p role="alert" style={ALERT}>
           {err}

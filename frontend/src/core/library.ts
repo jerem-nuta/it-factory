@@ -8,6 +8,7 @@ export interface LibProduct {
   note: string;
   who: string[];
   fetch: string[];
+  own?: boolean; // 2.7b: added by the lab
   like: string; // 2.6j: a version as this project writes it
 }
 export interface LibFile {
@@ -73,6 +74,7 @@ export interface Lib {
   warn: number;
   disk: { ok: boolean; why: string; total?: number; free?: number; used?: number };
   groups: Record<string, string>;
+  distros: string[]; // 2.7b: the families of the view Distributions
   products: LibProduct[];
   files: LibFile[];
   builds: LibBuild[];

@@ -4,7 +4,9 @@ import { call } from '../core/api';
 import { AppIcon } from '../core/appicon';
 import { ALERT, AMBER, BLUE, CODE, GREEN, LOOK, RED, SEG, SEGB, TABLE, TD, TH, day, size, who, why, type Lib, type LibFile, type LibProduct, type LibVersions } from '../core/library';
 import { Base } from '../core/page';
-import { Images, LibTabs } from './Images';
+import { FromOracle } from '../oraclefiles';
+import { AddApp, Distros, DropApp } from '../libviews';
+import { Images, LibTabs, type LibView } from './Images';
 import { me } from '../core/state';
 
 // 2.6g (Jerem, 22 December 2026, 09:12): "a registry to download and store third party tools like oracle , patches, sql iso". Samples 1 to 3 and 5.
@@ -50,6 +52,9 @@ export class Library extends Base<St> {
       v = this.common() as unknown as ShellVals,
       p = lib?.products.find((x) => x.key === at);
     const reload = () => void this.load(true);
+    const view: LibView = at === 'apps' || at === 'sets' ? at : 'distros',
+      top = !at || at === 'apps' || at === 'sets', // 2.7b: the pages of the tabs
+      home = p && lib && !lib.distros.includes(p.group) ? '#Library/apps' : '#Library';
     const title =
       at === 'upload'
         ? 'Upload'
@@ -57,20 +62,28 @@ export class Library extends Base<St> {
           ? 'Fetch from a project site'
           : at === 'copy'
             ? 'Copy from Prism Central'
-            : at === 'prism'
-              ? 'Add to Prism Central'
-              : at === 'images' && id === 'load'
-                ? 'Load an NKP version'
-                : p
-                  ? p.label
-                  : 'Software library';
+            : at === 'oracle-files'
+              ? 'Fetch from Oracle'
+              : at === 'prism'
+                ? 'Add to Prism Central'
+                : at === 'images' && id === 'load'
+                  ? 'Load an NKP version'
+                  : p
+                    ? p.label
+                    : 'Software library';
     return (
       <Shell area="user" page="Library" v={v}>
         <div className="grow border-box col gap-18 min-0" style={{ padding: '28px' }}>
           <div>
-            {at && (at !== 'images' || id) ? (
-              <a href={at === 'images' && id ? '#Library/images' : '#Library'} className="fs-14">
-                {at === 'images' && id ? 'Software library, Container images' : 'Software library'}
+            {!top && (at !== 'images' || id) ? (
+              <a href={at === 'images' && id ? '#Library/images' : at === 'oracle-files' ? '#Library/oracle' : home} className="fs-14">
+                {at === 'images' && id
+                  ? 'Software library, Container images'
+                  : at === 'oracle-files'
+                    ? 'Software library, Oracle Database'
+                    : p
+                      ? `Software library, ${home === '#Library' ? 'Distributions' : 'Applications'}`
+                      : 'Software library'}
               </a>
             ) : null}
             <div className="row middle gap-12">
@@ -87,17 +100,19 @@ export class Library extends Base<St> {
             err ? null : (
               <p className="muted">Reading…</p>
             )
-          ) : !at ? (
+          ) : top ? (
             <>
-              {lib.images ? <LibTabs images={false} /> : null}
-              <Products lib={lib} />
+              <LibTabs on={view} images={!!lib.images} sets={lib.sets.length > 0} />
+              <Products lib={lib} view={view} onDone={reload} />
             </>
           ) : at === 'images' ? (
-            <Images at={id} />
+            <Images at={id} sets={!!lib.sets.length} />
           ) : at === 'upload' ? (
             <Upload lib={lib} onDone={reload} />
           ) : at === 'fetch' ? (
             <Fetch lib={lib} first={id} onDone={reload} />
+          ) : at === 'oracle-files' ? (
+            <FromOracle onDone={reload} />
           ) : at === 'copy' ? (
             <CopyIn lib={lib} onDone={reload} />
           ) : at === 'prism' ? (
@@ -130,7 +145,7 @@ function Meter({ part, label }: { part: number; label: string }) {
   );
 }
 
-function Products({ lib }: { lib: Lib }) {
+function Products({ lib, view, onDone }: { lib: Lib; view: LibView; onDone: () => void }) {
   const [q, setQ] = useState(''),
     [g, setG] = useState('all');
   const d = lib.disk,
@@ -139,7 +154,8 @@ function Products({ lib }: { lib: Lib }) {
     text = q.trim().toLowerCase();
   const kept = lib.files.filter((f) => f.state === 'kept'),
     found = text ? lib.files.filter((f) => [f.name, f.version, f.patch, f.release, f.kind].join(' ').toLowerCase().includes(text)) : [];
-  const groups = Object.entries(lib.groups).filter(([k]) => (g === 'all' || g === k) && lib.products.some((p) => p.group === k));
+  const all = Object.entries(lib.groups).filter(([k]) => lib.distros.includes(k) === (view === 'distros') && lib.products.some((p) => p.group === k)),
+    groups = all.filter(([k]) => g === 'all' || g === k || !all.some(([x]) => x === g));
   return (
     <>
       <p className="muted m-0" style={{ maxWidth: '80ch' }}>
@@ -175,8 +191,8 @@ function Products({ lib }: { lib: Lib }) {
         ) : null}
       </div>
       <div className="row wrap middle between gap-12">
-        <div role="group" aria-label="Show" style={SEG}>
-          {[['all', 'All'], ...Object.entries(lib.groups).filter(([k]) => lib.products.some((p) => p.group === k)), ...(lib.sets.length ? [['sets', 'Build sets']] : [])].map(([k, l]) => (
+        <div role="group" aria-label="Family" style={{ ...SEG, display: view === 'sets' || text ? 'none' : SEG.display }}>
+          {[['all', 'All families'], ...all].map(([k, l]) => (
             <button key={k} type="button" aria-pressed={g === k} onClick={() => setG(k)} style={SEGB(g === k)}>
               {l}
             </button>
@@ -198,6 +214,10 @@ function Products({ lib }: { lib: Lib }) {
         ) : (
           <p className="muted">Nothing has this name or this number.</p>
         )
+      ) : view === 'sets' ? (
+        <Sets lib={lib} />
+      ) : view === 'distros' ? (
+        <Distros lib={lib} groups={groups} />
       ) : (
         <>
           {groups.map(([k, l]) => (
@@ -230,14 +250,14 @@ function Products({ lib }: { lib: Lib }) {
               </div>
             </section>
           ))}
-          {(g === 'all' || g === 'sets') && lib.sets.length ? <Sets lib={lib} /> : null}
+          {lib.manage ? <AddApp lib={lib} onDone={onDone} /> : null}
         </>
       )}
     </>
   );
 }
 
-const Who = ({ p }: { p: LibProduct }) =>
+export const Who = ({ p }: { p: LibProduct }) =>
   p.who.includes('*') ? <span style={GREEN}>Everyone with the menu</span> : <span style={AMBER}>{p.who.length ? p.who.join(', ') : 'Who manages the library'}</span>;
 
 function Sets({ lib }: { lib: Lib }) {
@@ -322,6 +342,12 @@ function Product({ lib, p, onDone }: { lib: Lib; p: LibProduct; onDone: () => vo
               Fetch from its site
             </a>
           ) : null}
+          {p.key === 'oracle' ? (
+            <a href="#Library/oracle-files" className="btn">
+              Fetch from Oracle
+            </a>
+          ) : null}
+          {p.own && !mine.some((f) => f.state !== 'refused') ? <DropApp p={p} onDone={onDone} /> : null}
         </div>
       ) : null}
       {mine.some(list) ? <Files files={mine.filter(list)} lib={lib} onDone={onDone} /> : <p className="muted">No file here yet.</p>}

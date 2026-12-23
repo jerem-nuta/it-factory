@@ -2027,9 +2027,21 @@ sudo docker compose up -d
 
 **7. Retire, then delete.** A retired file is hidden and still there for what uses it. To delete it: **Ask to delete**, then another person who manages the library approves.
 
+**8. Its views (2.7b).** **Distributions:** Red Hat Enterprise Linux, Rocky Linux, Oracle Linux, Ubuntu, Windows and your golden images, one line for each version, with its **ISO**, its **disk image (qcow2)** and its **OVA** side by side. **Applications:** databases, their extensions and high availability, Nutanix, command line tools, third party. **Container images** ([step 66](#step-66-the-container-registry-27b)) and **Build sets** ([step 58](#step-58-build-a-golden-image-for-ndb-26g)) have their own. The search looks in Distributions and Applications together.
+
+**9. Your own applications (2.7b).** **Applications, Add an application**, at the end of the page: its name, and its family (one of the list, or a new one). At first only who manages the library sees it: an admin gives it to groups in **Administration, Applications, Software library**. **Remove this application** is on its page while it has no file.
+
+**10. Fetch from Oracle (2.7b): the database, Grid Infrastructure and what else your cart holds.** Under your Oracle agreement, with your own account:
+
+1. On **edelivery.oracle.com**, choose the release and the platform, accept the agreement, then **WGET Options**: download **wget.sh**, and **Generate Token**. The token ends after one hour.
+2. **Applications, Oracle Database, Fetch from Oracle**: choose **wget.sh**. The page shows the files it names. Tick those you want, type the version where it is empty, and paste the SHA-256 of Oracle's page (**View Digest Details**): without it, the file is kept as first seen, and the list says so.
+3. Paste the token, then **Fetch**. The files come one after the other: each one must begin before the token ends. The page can be closed.
+
+IT Factory reads the script and never runs it. **The script and the token are kept nowhere:** not in the database, not in Activity, not in a log. The script holds your name and your e-mail: do not send it to anybody. `OPatch` and the release updates come from **My Oracle Support**, which has another script: download them on your PC, then **Upload**. SQL Server: **Upload** too.
+
 The backup of the database holds the list and the SHA-256 of each file, **not the files**. With two or three servers, a file is on the server that took it: the others say so.
 
-Activity and syslog: `Library upload started`, `Library file kept`, `Library file refused`, `Library fetch started`, `Library fetch failed`, `Library link made`, `Library link used`, `Library file retired`, `Library deletion asked`, `Library file deleted`, `Image sent to Prism Central`, `Image on Prism Central`, `Image refused by Prism Central`, `Image copied from Prism Central`, `Library disk filling up`, `Software library changed`. Monitoring: `itfactory_library_disk_bytes`, `itfactory_library_files`.
+Activity and syslog: `Library upload started`, `Library file kept`, `Library file refused`, `Library fetch started`, `Library fetch failed`, `Library link made`, `Library link used`, `Library file retired`, `Library deletion asked`, `Library file deleted`, `Image sent to Prism Central`, `Image on Prism Central`, `Image refused by Prism Central`, `Image copied from Prism Central`, `Library disk filling up`, `Software library changed`, `Library application added`, `Library application removed`. Monitoring: `itfactory_library_disk_bytes`, `itfactory_library_files`.
 
 **Check:** upload a small file with its right SHA-256: **SHA-256 right**. Again with one character changed: **Refused, nothing kept**.
 
@@ -2167,6 +2179,8 @@ Then **Remove** it, and **Undo**, and **Remove** it again.
 2. A ticket stays on top, in **Still open**, until **Close the ticket**. A planned line goes to its day, until **Done**; after its day, it is in **Still open** too.
 3. **On the cards of Projects:** the last news, the tickets open and with whom, what comes tomorrow, and **No news for 9 days** for a project that is silent for more than a week.
 4. **My day** (beside Vertical and Horizontal): what you did today in every project, what comes in the next seven days, your open tickets. **Copy as text** for your team or your manager.
+
+**Files of a project:** PDF, Word, Excel, PowerPoint, Visio, draw.io, pictures, text, CSV, and from 2.7b **`.sh`, `.yaml` and `.yml`**, 10 MB each. IT Factory never runs one: it gives it back as a download. A script or a YAML file with a password in clear is refused, with its line.
 
 **No password here:** a text that looks like a password or a key is refused. The lines are encrypted in the database; Activity says that a line was added, never its text.
 
