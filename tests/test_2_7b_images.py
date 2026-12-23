@@ -366,3 +366,16 @@ def test_the_scripts(reg):
     u = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(u)
     assert u.ADDONS[("registry", "on")] == ["bash", "scripts/setup-registry.sh"] and set(u.RUN) == {"look", "nkp-first", "nkp-clean", "hub-login", "hub-logout"}
+
+
+def test_a_task_counts_the_bytes_of_a_dvd(admin):
+    """Jerem, 23 December 2026, 19:59: "DataError" for the DVD of Oracle Linux 10.3, more than 2.1 GB."""
+    from itfactory import tasks
+    from itfactory.tables import Task
+    with db.session() as s:
+        t = tasks.begin(s, "library", "x", "Fetch Oracle Linux 10.3", by="alice")
+        s.commit()
+    tasks.Work(t).count(12_000_000_000, 13_000_000_000, force=True)
+    with db.session() as s:
+        x = s.get(Task, t)
+        assert (x.done, x.total) == (12_000_000_000, 13_000_000_000)

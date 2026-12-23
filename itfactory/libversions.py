@@ -32,7 +32,7 @@ LISTS: dict[str, tuple[str, str, str]] = {
     "postgis/GDAL": ("git", "OSGeo/gdal", "v" + N3),
     "patroni": ("pypi", "patroni", N3),
     "etcd": ("git", "etcd-io/etcd", "v" + N3),
-    "haproxy": ("haproxy", "https://www.haproxy.org/download/", r"haproxy-(\d+\.\d+\.\d+)\.tar\.gz"),
+    "haproxy": ("haproxy", "https://raw.githubusercontent.com/docker-library/haproxy/master/versions.json", N3),
     "keepalived": ("git", "acassen/keepalived", "v" + N3),
     "pgbackrest": ("git", "pgbackrest/pgbackrest", r"release/(\d+\.\d+(?:\.\d+)?)"),
     "ansible": ("pypi", "ansible-core", N3),
@@ -66,6 +66,7 @@ NOTES = {
     "postgresql": "NDB lists version 16 too, on Rocky Linux: its exact numbers are in the release notes.",
     "mysql": "On Ubuntu 24.04, NDB lists 8.0 only.",
     "mongodb": "NDB lists it on Rocky Linux 9.7, not on Ubuntu 24.04.",
+    "haproxy": "The newest of each branch, and those NDB lists. For another one, type its number.",
     "pgvector": "NDB qualifies pgvector with PostgreSQL 17 and 18 on RHEL 10.2 only: it works on Rocky Linux and Ubuntu, without the word of Nutanix.",
     "postgis": "NDB qualifies PostGIS with PostgreSQL 17 and 18 on RHEL 10.2 only: it works on Rocky Linux and Ubuntu, without the word of Nutanix.",
 }
@@ -131,8 +132,11 @@ def read(cl: httpx.Client, name: str) -> list[str]:
         doc = json.loads(get(f"https://pypi.org/pypi/{where}/json"))
         got = [v for v, files in doc.get("releases", {}).items() if re.fullmatch(pat, v) and any(not f.get("yanked") for f in files)]
     elif how == "haproxy":
-        lines = sorted(set(re.findall(r"\b(\d+\.\d+)/", get(where))), key=num, reverse=True)[:8]
-        got = [v for m in lines for v in re.findall(pat, get(f"{where}{m}/src/"))]
+        # 2.7b (Jerem, 23 December 2026, 19:54: "www.haproxy.org: It does not answer. I think you should use https://git.haproxy.org"): the lists of files of
+        # www.haproxy.org send to an address without HTTPS, and git.haproxy.org first checks that a browser asks. The official image of HAProxy keeps the newest
+        # version of each branch in this file; those NDB lists are added. The archive itself still comes from www.haproxy.org, over HTTPS.
+        got = [x["version"] for x in json.loads(get(where)).values() if isinstance(x, dict) and re.fullmatch(pat, str(x.get("version")))]
+        got += [v for lo, hi, _, _ in NDB["haproxy"] for v in (lo, hi)] if got else []
     elif how == "kubectl":
         a, b = num(re.findall(pat, get(where + "stable.txt", 1000))[0])[:2]
         got = [v for n in range(b, b - 5, -1) for v in re.findall(pat, get(f"{where}stable-{a}.{n}.txt", 1000))]

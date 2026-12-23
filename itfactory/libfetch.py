@@ -32,6 +32,7 @@ SITES = {  # the only names called; a redirect elsewhere is refused
     "pypi.org": "Patroni, Ansible",
     "files.pythonhosted.org": "Patroni, Ansible",
     "www.haproxy.org": "HAProxy",
+    "raw.githubusercontent.com": "HAProxy, its versions",
     "www.keepalived.org": "Keepalived",
     "download.rockylinux.org": "Rocky Linux",
     "dl.rockylinux.org": "Rocky Linux",

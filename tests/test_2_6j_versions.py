@@ -59,6 +59,9 @@ def test_mysql_mariadb_and_the_modules(admin, monkeypatch):
     assert [x["v"] for m in ask(admin, "patroni").json()["majors"] for x in m["minors"]] == ["4.1.5", "4.0.5", "5.0.0"]
 
 
+VJ = "https://raw.githubusercontent.com/docker-library/haproxy/master/versions.json"
+
+
 def test_the_systems_and_the_command_line_tools(admin, monkeypatch):
     base = "https://dl.k8s.io/release/"
     monkeypatch.setattr(libfetch, "CLIENT", internet({
@@ -66,15 +69,14 @@ def test_the_systems_and_the_command_line_tools(admin, monkeypatch):
         "https://releases.ubuntu.com/": b'<a href="24.04.4/">24.04.4/</a><a href="24.04.5.1/">x</a><a href="24.04/">24.04/</a><a href="26.10/">26.10/</a>',
         "https://yum.oracle.com/oracle-linux-isos.html": b'<a href="https://yum.oracle.com/ISOS/OracleLinux/OL9/u7/x86_64/OracleLinux-R9-U7-x86_64-dvd.iso">',
         base + "stable.txt": b"v1.36.2", **{f"{base}stable-1.{n}.txt": f"v1.{n}.{n - 30}\n".encode() for n in range(32, 37)},
-        "https://www.haproxy.org/download/": b'<a href="2.8/">2.8/</a><a href="3.4/">3.4/</a>',
-        "https://www.haproxy.org/download/2.8/src/": b"haproxy-2.8.9.tar.gz haproxy-2.8.30.tar.gz haproxy-2.8.9.tar.gz.sha256", "https://www.haproxy.org/download/3.4/src/": b"haproxy-3.4.6.tar.gz haproxy-3.4.9.tar.gz"}))
+        VJ: b'{"2.8": {"version": "2.8.35"}, "3.4": {"version": "3.4.10"}, "3.5": {"version": "3.5.1"}, "3.6": {"version": "3.6-dev1"}, "3.7": null}'}))
     r = ask(admin, "rocky", "DVD ISO").json()
     assert [(m["v"], m["best"], m["listed"]) for m in r["majors"]] == [("9", "9.7", True), ("10", "10.3", False)]
     assert [x["v"] for m in ask(admin, "ubuntu").json()["majors"] for x in m["minors"]] == ["24.04.5.1", "24.04.4", "26.10"]
     assert ask(admin, "oraclelinux").json()["majors"][0]["best"] == "9.7"
     r = ask(admin, "kubectl").json()
     assert [m["best"] for m in r["majors"]] == ["1.36.6", "1.35.5", "1.34.4", "1.33.3", "1.32.2"] and r["ndb"] == "" and r["majors"][0]["minors"][0]["ndb"] == ""
-    assert [(m["v"], m["best"]) for m in ask(admin, "haproxy").json()["majors"]] == [("3.4", "3.4.6"), ("2.8", "2.8.9")]
+    assert [(m["v"], m["best"]) for m in ask(admin, "haproxy").json()["majors"]] == [("3.4", "3.4.6"), ("2.9", "2.9.16"), ("2.8", "2.8.9"), ("3.5", "3.5.1")]
 
 
 def test_a_site_that_does_not_answer_leaves_what_ndb_lists(admin, monkeypatch):
@@ -83,7 +85,7 @@ def test_a_site_that_does_not_answer_leaves_what_ndb_lists(admin, monkeypatch):
     assert "ftp.postgresql.org" in r["err"] and [m["v"] for m in r["majors"]] == ["18", "17"] and r["majors"][0]["best"] == "18.6"
     r = ask(admin, "terraform").json()
     assert r["majors"] == [] and "github.com" in r["err"]
-    monkeypatch.setattr(libfetch, "CLIENT", internet({"https://www.haproxy.org/download/": (302, {"location": "http://www.haproxy.org/download/"}, b"")}))
+    monkeypatch.setattr(libfetch, "CLIENT", internet({VJ: (302, {"location": "http://www.haproxy.org/download/"}, b"")}))
     r = ask(admin, "haproxy").json()
     assert "without HTTPS" in r["err"] and {x["v"] for m in r["majors"] for x in m["minors"]} == {"3.4.6", "2.9.16", "2.8.9"}
 

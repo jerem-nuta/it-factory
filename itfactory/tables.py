@@ -916,8 +916,8 @@ class Task(Base):
     step: Mapped[int] = mapped_column(Integer, default=0)
     steps: Mapped[int] = mapped_column(Integer, default=0)
     step_name: Mapped[str] = mapped_column(String(200), default="")
-    done: Mapped[int] = mapped_column(Integer, default=0)
-    total: Mapped[int] = mapped_column(Integer, default=0)
+    done: Mapped[int] = mapped_column(BigInteger, default=0)  # 2.7b: the bytes of a DVD do not fit in an Integer
+    total: Mapped[int] = mapped_column(BigInteger, default=0)
     by: Mapped[str] = mapped_column(Name(), default="")
     by_name: Mapped[str] = mapped_column(Sealed("task.by_name"), default="")
     see: Mapped[str] = mapped_column(String(10), default="admin")  # admin: admins and who started it; maint: maintenance admins

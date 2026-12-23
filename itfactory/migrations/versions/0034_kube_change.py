@@ -1,4 +1,5 @@
-"""2.7b: kube_change (what IT Factory changes in NKP). Only adds.
+"""2.7b: kube_change (what IT Factory changes in NKP). task.done and task.total become BigInteger: Jerem, 23 December 2026,
+19:59, fetched a DVD of more than 2.1 GB, and the count of its bytes did not fit ("DataError").
 
 Revision ID: 0034
 Revises: 0033
@@ -24,7 +25,12 @@ def upgrade() -> None:
         sa.Column("reason", sa.LargeBinary, nullable=False), sa.Column("form", JSONB, nullable=False), sa.Column("steps", JSONB, nullable=False), sa.Column("info", JSONB, nullable=False),
         sa.Column("start", sa.DateTime(timezone=True)), sa.Column("at", sa.DateTime(timezone=True), nullable=False), sa.Column("done", sa.DateTime(timezone=True)))
     op.create_index("kube_change_cluster", "kube_change", ["source", "cluster"])
+    for x in ("done", "total"):
+        op.alter_column("task", x, type_=sa.BigInteger, existing_type=sa.Integer, existing_nullable=False)
 
 
 def downgrade() -> None:
+    for x in ("done", "total"):
+        op.execute(f"UPDATE task SET {x} = 2147483647 WHERE {x} > 2147483647")  # noqa: S608
+        op.alter_column("task", x, type_=sa.Integer, existing_type=sa.BigInteger, existing_nullable=False)
     op.drop_table("kube_change")
