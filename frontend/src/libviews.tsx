@@ -97,6 +97,16 @@ export function Distros({ lib, groups }: { lib: Lib; groups: [string, string][] 
   );
 }
 
+export const Families = ({ lib }: { lib: Lib }) => (
+  <datalist id="lib-families">
+    {Object.entries(lib.groups)
+      .filter(([k]) => !lib.distros.includes(k))
+      .map(([k, l]) => (
+        <option key={k} value={l} />
+      ))}
+  </datalist>
+);
+
 export function AddApp({ lib, onDone }: { lib: Lib; onDone: () => void }) {
   const [open, setOpen] = useState(false),
     [label, setLabel] = useState(''),
@@ -127,20 +137,14 @@ export function AddApp({ lib, onDone }: { lib: Lib; onDone: () => void }) {
       <div className="row wrap gap-14">
         <label className="col gap-6" style={{ flex: '1 1 220px' }}>
           <b className="fs-15">Name</b>
-          <input className="field" value={label} placeholder="Keycloak" onChange={(e) => setLabel(e.target.value)} data-lpignore="true" />
+          <input className="field" value={label} placeholder="HYCU" onChange={(e) => setLabel(e.target.value)} data-lpignore="true" />
         </label>
         <label className="col gap-6" style={{ flex: '1 1 220px' }}>
           <b className="fs-15">Family</b>
           <input className="field" list="lib-families" value={family} onChange={(e) => setFamily(e.target.value)} data-lpignore="true" />
-          <span className="muted fs-14">One of the list, or a new one</span>
+          <span className="muted fs-14">One of the list, or a new one, such as Backup</span>
         </label>
-        <datalist id="lib-families">
-          {Object.entries(lib.groups)
-            .filter(([k]) => !lib.distros.includes(k))
-            .map(([k, l]) => (
-              <option key={k} value={l} />
-            ))}
-        </datalist>
+        <Families lib={lib} />
       </div>
       <p className="muted m-0 fs-14">Only who manages the library sees it at first. An admin gives it to groups in Administration, Software library.</p>
       {err ? (

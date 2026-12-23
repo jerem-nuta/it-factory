@@ -5,7 +5,7 @@ import { AppIcon } from '../core/appicon';
 import { ALERT, AMBER, BLUE, CODE, GREEN, LOOK, RED, SEG, SEGB, TABLE, TD, TH, day, size, who, why, type Lib, type LibFile, type LibProduct, type LibVersions } from '../core/library';
 import { Base } from '../core/page';
 import { FromOracle } from '../oraclefiles';
-import { AddApp, Distros, DropApp } from '../libviews';
+import { AddApp, Distros, DropApp, Families } from '../libviews';
 import { Images, LibTabs, type LibView } from './Images';
 import { me } from '../core/state';
 
@@ -571,6 +571,7 @@ export function F({ label, note, children, wide }: { label: string; note?: React
 // ---------- upload (sample 3)
 
 type Up = { product: string; version: string; kind: string; platform: string; release: string; patch: string; sha: string; sum: string };
+const NEW = '+new';
 const EMPTY: Up = { product: '', version: '', kind: '', platform: '', release: '', patch: '', sha: '', sum: '' };
 
 function Upload({ lib, onDone }: { lib: Lib; onDone: () => void }) {
@@ -580,7 +581,8 @@ function Upload({ lib, onDone }: { lib: Lib; onDone: () => void }) {
     [done, setDone] = useState(-1),
     [total, setTotal] = useState(0),
     [err, setErr] = useState(''),
-    [last, setLast] = useState('');
+    [last, setLast] = useState(''),
+    [own, setOwn] = useState({ label: '', family: '' }); // 2.7b: an application that is not in the list
   const stop = useRef(false),
     p = lib.products.find((x) => x.key === f.product),
     going = done >= 0,
@@ -611,7 +613,13 @@ function Upload({ lib, onDone }: { lib: Lib; onDone: () => void }) {
     setErr('');
     stop.current = false;
     try {
-      const b = await call('POST', '/api/library/files', { form: { ...f, sha: f.sha.replace(/\s/g, ''), name: file.name, size: file.size, sum: 'typed by who uploaded it' } });
+      let product = f.product;
+      if (product === NEW) {
+        product = (await call('POST', '/api/library/apps', { form: own })).key;
+        setF({ ...f, product }); // it exists now, whatever comes next
+        onDone();
+      }
+      const b = await call('POST', '/api/library/files', { form: { ...f, product, sha: f.sha.replace(/\s/g, ''), name: file.name, size: file.size, sum: 'typed by who uploaded it' } });
       setLast(b.id);
       setTotal(b.parts);
       const todo = Array.from({ length: b.parts }, (_, i) => i).filter((i) => !b.have.includes(i));
@@ -686,14 +694,26 @@ function Upload({ lib, onDone }: { lib: Lib; onDone: () => void }) {
           <p className="muted m-0 fs-14">Read from its name. Correct what is wrong.</p>
           <div className="row wrap gap-14">
             <F label="Product">
-              <select className="field" value={f.product} onChange={(e) => put({ product: e.target.value, kind: lib.products.find((x) => x.key === e.target.value)?.kinds[0] || '' })}>
+              <select className="field" value={f.product} onChange={(e) => put({ product: e.target.value, kind: lib.products.find((x) => x.key === e.target.value)?.kinds[0] || f.kind || 'File' })}>
                 {[...lib.products].sort(byLabel).map((x) => (
                   <option key={x.key} value={x.key}>
                     {x.label}
                   </option>
                 ))}
+                <option value={NEW}>Not in the list: add it</option>
               </select>
             </F>
+            {f.product === NEW ? (
+              <>
+                <F label="Its name">
+                  <input className="field" value={own.label} placeholder="HYCU" onChange={(e) => setOwn({ ...own, label: e.target.value })} data-lpignore="true" />
+                </F>
+                <F label="Its family" note="One of the list, or a new one, such as Backup.">
+                  <input className="field" list="lib-families" value={own.family} onChange={(e) => setOwn({ ...own, family: e.target.value })} data-lpignore="true" />
+                </F>
+                <Families lib={lib} />
+              </>
+            ) : null}
             <F label="Version">
               <input className="field" value={f.version} onChange={(e) => put({ version: e.target.value })} data-lpignore="true" />
             </F>
@@ -718,7 +738,7 @@ function Upload({ lib, onDone }: { lib: Lib; onDone: () => void }) {
             </F>
           </div>
           <div>
-            <button type="button" className="btn main" disabled={going} onClick={() => void send()}>
+            <button type="button" className="btn main" disabled={going || (f.product === NEW && !(own.label.trim() && own.family.trim()))} onClick={() => void send()}>
               {going ? 'Sending…' : 'Upload it'}
             </button>
           </div>

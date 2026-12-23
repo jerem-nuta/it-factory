@@ -2029,7 +2029,7 @@ sudo docker compose up -d
 
 **8. Its views (2.7b).** **Distributions:** Red Hat Enterprise Linux, Rocky Linux, Oracle Linux, Ubuntu, Windows and your golden images, one line for each version, with its **ISO**, its **disk image (qcow2)** and its **OVA** side by side. **Applications:** databases, their extensions and high availability, Nutanix, command line tools, third party. **Container images** ([step 66](#step-66-the-container-registry-27b)) and **Build sets** ([step 58](#step-58-build-a-golden-image-for-ndb-26g)) have their own. The search looks in Distributions and Applications together.
 
-**9. Your own applications (2.7b).** **Applications, Add an application**, at the end of the page: its name, and its family (one of the list, or a new one). At first only who manages the library sees it: an admin gives it to groups in **Administration, Applications, Software library**. **Remove this application** is on its page while it has no file.
+**9. Your own applications (2.7b).** **Applications, Add an application**, at the end of the page: its name, such as HYCU, and its family (one of the list, or a new one, such as Backup). Or in **Upload**, in the list of products: **Not in the list: add it**. At first only who manages the library sees it: an admin gives it to groups in **Administration, Applications, Software library**. **Remove this application** is on its page while it has no file.
 
 **10. Fetch from Oracle (2.7b): the database, Grid Infrastructure and what else your cart holds.** Under your Oracle agreement, with your own account:
 
