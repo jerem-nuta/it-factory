@@ -3,14 +3,14 @@ import { accName, useChoices } from '../core/accounts';
 import type { Shown } from '../core/shown';
 import { Icon } from '../core/icons';
 import { act } from '../core/api';
+import { keptOf, rbacOf, type Rbac } from '../core/accessto';
 import { genPw } from '../core/browser';
-import { HOURS } from '../core/dates';
-import { gName } from '../core/nets';
 import { Base, RED_T, catOpt, srvOpt } from '../core/page';
 import { go } from '../core/router';
 import { S, uniq } from '../core/state';
 import { CatMenu } from '../core/tags';
 import { teamName } from '../core/teams';
+import { Places, RbacTable } from '../rbac';
 import type { StateApproval } from '../core/answers';
 
 export interface EditAccountD {
@@ -25,12 +25,16 @@ export interface EditAccountD {
   key: string;
   hasKey: boolean;
   srv: string[];
+  els: string[];
+  envs: string[];
   teams: string[];
   approval: StateApproval | null;
   seenNote?: string;
 }
 export interface EditAccountState {
-  vis?: string;
+  rb?: Rbac; // 2.7a: who may do what
+  by?: string;
+  max?: number;
   add?: any;
   aq?: string;
   find?: boolean; // the components proposed under For
@@ -58,7 +62,9 @@ export class EditAccount extends Base<EditAccountState> {
     const a = S.accounts.find((x) => x.id === S.editId);
     (this as any).old = a || null;
     this.state = {
-      vis: a && a.restricted ? 'adm' : a && (a.teams || []).length ? 'team' : 'all',
+      rb: rbacOf({ restricted: !!a?.restricted, teams: a?.teams || [], approval: (a?.approval as any) || null }),
+      by: a?.approval && teamName(a.approval.by) ? a.approval.by : '',
+      max: a?.approval?.max || 4,
       add: null,
       aq: '',
       showPw: {},
@@ -69,8 +75,8 @@ export class EditAccount extends Base<EditAccountState> {
       pw: (a ? {} : { '': genPw() }) as any,
       key: { do: 'keep', text: '' },
       d: (a
-        ? ({ ...a, teams: a.teams ?? [], approval: a.approval ?? null } as any)
-        : { name: '', use: '', desc: '', cats: [], restricted: false, pwMode: 'one', has: [], key: '', srv: [], teams: [], approval: null }) as any,
+        ? ({ ...a, teams: a.teams ?? [], approval: a.approval ?? null, els: a.els ?? [], envs: a.envs ?? [] } as any)
+        : { name: '', use: '', desc: '', cats: [], restricted: false, pwMode: 'one', has: [], key: '', srv: [], els: [], envs: [], teams: [], approval: null }) as any,
     };
   }
   async save() {
@@ -85,13 +91,13 @@ export class EditAccount extends Base<EditAccountState> {
         use: d!.use.trim(),
         desc: d!.desc,
         cats: d!.cats,
-        restricted: s.vis === 'adm',
-        teams: s.vis === 'team' ? d!.teams.filter(teamName) : [],
-        approval: s.vis === 'adm' || !d!.approval ? null : { by: teamName(d!.approval.by) ? d!.approval.by : '', max: d!.approval.max },
+        ...keptOf({ ...s.rb!, rows: s.rb!.rows.filter((x) => teamName(x.team)) }, s.by!, s.max!),
         pwMode: d!.pwMode,
         passwords: Object.fromEntries(Object.entries(s.pw as any).filter(([k, v]) => v && (d!.pwMode === 'one') === (k === ''))),
         key: s.key,
         srv: d!.srv,
+        els: d!.els,
+        envs: d!.envs,
       },
       'Account saved',
     );
@@ -103,7 +109,7 @@ export class EditAccount extends Base<EditAccountState> {
   renderVals() {
     const s = this.state,
       d = s.d,
-      up = (o: { name: string } | { use: string; srv?: string[] } | { desc: string } | { approval: { by: string; max: number } | null } | { pwMode: string }) =>
+      up = (o: { name: string } | { use: string; srv?: string[] } | { desc: string } | { els: string[] } | { envs: string[] } | { pwMode: string }) =>
         this.setState((st: any) => ({ d: { ...st.d, ...o } })),
       srv = d!.srv,
       mine = S.servers.filter((x) => srv.includes(x.id)),
@@ -159,28 +165,8 @@ export class EditAccount extends Base<EditAccountState> {
       takenText: accName({ name: user, use: use.trim() }) + ' is in the vault already.' + (use.trim() ? '' : ' Say below what this one opens.'),
       desc: d!.desc,
       onDesc: (e: React.ChangeEvent<HTMLInputElement, HTMLInputElement>) => up({ desc: e.target.value }),
-      visAll: s.vis === 'all',
-      visTeam: s.vis === 'team',
-      visAdm: s.vis === 'adm',
-      setAll: () => this.setState({ vis: 'all' }),
-      setTeam: () => this.setState({ vis: 'team' }),
-      setAdm: () => this.setState({ vis: 'adm' }),
-      teams: d!.teams.filter(teamName).map((id: string) => ({ name: teamName(id), label: 'Remove ' + teamName(id), remove: () => up({ teams: d!.teams.filter((x: any) => x !== id) } as any) })),
-      ct: this.combo(
-        'ct',
-        S.teams.filter((x) => !d!.teams.includes(x.id)).map((x) => ({ id: x.id, name: x.name, sub: x.groups.map(gName).join(', ') })),
-        (id) => up({ teams: d!.teams.concat(id) } as any),
-      ),
-      noTeam: s.vis === 'team' && !d!.teams.filter(teamName).length ? (S.teams.length ? 'Add at least one team.' : 'No team yet. Create one in Teams.') : '',
-      canAsk: s.vis !== 'adm',
-      apOn: !!d!.approval,
-      onApOn: () => up({ approval: d!.approval ? null : { by: '', max: 4 } }),
-      apBy: d!.approval && teamName(d!.approval.by) ? d!.approval.by : '',
-      onApBy: (e: React.ChangeEvent<HTMLSelectElement, HTMLSelectElement>) => up({ approval: { ...d!.approval, by: e.target.value } as any }),
-      apMax: d!.approval ? d!.approval.max : 4,
-      onApMax: (e: React.ChangeEvent<HTMLSelectElement, HTMLSelectElement>) => up({ approval: { ...d!.approval, max: +e.target.value } as any }),
-      teamOpts: S.teams,
-      maxOpts: HOURS.map(([v, t]) => ({ v, t })),
+      rbac: <RbacTable value={s.rb!} by={s.by!} max={s.max!} put={(rb) => this.setState({ rb })} setBy={(by) => this.setState({ by })} setMax={(max) => this.setState({ max })} />,
+      places: <Places els={d!.els} envs={d!.envs} asks={s.rb!.others === 'ask' || s.rb!.rows.some((r) => r.may === 'ask')} setEls={(els) => up({ els })} setEnvs={(envs) => up({ envs })} />,
       pwOne: !byEnv,
       pwEnv: byEnv,
       setOne: () => up({ pwMode: 'one' }),
@@ -220,7 +206,7 @@ export class EditAccount extends Base<EditAccountState> {
           .filter((x) => x.env === env)
           .map((x) => ({ ...x, info: [x.ip, ...x.cats].join(', '), label: 'Remove ' + x.f, remove: () => up({ srv: d!.srv.filter((i: any) => i !== x.id) } as any) })),
       })),
-      cantSave: !user || taken || s.busy || (s.vis === 'team' && !d!.teams.filter(teamName).length),
+      cantSave: !user || taken || s.busy,
       save: () => this.save(),
       delLabel: s.del ? 'Click again to delete' : 'Delete account',
       del: async () => {
@@ -319,123 +305,7 @@ function View(v: Vals) {
                 </div>
                 {v.cc?.open ? <> {v.cc?.menu} </> : null}
               </div>
-              <fieldset className="group">
-                <legend className="w-500" style={{ padding: '0', marginBottom: '6px' }}>
-                  Who can see it
-                </legend>
-                <div className="col gap-6">
-                  <label htmlFor="vis2891" className="option">
-                    <input id="vis2891" type="radio" name="vis" checked={v.visAll} onChange={v.setAll} className="check" />
-                    Everyone
-                  </label>
-                  <label htmlFor="visT" className="option">
-                    <input id="visT" type="radio" name="vis" checked={v.visTeam} onChange={v.setTeam} className="check" />
-                    Some teams
-                  </label>
-                  <label htmlFor="vis7128" className="option">
-                    <input id="vis7128" type="radio" name="vis" checked={v.visAdm} onChange={v.setAdm} className="check" />
-                    Admins only
-                  </label>
-                </div>
-              </fieldset>
-              {v.visTeam ? (
-                <>
-                  <div className="col gap-8">
-                    <span className="w-500">Teams</span>
-                    <div className="row wrap gap-8">
-                      {v.teams?.map((x: any, i: number) => (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={x?.remove}
-                          aria-label={x?.label}
-                          className="inline-row middle gap-8 border-box ink fs-15"
-                          style={{ minHeight: '44px', padding: '0 12px', border: '0', borderRadius: '10px', background: '#fde8e6' }}
-                        >
-                          {x?.name}
-                          <Icon name="close" size={16} />
-                        </button>
-                      ))}
-                      <button type="button" aria-label="Add a team" aria-expanded={v.ct?.open} onClick={v.ct?.toggle} className="icon-btn dark">
-                        <Icon name="plus" />
-                      </button>
-                    </div>
-                    {v.ct?.open ? (
-                      <div className="panel">
-                        <label htmlFor="ct-q" className="w-500 fs-15">
-                          Find a team
-                        </label>
-                        <input id="ct-q" type="text" autoComplete="off" autoFocus={v.yes} value={v.aq} onChange={v.onAq} className="field" />
-                        <div role="group" aria-label="Suggestions" className="col gap-2">
-                          {v.ct?.opts?.map((o, i) => (
-                            <button key={i} type="button" onClick={o?.pick} className="suggestion">
-                              <span className="accent row">
-                                <Icon name="plus" size={18} />
-                              </span>
-                              <span className="min-0">
-                                <span className="block w-600 break">{o?.name}</span>
-                                <span className="block fs-14 muted">{o?.sub}</span>
-                              </span>
-                            </button>
-                          ))}
-                          {v.ct?.none ? (
-                            <p className="m-0 muted fs-15">
-                              {'Nothing matches. '}
-                              {v.ct?.hint}
-                            </p>
-                          ) : null}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                  {v.noTeam ? (
-                    <p role="alert" className="m-0 bad fs-15">
-                      {v.noTeam}
-                    </p>
-                  ) : null}
-                </>
-              ) : null}
-              {v.canAsk ? (
-                <div className="col gap-12">
-                  <span className="w-500">Approval</span>
-                  <label htmlFor="apon" className="option">
-                    <input id="apon" type="checkbox" checked={v.apOn} onChange={v.onApOn} className="check" />
-                    People must ask before they see the password
-                  </label>
-                  {v.apOn ? (
-                    <>
-                      <div className="row wrap gap-12">
-                        <div className="min-0 col gap-6" style={{ flex: '1 1 180px' }}>
-                          <label htmlFor="apby" className="w-500">
-                            Who answers
-                          </label>
-                          <select id="apby" value={v.apBy} onChange={v.onApBy} className="field">
-                            <option value="">Admins</option>
-                            {v.teamOpts?.map((o, i) => (
-                              <option key={i} value={o?.id}>
-                                {o?.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="min-0 col gap-6" style={{ flex: '1 1 140px' }}>
-                          <label htmlFor="apmax" className="w-500">
-                            Open for at most
-                          </label>
-                          <select id="apmax" value={v.apMax} onChange={v.onApMax} className="field">
-                            {v.maxOpts?.map((o, i) => (
-                              <option key={i} value={o?.v}>
-                                {o?.t}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-                      <span className="fs-14 muted">Nobody can answer their own request. Admins can always answer, and do not have to ask.</span>
-                    </>
-                  ) : null}
-                </div>
-              ) : null}
+              {v.rbac}
             </section>
             <section className="col gap-16 min-0">
               <h2 className="h2">Password and SSH key</h2>
@@ -514,8 +384,10 @@ function View(v: Vals) {
             </section>
           </div>
           <section className="col gap-16 min-0">
+            <h2 className="h2">Where it shows</h2>
+            {v.places}
             <div className="row middle gap-12">
-              <h2 className="h2 grow">Where it is used</h2>
+              <span className="w-500 grow">Servers, one by one</span>
               <button type="button" aria-label="Add a server that uses this account" aria-expanded={v.cs?.open} onClick={v.cs?.toggle} className="icon-btn dark">
                 <Icon name="plus" />
               </button>

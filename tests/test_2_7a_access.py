@@ -131,6 +131,9 @@ def test_an_application_its_database_and_its_servers(admin, user, pcs):  # noqa:
     a, b = server(admin, "web-01.lab.test", ips["web-01"]), server(admin, "web-02.lab.test", ips["web-02"])
     dbs = element(name="orders", kind="PostgreSQL", env="Production")
     needs(app, dbs)
+    dns = element(name="DNS", kind="DNS service", fqdns=["dc01.lab.test"])  # it uses it: the accounts of the DNS are not those of the application
+    needs(app, dns)
+    acc(admin, "svc-dc", srv=[server(admin, "dc01.lab.test", "192.0.2.99")])
     acc(admin, "svc-web", els=[app])
     acc(admin, "shop_app", els=[dbs])
     acc(admin, "postgres", use="PostgreSQL orders")  # its For is this database: nothing to link

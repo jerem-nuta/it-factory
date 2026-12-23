@@ -331,7 +331,7 @@ function SubnetEditView(v: Vals) {
                     ) : null}
                   </section>
                   <section className="col gap-16 min-0">
-                    <h2 className="h2">Who can use it</h2>
+                    <h2 className="h2">RBAC settings</h2>
                     <fieldset className="group">
                       <legend className="w-500" style={{ padding: '0', marginBottom: '6px' }}>
                         People
@@ -755,7 +755,7 @@ function MySubnetView(v: Vals) {
                     ) : null}
                   </section>
                   <section className="col gap-16 min-0">
-                    <h2 className="h2">Who can use it</h2>
+                    <h2 className="h2">RBAC settings</h2>
                     <fieldset className="group">
                       <legend className="w-500" style={{ padding: '0', marginBottom: '6px' }}>
                         People

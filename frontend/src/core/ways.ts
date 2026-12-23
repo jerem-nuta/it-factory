@@ -134,6 +134,28 @@ export async function copyPassword(a: { id: string; name: string }, env: string)
   }, 30000);
   setTimeout(() => toast('Password of ' + a.name + ' copied. It leaves the clipboard in 30 seconds.'), 50);
 }
+/** 2.7a: open a component with one account: SSH with its user name, else Remote Desktop, else its web page. */
+export function openAs(c: Comp, name: string): { t: string; al: string; href: string; target: string; go?: (e: { preventDefault: () => void }) => void } | null {
+  const w = ['ssh', 'rdp', 'web'].map((k) => (c.access || []).find((x) => x.kind === k && wayLink(x))).find(Boolean);
+  if (!w) return null;
+  const al = 'Open ' + c.name + ' as ' + name;
+  if (w.kind === 'web') return { t: 'Open the page', al: 'Open the page of ' + c.name + ', in a new tab', href: wayLink(w), target: '_blank' };
+  if (w.kind === 'ssh') return { t: 'Open SSH', al: al + ', with SSH', href: wayLink({ ...w, extra: name }), target: '_self' };
+  return {
+    t: 'Open RDP',
+    al: al + ', with Remote Desktop',
+    href: wayLink(w),
+    target: '_self',
+    go: (e) => {
+      e.preventDefault();
+      const host = w.host!.trim();
+      download(
+        (host.split('.')[0] || c.name).replace(/[^A-Za-z0-9._-]+/g, '-') + '.rdp',
+        'full address:s:' + bracket(host) + ':' + wayPort(w) + '\r\nusername:s:' + name + '\r\nprompt for credentials:i:1\r\n',
+      );
+    },
+  };
+}
 export function signIn(c: Comp, w: Way, k: number) {
   if (!['web', 'ssh', 'rdp'].includes(w.kind)) return { sign: false };
   const names = new Set([...(c.fqdns || []), ...(c.ips || []), (w.host || '').trim()].map((x) => String(x).toLowerCase()).filter(Boolean));
@@ -154,13 +176,13 @@ export function signIn(c: Comp, w: Way, k: number) {
     sign: true,
     many: accs.length > 1,
     acc: a.id,
-    accs: accs.map((x) => ({ v: x.id, t: accName(x) + (x.approval ? ' (approval)' : '') })),
+    accs: accs.map((x) => ({ v: x.id, t: accName(x) + (x.ask ? ' (approval)' : '') })),
     onAcc: (e: React.ChangeEvent<HTMLSelectElement, HTMLSelectElement>) => set({ signAs: { ...(S.signAs || {}), [key]: e.target.value } }),
     selAl: 'The account to sign in to ' + c.name + ' with ' + wayName(w),
     copyUser: () => copyText(a.name, 'User name'),
     cuAl: 'Copy the user name ' + accName(a),
     copyPw: () => copyPassword(a, env),
-    cpAl: 'Copy the password of ' + a.name + (env ? ', ' + env : '') + (a.approval ? '. It needs an approval first' : ''),
+    cpAl: 'Copy the password of ' + a.name + (env ? ', ' + env : '') + (a.ask ? '. It needs an approval first' : ''),
   };
 }
 

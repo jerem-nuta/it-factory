@@ -137,7 +137,7 @@ export class Main extends Base<MainState> {
     const has = !!cur && sel.has.includes((this as any).env);
     // an account that needs approval
     const isAdmin = S.role === 'Admin',
-      must = !!cur && !!sel.approval && !isAdmin,
+      must = !!cur && !!sel.ask, // 2.7a: the server says it: one team may copy it without asking
       ask = must ? S.asks.find((x) => x.account === sel.id && x.mine) : null,
       st = ask ? ask.status : '';
     const opened = st === 'open' && ask!.until! > Date.now(),

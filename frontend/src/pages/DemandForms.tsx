@@ -1149,7 +1149,7 @@ export class DemandForms extends Base<DemandFormsState> {
             : ['Published', '#dff3e4', '#14532d'];
     const views = [
       ['fields', 'Fields'],
-      ['who', 'Who can ask'],
+      ['who', 'RBAC settings'],
       ['appr', 'Approval and team'],
       ['auto', 'Automation'],
     ];

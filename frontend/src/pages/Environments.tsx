@@ -10,6 +10,7 @@ import { S, nOf, readOnly, roToast, set, uniq } from '../core/state';
 import { CatMenu, lowKind } from '../core/tags';
 import { NX_KINDS, wayButtons } from '../core/ways';
 import { Values } from '../values';
+import { AccessCard } from '../accesscard';
 import type { Server } from '../core/answers';
 
 export interface EnvironmentsState {
@@ -203,6 +204,9 @@ export class Environments extends Base<EnvironmentsState> {
               : act('DELETE', `/api/accounts/${a.id}/servers/${cur!.id}`, undefined, accName(a) + ' no longer works on ' + cur!.f),
       })),
       noAcc: linked.length === 0,
+      // 2.7a: what this person may use on this server; and on a whole environment, when one is chosen
+      access: !editing && sel ? <AccessCard key={sel.id} kind="s" id={sel.id} comp={curComp || null} title="Accounts that work here" none="No account here yet." plain /> : null,
+      envCard: s.env ? <AccessCard key={s.env} kind="e" id={s.env} title={'Access to every server of ' + s.env} /> : null,
       editing,
       viewing: !editing,
       formTitle: isNew ? 'New server' : 'Edit server',
@@ -384,6 +388,7 @@ function View(v: Vals) {
               </div>
             </div>
           ) : null}
+          {v.envCard}
           <div className="scroll-x">
             <table className="t left" style={{ width: '100%', minWidth: '600px' }}>
               <thead>
@@ -725,86 +730,89 @@ function View(v: Vals) {
               </div>
               {v.cc?.open ? <> {v.cc?.menu} </> : null}
             </div>
-            <div className="col gap-10">
-              <div className="row middle gap-12">
-                <h3 className="grow m-0 w-600" style={{ fontSize: '16px' }}>
-                  Accounts that work here
-                </h3>
-                {v.isAdmin ? (
-                  <button type="button" aria-label="Add an account to this server" aria-expanded={v.ca?.open} onClick={v.ca?.toggle} className="icon-btn">
-                    <Icon name="plus" />
-                  </button>
-                ) : null}
-              </div>
-              {v.ca?.open ? (
-                <div className="panel">
-                  <label htmlFor="ca-q" className="w-500 fs-15">
-                    Find an account
-                  </label>
-                  <input id="ca-q" type="text" autoComplete="off" autoFocus={v.yes} value={v.aq} onChange={v.onAq} className="field" />
-                  <div role="group" aria-label="Suggestions" className="col gap-2">
-                    {v.ca?.opts?.map((o, i) => (
-                      <button key={i} type="button" onClick={o?.pick} className="suggestion">
-                        <span className="accent row">
-                          <Icon name="plus" size={18} />
-                        </span>
-                        <span className="min-0">
-                          <span className="block w-600 break">{o?.name}</span>
-                          <span className="block fs-14 muted">{o?.sub}</span>
-                        </span>
-                      </button>
-                    ))}
-                    {v.ca?.none ? (
-                      <p className="m-0 muted fs-15">
-                        {'Nothing matches. '}
-                        {v.ca?.hint}
-                      </p>
-                    ) : null}
-                    {v.ca?.canCreate ? (
-                      <button
-                        type="button"
-                        onClick={v.ca?.create}
-                        className="accent w-600 left break"
-                        style={{ minHeight: '46px', padding: '4px 12px', border: '1px dashed #2346e8', borderRadius: '10px', background: '#ffffff' }}
-                      >
-                        {v.ca?.createLabel}
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
-              {v.linked?.map((a, i) => (
-                <div key={i} className="row middle gap-12">
-                  <span className="fixed-size row middle centered accent" style={{ width: '42px', height: '42px', borderRadius: '12px', background: '#e3e9ff' }}>
-                    <Icon name="key" />
-                  </span>
-                  <a onClick={a?.open} href="#Main" className="w-600" style={{ padding: '10px 0' }}>
-                    {a?.name}
-                  </a>
-                  {a?.restricted ? (
-                    <span className="fixed-size w-600 nowrap" style={{ background: '#ffd9a8', color: '#5a3300', fontSize: '13px', padding: '0 8px', borderRadius: '6px' }}>
-                      Admins only
-                    </span>
-                  ) : null}
-                  <span className="grow" />
-                  {a?.canUnlink ? (
-                    <button
-                      type="button"
-                      onClick={a?.unlink}
-                      aria-label={a?.ul}
-                      title={a?.ul}
-                      className="fixed-size inline-row middle centered bad-user"
-                      style={{ width: '36px', height: '36px', padding: '0', border: '1px solid #dce1ee', borderRadius: '10px', background: '#ffffff' }}
-                    >
-                      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                        <path d="M6 6l12 12M18 6L6 18" />
-                      </svg>
+            {v.access}
+            {v.editing ? (
+              <div className="col gap-10">
+                <div className="row middle gap-12">
+                  <h3 className="grow m-0 w-600" style={{ fontSize: '16px' }}>
+                    Accounts that work here
+                  </h3>
+                  {v.isAdmin ? (
+                    <button type="button" aria-label="Add an account to this server" aria-expanded={v.ca?.open} onClick={v.ca?.toggle} className="icon-btn">
+                      <Icon name="plus" />
                     </button>
                   ) : null}
                 </div>
-              ))}
-              {v.noAcc ? <p className="m-0 muted">No account yet.</p> : null}
-            </div>
+                {v.ca?.open ? (
+                  <div className="panel">
+                    <label htmlFor="ca-q" className="w-500 fs-15">
+                      Find an account
+                    </label>
+                    <input id="ca-q" type="text" autoComplete="off" autoFocus={v.yes} value={v.aq} onChange={v.onAq} className="field" />
+                    <div role="group" aria-label="Suggestions" className="col gap-2">
+                      {v.ca?.opts?.map((o, i) => (
+                        <button key={i} type="button" onClick={o?.pick} className="suggestion">
+                          <span className="accent row">
+                            <Icon name="plus" size={18} />
+                          </span>
+                          <span className="min-0">
+                            <span className="block w-600 break">{o?.name}</span>
+                            <span className="block fs-14 muted">{o?.sub}</span>
+                          </span>
+                        </button>
+                      ))}
+                      {v.ca?.none ? (
+                        <p className="m-0 muted fs-15">
+                          {'Nothing matches. '}
+                          {v.ca?.hint}
+                        </p>
+                      ) : null}
+                      {v.ca?.canCreate ? (
+                        <button
+                          type="button"
+                          onClick={v.ca?.create}
+                          className="accent w-600 left break"
+                          style={{ minHeight: '46px', padding: '4px 12px', border: '1px dashed #2346e8', borderRadius: '10px', background: '#ffffff' }}
+                        >
+                          {v.ca?.createLabel}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+                {v.linked?.map((a, i) => (
+                  <div key={i} className="row middle gap-12">
+                    <span className="fixed-size row middle centered accent" style={{ width: '42px', height: '42px', borderRadius: '12px', background: '#e3e9ff' }}>
+                      <Icon name="key" />
+                    </span>
+                    <a onClick={a?.open} href="#Main" className="w-600" style={{ padding: '10px 0' }}>
+                      {a?.name}
+                    </a>
+                    {a?.restricted ? (
+                      <span className="fixed-size w-600 nowrap" style={{ background: '#ffd9a8', color: '#5a3300', fontSize: '13px', padding: '0 8px', borderRadius: '6px' }}>
+                        Admins only
+                      </span>
+                    ) : null}
+                    <span className="grow" />
+                    {a?.canUnlink ? (
+                      <button
+                        type="button"
+                        onClick={a?.unlink}
+                        aria-label={a?.ul}
+                        title={a?.ul}
+                        className="fixed-size inline-row middle centered bad-user"
+                        style={{ width: '36px', height: '36px', padding: '0', border: '1px solid #dce1ee', borderRadius: '10px', background: '#ffffff' }}
+                      >
+                        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                          <path d="M6 6l12 12M18 6L6 18" />
+                        </svg>
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+                {v.noAcc ? <p className="m-0 muted">No account yet.</p> : null}
+              </div>
+            ) : null}
             {v.editing ? (
               <div className="row wrap gap-8">
                 <button type="button" onClick={v.saveNew} disabled={v.cantSave} className="btn main" style={{ textDecoration: 'none' }}>

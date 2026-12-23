@@ -56,6 +56,11 @@ function read(rec: any, path: string, query: string) {
       vms = q ? every.body.vms.filter((v: any) => v.n.toLowerCase().includes(q) || (v.ips || []).some((a: any) => a.startsWith(q))) : [];
     return answer(200, { vms, more: 0 } as any);
   }
+  if (path === '/api/access' && rec.ACCESS) {
+    // 2.7a: the card Access of each thing, recorded when it has a line
+    const of = new URLSearchParams(query).get('of') || '';
+    return answer(200, rec.ACCESS.body[of] || { of, n: 0, groups: [] });
+  }
   if (path === '/api/vms') {
     // 2.6a: the VMs of every cluster, searched and grouped as the server does; the sample lab has less than a page of them
     const p = new URLSearchParams(query),

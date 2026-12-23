@@ -3,6 +3,7 @@ import { Shell } from '../app/Shell';
 import type { Shown } from '../core/shown';
 import { Icon } from '../core/icons';
 import React, { Fragment } from 'react';
+import { AccessCard } from '../accesscard';
 import { AppPage } from '../apppage';
 import { act, call } from '../core/api';
 import { copyText } from '../core/browser';
@@ -559,6 +560,7 @@ export class CompPage extends Base<CompPageState> {
       ) : null,
       // 2.5e: the words of the tree: Manages anna and angharad; AOS 7.3, 4 CVMs
       said: !isNdb && !isApp && said ? [said.a, said.b].filter(Boolean).join(' · ') : '',
+      access: <AccessCard key={'acc' + c.id} kind="c" id={c.id} comp={c} />, // 2.7a
       appOn: isApp,
       appView: isApp ? (
         <AppPage
@@ -911,6 +913,7 @@ function View(v: Vals) {
                 ) : null}
               </p>
             ) : null}
+            {v.access}
             {v.hasAround ? <div className="min-0">{v.around}</div> : null}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(440px, 100%), 1fr))', gap: '40px', alignItems: 'start' }}>
               <div className="col gap-36 min-0">

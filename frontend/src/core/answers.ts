@@ -20,6 +20,9 @@ export interface Account {
   teams: string[];
   approval: StateApproval | null;
   seenNote?: string;
+  ask?: boolean; // 2.7a: this person must ask first
+  els?: string[]; // 2.7a: the applications and components it shows on
+  envs?: string[]; // 2.7a: the whole environments
 }
 export interface AccountsDone {
   state: string | State;
@@ -4975,6 +4978,7 @@ export interface StateAnswer {
   cols?: StateCol2[];
 }
 export interface StateApproval {
+  free?: string[]; // 2.7a: the teams that copy it without asking
   by: string;
   max: number;
 }

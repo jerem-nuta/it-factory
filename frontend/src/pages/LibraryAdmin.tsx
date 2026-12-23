@@ -91,11 +91,11 @@ export class LibraryAdmin extends Base<St> {
                 </p>
                 <div className="row wrap gap-14">{num('Warn when the disk is full at (%)', 'warn', 50, 95, 'On the library page, and a metric for Grafana')}</div>
               </section>
-              <section className="card" aria-label="Who sees what">
-                <h2 className="h2">Who sees what</h2>
+              <section className="card" aria-label="RBAC settings">
+                <h2 className="h2">RBAC settings</h2>
                 <p className="muted m-0 fs-14">Who manages the library sees everything. The note is shown before each download.</p>
                 <div style={{ overflowX: 'auto' }}>
-                  <table aria-label="Who sees what" style={{ ...TABLE, minWidth: 760 }}>
+                  <table aria-label="RBAC settings" style={{ ...TABLE, minWidth: 760 }}>
                     <thead>
                       <tr>
                         {['Product', 'AD groups that see it', 'Shown before each download'].map((h) => (

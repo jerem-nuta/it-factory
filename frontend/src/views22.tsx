@@ -2,6 +2,7 @@
 // service in the middle, what it needs on the left, what uses it on the right) and VM traffic (the same, from Flow logs, with the
 // ports on the arrows). A cluster and a VM each have a page that opens on top of any page: ClusterPage and VmPage, in Over.
 import React from 'react';
+import { AccessCard } from './accesscard';
 import { model } from './levels';
 import { linksOf, impact } from './map';
 import { dbFacts, dbNames } from './ndb';
@@ -1430,6 +1431,7 @@ export function VmPage({ cl, id, close, back, backLabel, load, go }: { cl: any; 
         {ctrs.length ? <span aria-hidden>›</span> : null}
         {ctrs.length ? chip('Storage ' + ctrs.join(', ')) : null}
       </div>
+      <AccessCard kind="v" id={`${cl}:${id}`} /> {/* 2.7a */}
       <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <h3 style={{ margin: 0, fontSize: 17 }}>{'Its traffic, the last ' + d.hours + ' hours'}</h3>
         <Columns cols={[[], L, [me], R, []]} center="__vm" heads={{ 1: 'Sends to it', 3: 'It sends to' }} edges={edges} onPick={null} under={d.subnets.map(nicLine)} />

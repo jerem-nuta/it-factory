@@ -463,7 +463,7 @@ function View(v: Vals) {
                 </div>
                 <div className="col gap-6" style={{ flex: '1 1 180px' }}>
                   <label htmlFor="pv" className="w-500">
-                    Who can see it
+                    RBAC settings
                   </label>
                   <select id="pv" value={v.pv} onChange={v.onPv} className="field">
                     <option value="all">Users and admins</option>

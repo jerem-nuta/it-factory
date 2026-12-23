@@ -19,7 +19,7 @@ from sqlalchemy import text as sql_text
 import test_2_2_cluster_deploy as cd
 from test_2_2_free_subnets import FakePrism
 
-from itfactory import cleanask, config, db, deploycl, flows, osname, prismnet, tasks, web, ztf
+from itfactory import cleanask, config, db, deploycl, flows, osname, prismnet, tasks, vmlists, web, ztf
 from itfactory.tables import Task, new_id
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "itfactory" / "demo"
@@ -886,6 +886,35 @@ def two_six_k(admin, user, monkeypatch) -> tuple[dict, dict]:
     return got, out
 
 
+def two_seven_a(admin) -> list[str]:
+    """2.7a: accounts linked to an application, a database and a whole environment; the things whose card Access has a line, for the recordings."""
+    st = admin.state()
+    els, teams = {e["name"]: e["id"] for e in st["elements"]}, {t["name"]: t["id"] for t in st["teams"]}
+    some = next(iter(teams.values()), "")
+    app = next(e for e in st["elements"] if e["kind"] == "Application" and e["meta"].get("src", {}).get("app") == "Web")
+    web = [ok(admin.post("/api/servers", json={"f": f"web-0{n}.emeagso2026.local", "ip": f"10.68.50.1{n}", "env": "Production", "cats": []}))["id"] for n in (1, 2)]
+    rows = [("svc-orders", "Runs the orders site", {"els": [app["id"]]}), ("orders_app", "The user of the site in the database", {"els": [els["orders-prod"]]}),
+            ("deploy", "Linux, installs the new versions", {"srv": web}), ("postgres", "Administrator", {"use": "PostgreSQL orders-prod", "approval": {"by": some, "max": 4}}),
+            ("svc-monitor", "Monitoring, read only", {"envs": ["Production", "Staging"]})]
+    for name, desc, more in rows:
+        ok(admin.post("/api/accounts", json={"name": name, "desc": desc, "passwords": {"": "Demo-Access-Passw0rd-" + name}, **more}))
+    ok(admin.post(f"/api/accounts/{next(a['id'] for a in st['accounts'] if a['name'] == 'svc-backup')}/add", json={"env": "Production"}))
+    st = admin.state()
+    with db.session() as s:
+        vms = [r for kept in vmlists.every(s).values() for r, _v in kept.rows]
+    return ["c:" + e["id"] for e in st["elements"]] + ["s:" + x["id"] for x in st["servers"]] + ["e:" + e for e in st["envNames"]] + vms
+
+
+def access_answers(b: Browser, refs: list[str]) -> dict:
+    """What the card Access of each thing answers this person, when it has a line."""
+    got = {}
+    for ref in refs:
+        r = b.get("/api/access", params={"of": ref})
+        if r.status_code == 200 and r.json()["n"]:
+            got[ref] = r.json()
+    return {"ACCESS": {"status": 200, "body": got}}
+
+
 def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     monkeypatch.setattr(tasks, "me", lambda: "it-factory-1")  # the server of the sample lab, whatever the name of this machine
     monkeypatch.setattr(prismnet, "INLINE", True)
@@ -921,6 +950,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     adm += two_six_g(monkeypatch)
     adm += two_six_j(admin, monkeypatch)
     dns, dns_looks = two_six_k(admin, user, monkeypatch)
+    refs = two_seven_a(admin)
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
             "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + ["/api/map/apps"] + map_pages(user)) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}
@@ -929,6 +959,8 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     for role in ("admin", "maint"):
         data[role]["LOOKNET"] = {"status": 200, "body": nets}
         data[role] |= dns | {"ADDNS": {"status": 200, "body": dns_looks}}  # 2.6k
+    for role, b in (("admin", admin), ("user", user), ("maint", maint)):
+        data[role] |= access_answers(b, refs)  # 2.7a
     for role, rec in data.items():
         body = rec.get("GET /api/state", {}).get("body") or {}
         if body.get("db"):  # the database of the tests, whatever its name here: the demo shows the built-in one of a server
@@ -937,7 +969,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
         text = json.dumps({"_recorded": at, **rec}, ensure_ascii=False, sort_keys=True, indent=0).replace('"testclient"', '"10.68.40.50"')
         assert "strongbox" not in text.lower() and "adminbox" not in text.lower(), f"an old name is in the {role} recording"
         for secret in ("Demo-Runner-Passw0rd-1", "Demo-Harbor-Passw0rd-2", "Demo-Backup-Passw0rd-3", "Demo-Viewer-Passw0rd-4", cd.IPMI_PW, cd.FC_PW, lab.pe_pw,
-                       "Demo-Cloud-Passw0rd", "Demo-Nsx-Passw0rd", "client-key-data: LS0t", "stand-in-service-account-token"):  # 2.4c: no cloud password, no kubeconfig key, no token
+                       "Demo-Cloud-Passw0rd", "Demo-Access-Passw0rd", "Demo-Nsx-Passw0rd", "client-key-data: LS0t", "stand-in-service-account-token"):  # 2.4c: no cloud password, no kubeconfig key, no token
             assert secret not in text, f"a password of the sample vault is in the {role} recording"
         (OUT / f"{role}.json").write_text(text + "\n", encoding="utf-8")
     bad = [f"{role}: {k} answered {v['status']}" for role, rec in data.items() for k, v in rec.items() if v["status"] != 200]

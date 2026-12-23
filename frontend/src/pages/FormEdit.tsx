@@ -572,7 +572,7 @@ function View(v: Vals) {
                   {v.isAdmin ? (
                     <fieldset className="group">
                       <legend className="w-500" style={{ padding: '0', marginBottom: '6px' }}>
-                        Who can use it
+                        RBAC settings
                       </legend>
                       <div className="col gap-6">
                         <label htmlFor="fw8908" className="option">

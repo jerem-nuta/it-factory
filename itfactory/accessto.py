@@ -10,7 +10,7 @@ same call (POST /api/accounts/<id>/reveal), with the approval and the line in Ac
 - it was linked to a row of Environments (account_server) that has the name or an address of the thing;
 - it was linked to an application, and the thing is one of its servers; or to an environment, and the thing is one of its servers.
 
-The servers of an application are the rows of Environments of its VMs (the category AppType), and of the components it needs.
+The servers of an application are the rows of Environments of its VMs (the category AppType), and of the servers it needs.
 """
 
 import re
@@ -156,7 +156,7 @@ class Access:
             out.append({"title": f"Its database, {x.name}", "rows": self.take(ids, "", x.env)})
         rows = {r.id: r for v in vms for r in self.rows_of_vm(v)}
         for x in needs:
-            if not apps.is_db(x) and not x.kind.endswith("cluster") and x.kind != "Kubernetes":
+            if x.kind in ("Server", "VM"):  # not the DNS or the registry it uses: their accounts are not those of the application
                 rows |= {r.id: r for r in self.rows_of(x.fqdns or [], x.ips or [])}
         at: dict[str, list[Server]] = {}
         for r in rows.values():
@@ -177,7 +177,7 @@ class Access:
     def environment(self, env: str) -> list[dict]:
         """A whole environment: the accounts linked to it, not those of each server."""
         n = sum(x.env == env for x in self.rows.values())
-        return [{"title": "", "rows": self.take(self.on_env.get(env, []), f"On its {n} servers" if n != 1 else "On its server", env)}]
+        return [{"title": "", "rows": self.take(self.on_env.get(env, []), {0: "On its servers, none yet", 1: "On its server"}.get(n, f"On its {n} servers"), env)}]
 
 
 def of(c: Ctx, ref: str) -> dict:
