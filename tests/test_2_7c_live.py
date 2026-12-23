@@ -358,3 +358,18 @@ def test_the_red_button_stops_it(lab, monkeypatch):
     from itfactory import red
     monkeypatch.setattr(red, "closed_all", lambda s: True)
     assert live.read_all(T) == 0
+
+
+def test_a_restore_starts_them_again(lab, pcs):
+    """The page of Administration says so: they are not in the backup, and those of another day do not stay beside the content that comes back."""
+    from itfactory import dbmove
+    pcs.said["pc-anna audits"] = [{"extId": u("a1"), "creationTime": (T - MIN).isoformat(), "message": "Updated VM pay-db-01", "userReference": {"name": "carol"}}]
+    look()
+    data = dbmove.backup(db.db.engine, "a long password")
+    dbmove.restore(db.db.engine, data, "a long password")
+    with db.session() as s:
+        assert [s.scalar(select(x).limit(1)) for x in (LiveSeries, LiveAlert, LiveEvent)] == [None, None, None] and live.config(s)["on"]
+    pcs.said["pc-anna audits"].append({"extId": u("a2"), "creationTime": (T + MIN / 2).isoformat(), "message": "Updated VM pay-db-01 again", "userReference": {"name": "dave"}})
+    look(T + MIN)
+    with db.session() as s:
+        assert s.scalar(select(LiveEvent.who).limit(1)) == "dave"

@@ -742,3 +742,19 @@ IT operations (Jerem, 18 December 09:53 to 11:00; fifteen screens shown before a
 - **An account with one password has it for every environment** (`automation._account`): the environment of a tool chooses a password only when the account has several.
 - **A script or a YAML file in a project is read once for passwords** (`lint.secrets`), as the journal is: everybody who opens Projects reads the files.
 - **The versions of HAProxy** come from the file of its official image on GitHub: the lists of www.haproxy.org leave HTTPS, and git.haproxy.org asks for a browser.
+
+## 42. Decisions of 2.7c
+
+- **One shape for three sources.** `livepc.py`, `livevc.py` and `hycu.py` ask, each in its own words, and give a `Seen`. `live.py` keeps it, and knows nothing of an API. A source that fails says so on its own line and stops nobody.
+- **No session of the database is open while a source answers.** Each look reads what it needs first (`job_of`), asks, then writes in one transaction. The state of a source is a line of the settings (`live:<id>`), with a claim: with several servers, one of them looks.
+- **Lists, never VM by VM.** 100 VMs in one answer of Prism Central, 50 in one question to vCenter, every 5 minutes. The state and the alerts come each minute.
+- **A way of asking that is refused is not asked again.** Prism Centrals do not all take the same filter or the same order: `OPEN` and `NEWEST` are the ways, from the best to the plainest, and the one that worked is kept (`ways`).
+- **The numbers are arrays of whole numbers**, one row an hour for each object, one a day after that: some thousand rows for each day of a large lab in place of millions. -1 is "the source did not say", and is never drawn as zero.
+- **An alert is a key, not a message.** The same problem at the next look is the same row; what is not said any more is over; a limit is left 3 points under itself, so that it does not flicker.
+- **A slow answer counts when it is asked for**: under 20 reads and writes a second, the time the disks take says nothing.
+- **Reading only, and as the person.** The account is the one the component has already. A person sees the alerts, the events and the curves of the VMs that `vmlists` gives them; a datastore or a host is for the admins, who see the VMs it slows.
+- **The numbers of an ESXi cluster come from its vCenter** (Jerem, 23 December 2026, 22:14). `cap.vc` keeps them apart, so that a reading of Prism Central does not cover them. Prism adds what vCenter does not know: how the Nutanix disks answer, their real room, the compression.
+- **Room is counted once** (22:04). The containers of one Nutanix cluster share its disks, and a datastore of a storage array may be seen by two clusters: the totals of Storage count each disk once.
+- **No syslog to receive.** "Who changed what" is asked each minute to the audits of Prism Central and to the events of vCenter: nothing to set in them, and nothing lost while IT Factory restarts, for a day.
+- **HYCU is read, not driven.** Its field names differ from a version to another: each one is looked for under its known names, and what is not found is shown as not known. An API key first, since HYCU asks for one with two factors.
+- **The three tables are temporary** (`tables.TEMPORARY`): not in the backup, gone after a restore, filled again by the next minute.

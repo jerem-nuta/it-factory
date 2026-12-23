@@ -1,9 +1,11 @@
 # IT Factory: deployment, testing and migrations
 
-Version 2.7b, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on GitHub (`jerem-nuta/it-factory`, private) or your local GitLab. IT Factory 2.7b is installed new, on an empty server, as below, or as a signed update of any version since 2.2 ([Each new version](#each-new-version)); no new Python package since 2.4a; migrations 0028 to 0034 only add, and 0034 makes two counters bigger. New in 2.7b: **a container registry inside IT Factory** ([step 66](#step-66-the-container-registry-27b)), off until you turn it on, with the images of NKP, those of your teams and copies from Docker Hub; **IT Factory writes in NKP** ([step 67](#step-67-change-nkp-new-cluster-pools-nodes-upgrade-27b)): new cluster, pools, nodes, upgrade, each step shown before, with an approval if you want one; **the first cluster of NKP, made from this server** ([step 68](#step-68-the-first-cluster-of-nkp-made-from-this-server-27b)). The Software library has views (**Distributions**, **Applications**), your own applications and **Fetch from Oracle** ([step 57](#step-57-the-software-library-26g)), and fetches files of more than 2.1 GB, the disk images of Oracle Linux and the programs of MongoDB. **An update waits for the end of what runs** ([Install updates from the browser](#install-updates-from-the-browser)). **Once, after the update:** `sudo bash scripts/install-updater.sh`. What came with each version is in README.md, and below for the steps after an update from an older version.
+Version 2.7c, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on GitHub (`jerem-nuta/it-factory`, private) or your local GitLab. IT Factory 2.7c is installed new, on an empty server, as below, or as a signed update of any version since 2.2 ([Each new version](#each-new-version)); no new Python package since 2.4a; migrations 0028 to 0035 only add, and 0034 makes two counters bigger. New in 2.7c: **live monitoring** ([step 69](#step-69-live-monitoring-27c)): each minute, what Prism Central and vCenter say, what is worth a look, and the numbers of the clusters, the hosts, the datastores and the VMs; **HYCU as monitoring** ([step 70](#step-70-hycu-as-monitoring-27c)): its jobs, the last good backup of each VM, its targets. Both are off until an admin starts them, and only read. **The numbers of an ESXi cluster come from its vCenter**, on its page and in Storage. **Nothing to do after the update.** From a version before 2.7b, once: `sudo bash scripts/install-updater.sh`. What came with each version is in README.md, and below for the steps after an update from an older version.
 
 <details>
-<summary>What each version from 2.2 to 2.7a brought, and what to do after it</summary>
+<summary>What each version from 2.2 to 2.7b brought, and what to do after it</summary>
+
+New in 2.7b: **a container registry inside IT Factory** ([step 66](#step-66-the-container-registry-27b)), off until you turn it on, with the images of NKP, those of your teams and copies from Docker Hub; **IT Factory writes in NKP** ([step 67](#step-67-change-nkp-new-cluster-pools-nodes-upgrade-27b)): new cluster, pools, nodes, upgrade, each step shown before, with an approval if you want one; **the first cluster of NKP, made from this server** ([step 68](#step-68-the-first-cluster-of-nkp-made-from-this-server-27b)). The Software library has views (**Distributions**, **Applications**), your own applications and **Fetch from Oracle** ([step 57](#step-57-the-software-library-26g)), and fetches files of more than 2.1 GB, the disk images of Oracle Linux and the programs of MongoDB. **An update waits for the end of what runs** ([Install updates from the browser](#install-updates-from-the-browser)). **Once, after the update:** `sudo bash scripts/install-updater.sh`.
 
 New in 2.7a: **the accounts where the work is** ([step 63](#step-63-access-the-accounts-of-a-server-an-application-an-environment-27a)): user name and password on a server, an application, a VM and a whole environment, for the people who may use them, and **RBAC settings** in place of who can see and who can use. **The clusters of NKP** ([step 64](#step-64-the-clusters-of-nkp-27a)): versions, node pools, nodes, upgrades, the state of the nodes every minute; **after the update, apply the new YAML once** on each Kubernetes cluster that Security reads (step 64, 2). **The menu in groups** ([step 65](#step-65-the-menu-in-groups-27a)): 7 lines in place of 26.
 
@@ -130,6 +132,7 @@ New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server 
 | Clean up by owner (2.5g) | **IT operations, Clean up, By owner**: the owner of each thing nothing uses, from Prism Central (who made it or owns it, when they are a login of your directory), then who asked for it in IT Factory, then the team of its cluster in Components. **Ask the owners** sends each one a question under IT demands; they answer **Delete it** or **Keep it** (with why). Only what can go is offered to delete; after 14 days with no answer, it goes with the reason of the change; Keep holds for 90 days. | Nothing goes that someone still needs, and the admins see why. | IT operations |
 | VPCs and overlay | Admins only (1.3). Each VPC (Nutanix Flow) or Tier-1 gateway (NSX) is an address space of its own; the subnets of **Network** are the physical network. IT Factory refuses a routed range announced twice, a routed range on top of the physical network, and a floating IP outside its network or used twice. | The same range may live in two VPCs behind NAT, as in real overlays. | **Administration, VPCs and overlay** |
 | Licences | Admins only (1.4). Seven usual products are there: Windows Server 2022 and 2025, Standard and Datacenter (each attached to every server of its category, such as `w2k22ServerStd`), VMware vCenter Server, VMware vSphere ESXi (clusters of a vCenter), Nutanix Cloud Infrastructure (a licence file linked to a Prism Central). | The serial number, the file, the renewal contact and the note are encrypted; the serial is never in the page data, and each **Show**, **Copy** and download is in **Activity**. | **Administration, Licences** |
+| Live monitoring (2.7c) | Off, and its menu hidden. When on: every Prism Central and vCenter of Components each minute, the VMs every 5 minutes, HYCU if you add it; 7 days by the minute, 90 days by the hour. Reading only. | You know within a minute that something is broken, and who it affects. | **Administration, Live monitoring** ([step 69](#step-69-live-monitoring-27c)) |
 | Cluster booking | Everyone (1.5). No cluster can be booked until an admin opens it in **Cluster booking, Clusters**. Longest booking: 30 days. Deployment choices: NKP (Kubernetes), NDB (databases), Objects, Files, Flow Virtual Networking, AOS or AHV upgrade tests, Customer demo, Other. A booking that crosses another waits for an admin who did not ask. | Lend the lab clusters without double bookings; admins only answer the conflicts. | **Cluster booking, Clusters** |
 
 ## What is tested, and what is not
@@ -142,6 +145,7 @@ New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server 
 | The clusters of NKP (2.7a): the list, the pools, a node that stops, a node on the way, an upgrade that runs and one that stopped, a cluster that does not answer, on stand-in API servers. The fields of the pools and of the machines are those of the public code of Nutanix (cluster-api-runtime-extensions-nutanix) and of Cluster API; the pages in a real browser | A real NKP: `NKPCluster` and `UpgradePlan` are read as the public pages on 2.18 and 2.19 show them. If a page does not say what `kubectl get nodes` says, tell me |
 | The container registry (2.7b): for real on a server in Docker, turned on from the page through the updater, two small bundles sent with mindthegap 1.26.4 (the program inside `nkp push bundle`), pulled by a Docker as a node does, a push with the account that only reads refused, a password changed, the application made again while it runs, off and on | A real bundle of NKP, of many GB, and the real `nkp`: its options are read from its own `--help`, and a missing one stops before anything runs. Docker Hub with a real account |
 | The changes of NKP (2.7b): new cluster, pool, nodes, upgrade, approvals and refusals, the first cluster from this server, on stand-in API servers and a stand-in program `nkp` with the options of the public pages | A real NKP: begin with a test cluster, one node more in a pool. The first cluster has never run with the real `nkp` |
+| Live monitoring (2.7c): two Prism Centrals, a vCenter and a HYCU played by stand-ins that answer with the fields of the packages of Nutanix (monitoring 4.3.3, clustermgmt 4.4.2, vmm 4.4.1) and of the vSphere library; a way of asking that is refused, a source that stops, one that is busy, the limits, who sees what; the pages in a real browser, wide and on a phone | Your Prism Centrals, your vCenter and your HYCU: compare one VM and one host with what their own pages say at the same minute. The fields of HYCU come from its guide and from public plugins, since its own description is only on the controller |
 | The projects of Prism Central 7.6 (2.6k): the categories and the policy made in the project of the VMs, on a stand-in that refuses as your Prism Central did, each body checked against Nutanix's own packages (prism 4.4, vmm 4.3, microseg 4.3) | Your Prism Central: begin with a policy for one test VM, in Monitor |
 | Golden images (2.6k): MySQL 8.0.45, MariaDB 11.8.4 and MongoDB 8.0.23 built on a VM with Ubuntu 24.04, with their tests, a restart, the server to use now, and the registration mode; MariaDB also through the pages, over SSH; with MySQL, a second server took over when the first one was killed, and no row was lost | Rocky Linux, the exact versions that are marked in [step 58](#step-58-build-a-golden-image-for-ndb-26g), and NDB itself |
 | DevOps tools (2.6j): each kind of tool on a stand-in that answers as its documentation says; the icons with big, wide, tiny, turned and damaged pictures in a real browser; the versions of the library read for real on GitHub and PyPI | A real AWX, GitLab, Harbor or any other tool: begin with **Add a tool** and its address only. The version lists of PostgreSQL, HAProxy, Rocky Linux, Ubuntu, Oracle Linux and kubectl on their real sites, and a file taken from the archives of Rocky Linux and MySQL |
@@ -337,14 +341,14 @@ git log --oneline -1 v2.3b
 
 It holds the versions you pushed. A newer one comes as a bundle: pull it as in [Install a new version](#install-a-new-version).
 
-**If it is a new, empty project, or your repository is several versions behind** (from 2.4e): start from the full package of the version, `it-factory-2.7b-full.bundle`. It holds the whole history and needs nothing from your folder. Close any editor open on `C:\Users\jerem\Documents\NUTANIX\it-factory\it-factory` first. These lines make a new copy beside your folder, keep your folder as `it-factory-before-2.7b`, and send everything to GitHub:
+**If it is a new, empty project, or your repository is several versions behind** (from 2.4e): start from the full package of the version, `it-factory-2.7c-full.bundle`. It holds the whole history and needs nothing from your folder. Close any editor open on `C:\Users\jerem\Documents\NUTANIX\it-factory\it-factory` first. These lines make a new copy beside your folder, keep your folder as `it-factory-before-2.7c`, and send everything to GitHub:
 
 ```bash
 cd /c/Users/jerem
-git clone -c core.autocrlf=false -c core.filemode=false -b main /c/Users/jerem/Downloads/it-factory-2.7b-full.bundle /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory-2.7b
+git clone -c core.autocrlf=false -c core.filemode=false -b main /c/Users/jerem/Downloads/it-factory-2.7c-full.bundle /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory-2.7c
 cd /c/Users/jerem/Documents/NUTANIX/it-factory
-{ [ ! -e it-factory ] || mv -T it-factory it-factory-before-2.7b; } && mv -T it-factory-2.7b it-factory && cd it-factory
-git bundle verify /c/Users/jerem/Downloads/it-factory-2.7b-full.bundle
+{ [ ! -e it-factory ] || mv -T it-factory it-factory-before-2.7c; } && mv -T it-factory-2.7c it-factory && cd it-factory
+git bundle verify /c/Users/jerem/Downloads/it-factory-2.7c-full.bundle
 git remote set-url origin git@github.com:jerem-nuta/it-factory.git
 git config core.sshCommand "ssh -i /c/Users/jerem/.ssh/id_ed25519"
 git config user.name "admin"
@@ -353,7 +357,7 @@ git describe --tags
 git push origin main 'refs/tags/v*'
 ```
 
-**Check:** `git bundle verify` ends with `is okay`, `git describe --tags` says `v2.7b`, and the push ends without `rejected`. Your old folder stays as it was, in `it-factory-before-2.7b`: copy from it what you changed by hand, if anything. The first line is `cd /c/Users/jerem` on purpose: Git refuses to work in a folder that holds a broken `.git` (`cannot chdir to '../sources'`). If the fourth line says `Permission denied` or `Directory not empty`, a window still uses the folder, or `it-factory-before-2.7b` already exists: close that window or rename that folder, then run the lines again from the third. They go on from where they stopped.
+**Check:** `git bundle verify` ends with `is okay`, `git describe --tags` says `v2.7c`, and the push ends without `rejected`. Your old folder stays as it was, in `it-factory-before-2.7c`: copy from it what you changed by hand, if anything. The first line is `cd /c/Users/jerem` on purpose: Git refuses to work in a folder that holds a broken `.git` (`cannot chdir to '../sources'`). If the fourth line says `Permission denied` or `Directory not empty`, a window still uses the folder, or `it-factory-before-2.7c` already exists: close that window or rename that folder, then run the lines again from the third. They go on from where they stopped.
 
 **Until 2.4d,** a new project started from the `it-factory` folder of the handover, which holds the whole history too. Unzip the handover first (Windows has `tar`, MSYS2 has no `unzip` by default):
 
@@ -437,7 +441,7 @@ sudo git config core.sshCommand 'ssh -i /root/.ssh/it-factory'
 sudo git describe --tags
 ```
 
-It says `v2.7b`. An older version, such as `v2.4e`: your last push went somewhere else, or did not go (Jerem, 18 December: GitLab had 2.5a, GitHub still 2.4e). On your PC, `git remote -v` must show the address the server clones from, and `git push origin main v2.6j` must end without an error. Then on the server: `sudo git pull --ff-only --tags`.
+It says `v2.7c`. An older version, such as `v2.4e`: your last push went somewhere else, or did not go (Jerem, 18 December: GitLab had 2.5a, GitHub still 2.4e). On your PC, `git remote -v` must show the address the server clones from, and `git push origin main v2.6j` must end without an error. Then on the server: `sudo git pull --ff-only --tags`.
 
 ## Step 4. Create the key and the settings
 
@@ -2401,6 +2405,70 @@ Compare the first one with the program you downloaded from the Nutanix portal. `
 
 **If it fails:** the page keeps the last lines, with no password. **Clean up this server** removes the temporary cluster. VMs already made in Prism Central stay: look at them, then delete them there.
 
+## Step 69. Live monitoring (2.7c)
+
+Know within a minute that something is broken, and who it affects (Jerem, 23 December 2026). IT Factory reads your Prism Centrals and your vCenters each minute, keeps the numbers, and says what to look at. **It only reads.** It is off until an admin starts it.
+
+**1. What it uses.** The Prism Centrals and the vCenters of **Components**, with the accounts of the vault that read them already: nothing to add. In Prism Central the role **Prism Viewer** is enough; in vCenter the role **Read-only**, given on the vCenter itself with **Propagate to children**.
+
+**2. Start it.** **Administration, Live monitoring, Start live monitoring**. The first look comes within a minute. The table says for each source when it was read, in how many seconds, with how many calls, and what it refused to give. **Leave out** stops one source.
+
+**3. Give the menu.** It is hidden for everybody but the admins. **Administration, Menus and groups**, **Live monitoring**: **Sees it** for the groups you choose. A person sees what is on the VMs of their teams, the same rule as **Network, VMs**; an admin sees everything. **Manages** gives the settings of this page too.
+
+**4. The page, Infrastructure, Live monitoring:**
+
+| Part | What it says |
+|---|---|
+| **Now** | What to look at, the worst first: since when, which environment, which team. **I am on it** tells the others. Under it, what just happened, and who did it |
+| **Clusters** (admins) | Each cluster with its CPU, its memory, how long its disks take to answer; then its hosts, its datastores and its curves |
+| **VMs** | Those to look at, all, those of Production, yours, those too big. One VM: its disks, CPU, memory and network, **What could slow it**, its last good backup, what happened to it |
+| **Backups** | From HYCU ([step 70](#step-70-hycu-as-monitoring-27c)) |
+| **History** | The alerts and the changes of the last days, with a search |
+
+**5. The limits.** The same page of Administration: from which number it is a warning, from which it is critical, and for how many minutes. A cluster may have its own, on its page in Live monitoring. An alert ends by itself, 3 points under its limit.
+
+| Limit | Warning | Critical | For |
+|---|---|---|---|
+| CPU or memory of a host | 80 % | 95 % | 10 minutes |
+| Datastore, disks of a cluster, backup target | 85 % | 95 % | At once |
+| The disks of a VM answer in | 10 ms | 20 ms | 5 minutes, and only when it asks 20 reads and writes a second or more |
+| A VM waits for a processor | 5 % | 10 % | 10 minutes |
+| CPU of a VM | 90 % | – | 15 minutes |
+| Memory of a VM | 95 % | – | 15 minutes |
+| Memory a host takes back from a VM | 64 MB | – | 10 minutes |
+| Packets a VM loses | 60 a minute | – | 10 minutes |
+
+**6. How long it is kept:** 7 days by the minute, then 90 days by the hour (the average and the highest). You can change both. The page says how much room it takes in the database. It is not in the backup of IT Factory: after a restore, it starts again.
+
+**7. Where the alerts go:** the page, and, when they are on, **syslog** (once when it begins, once when it is over) and **Prometheus and Grafana** ([step 17](#step-17-logs-and-monitoring-optional)): download the dashboard again from **Logs and monitoring** and import it over the old one, it has a new row. No e-mail in this version. For "who changed what", no syslog has to be set in Prism Central or in vCenter: IT Factory asks them each minute.
+
+**8. ESXi on Nutanix.** CPU, memory, datastores and VMs come from vCenter, how the disks answer comes from Prism: each curve says from which one. The page of the cluster and **Storage** use the numbers of vCenter too.
+
+**How much it asks:** about ten calls a minute to a Prism Central, and one more for each 100 VMs every 5 minutes; a few to a vCenter, in one session. A source that says it is busy is asked less at a time. The table gives the real number.
+
+## Step 70. HYCU as monitoring (2.7c)
+
+IT Factory reads the HYCU controller of your lab: its jobs each minute; its VMs, its policies and its targets every 15 minutes. **It starts nothing in HYCU, no backup and no restore.**
+
+**1. In HYCU,** with a user whose role only reads: the menu at the upper right, **API Keys, New**. Give a name, such as `it-factory`, and an end date if you want one. **The key is shown once.** With two-factor authentication on, HYCU takes only a key; without it, a user name and its password work too.
+
+**2. In IT Factory, the vault:** **New account**, named for example `itf-hycu`, with the key as its password, and no approval. Never send this key in a chat or in an e-mail.
+
+**3. Its CA** in **Administration, Certificates**, if HYCU has a certificate of your own CA ([step 26](#step-26-trust-the-ca-of-a-server-optional)).
+
+**4. Administration, Live monitoring, Add HYCU:** a name, its address with its port, such as `https://hycu.lab.example:8443`, **With an API key**, the account of the vault, and the day the key ends. **Save** reads it at once, and says what it found.
+
+**5. What you get:** **Backups** in Live monitoring, with **Jobs**, **Every VM** and **Targets**; on the page of a VM, its last good backup. The alerts: a backup that failed (critical when it failed twice, or when the VM has no good backup in time); a VM of Production with no good backup for 24 hours, of Staging for 72; a VM of these environments with no policy; a target almost full or that fails its test; the end of the licence and of the key, 30 days before.
+
+**6. The backups by environment** are on the same page of Administration: the number of hours for each one, 0 to ask nothing.
+
+| If it says | Then |
+|---|---|
+| HYCU refused the API key: is it revoked, or past its date? (or the user name or the password) | Make a new key in HYCU and put it in the account of the vault, then **Look now**. With a user name: HYCU may ask for two factors, so make a key and choose it in **Change** |
+| … is not signed by a trusted CA | Its CA in **Certificates** (3) |
+| Not given, vms (or targets, policies): … | The role of this user in HYCU does not show them. The rest is read |
+| A VM is not found on its page | HYCU and Prism Central do not give it the same number: tell me the version of HYCU |
+
 # Part 2. Testing
 
 ## Test 1. Automated tests
@@ -2710,6 +2778,13 @@ You need two accounts: yours, in `GG-ITFactory-Admins`, and a test one in `GG-IT
 | 270 | A DevOps tool with an environment, read by an account with one password for every environment | **Up**, with its lists |
 | 271 | **Administration, Add-ons**, the registry on; then **Load an NKP version** | **Complete** once every image was read again (step 66) |
 | 272 | On a test cluster of NKP 2.19: one node more in a pool | The steps first; then two readings later, the node is **Ready** (step 67) |
+| 273 | Admin: **Administration, Live monitoring, Start live monitoring**, then wait two minutes | Each Prism Central and vCenter has a time under **Last look**, and a number of calls |
+| 274 | **Infrastructure, Live monitoring, Clusters**, then a cluster | Its hosts with their CPU and their memory: the same as in Prism or in vCenter, within a few points |
+| 275 | **VMs, All**, then a VM that works | Its four curves, and **What could slow it** |
+| 276 | Stop a test VM in Prism Central, then **History** | Within two minutes: **Powered off**, with the name of who did it |
+| 277 | As a user, with the menu given to their group | Only the VMs of their teams, and no tab **Clusters** |
+| 278 | Admin: **Add HYCU**, with its key in the vault | **Backups** shows the jobs of the last day and the last good backup of each VM: the same as in HYCU |
+| 279 | An ESXi cluster: **Storage**, then its page | The room of its datastores is the one that vCenter shows |
 
 ## Test 4. API forms
 
@@ -2764,20 +2839,20 @@ A backup that was never restored is only a hope.
 
 There are two ways. **From the browser**, once the updater is set up ([below](#install-updates-from-the-browser)): you sign the update on your PC and choose it in **Maintenance, Updates**. **With `git pull`**, as here: it always works, also when the updater is not installed. Version 1.0f, which brings the updater, is installed this way.
 
-From 2.4e, **each version comes as two files** (Jerem, 18 December): **`it-factory-2.7b.update`**, its new commits, pulled into your repository ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)), and **`it-factory-2.7b-full.bundle`**, the full package, for a new install or a repository several versions behind ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)). From 2.3c to 2.4d the update was called `it-factory-X.bundle`: the same kind of file. Your `.git/config`, your remote and your signed tags stay as they are.
+From 2.4e, **each version comes as two files** (Jerem, 18 December): **`it-factory-2.7c.update`**, its new commits, pulled into your repository ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)), and **`it-factory-2.7c-full.bundle`**, the full package, for a new install or a repository several versions behind ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)). From 2.3c to 2.4d the update was called `it-factory-X.bundle`: the same kind of file. Your `.git/config`, your remote and your signed tags stay as they are.
 
 **1. On your PC.** Leave the file in your Downloads folder. These lines check it, put it in, and send it to GitHub. From 2.5a, the file holds every commit since 2.2, so it works on a repository several versions behind. For version 2.5e:
 
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
 git checkout main
-git bundle verify /c/Users/jerem/Downloads/it-factory-2.7b.update
-git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.7b.update main
-git fetch /c/Users/jerem/Downloads/it-factory-2.7b.update refs/tags/v2.7b:refs/tags/v2.7b
-git push origin main v2.7b
+git bundle verify /c/Users/jerem/Downloads/it-factory-2.7c.update
+git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.7c.update main
+git fetch /c/Users/jerem/Downloads/it-factory-2.7c.update refs/tags/v2.7c:refs/tags/v2.7c
+git push origin main v2.7c
 ```
 
-**Check:** `git bundle verify` ends with `is okay`, and `git log --oneline -1` shows the commit of `v2.7b`. To install it from the browser instead of with `git pull`, sign it first ([Each new version](#each-new-version)).
+**Check:** `git bundle verify` ends with `is okay`, and `git log --oneline -1` shows the commit of `v2.7c`. To install it from the browser instead of with `git pull`, sign it first ([Each new version](#each-new-version)).
 
 | If it says | Then |
 |---|---|
@@ -2799,7 +2874,7 @@ sudo bash scripts/check.sh
 
 Then bring the updater of the page to the same version: `sudo bash scripts/install-updater.sh`. From 2.6j on it does this by itself at its next use, and until you do it `check.sh` says **the updater is not the one of this version**. An old updater undoes good updates (22 December 2026, a server updated by hand up to 2.6f, with an updater from before 2.5e).
 
-`git describe` says `v2.7b`. An older version: your push did not reach the place the server pulls from ([step 3](#step-3-copy-the-code-to-the-server), **Check**). From 2.5c, `check.sh` begins with the version of the folder, and says when the app still runs another one.
+`git describe` says `v2.7c`. An older version: your push did not reach the place the server pulls from ([step 3](#step-3-copy-the-code-to-the-server), **Check**). From 2.5c, `check.sh` begins with the version of the folder, and says when the app still runs another one.
 
 The tables of the database are upgraded automatically when IT Factory starts. What people entered is kept.
 
@@ -2850,11 +2925,11 @@ sudo docker compose up -d
 
 ### Each new version
 
-**1. On your PC, one command signs it** when your repository holds 2.5a or later: give the script the file itself. It takes the version out of it, signs it, and writes `it-factory-2.7b-signed.bundle` beside it. Your own files are not touched, changed by hand or not. Then it prints two lines to paste: one for GitHub, one that brings your folder to the new version.
+**1. On your PC, one command signs it** when your repository holds 2.5a or later: give the script the file itself. It takes the version out of it, signs it, and writes `it-factory-2.7c-signed.bundle` beside it. Your own files are not touched, changed by hand or not. Then it prints two lines to paste: one for GitHub, one that brings your folder to the new version.
 
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
-bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.7b.update
+bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.7c.update
 ```
 
 **Or step by step,** as before 2.5a: pull the `.update` file, sign it, and keep GitHub in step.
@@ -2862,23 +2937,23 @@ bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.7b.update
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
 git checkout main
-git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.7b.update main
-git fetch /c/Users/jerem/Downloads/it-factory-2.7b.update refs/tags/v2.7b:refs/tags/v2.7b
-ITFACTORY_OUT=/c/Users/jerem/Downloads bash scripts/sign-update.sh 2.7b
-git push origin main v2.7b release-2.7b
+git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.7c.update main
+git fetch /c/Users/jerem/Downloads/it-factory-2.7c.update refs/tags/v2.7c:refs/tags/v2.7c
+ITFACTORY_OUT=/c/Users/jerem/Downloads bash scripts/sign-update.sh 2.7c
+git push origin main v2.7c release-2.7c
 ```
 
-Both ask for the passphrase of your signing key, and write `it-factory-2.7b-signed.bundle` in `C:\Users\jerem\Downloads`. That is the file to upload: the `.update` file I send you is not signed, and the server refuses it. Sign in the same shell where you made the key (`~/.ssh/it-factory-release` is not the same folder in Git Bash and in MSYS2).
+Both ask for the passphrase of your signing key, and write `it-factory-2.7c-signed.bundle` in `C:\Users\jerem\Downloads`. That is the file to upload: the `.update` file I send you is not signed, and the server refuses it. Sign in the same shell where you made the key (`~/.ssh/it-factory-release` is not the same folder in Git Bash and in MSYS2).
 
 **When the server is several versions behind:** from 2.5a, the same signed file works on a server on 2.2 or on any version after it, in one step. For a smaller file, give the version the server has now:
 
 ```bash
-bash scripts/sign-update.sh 2.7b --from 2.6k
+bash scripts/sign-update.sh 2.7c --from 2.6k
 ```
 
 A server on 2.2 to 2.4c needs the Python packages of the versions in between on your mirror first (the top of this guide lists them). The version in use is in **Maintenance, Updates**, under **This server**. The migrations in between run when IT Factory starts, in order.
 
-**2. In IT Factory:** **Maintenance, Updates**, **Update file**, choose `it-factory-2.7b-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
+**2. In IT Factory:** **Maintenance, Updates**, **Update file**, choose `it-factory-2.7c-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
 
 | Check | Refused when |
 |---|---|
@@ -2892,7 +2967,7 @@ A server on 2.2 to 2.4c needs the Python packages of the versions in between on 
 
 **A small file is safer than a big one.** For servers that are all on the version just before, `--from` makes a file of about 1 MB instead of more than 60 (`sign-update.sh` prints the line).
 
-When all four pass, the page shows what is new. Press **Install 2.7b**. The updater makes a backup, moves the code to the signed version, builds it, restarts IT Factory and runs `check.sh`. The page follows each step, and goes on by itself while IT Factory restarts. Then press **Open the new version**.
+When all four pass, the page shows what is new. Press **Install 2.7c**. The updater makes a backup, moves the code to the signed version, builds it, restarts IT Factory and runs `check.sh`. The page follows each step, and goes on by itself while IT Factory restarts. Then press **Open the new version**.
 
 **When something runs (2.7b),** the page lists it before anything begins: a download, an automation, IT operations, a new database, a cluster being deployed, images on their way to the registry. **Install when they end** puts the update in a queue: it installs by itself, even with the page closed, and no new long task starts meanwhile. **Install now** cuts them. While it waits: **Install now**, or **Do not install it**. After 12 hours it gives up, and says what still runs. Scans and readings are not waited for, they start again after it; a golden image goes on inside its VM, and IT Factory follows it again. Going back to the version before, and `git pull`, do not wait.
 
@@ -3604,6 +3679,9 @@ sudo docker compose logs --tail 50 app
 | Running tasks: an install says **Running** at its last step for ever (before 2.6j) | It ended, and going back did not pass its checks. Update to 2.6j. Before that: `sudo sed -i 's/"state": "broken"/"state": "failed"/' /var/lib/it-factory-updates/status/*.json` |
 | Library: `Type the full version` | A version has all its numbers: `18.6`, not `18`. Choose it in the list |
 | DevOps tools, in 2.7a: `the vault account, or its password for this environment, is not in the vault any more` while the account is there | The tool has an environment, and the account one password for every environment. Set **Environment** to **None** in the tool, or install 2.7b |
+| Live monitoring: **No answer** on a source, with `401` or `the user name or the password` (2.7c) | The account of this component, in the vault: its password was changed, or it is locked. Correct it, then **Look now** in **Administration, Live monitoring** |
+| Live monitoring: **Not given, audits** (or alerts, events) (2.7c) | The role of the account in Prism Central does not show them. Give it **Prism Viewer** there. The rest is read |
+| Live monitoring: a VM has no curve (2.7c) | It is stopped, or it was made less than 10 minutes ago. On ESXi, the vCenter of its cluster must be in Components |
 | DevOps tools: `This address is not an AWX` | The address answers, but not as this tool does. Open it in a browser: a proxy or a sign-in page may stand before it |
 | Updates: the new version failed, and going back failed too | IT Factory may be down. Put back the version that worked and the backup the page named: `cd /opt/it-factory`, `sudo git reset --hard v1.0f`, `sudo docker compose up -d --build`, `sudo bash scripts/restore.sh backups/THE-FILE-THE-PAGE-NAMED.dump`, `sudo bash scripts/check.sh` |
 | A Prism Central has nodes and CVMs of its own, with its name in theirs (`blanchefleur-1-pc-blanchefleur`) | A reading of 2.6a or before took it for a cluster while it did not answer. Its page, **Remove these copies** (2.6b): the clusters keep their own nodes, and nothing changes in Prism Central |
@@ -3622,7 +3700,7 @@ sudo docker compose logs --tail 50 app
 | Clean up: `Prism Central answered 500 when asked to delete msp-…` or `objects…`: `referenced by a resource group` (before 2.6d) | These containers are your Objects store's: nothing was deleted. 2.6d does not offer them any more, nor a container whose size is not read |
 | VMs with the category DNS in Environments (2.6d) | Given by a scan before 2.6d: the first start of 2.6d takes it off, once your DNS servers answer. Is your domain in **Administration, DNS**? |
 | IT operations: `Prism Central refused to delete …: the account that writes may not do it` | The role of that account in this Prism Central. Give it **Prism Admin** there (**Admin Center, IAM, Authorization Policies**), **Test it**, then **Write it again** on the change |
-| `sign-update.sh`: `Your folder has no version 2.5f` | Give it the file: `bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.7b.update` |
+| `sign-update.sh`: `Your folder has no version 2.5f` | Give it the file: `bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.7c.update` |
 | `sign-update.sh`: `error: Load key … incorrect passphrase` | The passphrase of your signing key. If it is lost, make a new key ([Your signing key](#your-signing-key)) |
 | `the database cannot connect out` is a PROBLEM in check.sh | Docker is too old to remove the server's address from the internal network. Update Docker, then `sudo docker compose down` and `sudo docker compose up -d` |
 | `standby.sh send`: `Not sent: Permission denied (publickey)` | On server B, `standby.sh receiver` was not run with the line of this server A, or it was run again since. Run it again on B and paste the line of `sudo cat /root/.ssh/it-factory-standby.pub` |

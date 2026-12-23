@@ -1368,7 +1368,7 @@ class LiveSeries(Base):
 
     res "m": one row an hour, a point each minute (each 5 minutes for a VM): v is [minute, value, value, ...] again and again, each value a whole
     number, -1 when the source did not say (itfactory/live.py, FIELDS). res "h": one row a day, a point each hour: [hour, the averages, the highest].
-    Neither in CONTENT nor in TEMPORARY, as the hits of Flow: not backed up, not moved. The next minute writes again.
+    In TEMPORARY with the alerts and the events: not backed up, not moved, and gone after a restore. The next minute writes again.
     """
     __tablename__ = "live_series"
     __table_args__ = (Index("live_series_start", "res", "start"),)
@@ -1417,3 +1417,6 @@ class LiveEvent(Base):
     obj: Mapped[str] = mapped_column(String(140), default="", server_default="")
     cl: Mapped[str] = mapped_column(String(32), default="", server_default="")
     sev: Mapped[str] = mapped_column(String(4), default="", server_default="")  # crit and warn; empty for the ordinary ones
+
+
+TEMPORARY += [LiveSeries, LiveAlert, LiveEvent]
