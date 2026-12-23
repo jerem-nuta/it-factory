@@ -121,12 +121,21 @@ LEAF = _leaf()
 
 # ---------- an NKP version
 
+def test_the_library_and_the_registry_on_one_disk_are_counted_together(admin, reg, monkeypatch):
+    i = keep(fakeimages.bundle())
+    room = lambda: [(x["t"], x["lv"]) for x in admin.post("/api/library/images/check", json={"form": {"file": i, "to": "own", "parts": []}}).json()["lines"] if x["t"].startswith("Room")]
+    monkeypatch.setattr(registry, "same_disk", lambda: False)
+    assert room() == [("Room on the disk of the library", "ok"), ("Room on the disk of the registry", "ok")]
+    monkeypatch.setattr(registry, "same_disk", lambda: True)
+    assert room() == [("Room on the disk of the library and the registry", "ok")]
+
+
 def test_an_nkp_version_is_loaded_and_read_again(admin, reg):
     i = keep(fakeimages.bundle())
     v = admin.get("/api/library/images").json()
     assert v["on"] and v["address"] == "it-factory.test:5443" and v["versions"] == [] and [x["id"] for x in v["bundles"]] == [i] and v["may"]["boss"]
     ck = form(admin, "/api/library/images/check", file=i, parts=["apps"], to="own").json()
-    assert ck["ok"] and ck["parts"] == ["platform", "apps"] and [x["lv"] for x in ck["lines"]] == ["ok"] * 4
+    assert ck["ok"] and ck["parts"] == ["platform", "apps"] and [x["lv"] for x in ck["lines"]] == ["ok"] * 3
     assert form(admin, "/api/library/images/load", file=i, parts=["apps"], to="own", gone=True).status_code == 200
     v = admin.get("/api/library/images").json()
     assert v["load"]["st"] == "done", v["load"]

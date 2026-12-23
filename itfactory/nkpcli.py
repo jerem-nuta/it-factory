@@ -273,9 +273,12 @@ def check(c: Ctx, f: dict) -> dict:
     parts = [k for k in PARTS if k == "platform" or k in (f.get("parts") or [])]
     if not ready(x.version):
         say("bad", f"NKP {x.version}", "IT Factory writes with 2.19 and later")
-    room, free = 2 * x.size, library.disk()["free"]
-    say("ok" if free > room else "bad", "Room on the disk of the library", f"{room / 1e9:.0f} GB needed during the load, {free / 1e9:.0f} GB free")
-    if to == "own" and registry.on():
+    room, free, lib = 2 * x.size, library.disk()["free"], "Room on the disk of the library"
+    here = to == "own" and registry.on()
+    if here and registry.same_disk():  # the library and the registry share one disk: both are counted together
+        here, room, lib = False, room + x.size * 1.1, "Room on the disk of the library and the registry"
+    say("ok" if free > room else "bad", lib, f"{room / 1e9:.0f} GB needed during the load, {free / 1e9:.0f} GB free")
+    if here:
         d = registry.disk()
         say("ok" if d["free"] > x.size * 1.1 else "bad", "Room on the disk of the registry", f"{x.size * 1.1 / 1e9:.0f} GB needed, {d['free'] / 1e9:.0f} GB free")
     try:

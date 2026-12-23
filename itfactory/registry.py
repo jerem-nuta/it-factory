@@ -444,6 +444,14 @@ def disk() -> dict:
     return {"total": d.total, "free": d.free, "used": d.total - d.free}
 
 
+def same_disk() -> bool:
+    """The library and the registry are on one disk: what one takes, the other has not."""
+    try:
+        return os.stat(config.REGISTRY_DIR).st_dev == os.stat(config.LIBRARY_DIR).st_dev
+    except OSError:
+        return False
+
+
 def versions(s) -> dict:
     """The NKP versions loaded: {to: {version: {"images": {part: [name:tag]}, "size", "at", "by", "name", "ok"}}}."""
     return get_setting(s, KEPT, {}) or {}
@@ -543,7 +551,7 @@ def view(c: Ctx) -> dict:
                     "v": v,
                     "to": to,
                     "where": names[to],
-                    "parts": list(x["images"]),
+                    "parts": sorted(x["images"], key=["platform", "apps", "catalog"].index),
                     "n": sum(len(i) for i in x["images"].values()),
                     "size": x["size"],
                     "at": x["at"],

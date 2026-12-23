@@ -351,7 +351,8 @@ def server() -> dict:
         with open("/proc/meminfo") as f:
             out["mem"] = next(int(x.split()[1]) * 1024 for x in f if x.startswith("MemAvailable"))
         root = subprocess.run(["docker", "info", "--format", "{{.DockerRootDir}}"], capture_output=True, text=True, timeout=10).stdout.strip()  # noqa: S603, S607
-        out["disk"] = shutil.disk_usage(root).free if root else 0
+        # Docker 29 keeps its images in the folder of containerd, which can be on another disk: the smaller one counts.
+        out["disk"] = min((shutil.disk_usage(d).free for d in (root, "/var/lib/containerd") if d and os.path.isdir(d)), default=0)
         routes = subprocess.run(["ip", "-o", "-4", "route", "show"], capture_output=True, text=True, timeout=5).stdout  # noqa: S603, S607
         out["nets"] = [x.split()[0] for x in routes.splitlines() if "/" in x.split()[0]][:60]
         lib = env_all("LIBRARY_DIR")

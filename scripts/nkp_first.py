@@ -120,7 +120,7 @@ def room(need_gb: int = 8, disk_gb: int = 20) -> None:
     if free < need_gb:
         raise Stop(f"{free:.1f} GB of memory are free, and {need_gb} are needed for the time of the install.")
     root = sh("docker", "info", "--format", "{{.DockerRootDir}}").strip()
-    left = shutil.disk_usage(root).free / 1e9
+    left = min((shutil.disk_usage(d).free for d in (root, "/var/lib/containerd") if d and os.path.isdir(d)), default=0) / 1e9
     if left < disk_gb:
         raise Stop(f"{left:.0f} GB are free on the disk of Docker, and {disk_gb} are needed.")
     say(f"{free:.0f} GB of memory and {left:.0f} GB of disk are free")
