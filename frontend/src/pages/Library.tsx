@@ -711,7 +711,7 @@ function Upload({ lib, onDone }: { lib: Lib; onDone: () => void }) {
 // ---------- the project sites
 
 // 2.6j (Jerem, 22 December 2026, 19:06): "major versions available AND supported by ndb then choose the minor version"
-const NDBSAYS = { '': '', yes: 'NDB lists it', no: 'not listed by NDB', 'one VM': 'NDB: one VM only', ask: 'see the release notes of NDB' };
+const NDBSAYS = { '': '', yes: 'NDB lists it', no: 'not listed by NDB', major: 'NDB lists its major version', ask: 'see the release notes of NDB' };
 function Versions({ p, what, onPick }: { p?: LibProduct; what: string; onPick: (v: string) => void }) {
   const [all, setAll] = useState<LibVersions | null>(null),
     [err, setErr] = useState(''),
@@ -798,9 +798,10 @@ function Versions({ p, what, onPick }: { p?: LibProduct; what: string; onPick: (
       </div>
       {!typed && minor ? (
         <p className="m-0 fs-14" role="status">
-          {minor.ndb === '' ? null : minor.on.length ? (
+          {minor.ndb === '' ? null : minor.ndb === 'yes' || minor.ndb === 'major' ? (
             <>
-              <span style={minor.ndb === 'yes' ? GREEN : AMBER}>{minor.ndb === 'yes' ? `Listed by NDB ${all?.ndb}` : 'One VM only'}</span> {minor.on.filter((x) => x !== 'yes').join('; ')}
+              <span style={GREEN}>{minor.ndb === 'yes' ? `Listed by NDB ${all?.ndb}` : `NDB ${all?.ndb} lists ${major?.v}`}</span>{' '}
+              {minor.on.length ? minor.on.filter((x) => x !== 'yes').join('; ') : major?.tested ? `Nutanix names versions up to ${major.tested}` : null}
             </>
           ) : (
             <span style={AMBER}>{minor.ndb === 'ask' ? `See the release notes of NDB ${all?.ndb}` : `Not listed by NDB ${all?.ndb}`}</span>

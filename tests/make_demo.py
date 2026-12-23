@@ -937,7 +937,7 @@ def registry_lab(admin, monkeypatch, tmp_path) -> list[str]:
     import fakeimages
 
     from itfactory import registry
-    from itfactory.core import put_setting
+    from itfactory.core import get_setting, put_setting
     conf = tmp_path / "registryconf"
     conf.mkdir()
     (conf / "on").touch()
@@ -949,6 +949,11 @@ def registry_lab(admin, monkeypatch, tmp_path) -> list[str]:
     loaded = {"platform": [f"mesosphere/platform-{n}:v2.19.0" for n in range(142)], "apps": [f"mesosphere/application-{n}:v2.19.0" for n in range(204)]}
     fake.have |= {x: 1 for xs in loaded.values() for x in xs} | {"library/nginx:1.29": 1, "library/redis:8.2": 1, "shop/web:4.7.0": 1, "shop/web:4.6.2": 1}
     with db.session() as s:
+        if not get_setting(s, "tls", {}).get("cert"):
+            from itfactory import pki
+            from itfactory.routes.settings import put_tls
+            put_tls(s, *pki.self_signed("it-factory.lab.example"), False)
+            s.flush()
         registry.write(s)
         registry.keep_version(s, "own", "2.19.0", {"images": loaded, "size": 38 * 10**9, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"), "by": "alice", "name": "Alice Admin", "ok": True})
         put_setting(s, "registryworks", {"ok": True, "why": "", "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes")})

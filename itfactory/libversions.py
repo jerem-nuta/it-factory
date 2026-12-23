@@ -67,7 +67,7 @@ NOTES = {
     "postgresql": "NDB lists version 16 too, on Rocky Linux: its exact numbers are in the release notes.",
     "mysql": "On Ubuntu 24.04, NDB lists 8.0 only.",
     "mongodb": "NDB lists it on Rocky Linux 9.7, not on Ubuntu 24.04. MongoDB warns of 8.0.0 to 8.0.36: some queries with $or give too few documents (SERVER-131802), corrected in 8.0.37.",
-    "haproxy": "The newest of each branch, and those NDB lists. For another one, type its number.",
+    "haproxy": "The newest of each branch, and those NDB names. For another one, type its number.",
     "pgvector": "NDB qualifies pgvector with PostgreSQL 17 and 18 on RHEL 10.2 only: it works on Rocky Linux and Ubuntu, without the word of Nutanix.",
     "postgis": "NDB qualifies PostGIS with PostgreSQL 17 and 18 on RHEL 10.2 only: it works on Rocky Linux and Ubuntu, without the word of Nutanix.",
 }
@@ -181,15 +181,25 @@ def _says(product: str, v: str) -> str:
     """The word beside a version, in the list."""
     if product in SILENT:
         return ""
+    m, rows = major(product, v), NDB.get(product, [])
+    if m in SOME.get(product, ()):
+        return "ask"
+    if not any(major(product, lo) == m or major(product, hi) == m for lo, hi, _, _ in rows):
+        return "no"
+    # 2.7b (Jerem, 23 December 2026, 20:12): "I mean 8.0 is ok so 8.0.* also", "it is the same for most packages"
     got = listed(product, v)
-    if not got:
-        return "ask" if major(product, v) in SOME.get(product, ()) else "no"
-    every = {(y, w) for lo, hi, y, w in NDB[product] if major(product, lo) == major(product, v) and y}
-    return "one VM" if any(w == HA for _, w in every) and not any(HA in x for x in got) else "yes"
+    every = any(w == HA for lo, _, _, w in rows if major(product, lo) == m)
+    return "yes" if got and (not every or any(HA in x for x in got)) else "major"
+
+
+def tested(product: str, m: str) -> str:
+    """The newest version of a major one that the pages of NDB name: 8.0.34 of 8.0."""
+    top = [hi for _, hi, _, _ in NDB.get(product, []) if major(product, hi) == m and num(hi)[-1] not in (99, 999)]
+    return max(top, key=num, default="")
 
 
 def versions(c: Ctx, product: str, what: str) -> dict:
-    """The major versions, the ones NDB lists first, each with its minor versions; the one to choose is the newest NDB lists everywhere."""
+    """The major versions, the ones NDB lists first, each with its minor versions; the one proposed is the newest."""
     library.boss(c)
     if product not in libfetch.KNOWN:
         raise Stop(400, "This product is uploaded only: its vendor asks for an account and an agreement.")
@@ -204,8 +214,11 @@ def versions(c: Ctx, product: str, what: str) -> dict:
         majors.setdefault(major(product, v), []).append({"v": v, "ndb": _says(product, v), "on": listed(product, v), "set": mine.get(v, [])})
     out = []
     for m, xs in majors.items():
-        best = max(xs, key=lambda x: (len(x["on"]), sum(HA in y for y in x["on"]), bool(x["set"]) and not NDB.get(product), num(x["v"])))
-        out.append({"v": m, "listed": any(x["on"] for x in xs), "best": best["v"], "minors": xs})
+        fine = [x for x in xs if x["ndb"] in ("yes", "major")]  # the newest one; for a product NDB does not speak of, the one of the build set
+        if product in ("rocky", "ubuntu"):  # the systems: the build sets are made on the one NDB names
+            fine = [x for x in fine if x["ndb"] == "yes"] or fine
+        best = max(fine or xs, key=lambda x: (not fine and bool(x["set"]) and not NDB.get(product), num(x["v"])))
+        out.append({"v": m, "listed": bool(fine), "best": best["v"], "tested": tested(product, m), "minors": xs})
     out.sort(key=lambda x: (x["listed"], num(x["v"])), reverse=True)
     if not NDB.get(product) and mine:  # NDB says nothing of it: the version of the build set is the one to choose
         out.sort(key=lambda x: any(y["set"] for y in x["minors"]), reverse=True)

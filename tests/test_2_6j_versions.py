@@ -32,9 +32,9 @@ def test_postgresql_the_major_versions_ndb_lists_first_then_the_minor_ones(admin
     page = "".join(f'<a href="v{v}/">v{v}/</a>' for v in ("9.6.24", "16.16", "17.11", "17.12", "18.0", "18.4", "18.6", "18.7", "19.0", "19beta1", "19rc2"))
     monkeypatch.setattr(libfetch, "CLIENT", internet({"https://ftp.postgresql.org/pub/source/": page.encode()}, log))
     r = ask(admin, "postgresql").json()
-    assert [(m["v"], m["listed"], m["best"]) for m in r["majors"]] == [("18", True, "18.6"), ("17", True, "17.11"), ("19", False, "19.0"), ("16", False, "16.16")]
+    assert [(m["v"], m["listed"], m["best"]) for m in r["majors"]] == [("18", True, "18.7"), ("17", True, "17.12"), ("19", False, "19.0"), ("16", False, "16.16")]
     m18 = {x["v"]: x for x in r["majors"][0]["minors"]}
-    assert list(m18) == ["18.7", "18.6", "18.4", "18.0"] and (m18["18.7"]["ndb"], m18["18.6"]["ndb"]) == ("one VM", "yes")
+    assert list(m18) == ["18.7", "18.6", "18.4", "18.0"] and (m18["18.7"]["ndb"], m18["18.6"]["ndb"]) == ("major", "yes")
     assert m18["18.7"]["on"] == ["Rocky Linux 9.7: one VM", "Ubuntu 24.04: one VM"] and "Rocky Linux 9.7" in m18["18.6"]["set"] and not m18["18.7"]["set"]
     assert r["ndb"] == "2.12" and "version 16" in r["note"] and m18["18.6"]["on"][0] == "Rocky Linux 9.7: one VM, high availability" and r["majors"][3]["minors"][0]["ndb"] == "ask" and r["err"] == ""
     ask(admin, "postgresql")
@@ -50,15 +50,15 @@ def test_mysql_mariadb_and_the_modules(admin, monkeypatch):
         GIT.format("pgbackrest/pgbackrest"): refs("release/2.55", "release/2.59.0", "release/2.59.3", "release/2.60.2"),
         "https://pypi.org/pypi/patroni/json": json.dumps({"releases": {"4.1.5": [{"yanked": False}], "4.1.6": [{"yanked": True}], "5.0.0": [{}], "5.0.0b1": [{}], "4.0.5": [{}], "4.0.6": []}}).encode()}))
     r = ask(admin, "mysql").json()
-    assert [(m["v"], m["best"]) for m in r["majors"]] == [("8.4", "8.4.5"), ("8.0", "8.0.43"), ("9.7", "9.7.4")]
+    assert [(m["v"], m["best"]) for m in r["majors"]] == [("8.4", "8.4.10"), ("8.0", "8.0.45"), ("9.7", "9.7.4")]
     assert [x["v"] for x in r["majors"][0]["minors"]] == ["8.4.10", "8.4.5"]
-    assert [(m["v"], m["best"]) for m in ask(admin, "mariadb").json()["majors"]] == [("11.8", "11.8.4"), ("10.11", "10.11.20")]
+    assert [(m["v"], m["best"]) for m in ask(admin, "mariadb").json()["majors"]] == [("11.8", "11.8.10"), ("10.11", "10.11.20")]
     r = ask(admin, "pgvector").json()  # NDB qualifies it elsewhere: said, and the one of the build sets is chosen
     assert (r["majors"][0]["v"], r["majors"][0]["best"], r["majors"][0]["listed"]) == ("0.8", "0.8.1", False) and "RHEL 10.2" in r["note"]
     r = ask(admin, "postgis", "GDAL").json()
     assert [(m["v"], m["best"]) for m in r["majors"]] == [("3.12", "3.12.0"), ("3.13", "3.13.4")]
     r = ask(admin, "pgbackrest").json()
-    assert {x["v"]: x["ndb"] for m in r["majors"] for x in m["minors"]} == {"2.59.3": "no", "2.59.0": "yes", "2.60.2": "no", "2.55": "no"}
+    assert {x["v"]: x["ndb"] for m in r["majors"] for x in m["minors"]} == {"2.59.3": "major", "2.59.0": "yes", "2.60.2": "no", "2.55": "no"}
     assert [x["v"] for m in ask(admin, "patroni").json()["majors"] for x in m["minors"]] == ["4.1.5", "4.0.5", "5.0.0"]
 
 
@@ -79,13 +79,13 @@ def test_the_systems_and_the_command_line_tools(admin, monkeypatch):
     assert ask(admin, "oraclelinux").json()["majors"][0]["best"] == "9.7"
     r = ask(admin, "kubectl").json()
     assert [m["best"] for m in r["majors"]] == ["1.36.6", "1.35.5", "1.34.4", "1.33.3", "1.32.2"] and r["ndb"] == "" and r["majors"][0]["minors"][0]["ndb"] == ""
-    assert [(m["v"], m["best"]) for m in ask(admin, "haproxy").json()["majors"]] == [("3.4", "3.4.6"), ("2.9", "2.9.16"), ("2.8", "2.8.9"), ("3.5", "3.5.1")]
+    assert [(m["v"], m["best"]) for m in ask(admin, "haproxy").json()["majors"]] == [("3.4", "3.4.10"), ("2.9", "2.9.16"), ("2.8", "2.8.35"), ("3.5", "3.5.1")]
 
 
 def test_a_site_that_does_not_answer_leaves_what_ndb_lists(admin, monkeypatch):
     monkeypatch.setattr(libfetch, "CLIENT", internet({}))
     r = ask(admin, "postgresql").json()
-    assert "ftp.postgresql.org" in r["err"] and [m["v"] for m in r["majors"]] == ["18", "17"] and r["majors"][0]["best"] == "18.6"
+    assert "ftp.postgresql.org" in r["err"] and [m["v"] for m in r["majors"]] == ["18", "17"] and r["majors"][0]["best"] == "18.7"
     r = ask(admin, "terraform").json()
     assert r["majors"] == [] and "github.com" in r["err"]
     monkeypatch.setattr(libfetch, "CLIENT", internet({VJ: (302, {"location": "http://www.haproxy.org/download/"}, b"")}))
@@ -173,3 +173,12 @@ def test_mongodb_and_the_other_server_of_mariadb():
     for bad in ("http://hasky.mariadb.org/x", "https://evilmariadb.org/x", "https://mariadb.org.evil.test/x", "https://a@hasky.mariadb.org/x"):
         with pytest.raises(Refused):
             libfetch.allowed(bad)
+
+
+def test_a_listed_major_version_makes_every_minor_one_fine():
+    """Jerem, 23 December 2026, 20:12: "8.0 is ok so 8.0.* also", "it is the same for most packages"."""
+    says = libversions._says
+    for product, v in (("mongodb", "8.0.38"), ("mysql", "8.4.10"), ("mysql", "8.4.3"), ("haproxy", "3.4.10"), ("etcd", "3.6.20"), ("postgresql", "18.9"), ("patroni", "4.1.6"), ("mariadb", "11.8.10"), ("keepalived", "2.4.9")):
+        assert says(product, v) == "major", (product, v)
+    assert (says("mongodb", "8.0.34"), says("mongodb", "8.2.1"), says("haproxy", "3.5.1"), says("postgresql", "19.0"), says("pgvector", "0.8.1"), says("terraform", "1.14.3")) == ("yes", "no", "no", "no", "no", "")
+    assert (libversions.tested("mongodb", "8.0"), libversions.tested("mariadb", "10.11"), libversions.tested("haproxy", "3.5")) == ("8.0.34", "", "")

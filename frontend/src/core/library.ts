@@ -149,7 +149,7 @@ export interface LibRules {
 }
 /** 2.6j: the versions there are, by major version, and the ones NDB lists. */
 export interface LibVersions {
-  majors: { v: string; listed: boolean; best: string; minors: { v: string; ndb: '' | 'yes' | 'no' | 'one VM' | 'ask'; on: string[]; set: string[] }[] }[];
+  majors: { v: string; listed: boolean; best: string; tested: string; minors: { v: string; ndb: '' | 'yes' | 'no' | 'major' | 'ask'; on: string[]; set: string[] }[] }[];
   ndb: string;
   note: string;
   err: string;
