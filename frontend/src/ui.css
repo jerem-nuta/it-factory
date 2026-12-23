@@ -655,10 +655,13 @@ fieldset.group {
   }
 }
 .sr-only {
-  position: absolute;
+  display: inline-block; /* not absolute: in a table that scrolls, it would make the page wide */
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+.card.col > .field-box {
+  flex: 0 0 auto !important; /* 2.7b: alone in a card, a field takes its own height */
 }

@@ -13,7 +13,7 @@ test('seven lines, seven, three, and each page once', () => {
   assert.equal(new Set(all).size, all.length);
   const shown = fs.readFileSync(new URL('../src/app/pages.tsx', import.meta.url), 'utf8');
   for (const p of all) assert.match(shown, new RegExp(`\\b${p}: \\(\\) => import`), p + ' is a page');
-  assert.equal(all.length, 18 + 8 + 25 + 12);
+  assert.equal(all.length, 18 + 8 + 26 + 12);
 });
 
 test('by alphabet in a group', () => {

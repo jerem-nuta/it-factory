@@ -528,7 +528,7 @@ type Field = ReactElement<{ id?: string; 'aria-describedby'?: string }>;
 export function F({ label, note, children, wide }: { label: string; note?: ReactNode; children: Field; wide?: boolean }) {
   const id = useId();
   return (
-    <div className="col gap-6" style={{ flex: wide ? '1 1 100%' : '1 1 210px', minWidth: 0 }}>
+    <div className="col gap-6 field-box" style={{ flex: wide ? '1 1 100%' : '1 1 210px', minWidth: 0 }}>
       <label htmlFor={id} className="w-500">
         {label}
       </label>

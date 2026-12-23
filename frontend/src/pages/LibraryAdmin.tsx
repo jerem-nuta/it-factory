@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react';
 import { Shell, type ShellVals } from '../app/Shell';
 import { act, call } from '../core/api';
-import { ALERT, GREEN, LOOK, TABLE, TD, TH, size, why, type LibRules } from '../core/library';
+import { ALERT, GREEN, LOOK, SEG, SEGB, TABLE, TD, TH, size, why, type LibRules } from '../core/library';
 import { Base } from '../core/page';
 import { RegistryAdmin } from '../registryadmin';
 import { F } from './Library';
 
 // 2.6g (sample 6): the folder of the library and its room, who sees which product, the project sites and their proxy, how long links and updates are kept.
-type St = { v: LibRules | null; r: LibRules | null; err: string; busy: boolean };
+type St = { v: LibRules | null; r: LibRules | null; err: string; busy: boolean; images: boolean };
+const onImages = () => location.hash.startsWith('#LibraryAdmin/images'); // 2.7b: the registry has a tab of its own
 const GROUP: Record<string, string> = {
   vendor: 'Vendor files',
   source: 'Database sources',
@@ -17,12 +18,17 @@ const GROUP: Record<string, string> = {
 };
 
 export class LibraryAdmin extends Base<St> {
-  state: St = { v: null, r: null, err: '', busy: false };
+  state: St = { v: null, r: null, err: '', busy: false, images: onImages() };
+  moved = () => this.setState({ images: onImages() });
   renderVals() {
     return {};
   }
   componentDidMount() {
+    window.addEventListener('hashchange', this.moved);
     void this.load();
+  }
+  componentWillUnmount() {
+    window.removeEventListener('hashchange', this.moved);
   }
   async load() {
     try {
@@ -71,7 +77,21 @@ export class LibraryAdmin extends Base<St> {
               {err}
             </p>
           ) : null}
-          {!r || !was ? (
+          <div role="group" aria-label="Software library" style={SEG}>
+            {(
+              [
+                ['#LibraryAdmin', 'Files', !this.state.images],
+                ['#LibraryAdmin/images', 'Container images', this.state.images],
+              ] as const
+            ).map(([to, l, on]) => (
+              <a key={to} href={to} aria-current={on ? 'true' : undefined} className="row middle ink" style={{ ...SEGB(on), textDecoration: 'none' }}>
+                {l}
+              </a>
+            ))}
+          </div>
+          {this.state.images ? (
+            <RegistryAdmin />
+          ) : !r || !was ? (
             err ? null : (
               <p className="muted">Reading…</p>
             )
@@ -163,7 +183,6 @@ export class LibraryAdmin extends Base<St> {
                   Undo
                 </button>
               </div>
-              <RegistryAdmin />
             </>
           )}
         </div>

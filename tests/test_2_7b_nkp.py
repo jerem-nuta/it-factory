@@ -376,7 +376,7 @@ def test_a_new_cluster(admin, ready):
     v = look(admin, "cluster", **new(ready)).json()
     assert v["ok"], v["lines"]
     said = {x["t"]: x["more"] for x in v["lines"]}
-    assert said["nkp says yes"].startswith("2 objects") and said["Images of NKP 2.19.0"].startswith("3 images in The registry of IT Factory")
+    assert said["nkp says yes"].startswith("2 objects") and said["Images of NKP 2.19.0"].startswith("3 images in the registry of IT Factory")
     assert "pc-secret-pw" not in json.dumps(v) and "(hidden)" in v["objects"] and "--cluster-name nkp-shop" in v["cmd"] and "--registry-mirror-password ••••••" in v["cmd"] and "/library" not in v["cmd"]
     assert ready.wrote == [] and [x[1].rsplit("/", 1)[1] for x in ready.dry] == ["secrets", "nkpclusters"]
     i = ask(admin, "cluster", **new(ready)).json()["id"]

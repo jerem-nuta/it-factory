@@ -132,7 +132,7 @@ def test_an_nkp_version_is_loaded_and_read_again(admin, reg):
     assert v["load"]["st"] == "done", v["load"]
     assert [(x["st"], x["say"]) for x in v["load"]["steps"]] == [("ok", "2 parts, 3 images"), ("ok", "3 images sent, or there already"), ("ok", "3 images, all there")]
     (x,) = v["versions"]
-    assert (x["v"], x["n"], x["ok"], x["parts"], x["used"], x["name"] if "name" in x else x["by"]) == ("2.19.0", 3, True, ["apps", "platform"], [], "Alice Admin")
+    assert (x["v"], x["n"], x["ok"], x["parts"], x["used"], x["name"] if "name" in x else x["by"]) == ("2.19.0", 3, True, ["platform", "apps"], [], "Alice Admin")
     assert v["images"] == []  # those of NKP are not listed one by one
     home = reg.lib / ".nkp" / "2.19.0"
     assert {p.name for p in home.iterdir()} == {"nkp", "kubectl", "bootstrap.tar", "sent"} and (home / "bootstrap.tar").read_bytes() == b"bootstrap" and b"FLAGS" in (home / "nkp").read_bytes()

@@ -351,7 +351,7 @@ def room(p: Plan, pe: str, n: int, cpu: int, mem: int) -> None:
     e = p.s.scalars(select(Element).where(func.lower(Element.name) == pe.lower())).first() if pe else None
     cap = ((e.meta or {}).get("cap") or {}) if e is not None else {}
     if not cap.get("mem") or cap.get("memUsed") is None:
-        p.say("look", f"Room on {pe or 'the cluster'}", f"{n} node{'s' if n > 1 else ''} take {n * cpu} vCPU and {n * mem // GIB} GB. The memory of this cluster is not read")
+        p.say("look", f"Room on {pe or 'the cluster'}", f"{n} node{'s take' if n > 1 else ' takes'} {n * cpu} vCPU and {n * mem // GIB} GB. The memory of this cluster is not read")
         return
     hosts = max(1, int(cap.get("nodes") or 1))
     left = int(cap["mem"] * (hosts - 1) / hosts - cap["memUsed"] - n * mem)
@@ -359,7 +359,7 @@ def room(p: Plan, pe: str, n: int, cpu: int, mem: int) -> None:
     p.say(
         "ok" if left >= 0 else "look" if whole >= 0 else "bad",
         f"Room on {pe}",
-        f"{n} node{'s' if n > 1 else ''} take {n * cpu} vCPU and {n * mem // GIB} GB; "
+        f"{n} node{'s take' if n > 1 else ' takes'} {n * cpu} vCPU and {n * mem // GIB} GB; "
         + (
             f"{left // GIB} GB of memory stay free with one host lost"
             if left >= 0
@@ -494,7 +494,7 @@ def plan_nodes(p: Plan) -> None:
     said_ = f"{f.get('min')} to {f.get('max')} nodes, chosen by the autoscaler" if auto else f"{n} node{'s' if n != 1 else ''}"
     p.title = f"{p.cluster}: {label} to {said_}"
     p.step(
-        f"{p.src.name}: the {label} of {p.cluster} goes from {f'{was} to {n}' if was is not None and not auto else 'what it is to ' + said_}{' nodes' if was is not None and not auto else ''}",
+        f"{p.src.name}: the {label} of {p.cluster} goes from {f'{was} to {n} nodes' if was is not None and not auto else f'the autoscaler to {said_}' if was is None else f'{was} nodes to {said_}'}",
         f"One object, NKPCluster {p.cluster}. Nothing else changes in it",
     )
     p.step(
@@ -844,7 +844,7 @@ def mirror(p: Plan, version: str) -> dict:
         ca = registry.ca_pem(s) if to == "own" else r.cas
         have = (registry.versions(s).get(to) or {}).get(version)
         if not have:
-            p.say("bad", f"Images of NKP {version}", f"They are not in {registry.label(s, to)} yet: load them first")
+            p.say("bad", f"Images of NKP {version}", f"They are not in {registry.label(s, to).replace('The ', 'the ')} yet: load them first")
         elif not have["ok"] or not {"platform", "apps"} <= set(have["images"]):
             p.say("bad", f"Images of NKP {version}", "This version is not complete there: load it again, with the platform applications")
         else:
@@ -852,7 +852,7 @@ def mirror(p: Plan, version: str) -> dict:
             p.say(
                 "ok" if r.has(one[0], one[2]) else "bad",
                 f"Images of NKP {version}",
-                f"{sum(len(i) for i in have['images'].values())} images in {registry.label(s, to)}; it answers the account of the nodes",
+                f"{sum(len(i) for i in have['images'].values())} images in {registry.label(s, to).replace('The ', 'the ')}; it answers the account of the nodes",
             )
         return {
             "opts": [("airgapped", True), ("registry-mirror-url", r.url + (f"/{r.base}" if r.base else "")), ("registry-mirror-username", r.auth[0])],

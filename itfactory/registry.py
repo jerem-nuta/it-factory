@@ -543,7 +543,7 @@ def view(c: Ctx) -> dict:
                     "v": v,
                     "to": to,
                     "where": names[to],
-                    "parts": sorted(x["images"]),
+                    "parts": list(x["images"]),
                     "n": sum(len(i) for i in x["images"].values()),
                     "size": x["size"],
                     "at": x["at"],

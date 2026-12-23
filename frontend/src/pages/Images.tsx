@@ -127,7 +127,7 @@ function List({ v, done }: { v: All; done: () => void }) {
           The registry is off.{' '}
           {S.role === 'Admin' ? (
             <>
-              Turn it on in <a href="#LibraryAdmin">Administration, Software library</a>.
+              Turn it on in <a href="#LibraryAdmin/images">Administration, Software library</a>.
             </>
           ) : (
             'An admin turns it on.'
