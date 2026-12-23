@@ -61,7 +61,7 @@ def test_the_name_of_a_file_says_what_it_is():
     for name, product, version, kind in (("p36866578_190000_Linux-x86-64.zip", "oracle", "19c", "Release update"), ("LINUX.X64_193000_db_home.zip", "oracle", "19c", "Installer"),
                                          ("SQLServer2022-KB5041321-x64.exe", "sqlserver", "2022", "Cumulative update"), ("Nutanix-VirtIO-1.2.4.iso", "virtio", "1.2.4", "ISO"),
                                          ("en-us_windows_server_2025_x64_dvd.iso", "windows", "2025", "ISO"), ("postgresql-18.6.tar.bz2", "postgresql", "18.6", "Source"),
-                                         ("etcd-v3.6.14-linux-amd64.tar.gz", "etcd", "3.6.14", "Release file"), ("haproxy-3.4.6.tar.gz", "haproxy", "3.4.6", "Source"),
+                                         ("etcd-v3.6.14-linux-amd64.tar.gz", "etcd", "3.6.14", "Release file"), ("haproxy-3.4.6.tar.gz", "haproxy", "3.4.6", "Source"), ("mongodb-linux-x86_64-rhel93-8.0.34.tgz", "mongodb", "8.0.34", "Program"), ("OL10U1_x86_64-kvm-b291.qcow2", "oraclelinux", "10.1", "Disk image"),
                                          ("Rocky-9.7-x86_64-dvd.iso", "rocky", "9.7", "ISO"), ("OracleLinux-R9-U7-x86_64-dvd.iso", "oraclelinux", "9.7", "ISO"),
                                          ("ubuntu-24.04.5-live-server-amd64.iso", "ubuntu", "24.04.5", "ISO"), ("rocky97-build-v3.qcow2", "golden", "", "Disk image"), ("notes.txt", "other", "", "File")):
         g = library.guess(name)

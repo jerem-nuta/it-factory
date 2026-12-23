@@ -58,7 +58,7 @@ PRODUCTS: dict[str, dict] = {
     "postgresql": {"label": "PostgreSQL", "group": "source", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
     "mysql": {"label": "MySQL", "group": "source", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
     "mariadb": {"label": "MariaDB", "group": "source", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
-    "mongodb": {"label": "MongoDB", "group": "source", "about": "Source archives", "kinds": ["Source", "Tools"], "note": "", "open": True},
+    "mongodb": {"label": "MongoDB", "group": "source", "about": "Its programs, as MongoDB builds them, and source archives", "kinds": ["Program", "Source", "Tools"], "note": "", "open": True},
     "pgvector": {"label": "pgvector", "group": "part", "about": "Vectors for AI", "kinds": ["Source"], "note": "", "open": True},
     "postgis": {"label": "PostGIS", "group": "part", "about": "With GEOS, PROJ and GDAL", "kinds": ["Source"], "note": "", "open": True},
     "patroni": {"label": "Patroni", "group": "part", "about": "With its Python packages", "kinds": ["Python package"], "note": "", "open": True},
@@ -66,7 +66,7 @@ PRODUCTS: dict[str, dict] = {
     "haproxy": {"label": "HAProxy", "group": "part", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
     "keepalived": {"label": "Keepalived", "group": "part", "about": "Source archives", "kinds": ["Source"], "note": "", "open": True},
     "pgbackrest": {"label": "pgBackRest", "group": "part", "about": "Backups to Nutanix Objects", "kinds": ["Source"], "note": "", "open": True},
-    "rocky": {"label": "Rocky Linux", "group": "os", "about": "DVD ISOs, cloud disk images", "kinds": ["ISO", "Disk image"], "note": "", "open": True},
+    "rocky": {"label": "Rocky Linux", "group": "os", "about": "DVD and minimal ISOs, cloud disk images", "kinds": ["ISO", "Disk image"], "note": "", "open": True},
     "oraclelinux": {"label": "Oracle Linux", "group": "os", "about": "For Oracle Database", "kinds": ["ISO", "Disk image"], "note": "", "open": True},
     "ubuntu": {"label": "Ubuntu Server", "group": "os", "about": "ISOs, cloud disk images", "kinds": ["ISO", "Disk image"], "note": "", "open": True},
     "golden": {"label": "Golden images", "group": "os", "about": "The images made in the lab, qcow2", "kinds": ["Disk image"], "note": ""},
@@ -179,6 +179,7 @@ RULES: list[tuple[str, str, str]] = [  # pattern on the name, product, kind
     (r"^mysql-(?:boost-)?(?P<ver>[\d.]+\d)\.tar\.\w+$", "mysql", "Source"),
     (r"^mariadb-(?P<ver>[\d.]+\d)\.tar\.\w+$", "mariadb", "Source"),
     (r"^mongodb-database-tools-.*-(?P<ver>[\d.]+\d)\.\w+$", "mongodb", "Tools"),
+    (r"^mongodb-linux-x86_64-\w+-(?P<ver>[\d.]+\d)\.tgz$", "mongodb", "Program"),
     (r"^mongo(?:db-src)?-r?(?P<ver>[\d.]+\d)\.tar\.\w+$", "mongodb", "Source"),
     (r"^pgvector-v?(?P<ver>[\d.]+\d)\.tar\.\w+$", "pgvector", "Source"),
     (r"^(?:postgis|geos|proj|gdal)-v?(?P<ver>[\d.]+\d)\.tar\.\w+$", "postgis", "Source"),
@@ -190,6 +191,7 @@ RULES: list[tuple[str, str, str]] = [  # pattern on the name, product, kind
     (r"^Rocky-(?P<ver>[\d.]+\d)-x86_64.*\.iso$", "rocky", "ISO"),
     (r"^Rocky-(?P<ver>\d+)-GenericCloud.*\.qcow2$", "rocky", "Disk image"),
     (r"^OracleLinux-R(?P<ver>\d+-U\d+)-.*\.iso$", "oraclelinux", "ISO"),
+    (r"^OL(?P<ver>\d+U\d+)_x86_64-kvm.*\.qcow2$", "oraclelinux", "Disk image"),
     (r"^ubuntu-(?P<ver>\d\d\.\d\d[\d.]*)-.*\.iso$", "ubuntu", "ISO"),
     (r"^ubuntu-(?P<ver>\d\d\.\d\d)-.*cloudimg.*\.(?:img|qcow2)$", "ubuntu", "Disk image"),
 ]
@@ -205,7 +207,7 @@ def guess(name: str) -> dict:
             if product == "oracle":
                 v = f"{int(v[:2])}c" if v[:2].isdigit() else v
             if product == "oraclelinux":
-                v = v.replace("-U", ".")
+                v = v.replace("-", "").replace("U", ".")
             return {"product": product, "version": v, "kind": kind, "platform": (g.get("plat") or "").replace("-", " ").replace("x86 64", "x86-64"), "patch": g.get("patch") or ""}
     return {
         "product": "golden" if name.lower().endswith(".qcow2") else "other",

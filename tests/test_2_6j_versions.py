@@ -4,9 +4,12 @@ import json
 import pathlib
 
 import pytest
+from sqlalchemy import select
 from test_2_6g_library import files, internet
 
-from itfactory import config, libfetch, libversions
+from itfactory import config, db, libfetch, libversions
+from itfactory.net import Refused
+from itfactory.tables import LibraryFile
 
 GIT = "https://github.com/{}.git/info/refs?service=git-upload-pack"
 
@@ -119,3 +122,54 @@ def test_a_version_that_moved_to_the_archive_is_found_there(admin, monkeypatch):
         assert admin.post("/api/library/fetch", json={"form": f}).status_code == 200
     got = {f["name"]: (f["state"], f["sum"]) for f in files(admin)}
     assert got[name] == ("kept", "published on download.rockylinux.org") and got["mysql-8.4.5.tar.gz"][0] == "kept"
+
+
+def test_the_smaller_isos():
+    """Jerem, 23 December 2026, 20:01: "You can use maybe minimal install also and not dvd no ?\""""
+    assert libfetch.address("rocky", "Minimal ISO", "9.7")["url"] == "https://download.rockylinux.org/pub/rocky/9.7/isos/x86_64/Rocky-9.7-x86_64-minimal.iso"
+    assert libfetch.address("oraclelinux", "Boot ISO", "10.3")["url"] == "https://yum.oracle.com/ISOS/OracleLinux/OL10/u3/x86_64/OracleLinux-R10-U3-x86_64-boot.iso"
+
+
+def test_the_disk_image_and_the_isos_of_oracle_linux(admin, monkeypatch):
+    """Jerem, 23 December 2026, 20:03: "you didn't provide oracle linux release qcow image\"."""
+    import hashlib
+
+    good, at = b"qcow2 of Oracle" * 9, "https://yum.oracle.com/templates/OracleLinux/OL10/u1/x86_64/OL10U1_x86_64-kvm-b291.qcow2"
+    page = f'<a href="{at}">x</a><a href="{at.replace("10", "9").replace("U1", "U8").replace("u1", "u8")}">y</a><tt>{"1" * 64}</tt><tt>{hashlib.sha256(good).hexdigest()}</tt>'.encode()
+    monkeypatch.setattr(libfetch, "INLINE", True)
+    pages = {libfetch.OL_IMAGES: page, at: good}
+    monkeypatch.setattr(libfetch, "CLIENT", internet(pages))
+    r = ask(admin, "oraclelinux", "Cloud disk image").json()
+    assert [m["best"] for m in r["majors"]] == ["10.1", "9.8"]
+    get = lambda what, v: admin.post("/api/library/fetch", json={"form": {"product": "oraclelinux", "what": what, "version": v}})
+    
+    def last():
+        with db.session() as s:
+            return s.scalars(select(LibraryFile).order_by(LibraryFile.at.desc())).first()
+
+    assert get("Cloud disk image", "10.1").status_code == 200
+    x = last()
+    assert (x.name, x.kind, x.state, x.url, x.meta["sum"]) == ("OL10U1_x86_64-kvm-b291.qcow2", "Disk image", "kept", at, "published on yum.oracle.com") and "first" not in x.meta
+    get("Cloud disk image", "10.9")
+    assert last().state == "refused" and "no disk image of version 10.9" in last().meta["why"]
+    pages[at] = b"changed on the way"
+    get("Cloud disk image", "10.1")
+    assert last().state == "refused" and "nothing was kept" in last().meta["why"]
+    iso = libfetch.address("oraclelinux", "DVD ISO", "10.3")
+    pages |= {iso["url"]: b"iso", iso["sums"]: f"{hashlib.sha256(b'iso').hexdigest()}  OracleLinux-R10-U3-x86_64-dvd.iso".encode()}
+    get("DVD ISO", "10.3")
+    assert last().state == "kept" and last().meta["sum"] == "published on linux.oracle.com"
+    boot = libfetch.address("oraclelinux", "Boot ISO", "10.3")
+    pages[boot["url"]] = b"boot"
+    get("Boot ISO", "10.3")
+    assert last().state == "kept" and last().meta["first"]
+
+
+def test_mongodb_and_the_other_server_of_mariadb():
+    """Jerem, 23 December 2026, 20:04 and 20:05: a 403 of fastdl.mongodb.org, and "hasky.mariadb.org is not one of the project sites"."""
+    a = libfetch.address("mongodb", "Program, Rocky Linux 9", "8.0.34")
+    assert a["url"] == "https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-rhel93-8.0.34.tgz" and a["sums"] == a["url"] + ".sha256"
+    assert libfetch.allowed("https://hasky.mariadb.org/x") and libfetch.allowed("https://archive.mariadb.org/x")
+    for bad in ("http://hasky.mariadb.org/x", "https://evilmariadb.org/x", "https://mariadb.org.evil.test/x", "https://a@hasky.mariadb.org/x"):
+        with pytest.raises(Refused):
+            libfetch.allowed(bad)

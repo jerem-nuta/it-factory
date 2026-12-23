@@ -920,7 +920,10 @@ function Fetch({ lib, first, onDone }: { lib: Lib; first: string; onDone: () => 
             <table aria-label="What will be called" style={TABLE}>
               <tbody>
                 {[
-                  ['The file', a.url.startsWith('pypi:') ? 'pypi.org, then files.pythonhosted.org' : a.url],
+                  [
+                    'The file',
+                    a.url.startsWith('pypi:') ? 'pypi.org, then files.pythonhosted.org' : a.url.startsWith('oracle:') ? `${a.url.slice(7)}, the newest build of Oracle: yum.oracle.com` : a.url,
+                  ],
                   ['Its SHA-256', a.sums === 'pypi' ? 'published on pypi.org' : a.sums || 'This project publishes none'],
                   ['Through', a.proxy || 'no proxy: straight from this server'],
                 ].map(([k, v]) => (

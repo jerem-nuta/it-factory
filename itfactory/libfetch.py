@@ -23,6 +23,7 @@ SITES = {  # the only names called; a redirect elsewhere is refused
     "cdn.mysql.com": "MySQL",
     "dev.mysql.com": "MySQL",
     "archive.mariadb.org": "MariaDB",
+    "hasky.mariadb.org": "MariaDB: its archive sends there",  # 2.7b (Jerem, 20:05)
     "fastdl.mongodb.org": "MongoDB",
     "github.com": "etcd, pgvector, pgBackRest, OpenTofu",
     "codeload.github.com": "GitHub's archives",
@@ -46,11 +47,17 @@ SITES = {  # the only names called; a redirect elsewhere is refused
     "get.helm.sh": "Helm",
 }
 # product: [(what, address, where its SHA-256 is)]. {v} the version, {m} its first two numbers, {a} its first number
+OL_IMAGES = "https://yum.oracle.com/oracle-linux-templates.html"  # the images and their SHA-256; the number of the build is in the name of each file
+OL_SUMS = "https://linux.oracle.com/security/gpg/checksum/OracleLinux-R{a}-U{b}-Server-x86_64.checksum"
 KNOWN: dict[str, list[tuple[str, str, str]]] = {
     "postgresql": [("Source", "https://ftp.postgresql.org/pub/source/v{v}/postgresql-{v}.tar.bz2", "{url}.sha256")],
     "mysql": [("Source", "https://cdn.mysql.com/Downloads/MySQL-{m}/mysql-{v}.tar.gz", "")],
     "mariadb": [("Source", "https://archive.mariadb.org/mariadb-{v}/source/mariadb-{v}.tar.gz", "https://archive.mariadb.org/mariadb-{v}/source/sha256sums.txt")],
-    "mongodb": [("Source", "https://fastdl.mongodb.org/src/mongodb-src-r{v}.tar.gz", "{url}.sha256")],
+    "mongodb": [  # 2.7b (Jerem, 20:04: a 403): MongoDB puts no source archive on fastdl.mongodb.org any more (SERVER-92955). Its programs are what a golden image takes
+        ("Program, Rocky Linux 9", "https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-rhel93-{v}.tgz", "{url}.sha256"),
+        ("Program, Ubuntu 24.04", "https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2404-{v}.tgz", "{url}.sha256"),
+        ("Source", "https://github.com/mongodb/mongo/archive/refs/tags/r{v}.tar.gz", ""),
+    ],
     "pgvector": [("Source", "https://github.com/pgvector/pgvector/archive/refs/tags/v{v}.tar.gz", "")],
     "postgis": [
         ("PostGIS", "https://download.osgeo.org/postgis/source/postgis-{v}.tar.gz", ""),
@@ -80,9 +87,15 @@ KNOWN: dict[str, list[tuple[str, str, str]]] = {
     "helm": [("Program", "https://get.helm.sh/helm-v{v}-linux-amd64.tar.gz", "{url}.sha256sum")],
     "rocky": [
         ("DVD ISO", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/Rocky-{v}-x86_64-dvd.iso", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/CHECKSUM"),
+        # 2.7b (Jerem, 23 December 2026, 20:01): "You can use maybe minimal install also and not dvd no ?"
+        ("Minimal ISO", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/Rocky-{v}-x86_64-minimal.iso", "https://download.rockylinux.org/pub/rocky/{v}/isos/x86_64/CHECKSUM"),
         ("Cloud disk image", "https://download.rockylinux.org/pub/rocky/{a}/images/x86_64/Rocky-{a}-GenericCloud-Base.latest.x86_64.qcow2", "{url}.CHECKSUM"),
     ],
-    "oraclelinux": [("DVD ISO", "https://yum.oracle.com/ISOS/OracleLinux/OL{a}/u{b}/x86_64/OracleLinux-R{a}-U{b}-x86_64-dvd.iso", "")],
+    "oraclelinux": [
+        ("Cloud disk image", "oracle:OL{a}U{b}_x86_64-kvm", OL_IMAGES),  # 2.7b (Jerem, 20:03): "you didn't provide oracle linux release qcow image"
+        ("DVD ISO", "https://yum.oracle.com/ISOS/OracleLinux/OL{a}/u{b}/x86_64/OracleLinux-R{a}-U{b}-x86_64-dvd.iso", OL_SUMS),
+        ("Boot ISO", "https://yum.oracle.com/ISOS/OracleLinux/OL{a}/u{b}/x86_64/OracleLinux-R{a}-U{b}-x86_64-boot.iso", OL_SUMS),  # its packages come from the network
+    ],
     "ubuntu": [
         ("Server ISO", "https://releases.ubuntu.com/{v}/ubuntu-{v}-live-server-amd64.iso", "https://releases.ubuntu.com/{v}/SHA256SUMS"),
         (
@@ -127,9 +140,11 @@ def address(product: str, what: str, version: str) -> dict:
 def allowed(url: str) -> str:
     """An address of one of the sites, over HTTPS; else a refusal."""
     u = urlsplit(url)
-    if u.scheme == "http" and (u.hostname or "").lower() in SITES:
+    host = (u.hostname or "").lower()
+    known = host in SITES or host.endswith(".mariadb.org")  # its archive sends to one of its own servers, and the name of that one changes
+    if u.scheme == "http" and known:
         raise Refused(f"{u.hostname} sends to an address without HTTPS, so nothing was read. Download the file on your PC, compare its SHA-256, then use Upload.")
-    if u.scheme != "https" or u.username or (u.port or 443) != 443 or (u.hostname or "").lower() not in SITES:
+    if u.scheme != "https" or u.username or (u.port or 443) != 443 or not known:
         raise Refused(f"{u.hostname or url[:60]} is not one of the project sites of the library.")
     return url
 
@@ -191,6 +206,13 @@ def sum_in(text: str, name: str) -> str:
     return every[0].lower() if len(every) == 1 else ""
 
 
+def _kind(product: str, what: str) -> str:
+    """The kind of file, in the words of the library."""
+    if what.startswith("Program,"):
+        return "Program"
+    return what if what in library.PRODUCTS[product]["kinds"] else "ISO" if "ISO" in what else "Disk image" if "image" in what else "Source"
+
+
 def start(c: Ctx, f: dict) -> str:
     """Fetch one file. Gives the id of the task."""
     library.boss(c)
@@ -199,7 +221,7 @@ def start(c: Ctx, f: dict) -> str:
     url, sha = str(f.get("url") or a["url"]).strip(), str(f.get("sha") or "").strip().lower()
     if sha and not library.SHA.match(sha):
         raise Stop(400, "A SHA-256 has 64 characters, 0 to 9 and a to f.")
-    if not url.startswith("pypi:"):
+    if not url.startswith(("pypi:", "oracle:")):
         try:
             allowed(url)
         except Refused as e:
@@ -211,9 +233,9 @@ def start(c: Ctx, f: dict) -> str:
         id=new_id(),
         product=p,
         version=v,
-        kind=a["what"] if a["what"] in library.PRODUCTS[p]["kinds"] else "ISO" if "ISO" in a["what"] else "Disk image" if "image" in a["what"] else "Source",
+        kind=_kind(p, a["what"]),
         platform="",
-        name=(url.rsplit("/", 1)[-1] or p)[:200],
+        name=(url.removeprefix("oracle:") if url.startswith("oracle:") else url.rsplit("/", 1)[-1] or p)[:200],
         size=0,
         sha=sha,
         state="part",
@@ -253,6 +275,7 @@ def run(tid: str, fid: str) -> None:
         cl = client(s)
         s.expunge(x)
     url, want, why, p = x.url, x.sha, "given by who fetched it" if x.sha else "", library.path(x)
+    among: set[str] = set()  # Oracle: the SHA-256 its page gives for its images, the one of this file must be there
     try:
         with cl:
             if url.startswith("pypi:"):
@@ -263,11 +286,27 @@ def run(tid: str, fid: str) -> None:
                 if not one:
                     raise Refused("PyPI has no file for this version.")
                 url, want, why = one["url"], one["digests"]["sha256"], "published on pypi.org"
+            elif url.startswith("oracle:"):
+                page = _text(cl, OL_IMAGES)
+                m = re.search(rf"https://yum\.oracle\.com/templates/OracleLinux/[\w/]+/{re.escape(url[7:])}-b\d+\.qcow2", page)
+                if not m:
+                    raise Refused(f"Oracle has no disk image of version {x.version} now: see the versions of the list.")
+                url = m[0]
+                among = {v.lower() for v in re.findall(r"\b[0-9a-fA-F]{64}\b", page)}
+                if not want and not among:
+                    raise Refused("The page of Oracle gives no SHA-256 any more: nothing was fetched.")
+                why = why or "published on yum.oracle.com"
             elif not want and x.meta.get("sums"):
-                want = sum_in(_text(cl, x.meta["sums"]), urlsplit(url).path.rsplit("/", 1)[-1])
-                if not want:
+                one = urlsplit(url).path.rsplit("/", 1)[-1]
+                try:
+                    said = _text(cl, x.meta["sums"])
+                    want = sum_in(said, one) if one in said or x.product != "oraclelinux" else ""
+                except Refused:
+                    if x.product != "oraclelinux":
+                        raise
+                if not want and x.product != "oraclelinux":  # Oracle does not have this file for every release: then it is kept as first seen, and the list says so
                     raise Refused(f"{urlsplit(x.meta['sums']).path[-100:]} does not hold the SHA-256 of this file.")
-                why = f"published on {urlsplit(x.meta['sums']).hostname}"
+                why = f"published on {urlsplit(x.meta['sums']).hostname}" if want else ""
             r = _open(cl, url)
             try:
                 name, total = _name(url, x.version, x.product, r.headers), int(r.headers.get("content-length") or 0)
@@ -292,7 +331,7 @@ def run(tid: str, fid: str) -> None:
         got = h.hexdigest()
         if total and n != total:
             raise Refused("The file came cut: press Fetch again.")
-        if want and got != want:
+        if (want and got != want) or (among and not want and got not in among):
             raise Refused(f"Its SHA-256 is not the one {why}: nothing was kept. Do not use this file.")
         with db.session() as s:
             same = s.scalars(select(LibraryFile).where(LibraryFile.sha == got, LibraryFile.state.in_(("kept", "retired")))).first()
@@ -301,7 +340,7 @@ def run(tid: str, fid: str) -> None:
             x = s.get(LibraryFile, fid)
             x.name, x.size, x.sha, x.url = name, n, got, url
             x.meta = {"sum": why or f"as first seen on {urlsplit(url).hostname}, {dt.date.today():%-d %B %Y}: this project publishes no SHA-256"} | (
-                {} if want else {"first": True}
+                {} if want or among else {"first": True}
             )
             library.keep(s, x)
             record(s, x.by, "", "Library file kept", name, f"{library.PRODUCTS[x.product]['label']} {x.version}, SHA-256 {got[:16]}… {x.meta['sum']}")

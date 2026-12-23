@@ -168,6 +168,15 @@ def host(_):
         print(get_setting(s, "host", {}).get("name") or config.HOST)
 
 
+def library_links(_):
+    """2.7b: does each project site of the Software library still have its files, where IT Factory asks for them? Nothing is kept."""
+    from . import libversions
+    db.connect()
+    with db.session() as s:
+        bad = libversions.links(s, lambda x: print(x, flush=True))
+    sys.exit(f"{bad} to look at: send these lines to who makes IT Factory." if bad else 0)
+
+
 def standby_note(a):
     """Called by scripts/standby.sh after each copy sent to server B (2.0): shown in Administration, Replication."""
     from . import replication
@@ -534,6 +543,7 @@ def main():
     x.add_argument("file", help="file to write")
     add("copies", copies, "list the copies of IT Factory that use this database")
     add("registry-files", registry_files, "used by scripts/setup-registry.sh: writes the settings of the container registry")
+    add("library-links", library_links, "ask every project site of the Software library if its files are still at their address; nothing is kept")
     add("ha-status", ha_status, "used by scripts/check.sh: the checks of several servers on one database")
     add("version-check", version_check, "check that this version can open the database (exit 3 when the database is newer)")
     add("red-open", red_open, "2.6d: open IT Factory again after the red button, from the console of the server (scripts/red.sh open)")

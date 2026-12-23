@@ -43,6 +43,7 @@ LISTS: dict[str, tuple[str, str, str]] = {
     "helm": ("git", "helm/helm", "v" + N3),
     "rocky": ("page", "https://download.rockylinux.org/pub/rocky/", r"\b(\d+\.\d+)/"),
     "oraclelinux": ("page", "https://yum.oracle.com/oracle-linux-isos.html", r"OracleLinux-R(\d+)-U(\d+)-x86_64-dvd\.iso"),
+    "oraclelinux/Cloud disk image": ("page", "https://yum.oracle.com/oracle-linux-templates.html", r"/OL(\d+)U(\d+)_x86_64-kvm-b\d+\.qcow2"),
     "ubuntu": ("page", "https://releases.ubuntu.com/", r"\b(\d\d\.\d\d(?:\.\d+)*)/"),
 }
 ONE = ("postgresql", "rocky", "oraclelinux")  # their major version is one number: 18, 9
@@ -209,3 +210,31 @@ def versions(c: Ctx, product: str, what: str) -> dict:
     if not NDB.get(product) and mine:  # NDB says nothing of it: the version of the build set is the one to choose
         out.sort(key=lambda x: any(y["set"] for y in x["minors"]), reverse=True)
     return {"majors": out[:40], "ndb": "" if product in SILENT else buildsets.NDB, "note": NOTES.get(product, ""), "err": err}
+
+
+def links(s, say=print) -> int:
+    """2.7b: ask each project site for the first bytes of one file of each kind, and of its SHA-256. Nothing is kept. Gives how many do not answer.
+
+    Jerem, 23 December 2026, 19:54 to 20:05: four addresses that had changed, found one by one. On the server: python -m itfactory library-links
+    """
+    bad, mine = 0, pins()
+    for product, kinds in libfetch.KNOWN.items():
+        for what, _, _ in kinds:
+            name = _name(product, what)
+            got, why = there(s, name)
+            v = next(iter(mine.get(name, {})), "") or next((hi for _, hi, _, _ in NDB.get(product, []) if hi in got), "") or (got[0] if got else libfetch.LIKE[product])
+            label = f"{library.PRODUCTS[product]['label']}, {what}, {v}"
+            try:
+                a = libfetch.address(product, what, v)
+                todo = [f"https://pypi.org/pypi/{a['url'][5:]}/{v}/json"] if a["url"].startswith("pypi:") else [libfetch.OL_IMAGES] if a["url"].startswith("oracle:") else [a["url"], a["sums"]]
+                with libfetch.client(s) as cl:
+                    for u in filter(None, todo):
+                        libfetch._open(cl, u).close()
+            except (Refused, Stop, httpx.HTTPError) as e:
+                why = why or (web.why(e) if isinstance(e, httpx.HTTPError) else str(e))
+                say(f"NO    {label}: {web.why(e) if isinstance(e, httpx.HTTPError) else e}")
+                bad += 1
+                continue
+            say(f"{'list?' if why else 'ok   '} {label}{': ' + why if why else ''}")
+            bad += bool(why)
+    return bad
