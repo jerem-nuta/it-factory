@@ -28,8 +28,8 @@ function View(v: Vals) {
         <div>
           <h1 className="h1">Security</h1>
           <p className="muted" style={{ margin: '6px 0 0', maxWidth: '80ch' }}>
-            The protections IT Factory reads, drawn around what you choose: Nutanix Flow from 2.4a, Kubernetes from 2.4c; NSX and the clouds' own rules come in 2.6. Reading only: a rule is changed
-            where it lives.
+            The protections IT Factory reads, drawn around what you choose: Nutanix Flow from 2.4a, Kubernetes from 2.4c; NSX and the clouds' own rules come in a later version. Reading only: a rule is
+            changed where it lives.
           </p>
         </div>
         <div className="min-0">{v.securityView}</div>

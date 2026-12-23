@@ -301,7 +301,7 @@ function AccountForm({ d, x, mine, save, cancel }: { d: any; x: any; mine: boole
     muted(
       mine
         ? 'Keys stay sealed in My secrets and are used only for your own readings, from 2.6. In 2.4c IT Factory calls no cloud API.'
-        : 'Typed and kept: IT Factory calls no cloud API in 2.4c. Reading AWS, Azure and Google Cloud comes in 2.6.',
+        : 'Typed and kept: IT Factory calls no cloud API yet. Reading AWS, Azure and Google Cloud comes in a later version.',
     ),
     err ? (
       <p role="alert" style={{ margin: 0, color: C.red, fontWeight: 600 }}>

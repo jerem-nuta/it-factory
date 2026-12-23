@@ -166,7 +166,7 @@ function List({ all, now }: { all: KubeList; now: React.ReactNode }) {
         {now}
       </div>
       {all.rows.length ? (
-        <div style={GRID}>
+        <div style={{ ...GRID, gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
           <Box k="Clusters" v={String(all.rows.length)} more={t.bosses ? `${t.bosses} manage${t.bosses === 1 ? 's' : ''} others` : 'None manages others'} />
           <Box k="Nodes" v={String(t.all)} more={t.all ? (t.all === t.ready ? 'All ready' : `${t.ready} ready`) : ''} />
           <Box k="To upgrade" v={String(t.old)} more={t.newest ? `NKP ${t.newest} is available` : 'None is behind its management cluster'} />
@@ -235,13 +235,14 @@ function Again({ names, yaml }: { names: string[]; yaml: string }) {
   return (
     <div style={LOOK} className="col gap-10">
       <span>
-        <b>{names.join(' and ')}: one step, once.</b> The read only account may not list the machines of NKP yet. Apply its file again there, then Read now. The token does not change.
+        <b>{names.join(' and ')}: one step, once.</b> The read only account may not list the machines of NKP yet. Copy the file, save it as itfactory-security-read.yaml, apply it there with kubectl,
+        then Read now. The token does not change.
       </span>
       <span className="row wrap gap-8">
         <button type="button" className="btn" onClick={() => copyText(yaml, 'The file')}>
           Copy the file
         </button>
-        <button type="button" className="btn" onClick={() => copyText('kubectl apply -f itfactory-read.yaml', 'The command')}>
+        <button type="button" className="btn" onClick={() => copyText('kubectl apply -f itfactory-security-read.yaml', 'The command')}>
           Copy the command
         </button>
         <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>

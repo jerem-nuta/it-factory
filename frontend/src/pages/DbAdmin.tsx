@@ -2,7 +2,7 @@ import { Shell, type ShellVals } from '../app/Shell';
 import { act, call } from '../core/api';
 import { Base } from '../core/page';
 
-// 2.6e: Administration, Infrastructure, Databases (sample 7 of 2.6e, "Ok" at 18:32; full 2.6e at 23:24): the rules of every NDB.
+// 2.6e: Administration, Applications, Databases (sample 7 of 2.6e, "Ok" at 18:32; full 2.6e at 23:24): the rules of every NDB.
 interface Rules {
   share: Record<string, [string, string]>;
   kept: Record<string, number>;
