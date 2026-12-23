@@ -3,6 +3,7 @@ import { Shell, type ShellVals } from '../app/Shell';
 import { act, call } from '../core/api';
 import { ALERT, GREEN, LOOK, TABLE, TD, TH, size, why, type LibRules } from '../core/library';
 import { Base } from '../core/page';
+import { RegistryAdmin } from '../registryadmin';
 import { F } from './Library';
 
 // 2.6g (sample 6): the folder of the library and its room, who sees which product, the project sites and their proxy, how long links and updates are kept.
@@ -62,7 +63,7 @@ export class LibraryAdmin extends Base<St> {
           <div className="col gap-8">
             <h1 className="h1">Software library</h1>
             <p className="m-0 muted" style={{ maxWidth: '80ch' }}>
-              Where its files are, who sees what, and where sources come from. The menu itself is given in Menus and groups: Sees it, or Manages (uploads, builds, retires).
+              Where its files are, who sees what, and where sources and images come from. The menu itself is given in Menus and groups: Sees it, or Manages (uploads, builds, retires).
             </p>
           </div>
           {err ? (
@@ -162,6 +163,7 @@ export class LibraryAdmin extends Base<St> {
                   Undo
                 </button>
               </div>
+              <RegistryAdmin />
             </>
           )}
         </div>
@@ -171,7 +173,7 @@ export class LibraryAdmin extends Base<St> {
 }
 
 // 2.6j: also for who sees one DevOps tool
-export function Groups({ label, on, put, devops }: { label: string; on: string[]; put: (g: string[]) => void; devops?: boolean }) {
+export function Groups({ label, on, put, devops, only }: { label: string; on: string[]; put: (g: string[]) => void; devops?: boolean; only?: boolean }) {
   const [q, setQ] = useState(''),
     [list, setList] = useState<{ n: string; ou: string }[] | null>(null),
     [said, setSaid] = useState('');
@@ -200,10 +202,12 @@ export function Groups({ label, on, put, devops }: { label: string; on: string[]
   return (
     <div className="col gap-8">
       <div className="row wrap middle gap-8">
-        <label className="row middle gap-8" style={{ minHeight: 36 }}>
-          <input type="checkbox" className="check" checked={everyone} aria-label={`${label}: everyone with the menu`} onChange={(e) => put(e.target.checked ? ['*'] : [])} />
-          Everyone with the menu
-        </label>
+        {only ? null : (
+          <label className="row middle gap-8" style={{ minHeight: 36 }}>
+            <input type="checkbox" className="check" checked={everyone} aria-label={`${label}: everyone with the menu`} onChange={(e) => put(e.target.checked ? ['*'] : [])} />
+            Everyone with the menu
+          </label>
+        )}
         {on
           .filter((g) => g !== '*')
           .map((g) => (

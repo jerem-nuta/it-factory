@@ -68,6 +68,7 @@ export interface LibBuild {
 }
 export interface Lib {
   manage: boolean;
+  images?: boolean; // 2.7b: this person sees the container images
   hours: number;
   warn: number;
   disk: { ok: boolean; why: string; total?: number; free?: number; used?: number };

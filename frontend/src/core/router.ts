@@ -34,6 +34,7 @@ export const RED = [
   'Menus', // 2.6d
   'DbAdmin', // 2.6e
   'LibraryAdmin', // 2.6g
+  'KubeAdmin', // 2.7b
   'IconAdmin', // 2.6j
   'CertAdmin',
   'EditAccount',
@@ -53,6 +54,7 @@ export const TITLES: Record<string, string> = {
   Library: 'Software library', // 2.6g
   LibraryBuild: 'Build set',
   LibraryAdmin: 'Software library, administration',
+  KubeAdmin: 'Kubernetes, administration',
   Kubernetes: 'Kubernetes',
   ObjectStores: 'Object storage',
   FileServers: 'Files',

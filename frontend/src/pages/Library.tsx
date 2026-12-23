@@ -4,6 +4,7 @@ import { call } from '../core/api';
 import { AppIcon } from '../core/appicon';
 import { ALERT, AMBER, BLUE, CODE, GREEN, LOOK, RED, SEG, SEGB, TABLE, TD, TH, day, size, who, why, type Lib, type LibFile, type LibProduct, type LibVersions } from '../core/library';
 import { Base } from '../core/page';
+import { Images, LibTabs } from './Images';
 import { me } from '../core/state';
 
 // 2.6g (Jerem, 22 December 2026, 09:12): "a registry to download and store third party tools like oracle , patches, sql iso". Samples 1 to 3 and 5.
@@ -58,16 +59,18 @@ export class Library extends Base<St> {
             ? 'Copy from Prism Central'
             : at === 'prism'
               ? 'Add to Prism Central'
-              : p
-                ? p.label
-                : 'Software library';
+              : at === 'images' && id === 'load'
+                ? 'Load an NKP version'
+                : p
+                  ? p.label
+                  : 'Software library';
     return (
       <Shell area="user" page="Library" v={v}>
         <div className="grow border-box col gap-18 min-0" style={{ padding: '28px' }}>
           <div>
-            {at ? (
-              <a href="#Library" className="fs-14">
-                Software library
+            {at && (at !== 'images' || id) ? (
+              <a href={at === 'images' && id ? '#Library/images' : '#Library'} className="fs-14">
+                {at === 'images' && id ? 'Software library, Container images' : 'Software library'}
               </a>
             ) : null}
             <div className="row middle gap-12">
@@ -85,7 +88,12 @@ export class Library extends Base<St> {
               <p className="muted">Reading…</p>
             )
           ) : !at ? (
-            <Products lib={lib} />
+            <>
+              {lib.images ? <LibTabs images={false} /> : null}
+              <Products lib={lib} />
+            </>
+          ) : at === 'images' ? (
+            <Images at={id} />
           ) : at === 'upload' ? (
             <Upload lib={lib} onDone={reload} />
           ) : at === 'fetch' ? (

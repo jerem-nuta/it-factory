@@ -9,14 +9,19 @@ import { type KubeList, type KubeNode, type KubeOne, type KubeRow, type Level, f
 import { Base } from '../core/page';
 import { mapHref } from '../core/router';
 import { S, set } from '../core/state';
+import { Change, Changes, GoUp, NewCluster, NewPool, Nodes as NodesOf } from '../kubechange';
 
-// 2.7a (Jerem, 23 December 2026, 07:58: "NKP" first). Samples 1 and 2 of demo-2.7. Reading only.
+// 2.7a (Jerem, 23 December 2026, 07:58: "NKP" first). Samples 1 and 2 of demo-2.7. 2.7b: what changes them (kubechange.tsx).
 // #Kubernetes: the clusters. #Kubernetes/<cluster>/<tab>: one of them.
 type Tab = 'pools' | 'nodes' | 'spaces' | 'upgrade';
-type St = { all: KubeList | null; one: KubeOne | null; err: string; at: string; tab: Tab; busy: boolean; said: string };
-const here = (): { at: string; tab: Tab } => {
-  const [, at, tab] = location.hash.slice(1).split('/').map(decodeURIComponent);
-  return { at: at || '', tab: (['nodes', 'spaces', 'upgrade'].includes(tab) ? tab : 'pools') as Tab };
+type St = { all: KubeList | null; one: KubeOne | null; err: string; at: string; tab: Tab; busy: boolean; said: string; own: string; more: string };
+// 2.7b: #Kubernetes/new, first, change/<id>: pages of their own. #Kubernetes/<cluster>/change/<pool>, newpool, goup: what changes it.
+const OWN = ['new', 'first', 'change'],
+  CHANGES = ['change', 'newpool', 'goup'];
+const here = (): { at: string; tab: Tab; own: string; more: string } => {
+  const [, at, tab, last] = location.hash.slice(1).split('/').map(decodeURIComponent);
+  if (OWN.includes(at)) return { at: '', tab: 'pools', own: at, more: tab || '' };
+  return { at: at || '', tab: (['nodes', 'spaces', 'upgrade'].includes(tab) ? tab : 'pools') as Tab, own: CHANGES.includes(tab) ? tab : '', more: last || '' };
 };
 const href = (id: string, tab: Tab = 'pools') => `#Kubernetes/${encodeURIComponent(id)}${tab === 'pools' ? '' : '/' + tab}`;
 
@@ -30,7 +35,7 @@ export class Kubernetes extends Base<St> {
     if (!location.hash.startsWith('#Kubernetes')) return;
     const to = here(),
       same = to.at === this.state.at;
-    if (same) this.setState({ tab: to.tab });
+    if (same) this.setState(to, () => !to.at && !to.own && void this.load());
     else this.setState({ ...to, one: null, err: '', said: '' }, () => void this.load());
   };
   componentDidMount() {
@@ -43,7 +48,8 @@ export class Kubernetes extends Base<St> {
     clearInterval(this.timer);
   }
   load = async (quiet = false) => {
-    const { at } = here();
+    const { at, own } = here();
+    if (!at && own) return;
     try {
       if (at) {
         const one = await call('GET', `/api/kubernetes/one?ref=${encodeURIComponent(at)}`, undefined, quiet);
@@ -77,7 +83,7 @@ export class Kubernetes extends Base<St> {
     }
   };
   render() {
-    const { all, one, err, at, tab, busy, said } = this.state,
+    const { all, one, err, at, tab, busy, said, own, more } = this.state,
       v = this.common() as unknown as ShellVals,
       full = S.role === 'Admin' || !!all?.full || !!one?.source,
       now = (t: string) => (
@@ -96,26 +102,44 @@ export class Kubernetes extends Base<St> {
       <Shell area="user" page="Kubernetes" v={v}>
         <div className="grow border-box col gap-18 min-0" style={{ padding: '28px' }}>
           <div>
-            {at ? (
-              <a href="#Kubernetes" className="fs-14">
-                Kubernetes
+            {at || own ? (
+              <a href={at && own ? href(at) : '#Kubernetes'} className="fs-14">
+                Kubernetes{at && own && one ? ', ' + one.name : ''}
               </a>
             ) : null}
-            <h1 className="h1 break">{at ? one?.name || 'Cluster' : 'Kubernetes'}</h1>
+            <h1 className="h1 break">{titleOf(at, own, more, one)}</h1>
           </div>
           {err ? (
             <p role="alert" style={ALERT}>
               {err}
             </p>
           ) : null}
-          {at ? one ? <Cluster x={one} tab={tab} now={now(one.at)} add={this.add} /> : err ? null : <p className="muted">Reading…</p> : null}
-          {at ? null : all ? <List all={all} now={now(newestAt(all.rows))} /> : err ? null : <p className="muted">Reading…</p>}
+          {!at && own === 'change' ? <Change key={more} id={more} /> : !at && own ? <NewCluster key={own} first={own === 'first'} /> : null}
+          {at && own && one ? own === 'change' ? <NodesOf key={more} x={one} pool={more} /> : own === 'newpool' ? <NewPool x={one} /> : <GoUp x={one} /> : null}
+          {at && own ? null : at ? one ? <Cluster x={one} tab={tab} now={now(one.at)} add={this.add} /> : err ? null : <p className="muted">Reading…</p> : null}
+          {at || own ? null : all ? <List all={all} now={now(newestAt(all.rows))} /> : err ? null : <p className="muted">Reading…</p>}
         </div>
       </Shell>
     );
   }
 }
 
+const titleOf = (at: string, own: string, more: string, one: KubeOne | null): string =>
+  !at
+    ? own === 'new'
+      ? 'New NKP cluster'
+      : own === 'first'
+        ? 'First NKP cluster'
+        : own === 'change'
+          ? 'Change'
+          : 'Kubernetes'
+    : own === 'change'
+      ? `Change ${more === 'control' ? 'the control plane' : 'the pool ' + more}`
+      : own === 'newpool'
+        ? 'New pool'
+        : own === 'goup'
+          ? `Upgrade ${one?.name || ''}`
+          : one?.name || 'Cluster';
 const newestAt = (rows: KubeRow[]): string =>
   rows
     .map((r) => r.at)
@@ -150,7 +174,7 @@ function List({ all, now }: { all: KubeList; now: React.ReactNode }) {
   return (
     <>
       <p className="muted m-0" style={{ maxWidth: '80ch' }}>
-        The Kubernetes clusters you may see, those of Nutanix Kubernetes Platform (NKP) first. The state of their nodes is read every minute. Reading only.
+        The Kubernetes clusters you may see, those of Nutanix Kubernetes Platform (NKP) first. The state of their nodes is read every minute.
       </p>
       {all.again.length ? <Again names={all.again} yaml={all.yaml} /> : null}
       <div className="row wrap middle gap-12">
@@ -163,6 +187,11 @@ function List({ all, now }: { all: KubeList; now: React.ReactNode }) {
           style={{ flex: '1 1 280px', width: 'auto' }}
           data-lpignore="true"
         />
+        {all.new ? (
+          <a href={all.rows.some((r) => r.boss) ? '#Kubernetes/new' : '#Kubernetes/first'} className="btn main">
+            New cluster
+          </a>
+        ) : null}
         {now}
       </div>
       {all.rows.length ? (
@@ -224,6 +253,12 @@ function List({ all, now }: { all: KubeList; now: React.ReactNode }) {
             </tbody>
           </table>
         </div>
+      ) : null}
+      <Changes rows={all.changes || []} />
+      {all.new && all.rows.some((r) => r.boss) && S.role === 'Admin' ? (
+        <p className="muted m-0 fs-14">
+          Another management cluster: <a href="#Kubernetes/first">make it from this server</a>.
+        </p>
       ) : null}
     </>
   );
@@ -291,6 +326,16 @@ function Cluster({ x, tab, now, add }: { x: KubeOne; tab: Tab; now: React.ReactN
             On the map
           </a>
         ) : null}
+        {x.can?.upgrade ? (
+          <a href={`#Kubernetes/${encodeURIComponent(x.id)}/goup`} className="btn main">
+            Upgrade to {x.newer}
+          </a>
+        ) : null}
+        {x.can?.nodes ? (
+          <a href={`#Kubernetes/${encodeURIComponent(x.id)}/newpool`} className="btn">
+            New pool
+          </a>
+        ) : null}
         <a href="#MySecrets" className="btn">
           My kubeconfig files
         </a>
@@ -317,6 +362,7 @@ function Cluster({ x, tab, now, add }: { x: KubeOne; tab: Tab; now: React.ReactN
           </button>
         </p>
       ) : null}
+      {x.can?.why ? <p className="m-0 muted fs-15">{x.can.why}</p> : null}
       {known ? <Facts x={x} /> : <p className="muted m-0">Nothing reads this cluster yet: add it in Security, Sources, with its read only account.</p>}
       {x.read.man && !x.read.own && admin ? (
         <p className="m-0 muted fs-15">
@@ -378,9 +424,9 @@ function Pools({ x }: { x: KubeOne }) {
       <table aria-label="Node pools" style={{ ...TABLE, minWidth: 720 }}>
         <thead>
           <tr>
-            {['Pool', 'Nodes', 'Each node', 'Used now', 'Autoscaler'].map((h) => (
-              <th key={h} scope="col" className="muted w-500" style={TH}>
-                {h}
+            {['Pool', 'Nodes', 'Each node', 'Used now', 'Autoscaler', ...(x.can?.nodes ? [''] : [])].map((h) => (
+              <th key={h || 'do'} scope="col" className="muted w-500" style={TH}>
+                {h || <span className="sr-only">Change</span>}
               </th>
             ))}
           </tr>
@@ -399,6 +445,13 @@ function Pools({ x }: { x: KubeOne }) {
                 <td style={TD}>{vm(p) || '—'}</td>
                 <td style={{ ...TD, whiteSpace: 'nowrap' }}>{p.use && Math.max(...p.use) >= 75 ? <span style={AMBER}>{pct(p.use)}</span> : pct(p.use)}</td>
                 <td style={TD}>{x.read.man ? <span className={p.cp ? 'muted' : ''}>{scaler(p)}</span> : '—'}</td>
+                {x.can?.nodes ? (
+                  <td style={TD}>
+                    <a href={`#Kubernetes/${encodeURIComponent(x.id)}/change/${encodeURIComponent(p.cp ? 'control' : p.name)}`} className="btn" aria-label={`Change ${poolName(p)}`}>
+                      Change
+                    </a>
+                  </td>
+                ) : null}
               </tr>
             );
           })}

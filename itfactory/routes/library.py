@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import buildsets, buildvm, config, directory, libfetch, libimages, library, libversions, menus
+from .. import buildsets, buildvm, config, directory, libfetch, libimages, library, libversions, menus, registry
 from ..answer import APIRouter
 from ..core import Ctx, Stop, admin, signed_in
 from ..db import session
@@ -162,6 +162,7 @@ def look(c: Ctx = Depends(signed_in)):
     d = library.disk()
     return {
         "manage": boss,
+        "images": registry.may(c)["see"],  # 2.7b: the tab Container images
         "hours": r["hours"],
         "warn": r["warn"],
         "disk": d if boss or not d["ok"] else {k: d[k] for k in ("ok", "why")},

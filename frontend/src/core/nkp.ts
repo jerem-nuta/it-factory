@@ -1,3 +1,4 @@
+import type { KubeChange } from './kube';
 // 2.7a: what /api/kubernetes says (itfactory/nkp.py), and the words of its pages.
 export type Level = 'ok' | 'info' | 'warn' | 'bad' | 'off';
 export interface KubeRow {
@@ -25,6 +26,8 @@ export interface KubeRow {
 export interface KubeList {
   rows: KubeRow[];
   full: boolean;
+  new?: boolean; // 2.7b: this person may make a cluster
+  changes?: KubeChange[];
   admin: boolean;
   again: string[]; // the clusters whose account may not read what 2.7a reads
   yaml: string;
@@ -97,6 +100,7 @@ export interface KubeOne extends KubeRow {
   project: string;
   ctr: string[];
   disks: number;
+  can?: { nodes: boolean; upgrade: boolean; why: string }; // 2.7b
   bossName: string;
   bossRef: string;
 }

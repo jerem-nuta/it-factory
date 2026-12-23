@@ -65,7 +65,11 @@ export const ADMIN: Line[] = [
     icon: 'people',
     entries: [e('Settings', 'Directories', 'people'), e('Groups', 'Groups and rights', 'people'), e('Menus', 'Menus and groups', 'people'), e('Teams', 'Teams', 'people')],
   },
-  { group: 'Applications', icon: 'box', entries: [e('IconAdmin', 'Application icons', 'box'), e('DbAdmin', 'Databases', 'storage'), e('LibraryAdmin', 'Software library', 'box')] },
+  {
+    group: 'Applications',
+    icon: 'box',
+    entries: [e('IconAdmin', 'Application icons', 'box'), e('DbAdmin', 'Databases', 'storage'), e('KubeAdmin', 'Kubernetes', 'box'), e('LibraryAdmin', 'Software library', 'box')],
+  },
   {
     group: 'Infrastructure',
     icon: 'infrastructure',
