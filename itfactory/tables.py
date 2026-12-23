@@ -1322,3 +1322,40 @@ class LibraryBuild(Base):
 
 CONTENT += [LibraryFile, LibraryBuild, DevopsTool, AppIcon]
 TEMPORARY += [LibraryLink]  # a link lives a few hours
+
+
+# ---------- 2.7b: what IT Factory changes in NKP
+
+class KubeChange(Base):
+    """2.7b: one change of a cluster of NKP, shown as K8S-0012: its nodes, a new pool, an upgrade, a new cluster, the first one (Jerem, 23 December 2026).
+
+    Nothing is written before its last button, or before another person approved where the environment asks for it. No password is kept here: the form
+    names the account of the vault. Why, the reason of a refusal and the names of people are encrypted.
+    """
+    __tablename__ = "kube_change"
+    __table_args__ = (Index("kube_change_cluster", "source", "cluster"),)
+    id: Mapped[str] = Id()
+    num: Mapped[int] = mapped_column(Integer, unique=True)
+    kind: Mapped[str] = mapped_column(String(10))  # nodes, pool, upgrade, cluster, first
+    title: Mapped[str] = mapped_column(String(300))
+    source: Mapped[str] = mapped_column(String(32), default="")  # the management cluster, as Security reads it; empty for the first one
+    cluster: Mapped[str] = mapped_column(String(80), default="")
+    env: Mapped[str] = mapped_column(String(40), default="")
+    who: Mapped[str] = mapped_column(Name(), index=True)
+    who_name: Mapped[str] = mapped_column(Sealed("kube_change.who_name"), default="")
+    why: Mapped[str] = mapped_column(Sealed("kube_change.why"), default="")
+    st: Mapped[str] = mapped_column(String(9), default="wait", index=True)  # wait (approval), planned (a time), running, done, failed, refused, cancelled
+    gate: Mapped[bool] = mapped_column(Boolean, default=False)  # another person must approve
+    by: Mapped[str] = mapped_column(Name(), default="")  # who answered
+    by_name: Mapped[str] = mapped_column(Sealed("kube_change.by_name"), default="")
+    by_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Sealed("kube_change.reason"), default="")
+    form: Mapped[dict] = mapped_column(Json, default=dict)
+    steps: Mapped[list] = mapped_column(Json, default=list)  # [{"t", "more", "st", "say"}]
+    info: Mapped[dict] = mapped_column(Json, default=dict)  # the job of the updater, what was made, what is left to do
+    start: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))  # at a time that was chosen
+    at: Mapped[dt.datetime] = When()
+    done: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+CONTENT += [KubeChange]

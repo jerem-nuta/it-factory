@@ -27,7 +27,7 @@ import threading
 import time
 
 CONF = os.environ.get("ITFACTORY_UPDATER_CONF", "/etc/it-factory/updater.conf")
-VERSION = "3"  # 2: add-ons (2.2); 3: Deployment and recovery (2.3b)
+VERSION = "4"  # 2: add-ons (2.2); 3: Deployment and recovery (2.3b); 4: the scripts of NKP and of Docker Hub (2.7b)
 ID = re.compile(r"^[a-f0-9]{16}$")
 TAG = re.compile(r"^refs/tags/(release-([0-9]+\.[0-9]+[a-z]?))$")
 PLAIN = re.compile(r"^refs/tags/v([0-9]+\.[0-9]+[a-z]?)$")  # a version that is not signed
@@ -38,6 +38,8 @@ ADDONS = {
     ("flows", "firewall"): ["bash", "scripts/setup-flows.sh", "firewall"],  # 2.3: the allowed senders in this server's firewall
     ("ztf", "on"): ["bash", "scripts/setup-ztf.sh"],
     ("ztf", "off"): ["bash", "scripts/setup-ztf.sh", "off"],
+    ("registry", "on"): ["bash", "scripts/setup-registry.sh"],  # 2.7b: the container registry
+    ("registry", "off"): ["bash", "scripts/setup-registry.sh", "off"],
 }
 ADDON_MAX = 80 * 60  # building ZTF the first time takes 10 to 20 minutes; a stuck build is stopped (the service allows 90)
 # 2.3b: Deployment and recovery, asked by a maintenance admin. Each op runs scripts/ha.sh with arguments checked here, one
@@ -56,6 +58,11 @@ HA = {"key-install": [], "hostkey": ["ip"], "check-key": [], "add": ["ip", "name
       "readonly-add": ["ip", "name", "site", "fp", "dns", "yesno"], "readonly-remove": ["name"],  # 2.4b: read-only servers
       # 2.5f, Restore to any minute (scripts/pitr.sh): the bucket and its keys come as a one-shot file
       "pitr-on": [], "pitr-off": [], "pitr-backup": ["kind"], "pitr-restore": ["when"], "pitr-keep": [], "pitr-switch": [], "pitr-drop": []}
+# 2.7b: scripts that take their request as a one-shot file of SECRETS (<job>.json), and may leave an answer for IT Factory alone (<job>.out): the first
+# cluster of NKP, made with the Docker of this server, and the sign-in of this server to Docker Hub. Each script checks its request itself.
+RUN = {"look": (["true"], False),  # nothing: hello() after it says what this server has now
+       "nkp-first": (["python3", "scripts/nkp_first.py"], True), "nkp-clean": (["python3", "scripts/nkp_first.py", "clean"], False),
+       "hub-login": (["bash", "scripts/hub-login.sh"], True), "hub-logout": (["bash", "scripts/hub-login.sh", "out"], False)}
 HA_MAX = 150 * 60  # installing Docker and copying the database on a new server; the service allows 160
 ONE_MAX = 40 * 60  # 2.3b: a new version on one other server (its code, its images, its start)
 STEP = re.compile(r"^STEP (\d{1,2}) (.{1,200})$")
@@ -186,7 +193,7 @@ def hello() -> None:
                                 "vip": {"address": vip, "here": holds(vip)} if vip else {},
                                 "ips": addresses(),
                                 "ha": read("/etc/it-factory/ha.json", {}), "secrets": os.path.isdir(SECRETS),
-                                "pitr": read("/etc/it-factory/pitr.json", {}),
+                                "pitr": read("/etc/it-factory/pitr.json", {}), "server": server(), "runs": sorted(RUN),
                                 "origin": git("config", "--get", "remote.origin.url", check=False).stdout.strip()[:300]})
 
 
@@ -305,6 +312,67 @@ def ha(job: str, by: str, op: str, args: list[str]) -> None:
     if op in ("primary", "drill"):  # 2.5e: IT Factory may run on the other server now: the end of the job goes there, for its page
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             subprocess.run(["bash", "scripts/ha.sh", "job-end", job], cwd=APP, stdin=subprocess.DEVNULL, capture_output=True, timeout=90)  # noqa: S603, S607
+
+
+def script(job: str, by: str, op: str) -> None:
+    """2.7b: one script of RUN. It says its steps as ha.sh does. Its request is removed at the end; its answer stays for IT Factory, which removes it."""
+    path, ask, out = f"{U}/status/{job}.json", os.path.join(SECRETS, job + ".json"), os.path.join(SECRETS, job + ".out")
+    st = {"id": job, "action": "run", "op": op, "by": by, "state": "running", "started": now(), "startedAt": utc(), "lines": [], "steps": []}
+    write(path, st)
+    cmd, needs = RUN[op]
+    rc = 1
+    if needs and not os.path.isfile(ask):
+        st["lines"].append("The request is not there any more: ask again.")
+    else:
+        p = subprocess.Popen(cmd, cwd=APP, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",  # noqa: S603  a fixed list
+                             env={**os.environ, "RUN_FILE": ask, "RUN_OUT": out})
+        timer = threading.Timer(HA_MAX, p.kill)
+        timer.start()
+        try:
+            follow(p, st, path)
+            rc = p.wait()
+        finally:
+            timer.cancel()
+            if os.path.exists(ask):
+                os.remove(ask)
+    for s in st["steps"]:
+        if s["state"] == "run":
+            s["state"] = "done" if rc == 0 else "failed"
+    st |= {"state": "done" if rc == 0 else "failed", "rc": rc, "ended": now(), "endedAt": utc()}
+    if rc:
+        st["error"] = (next((x for x in reversed(st["lines"]) if x.strip()), "It stopped.") if rc > 0 else f"Stopped after {HA_MAX // 60} minutes.")[:400]
+    write(path, st)
+
+
+def server() -> dict:
+    """2.7b: what the page New cluster says of this server: its memory, the disk of Docker, its networks, and the versions of nkp allowed here."""
+    out: dict = {"nkp": [], "nets": []}
+    try:
+        with open("/proc/meminfo") as f:
+            out["mem"] = next(int(x.split()[1]) * 1024 for x in f if x.startswith("MemAvailable"))
+        root = subprocess.run(["docker", "info", "--format", "{{.DockerRootDir}}"], capture_output=True, text=True, timeout=10).stdout.strip()  # noqa: S603, S607
+        out["disk"] = shutil.disk_usage(root).free if root else 0
+        routes = subprocess.run(["ip", "-o", "-4", "route", "show"], capture_output=True, text=True, timeout=5).stdout  # noqa: S603, S607
+        out["nets"] = [x.split()[0] for x in routes.splitlines() if "/" in x.split()[0]][:60]
+        lib = env_all("LIBRARY_DIR")
+        out["library"] = lib or subprocess.run(["docker", "volume", "inspect", "it-factory_library", "--format", "{{.Mountpoint}}"], capture_output=True, text=True, timeout=10).stdout.strip()  # noqa: S603, S607
+    except (OSError, StopIteration, subprocess.SubprocessError):
+        pass
+    try:
+        with open("/etc/it-factory/nkp-allowed") as f:
+            out["nkp"] = [x.split() for x in f if len(x.split()) == 4][:50]
+    except OSError:
+        pass
+    return out
+
+
+def env_all(key: str) -> str:
+    """One line of .env that is not a password."""
+    try:
+        with open(f"{APP}/.env") as f:
+            return next((x.strip().partition("=")[2].strip().strip('"') for x in f if x.startswith(key + "=")), "")
+    except OSError:
+        return ""
 
 
 def logs(job: str, by: str, since: str, which: str) -> None:
@@ -691,7 +759,9 @@ def main() -> int:
         except OSError:
             pass
         job, action, by = str(req.get("id", "")), req.get("action"), str(req.get("by", ""))[:320]
-        if not ID.match(job) or action not in ("check", "install", "back", "addon", "ha"):
+        if not ID.match(job) or action not in ("check", "install", "back", "addon", "ha", "run"):
+            continue
+        if action == "run" and not (isinstance(req.get("op"), str) and req["op"] in RUN):
             continue
         if action == "addon" and not (isinstance(req.get("addon"), str) and isinstance(req.get("turn"), str) and (req["addon"], req["turn"]) in ADDONS):
             continue
@@ -706,6 +776,9 @@ def main() -> int:
                 addon(job, by, req["addon"], req["turn"])
             elif action == "ha":
                 ha(job, by, req["op"], req["args"])
+            elif action == "run":
+                script(job, by, req["op"])
+                hello()
             else:
                 back(job, by)
         except Exception as e:  # noqa: BLE001 - always leave an answer for the page

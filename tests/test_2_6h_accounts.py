@@ -134,7 +134,7 @@ def test_a_backup_of_2_6g_comes_back(maint, admin):
 
     add(admin, "", "One-Passw0rd")
     data = dbmove.backup(db.db.engine, "a long password")
-    old = as_made_by(data, version="2.6g", revision="0029", content=lambda c: {k: v for k, v in c.items() if k not in ("devops_tool", "app_icon", "project_note", "dns_change", "account_place")} | {"account": without(c["account"], "use")})
+    old = as_made_by(data, version="2.6g", revision="0029", content=lambda c: {k: v for k, v in c.items() if k not in ("devops_tool", "app_icon", "project_note", "dns_change", "account_place", "kube_change")} | {"account": without(c["account"], "use")})
     dbmove.restore(db.db.engine, old, "a long password")
     b = Browser()  # everyone signs in again after a restore
     assert b.login("alice").status_code == 200 and [(x["name"], x["use"]) for x in b.state()["accounts"]] == [("admin", "")]

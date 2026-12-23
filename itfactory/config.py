@@ -30,6 +30,10 @@ READONLY_TLS_KEY = os.environ.get("ITFACTORY_READONLY_TLS_KEY", "/etc/it-factory
 DATA_DIR = os.environ.get("ITFACTORY_DATA", "/data")
 # 2.6g: the files of the Software library. In Docker, the volume "library", or the folder LIBRARY_DIR of .env (a disk of its own).
 LIBRARY_DIR = os.environ.get("ITFACTORY_LIBRARY", "/library")
+# 2.7b: the container registry (scripts/setup-registry.sh): the files IT Factory writes for it, and its images (read here only to say the room left).
+REGISTRY_CONF = os.environ.get("ITFACTORY_REGISTRY_CONF", "/run/registry")
+REGISTRY_DIR = os.environ.get("ITFACTORY_REGISTRY", "/registry")
+REGISTRY_PORT = os.environ.get("ITFACTORY_REGISTRY_PORT", "5443").strip() or "5443"
 # Shared with the updater service of the server (scripts/install-updater.sh). Without it, Administration, Updates says so.
 UPDATES_DIR = os.environ.get("ITFACTORY_UPDATES", "/updates")
 SECRETS_DIR = os.environ.get("ITFACTORY_SECRETS", "/run/it-factory-ha")  # 2.3b: one-shot secrets for the updater (tmpfs)

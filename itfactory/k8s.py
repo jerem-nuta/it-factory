@@ -124,10 +124,11 @@ class Refused(Exception):
     """The cluster said no, or did not answer: said in words, once."""
 
 
-def http(method: str, url: str, token: str, cas: str, body: dict | None = None, timeout: float = 20, accept: str = "application/json") -> tuple[int, dict]:
-    """One call to the API server: (status, JSON). Replaced in the tests by a stand-in API server."""
+def http(method: str, url: str, token: str, cas: str, body: dict | list | None = None, timeout: float = 20, accept: str = "application/json",
+         ctype: str = "") -> tuple[int, dict]:
+    """One call to the API server: (status, JSON). ctype: a patch (2.7b, nkpmake.py). Replaced in the tests by a stand-in API server."""
     with web.client(cas, timeout=timeout) as c:
-        r = c.request(method, url, headers={"Authorization": f"Bearer {token}", "Accept": accept}, json=body)
+        r = c.request(method, url, headers={"Authorization": f"Bearer {token}", "Accept": accept} | ({"Content-Type": ctype} if ctype else {}), json=body)
     try:
         return r.status_code, (r.json() if r.content else {})
     except ValueError:

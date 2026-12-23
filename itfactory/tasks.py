@@ -30,14 +30,15 @@ WRITE = 2.0  # seconds: progress is written at most this often
 KEEP = dt.timedelta(days=7)
 # run by the updater of a server, outside the app: followed by itfactory/relay.py, also after IT Factory restarts. 2.5e: ha and logs too, as in relay.KINDS
 # (adding a server restarts IT Factory, and its task was said lost, so that the page never heard of its end)
-RELAY = ("update", "addon", "ha", "logs")
+RELAY = ("update", "addon", "ha", "logs", "run")
 RELAY_LEASE = dt.timedelta(minutes=95)  # the updater stops a job after 80 minutes; an install restarts the app itself  # finished jobs kept for the panel and for the time left of the next ones
 LIVE = ("queued", "running")
 WORDS = {"scan": "Scan", "prism": "Prism reading", "automation": "Automation", "autotest": "Automation test", "deploy": "Cluster deployment",
          "subnetprism": "Create in Prism", "s3": "Export to S3", "update": "Update", "addon": "Add-on", "ha": "Deployment and recovery",
-         "logs": "Logs", "ndb": "NDB reading", "nsx": "NSX reading"}
+         "logs": "Logs", "ndb": "NDB reading", "nsx": "NSX reading", "images": "Container images",
+         "nkp": "Kubernetes change"}  # 2.7b
 HANDLERS: dict = {}  # kind: fn(row) called once by the server that finds the job lost; registered by each module
-STOPPABLE = {"scan", "prism", "automation", "deploy"}  # the kinds that look at "Stop after this step"
+STOPPABLE = {"scan", "prism", "automation", "deploy", "images"}  # the kinds that look at "Stop after this step"
 
 
 def me() -> str:

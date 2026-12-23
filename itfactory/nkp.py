@@ -164,6 +164,7 @@ def managed(raw: dict) -> dict | None:
                     "k8s": str(topo.get("version") or "").lstrip("v"), "paused": bool(spec.get("paused")), "pools": _pools(topo) if topo else [],
                     "lb": [[str(r.get("start") or ""), str(r.get("end") or "")] for r in ranges if isinstance(r, dict)][:20], "cni": str(_in(cc, "addons", "cni", "provider") or ""),
                     "ctr": sorted({str(_in(v, "parameters", "storageContainer") or "") for v in classes.values() if isinstance(v, dict)} - {""}) if isinstance(classes, dict) else [],
+                    "mirror": str(_in(cc, "globalImageRegistryMirror", "url") or "")[:300],  # 2.7b: where its nodes take their images
                     "pc": pc.split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0], "machines": of.get(k, [])})
     return {"clusters": out, "plans": [_plan(x) for x in raw.get("upgradeplans") or []][:200], "may": raw.get("machines") is not None}
 
@@ -506,11 +507,12 @@ class One:
 
     def whole(self) -> dict:
         """Its page."""
+        from . import nkpmake
         spaces, b = self.lab.spaces(self), self.lab.boss_of(self)
         return self.row() | self.facts() | {
             "todo": self.look_at(), "pools": self.pools(), "list": self.nodes_said(), "spaces": spaces, "plan": self.plan(), "held": self.inv.get("held") or [],
             "read": {"own": bool(self.sid), "man": bool(self.man)}, "source": self.sid if self.lab.full or spaces else "", "err": self.live.get("err", ""),
-            "bossName": b.name if b is not None else "", "bossRef": b.ref if b is not None and b is not self and b in self.lab.seen() else "",
+            "can": nkpmake.rights(self.lab.c, self), "bossName": b.name if b is not None else "", "bossRef": b.ref if b is not None and b is not self and b in self.lab.seen() else "",
         }
 
 
@@ -526,6 +528,8 @@ class Lab:
         self.teams = {t.id: t.name for t in s.scalars(select(Team))}
         self.mine = access.my_team_ids(c)
         self.unseen = state.hidden(c)
+        from . import nkpmake
+        self.given = nkpmake.seen(c)  # 2.7b, RBAC settings: the clusters a group sees, beside those of its teams
         self.els = {e.id: e for e in s.scalars(select(Element))}
         self._at: dict[str, tuple] | None = None
         k8s = [e for e in self.els.values() if e.kind == "Kubernetes"]
@@ -542,8 +546,8 @@ class Lab:
             if hit is not None:
                 used.add(hit)
             self.every.append(One(self, e, sid, told[hit] if hit is not None else None))
-        if self.full:  # those that a management cluster has and Components has not: for who may add them
-            self.every += [One(self, None, "", told[k]) for k in range(len(told)) if k not in used]
+        if self.full or self.given:  # those that a management cluster has and Components has not: for who may add them
+            self.every += [x for x in (One(self, None, "", told[k]) for k in range(len(told)) if k not in used) if self.full or self.shown(x)]
 
     def man(self, sid: str) -> dict | None:
         """What a management cluster says of its clusters: the last minute, else the last reading."""
@@ -553,9 +557,14 @@ class Lab:
         """Its management cluster, itself when it manages itself."""
         return next((o for o in self.every if o.sid and o.sid == x.boss), None) if x.boss else None
 
+    def shown(self, x: One) -> bool:
+        """Whether RBAC settings show it to a group of this person."""
+        names = self.given.get(x.boss) or self.given.get(x.sid) or set()
+        return "" in names or x.man.get("name", x.name) in names
+
     def seen(self) -> list[One]:
         """Those this person may see."""
-        return [x for x in self.every if x.e is None or x.e.id not in self.unseen]
+        return [x for x in self.every if x.e is None or x.e.id not in self.unseen or self.shown(x)]
 
     def vm(self, ip: str) -> tuple:
         """The VM with this address and the cluster it runs on, when this person sees that cluster: (component, VM), or (None, None)."""
@@ -598,8 +607,10 @@ def listed(c: Ctx) -> dict:
     rows = [x.row() for x in lab.seen()]
     rows.sort(key=lambda r: (not r["boss"], not r["is"], r["name"].lower()))
     short = [lab.sources[i].name for i in lab.sources if lab.full and (lab.man(i) or {}).get("may") is False]
-    from . import k8s
-    return {"rows": rows, "full": lab.full, "admin": c.is_admin, "again": short, "yaml": k8s.YAML if short else "", "sources": len(lab.sources) if lab.full else 0}
+    from . import k8s, nkpmake
+    new = [i for i in lab.sources if (lab.man(i) or {}).get("clusters") and "new" in nkpmake.may(c, i)]
+    return {"rows": rows, "new": bool(new) or c.is_admin, "changes": nkpmake.listed(c)[:10],  # 2.7b
+            "full": lab.full, "admin": c.is_admin, "again": short, "yaml": k8s.YAML if short else "", "sources": len(lab.sources) if lab.full else 0}
 
 
 def one(c: Ctx, ref: str) -> dict:

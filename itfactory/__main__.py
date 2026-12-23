@@ -275,6 +275,15 @@ def ha_status(_):
             print(f"{st}\t{what}\t{why}")
 
 
+def registry_files(_) -> None:
+    """2.7b: write the files of the container registry now (scripts/setup-registry.sh)."""
+    from . import registry
+    db.connect()
+    with db.session() as s:
+        registry.write(s)
+        s.commit()
+
+
 def keeper_run(args) -> None:
     """2.4b: python -m itfactory keeper: the keeper container of a read-only server. No database, no network, no key on disk."""
     from . import config, keeper
@@ -524,6 +533,7 @@ def main():
     x.add_argument("name", help="its name, as s3-list shows it")
     x.add_argument("file", help="file to write")
     add("copies", copies, "list the copies of IT Factory that use this database")
+    add("registry-files", registry_files, "used by scripts/setup-registry.sh: writes the settings of the container registry")
     add("ha-status", ha_status, "used by scripts/check.sh: the checks of several servers on one database")
     add("version-check", version_check, "check that this version can open the database (exit 3 when the database is newer)")
     add("red-open", red_open, "2.6d: open IT Factory again after the red button, from the console of the server (scripts/red.sh open)")

@@ -25,7 +25,7 @@ from ..tables import ClusterDef, Element, Setting, Task
 from . import updates
 
 router = APIRouter(prefix="/api")
-ADDONS = {"flows": "Flow logs", "ztf": "ZTF"}
+ADDONS = {"flows": "Flow logs", "ztf": "ZTF", "registry": "Container registry"}  # registry: 2.7b, its button is in Administration, Software library too
 SETTING = "addons"  # the last job of each add-on: {"flows": {"id", "turn", "by", "logged"}}
 LATE = 120  # seconds: a request the updater has not taken by then is shown as not picked up
 QUIET = 180  # seconds: a receiver that has not reported by then is shown as not reporting

@@ -44,7 +44,7 @@ def test_the_updater_runs_the_script_of_the_add_on(root):
     assert st["lines"] == ["flows off", f"pwd {root.app}", "stdin 0"]  # in the folder of IT Factory, nothing typed in
     assert not os.listdir(root.up / "requests")
     hello = json.loads((root.up / "updater.json").read_text())
-    assert hello["updater"] == "3" and hello["profiles"] == ["builtin-db", "flows"]  # 3: Deployment and recovery (2.3b)
+    assert hello["updater"] == "4" and hello["profiles"] == ["builtin-db", "flows"]  # 3: Deployment and recovery (2.3b); 4: NKP and Docker Hub (2.7b)
     assert hello["env"] == {"FLOWS_ADDRESS": "10.68.40.40", "FLOWS_PORT": "5514", "ZTF_BASE_IMAGE": "naboo.emeagso2026.local/it-factory/ztf:2.1.1"}
     assert "never-shown" not in (root.up / "updater.json").read_text()
 
@@ -85,7 +85,7 @@ def test_only_admins(user, box):
 
 def test_the_page_says_what_runs(maint, box):
     v = maint.get("/api/addons").json()
-    assert v["can"] and v["app"] == "/opt/it-factory" and v["busy"] == "" and v["jobs"] == {"flows": None, "ztf": None}
+    assert v["can"] and v["app"] == "/opt/it-factory" and v["busy"] == "" and v["jobs"] == {"flows": None, "ztf": None, "registry": None}
     fl, zt = v["flows"], v["ztf"]
     assert fl["on"] and (fl["address"], fl["port"]) == ("10.68.40.40", "5514") and fl["status"] is None and not fl["reporting"]
     assert fl["cfg"] == {"on": True, "tcp": True, "udp": True, "allow": [], "vm": 14, "day": 90, "keep": False, "fw": False}

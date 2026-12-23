@@ -58,6 +58,11 @@ USERS = {
     "POST /api/lint",  # 2.3c: Check what people paste, as they type
     # 2.7a: the clusters of NKP, cut for each person inside; who may press Read now is checked inside (test_2_7a_nkp.py)
     "GET /api/kubernetes", "GET /api/kubernetes/one", "POST /api/kubernetes/read",
+    # 2.7b: what a person may change in NKP, and with the images, is checked inside, by the RBAC settings of the cluster and of the registry
+    "GET /api/kubernetes/choices", "POST /api/kubernetes/look", "GET /api/kubernetes/changes", "POST /api/kubernetes/changes", "GET /api/kubernetes/changes/{change_id}",
+    "POST /api/kubernetes/changes/{change_id}/{what}", "GET /api/kubernetes/changes/{change_id}/runbook",
+    "GET /api/library/images", "POST /api/library/images/check", "POST /api/library/images/load", "POST /api/library/images/stop", "POST /api/library/images/copy",
+    "POST /api/library/images/delete", "POST /api/library/images/account",
     # 2.4a, Security: the Map and Protections cut for each person inside; Sources and changes and Read now for admins and the Security right
     "GET /api/security/map", "GET /api/security/find", "GET /api/security/protections", "GET /api/security/policies/{policy_id}",
     "GET /api/security/sources", "POST /api/security/sources/{source_id}/read",

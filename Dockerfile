@@ -14,8 +14,8 @@ FROM ${BASE_IMAGE}
 LABEL org.opencontainers.image.title="IT Factory"
 ENV PATH=/opt/venv/bin:/usr/local/bin:/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # IT Factory runs as user 10001, never as root. /data only holds the address of the database after a move;
-# /library, the files of the Software library (2.6g).
-RUN mkdir -p -m 700 /data /library && chown 10001:10001 /data /library
+# /library, the files of the Software library (2.6g); /registry, the images of the container registry (2.7b), read here only to say the room left.
+RUN mkdir -p -m 700 /data /library /registry && chown 10001:10001 /data /library /registry
 COPY --from=build /opt/venv /opt/venv
 COPY itfactory /app/itfactory
 WORKDIR /app

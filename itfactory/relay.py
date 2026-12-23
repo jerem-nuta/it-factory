@@ -25,7 +25,7 @@ from .core import put_setting
 from .tables import RelayFile, Task, now
 
 log = logging.getLogger("itfactory")
-KINDS = ("update", "addon", "ha", "logs")  # 2.3b: ha, the ops of Deployment and recovery; logs, Maintenance, Logs
+KINDS = ("update", "addon", "ha", "logs", "run")  # 2.3b: ha, the ops of Deployment and recovery; logs, Maintenance, Logs; 2.7b: run, the scripts of NKP and of Docker Hub
 END = {"checked": "done", "done": "done", "refused": "failed", "failed": "failed", "rolledback": "failed", "broken": "failed"}  # 2.6j: broken said Running for ever
 EVERY = 3  # seconds between two looks
 SILENT = 170 * 60  # 2.6j: seconds; the updater is stopped after 160 minutes, so a job it says nothing of for longer was cut (a server that restarted)
@@ -128,7 +128,7 @@ def tick() -> None:
             if st is not None and st.get("state") in END:
                 _say(x, st)
         hello = _read("updater.json")
-        said = {k: hello.get(k) for k in ("updater", "signers", "app", "profiles", "ha", "vip", "secrets")} if hello else {}  # 2.3b: ha, vip, secrets
+        said = {k: hello.get(k) for k in ("updater", "signers", "app", "profiles", "ha", "vip", "secrets", "runs")} if hello else {}  # 2.3b: ha, vip, secrets
         put_setting(s, f"updater:{me}"[:64], {"ready": ready(), "at": now().isoformat(timespec="seconds"), **said})
         s.commit()
 

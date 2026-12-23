@@ -15,3 +15,5 @@ __pycache__/
 .venv/
 node_modules/
 frontend/src/templates.js
+# 2.7b: the program of the registry, put there by hand on a server without Internet
+addons/registry/zot

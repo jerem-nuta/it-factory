@@ -23,6 +23,7 @@ services:
       ITFACTORY_ZTF_URL: http://ztf:8790  # 2.2: the ZTF container, when COMPOSE_PROFILES has "ztf"
       ITFACTORY_VIP: ${ITFACTORY_VIP:-}  # 2.3: the moving address (scripts/ha.sh vip), shown in Deployment and recovery
       ITFACTORY_PAGE_WORKERS: ${ITFACTORY_PAGE_WORKERS:-}  # 2.6a: the processes that make the pages: empty, one less than the processors, 3 at most; 0 for none
+      ITFACTORY_REGISTRY_PORT: ${REGISTRY_PORT:-5443}  # 2.7b: the port of the container registry on this server
       HTTP_PORT: ${HTTP_PORT:-80}
       HTTPS_PORT: ${HTTPS_PORT:-443}
       TZ: ${TZ:-Europe/Paris}
@@ -41,6 +42,9 @@ services:
       - data:/data
       # 2.6g: the files of the Software library: the volume "library", or a folder of a disk of its own (LIBRARY_DIR in .env, owned by 10001)
       - ${LIBRARY_DIR:-library}:/library:z
+      # 2.7b: the files IT Factory writes for the container registry (scripts/setup-registry.sh), and its images, read only: the room left
+      - ${REGISTRY_CONF_DIR:-/etc/it-factory/registry}:/run/registry:z
+      - ${REGISTRY_DIR:-registry}:/registry:ro,z
       # Shared with the updater service (scripts/install-updater.sh): IT Factory leaves update files and requests, the updater answers.
       - ${UPDATES_DIR:-/var/lib/it-factory-updates}:/updates:z
       # 2.3b: one-shot secrets for the updater (a typed password, the servers' key), in memory (tmpfs /run); read and removed by ha.sh
@@ -198,6 +202,34 @@ services:
     stop_grace_period: 10s
     logging: *logging
 
+  # The container registry (2.7b): zot, for the images of NKP and of the teams. Only while COMPOSE_PROFILES has "registry"
+  # (scripts/setup-registry.sh). A service of its own: an update of IT Factory does not stop it, so a cluster goes on taking its images.
+  # IT Factory writes its settings and its accounts; it has no master key, no Docker socket and no way to the database.
+  registry:
+    image: ${REGISTRY_IMAGE:-it-factory-registry:local}
+    profiles: [registry]
+    restart: unless-stopped
+    init: true
+    environment:
+      HTTPS_PROXY: ${REGISTRY_PROXY:-}  # only to copy images from Docker Hub
+      NO_PROXY: localhost,127.0.0.1
+      TZ: ${TZ:-Europe/Paris}
+    ports:
+      - "${REGISTRY_ADDRESS:-0.0.0.0}:${REGISTRY_PORT:-5443}:5443"
+    networks:
+      - default    # the nodes of the clusters, IT Factory, and Docker Hub when it is asked for
+    volumes:
+      - ${REGISTRY_CONF_DIR:-/etc/it-factory/registry}:/conf:ro,z
+      - ${REGISTRY_DIR:-registry}:/registry:z
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+    logging: *logging
+
   # ZTF (2.2): the Zero Touch Framework, for cluster deployment. Only while COMPOSE_PROFILES has "ztf"
   # (scripts/setup-ztf.sh builds the image it-factory-ztf: ZTF's own image at a pinned tag, plus a job server).
   # IT Factory gives it each job over the internal network "addons", with the token of addons/ztf.token. It never
@@ -299,6 +331,7 @@ networks:
 volumes:
   data:
   library:  # 2.6g: the Software library, when LIBRARY_DIR names no folder
+  registry:  # 2.7b: the images of the container registry, when REGISTRY_DIR names no folder
   db18:
   pg18:  # 2.3b, three servers: PostgreSQL under Patroni
   etcd:  # 2.3b, three servers
