@@ -127,7 +127,7 @@ function Registry({ v, load }: P) {
       <Err t={err || (v.on && v.works.at && !v.works.ok ? v.works.why || '' : '')} />
       {v.on ? null : (
         <p className="m-0" style={LOOK}>
-          Give its images a disk of their own first, 200 GB advised: <code className="mono">REGISTRY_DIR</code> in <code className="mono">.env</code> (guide, step 65). To turn it on, the server
+          Give its images a disk of their own first, 200 GB advised: <code className="mono">REGISTRY_DIR</code> in <code className="mono">.env</code> (guide, step 66). To turn it on, the server
           downloads the program zot from GitHub (236 MB, its SHA-256 is checked), or takes it from <code className="mono">addons/registry/zot</code>.
         </p>
       )}

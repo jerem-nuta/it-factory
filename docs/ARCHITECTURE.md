@@ -717,3 +717,20 @@ IT operations (Jerem, 18 December 09:53 to 11:00; fifteen screens shown before a
 - **"Available" means what its own management cluster runs.** NKP upgrades that one first. No site is asked for the newest version: nothing leaves the lab.
 - **The menus are data** (`core/nav.ts`), written once and tested: each page once, by alphabet in its group. A group is a `details` of the browser with one name, so opening one closes the other without code. A group with one page left for this person is that page: a user with few rights has no useless folder.
 - **On a phone the page comes first.** Until 2.6k the whole menu, a thousand pixels, came before it. Below 812 px, where the page goes under the menu, the menu is behind a button and closes at each change of page.
+
+## 41. Decisions of 2.7b
+
+- **zot, not Distribution.** An account that only reads could write with Distribution, which has no rights by folder. zot has them, serves over HTTPS, copies from Docker Hub on demand, and takes new accounts, new rights and a new certificate without a restart: tried on the real program. It is a service of its own, with no Docker socket, no capability, a read only root and the user 10001.
+- **IT Factory writes the files of the registry** (`registry.py`), and the registry only reads them. The passwords are in the sealed settings; the files hold their hashes. `on` in that folder says that the add-on is on.
+- **One account for one load.** `nkp push bundle` takes its password on its command line. The account `load-…` is made for that load and removed at its end.
+- **Docker Hub is asked for listed folders only.** A name of a team that is missing here is never asked outside: somebody could have published it there (dependency confusion).
+- **"Complete" means read again.** After a load each image is asked to the registry, from the list inside the bundle.
+- **The library and the registry on one disk are counted together** before a load: 2 times the bundle to open it, 1.1 times for its images.
+- **The options of `nkp` are read from its `--help`** (`nkpcli.options`). Its public pages are not always those of the version in hand: a missing option is named, and nothing runs.
+- **Only the management cluster is written** (`nkpmake.py`), with a second ServiceAccount that cannot read a Secret and cannot delete. Each object is sent with `dryRun=All` first. A change of an object is a JSON Patch that begins with `test`: if somebody changed it since the page was read, it is refused.
+- **A change is kept** (`kube_change`, K8S-0001): who asked, why, who approved, its steps, what NKP said. It is checked again at the last button and again when it is approved.
+- **The first cluster uses the Docker of the server, so root has the last word.** The updater runs `scripts/nkp_first.py`, from a fixed list, with the options as data. The files come from a library that the application writes, so they run only when their SHA-256 is in `/etc/it-factory/nkp-allowed`, which only root writes; they are copied first, and the copy is compared.
+- **Docker 29 keeps its images in the folder of containerd,** which may be on another disk than its own folder: the smaller one counts.
+- **`task.done` and `task.total` are BigInteger.** They count bytes too.
+- **A listed major version is enough** (Jerem, 23 December 2026, 20:12). NDB names exact versions; IT Factory says fine for each minor version of a major one it lists, and proposes the newest. The systems stay on the one that NDB names, since the build sets are made on it.
+- **The versions of HAProxy** come from the file of its official image on GitHub: the lists of www.haproxy.org leave HTTPS, and git.haproxy.org asks for a browser.

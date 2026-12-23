@@ -1,9 +1,11 @@
 # IT Factory: deployment, testing and migrations
 
-Version 2.7a, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on GitHub (`jerem-nuta/it-factory`, private) or your local GitLab. IT Factory 2.7a is installed new, on an empty server, as below, or as a signed update of any version since 2.2 ([Each new version](#each-new-version)); no new Python package since 2.4a; migrations 0028 to 0033 only add. New in 2.7a: **the accounts where the work is** ([step 63](#step-63-access-the-accounts-of-a-server-an-application-an-environment-27a)): user name and password on a server, an application, a VM and a whole environment, for the people who may use them, and **RBAC settings** in place of who can see and who can use. **The clusters of NKP** ([step 64](#step-64-the-clusters-of-nkp-27a)): versions, node pools, nodes, upgrades, the state of the nodes every minute; **after the update, apply the new YAML once** on each Kubernetes cluster that Security reads (step 64, 2). **The menu in groups** ([step 65](#step-65-the-menu-in-groups-27a)): 7 lines in place of 26. What came with each version is in README.md, and below for the steps after an update from an older version.
+Version 2.7b, for Rocky Linux 10, Docker and PostgreSQL 18, with the code on GitHub (`jerem-nuta/it-factory`, private) or your local GitLab. IT Factory 2.7b is installed new, on an empty server, as below, or as a signed update of any version since 2.2 ([Each new version](#each-new-version)); no new Python package since 2.4a; migrations 0028 to 0034 only add, and 0034 makes two counters bigger. New in 2.7b: **a container registry inside IT Factory** ([step 66](#step-66-the-container-registry-27b)), off until you turn it on, with the images of NKP, those of your teams and copies from Docker Hub; **IT Factory writes in NKP** ([step 67](#step-67-change-nkp-new-cluster-pools-nodes-upgrade-27b)): new cluster, pools, nodes, upgrade, each step shown before, with an approval if you want one; **the first cluster of NKP, made from this server** ([step 68](#step-68-the-first-cluster-of-nkp-made-from-this-server-27b)). The Software library fetches files of more than 2.1 GB, the disk images of Oracle Linux and the programs of MongoDB. **Once, after the update:** `sudo bash scripts/install-updater.sh`. What came with each version is in README.md, and below for the steps after an update from an older version.
 
 <details>
-<summary>What each version from 2.2 to 2.6k brought, and what to do after it</summary>
+<summary>What each version from 2.2 to 2.7a brought, and what to do after it</summary>
+
+New in 2.7a: **the accounts where the work is** ([step 63](#step-63-access-the-accounts-of-a-server-an-application-an-environment-27a)): user name and password on a server, an application, a VM and a whole environment, for the people who may use them, and **RBAC settings** in place of who can see and who can use. **The clusters of NKP** ([step 64](#step-64-the-clusters-of-nkp-27a)): versions, node pools, nodes, upgrades, the state of the nodes every minute; **after the update, apply the new YAML once** on each Kubernetes cluster that Security reads (step 64, 2). **The menu in groups** ([step 65](#step-65-the-menu-in-groups-27a)): 7 lines in place of 26.
 
 New in 2.6k: **the DNS records of Active Directory** ([step 61](#step-61-the-dns-records-of-active-directory-26k)): host names and addresses listed, compared with Network, changed and removed with their steps shown first, their reverse record, and Undo; and **Network filled from Active Directory**. **The journal of a project** ([step 62](#step-62-the-journal-of-a-project-26k)): what was done, the tickets open and with whom, what works, what comes tomorrow, and **My day** to copy as text. **Golden images of MySQL, MariaDB and MongoDB** ([step 58](#step-58-build-a-golden-image-for-ndb-26g)). **The projects of Prism Central 7.6** ([step 50](#step-50-it-operations-25a)): a security policy and its categories are made in the project of its VMs. 
 
@@ -138,6 +140,8 @@ New in 2.2: the [Rocky Linux settings](#step-1-prepare-the-server) for a server 
 | IT operations (2.5a): every operation written, read again and undone on two stand-in Prism Centrals that check each body against the fields of Nutanix's own v4.0 packages, and in a real browser | IT operations on your real Prism Centrals: start with `prism-check` ([step 50](#step-50-it-operations-25a)), then the test guide |
 | The DNS records of Active Directory (2.6k): read, added, changed, removed and undone, with the plain account and with an account that has rights on the zones only, on a real Samba domain controller with its own DNS, which was asked after each change | A Windows domain controller. The records are written as Microsoft describes them (MS-DNSP), but begin with a name made for the test: [step 61](#step-61-the-dns-records-of-active-directory-26k) |
 | The clusters of NKP (2.7a): the list, the pools, a node that stops, a node on the way, an upgrade that runs and one that stopped, a cluster that does not answer, on stand-in API servers. The fields of the pools and of the machines are those of the public code of Nutanix (cluster-api-runtime-extensions-nutanix) and of Cluster API; the pages in a real browser | A real NKP: `NKPCluster` and `UpgradePlan` are read as the public pages on 2.18 and 2.19 show them. If a page does not say what `kubectl get nodes` says, tell me |
+| The container registry (2.7b): for real on a server in Docker, turned on from the page through the updater, two small bundles sent with mindthegap 1.26.4 (the program inside `nkp push bundle`), pulled by a Docker as a node does, a push with the account that only reads refused, a password changed, the application made again while it runs, off and on | A real bundle of NKP, of many GB, and the real `nkp`: its options are read from its own `--help`, and a missing one stops before anything runs. Docker Hub with a real account |
+| The changes of NKP (2.7b): new cluster, pool, nodes, upgrade, approvals and refusals, the first cluster from this server, on stand-in API servers and a stand-in program `nkp` with the options of the public pages | A real NKP: begin with a test cluster, one node more in a pool. The first cluster has never run with the real `nkp` |
 | The projects of Prism Central 7.6 (2.6k): the categories and the policy made in the project of the VMs, on a stand-in that refuses as your Prism Central did, each body checked against Nutanix's own packages (prism 4.4, vmm 4.3, microseg 4.3) | Your Prism Central: begin with a policy for one test VM, in Monitor |
 | Golden images (2.6k): MySQL 8.0.45, MariaDB 11.8.4 and MongoDB 8.0.23 built on a VM with Ubuntu 24.04, with their tests, a restart, the server to use now, and the registration mode; MariaDB also through the pages, over SSH; with MySQL, a second server took over when the first one was killed, and no row was lost | Rocky Linux, the exact versions that are marked in [step 58](#step-58-build-a-golden-image-for-ndb-26g), and NDB itself |
 | DevOps tools (2.6j): each kind of tool on a stand-in that answers as its documentation says; the icons with big, wide, tiny, turned and damaged pictures in a real browser; the versions of the library read for real on GitHub and PyPI | A real AWX, GitLab, Harbor or any other tool: begin with **Add a tool** and its address only. The version lists of PostgreSQL, HAProxy, Rocky Linux, Ubuntu, Oracle Linux and kubectl on their real sites, and a file taken from the archives of Rocky Linux and MySQL |
@@ -333,14 +337,14 @@ git log --oneline -1 v2.3b
 
 It holds the versions you pushed. A newer one comes as a bundle: pull it as in [Install a new version](#install-a-new-version).
 
-**If it is a new, empty project, or your repository is several versions behind** (from 2.4e): start from the full package of the version, `it-factory-2.7a-full.bundle`. It holds the whole history and needs nothing from your folder. Close any editor open on `C:\Users\jerem\Documents\NUTANIX\it-factory\it-factory` first. These lines make a new copy beside your folder, keep your folder as `it-factory-before-2.7a`, and send everything to GitHub:
+**If it is a new, empty project, or your repository is several versions behind** (from 2.4e): start from the full package of the version, `it-factory-2.7b-full.bundle`. It holds the whole history and needs nothing from your folder. Close any editor open on `C:\Users\jerem\Documents\NUTANIX\it-factory\it-factory` first. These lines make a new copy beside your folder, keep your folder as `it-factory-before-2.7b`, and send everything to GitHub:
 
 ```bash
 cd /c/Users/jerem
-git clone -c core.autocrlf=false -c core.filemode=false -b main /c/Users/jerem/Downloads/it-factory-2.7a-full.bundle /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory-2.7a
+git clone -c core.autocrlf=false -c core.filemode=false -b main /c/Users/jerem/Downloads/it-factory-2.7b-full.bundle /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory-2.7b
 cd /c/Users/jerem/Documents/NUTANIX/it-factory
-{ [ ! -e it-factory ] || mv -T it-factory it-factory-before-2.7a; } && mv -T it-factory-2.7a it-factory && cd it-factory
-git bundle verify /c/Users/jerem/Downloads/it-factory-2.7a-full.bundle
+{ [ ! -e it-factory ] || mv -T it-factory it-factory-before-2.7b; } && mv -T it-factory-2.7b it-factory && cd it-factory
+git bundle verify /c/Users/jerem/Downloads/it-factory-2.7b-full.bundle
 git remote set-url origin git@github.com:jerem-nuta/it-factory.git
 git config core.sshCommand "ssh -i /c/Users/jerem/.ssh/id_ed25519"
 git config user.name "admin"
@@ -349,7 +353,7 @@ git describe --tags
 git push origin main 'refs/tags/v*'
 ```
 
-**Check:** `git bundle verify` ends with `is okay`, `git describe --tags` says `v2.7a`, and the push ends without `rejected`. Your old folder stays as it was, in `it-factory-before-2.7a`: copy from it what you changed by hand, if anything. The first line is `cd /c/Users/jerem` on purpose: Git refuses to work in a folder that holds a broken `.git` (`cannot chdir to '../sources'`). If the fourth line says `Permission denied` or `Directory not empty`, a window still uses the folder, or `it-factory-before-2.7a` already exists: close that window or rename that folder, then run the lines again from the third. They go on from where they stopped.
+**Check:** `git bundle verify` ends with `is okay`, `git describe --tags` says `v2.7b`, and the push ends without `rejected`. Your old folder stays as it was, in `it-factory-before-2.7b`: copy from it what you changed by hand, if anything. The first line is `cd /c/Users/jerem` on purpose: Git refuses to work in a folder that holds a broken `.git` (`cannot chdir to '../sources'`). If the fourth line says `Permission denied` or `Directory not empty`, a window still uses the folder, or `it-factory-before-2.7b` already exists: close that window or rename that folder, then run the lines again from the third. They go on from where they stopped.
 
 **Until 2.4d,** a new project started from the `it-factory` folder of the handover, which holds the whole history too. Unzip the handover first (Windows has `tar`, MSYS2 has no `unzip` by default):
 
@@ -433,7 +437,7 @@ sudo git config core.sshCommand 'ssh -i /root/.ssh/it-factory'
 sudo git describe --tags
 ```
 
-It says `v2.7a`. An older version, such as `v2.4e`: your last push went somewhere else, or did not go (Jerem, 18 December: GitLab had 2.5a, GitHub still 2.4e). On your PC, `git remote -v` must show the address the server clones from, and `git push origin main v2.6j` must end without an error. Then on the server: `sudo git pull --ff-only --tags`.
+It says `v2.7b`. An older version, such as `v2.4e`: your last push went somewhere else, or did not go (Jerem, 18 December: GitLab had 2.5a, GitHub still 2.4e). On your PC, `git remote -v` must show the address the server clones from, and `git push origin main v2.6j` must end without an error. Then on the server: `sudo git pull --ff-only --tags`.
 
 ## Step 4. Create the key and the settings
 
@@ -2255,6 +2259,134 @@ From 2.7a the menu on the left has 7 lines in place of 26 (Jerem, 23 December 20
 
 **Check:** sign in on a phone: the page is there without scrolling; **Menu**, **Applications**, **Databases** opens the page and closes the menu.
 
+## Step 66. The container registry (2.7b)
+
+The images of Kubernetes, inside IT Factory (Jerem, 23 December 2026, 12:24): those of NKP for your clusters, those of your teams, and copies from Docker Hub. It is off until you turn it on. It is a service of its own (zot 2.1.24): an update of IT Factory does not stop it, and your clusters go on taking their images.
+
+**1. The room.** One NKP version needs about 60 GB free while it loads, less after. 200 GB is comfortable.
+
+```bash
+df -h /data; docker info -f '{{.DockerRootDir}}'
+```
+
+- **Docker keeps its files in `/data/docker`, and `/data` has 100 GB free or more:** nothing to do.
+- **Else,** give the registry a folder on a big disk. For a disk mounted on `/srv/it-factory-registry`:
+
+```bash
+sudo chown 10001:10001 /srv/it-factory-registry
+cd /opt/it-factory && echo 'REGISTRY_DIR=/srv/it-factory-registry' | sudo tee -a .env
+```
+
+**2. Turn it on.** As a maintenance admin: **Administration, Applications, Software library**, **Container images**, **Turn it on**. It takes about one minute: the server downloads the program from GitHub (236 MB) and checks its SHA-256. The same from the server:
+
+```bash
+cd /opt/it-factory && sudo bash scripts/setup-registry.sh
+```
+
+If the server does not reach GitHub: download `zot-linux-amd64` of version 2.1.24 on your PC (https://github.com/project-zot/zot/releases), put it in `/opt/it-factory/addons/registry/zot`, then the same button.
+
+**Check:** **Test it** writes a small image, reads it and removes it: it says **Works**.
+
+**3. Its address** is the name of IT Factory with port 5443, over HTTPS, with the certificate of IT Factory. Your clusters must reach this port. If a CA of yours signed this certificate, publish that CA in **Certificates** first: the nodes need it.
+
+**4. Load an NKP version.** **Applications, Software library**, upload the bundle without internet of NKP (`nkp-air-gapped-bundle_v2.19.0_linux_amd64.tar.gz`), then **Container images**, **Load an NKP version**. IT Factory checks the room first, sends the images with `nkp push bundle`, then reads each one again. A version is **Complete** only when none is missing. You can close the page. If it stops, load it again: what is there is not sent twice.
+
+**5. Docker Hub (optional).** The same page of Administration: a user name and an **access token that only reads**, made in Docker Hub, never your password. It serves for what you tick:
+
+- **The registry:** an image that is missing is copied from Docker Hub once, then kept. Only for the folders you list (`library`, `mesosphere`, `nutanix`), never for the folder of a team.
+- **New clusters that take their images from the internet.**
+- **This server,** for the images of IT Factory itself (it ends the error 429).
+
+Leave it empty on a dark site.
+
+**6. RBAC settings of the images.** A group may see them, upload in its own folder (`shop/`), delete there, or load NKP. A team gets its own account for `docker push`.
+
+| Account | May | For |
+|---|---|---|
+| `registry-pull` | Read | The nodes of the clusters |
+| `registry-push` | Read and write | IT Factory only. Nobody can copy it |
+| `team-shop` | Read, and write in `shop/` | One team |
+
+**What to know.** With several servers of IT Factory, the registry is on one of them. Its images are not in the export of IT Factory: after a loss, load them again from the bundles. An image that a cluster uses cannot be deleted.
+
+| If it says | Then |
+|---|---|
+| This server cannot reach the address of zot | Put the program in `addons/registry/zot`, as in 2 |
+| The registry does not answer | `cd /opt/it-factory && sudo docker compose logs --tail 50 registry` |
+| The disk of the library does not let a program run (noexec) | Mount the disk of `LIBRARY_DIR` without `noexec` |
+| This version of nkp has no option … | Nothing was run. Send me the line, and `nkp push bundle --help` |
+
+## Step 67. Change NKP: new cluster, pools, nodes, upgrade (2.7b)
+
+From 2.7b IT Factory writes in NKP, from version **2.19**. An older one is only read. **Nothing is written before you see the steps and press the last button.** Before that, NKP itself is asked whether it accepts the change (a dry run).
+
+**1. The account that writes.** **Administration, Applications, Kubernetes**, card **Read and write account of IT Factory**: **See the file**, copy it, and apply it on the **management cluster** only:
+
+```bash
+cat > itfactory-nkp-write.yaml
+```
+
+Paste, press Enter, then Ctrl+D. Then:
+
+```bash
+kubectl apply -f itfactory-nkp-write.yaml
+kubectl auth can-i create nkpclusters.clusters.nkp.nutanix.com -A --as=system:serviceaccount:itfactory-write:itfactory-writer
+kubectl auth can-i get secrets -A --as=system:serviceaccount:itfactory-write:itfactory-writer
+kubectl auth can-i delete nkpclusters.clusters.nkp.nutanix.com -A --as=system:serviceaccount:itfactory-write:itfactory-writer
+```
+
+The answers are `yes`, `no`, `no`. **Copy the command** gives the one that shows its token: paste the token on the page, **Test and save**. It is kept sealed in the vault. **Take it away** stops all writing.
+
+**2. RBAC settings.** On the same page, for each directory group, for all the clusters or for one: **Sees them**, **Changes the nodes**, **Upgrades**, **New cluster**, **Approves**. An admin may do everything.
+
+**3. Approval by another person.** Tick the environments where a change waits for somebody else, **Production** first. Nobody approves their own change.
+
+**4. Change something.** **Applications, Kubernetes**, a cluster:
+
+- **Change** on a pool: its number of nodes, or the autoscaler between two numbers.
+- **New pool.**
+- **Upgrade to …**, now or at a time you choose. The management cluster goes first, and that one is upgraded with `nkp`, not from here.
+- **New cluster** in the list: start from a cluster that works, its sizes and its networks are copied.
+
+Each page checks the room with one host lost, the free addresses, the project, the versions and the image of the nodes. For a new cluster and an upgrade, the images must be in the registry first (step 66).
+
+**Begin with a test cluster:** one node more in a pool, then one less.
+
+**What IT Factory does not do:** delete a cluster (its account has no right to), or upgrade the management cluster. It is on purpose.
+
+| If it says | Then |
+|---|---|
+| The management cluster says no | Its own words are under the line: nothing was written |
+| This version of nkp has no option … | Nothing was run. Send me the line, with `nkp create cluster nutanix --help` |
+| Waits for an approval | **Requests, Approvals**, for another person |
+| An upgrade that waits for a pod | A pod may not be stopped (PodDisruptionBudget): the page names it |
+
+## Step 68. The first cluster of NKP, made from this server (2.7b)
+
+With no management cluster yet, or for another one beside it: **Applications, Kubernetes**, at the bottom of the list, **make it from this server**. Admins only. IT Factory starts a small temporary cluster in the Docker of this server, that one makes the real cluster in Prism Central, gives it the management, then goes away. About one hour.
+
+**1. What this server needs:** 8 GB of memory free, 20 GB free where Docker keeps its images (**both** `docker info -f '{{.DockerRootDir}}'` and `/var/lib/containerd`), and a way to Prism Central and to the network of the nodes.
+
+```bash
+free -g; df -h "$(docker info -f '{{.DockerRootDir}}')" /var/lib/containerd
+```
+
+**2. Load that NKP version** (step 66): its bundle gives the images, the program `nkp` and the image of the temporary cluster.
+
+**3. Allow this version once.** For this work, `nkp` uses the Docker of the server, so it is as strong as root. So only root says which program may run. The page gives the whole line, with the three SHA-256, ready to paste. It looks like this:
+
+```text
+sudo bash /opt/it-factory/scripts/nkp-allow.sh 2.19.0 SHA256_OF_NKP SHA256_OF_KUBECTL SHA256_OF_THE_IMAGE
+```
+
+Compare the first one with the program you downloaded from the Nutanix portal. `sudo bash scripts/nkp-allow.sh list` says what is allowed, `remove 2.19.0` takes it back.
+
+**4. Fill the five pages, look at the checks, Start.** The updater runs it, never the web pages. No update of IT Factory can start during it.
+
+**5. At its end:** the cluster is in Components, its addresses in Network, its kubeconfig and the account of its dashboard in the vault, and a runbook in its page. Then do step 67 for it, to make the next ones.
+
+**If it fails:** the page keeps the last lines, with no password. **Clean up this server** removes the temporary cluster. VMs already made in Prism Central stay: look at them, then delete them there.
+
 # Part 2. Testing
 
 ## Test 1. Automated tests
@@ -2610,20 +2742,20 @@ A backup that was never restored is only a hope.
 
 There are two ways. **From the browser**, once the updater is set up ([below](#install-updates-from-the-browser)): you sign the update on your PC and choose it in **Maintenance, Updates**. **With `git pull`**, as here: it always works, also when the updater is not installed. Version 1.0f, which brings the updater, is installed this way.
 
-From 2.4e, **each version comes as two files** (Jerem, 18 December): **`it-factory-2.7a.update`**, its new commits, pulled into your repository ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)), and **`it-factory-2.7a-full.bundle`**, the full package, for a new install or a repository several versions behind ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)). From 2.3c to 2.4d the update was called `it-factory-X.bundle`: the same kind of file. Your `.git/config`, your remote and your signed tags stay as they are.
+From 2.4e, **each version comes as two files** (Jerem, 18 December): **`it-factory-2.7b.update`**, its new commits, pulled into your repository ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)), and **`it-factory-2.7b-full.bundle`**, the full package, for a new install or a repository several versions behind ([step 2.2](#step-2-put-the-code-on-gitlab-or-github)). From 2.3c to 2.4d the update was called `it-factory-X.bundle`: the same kind of file. Your `.git/config`, your remote and your signed tags stay as they are.
 
 **1. On your PC.** Leave the file in your Downloads folder. These lines check it, put it in, and send it to GitHub. From 2.5a, the file holds every commit since 2.2, so it works on a repository several versions behind. For version 2.5e:
 
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
 git checkout main
-git bundle verify /c/Users/jerem/Downloads/it-factory-2.7a.update
-git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.7a.update main
-git fetch /c/Users/jerem/Downloads/it-factory-2.7a.update refs/tags/v2.7a:refs/tags/v2.7a
-git push origin main v2.7a
+git bundle verify /c/Users/jerem/Downloads/it-factory-2.7b.update
+git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.7b.update main
+git fetch /c/Users/jerem/Downloads/it-factory-2.7b.update refs/tags/v2.7b:refs/tags/v2.7b
+git push origin main v2.7b
 ```
 
-**Check:** `git bundle verify` ends with `is okay`, and `git log --oneline -1` shows the commit of `v2.7a`. To install it from the browser instead of with `git pull`, sign it first ([Each new version](#each-new-version)).
+**Check:** `git bundle verify` ends with `is okay`, and `git log --oneline -1` shows the commit of `v2.7b`. To install it from the browser instead of with `git pull`, sign it first ([Each new version](#each-new-version)).
 
 | If it says | Then |
 |---|---|
@@ -2645,7 +2777,7 @@ sudo bash scripts/check.sh
 
 Then bring the updater of the page to the same version: `sudo bash scripts/install-updater.sh`. From 2.6j on it does this by itself at its next use, and until you do it `check.sh` says **the updater is not the one of this version**. An old updater undoes good updates (22 December 2026, a server updated by hand up to 2.6f, with an updater from before 2.5e).
 
-`git describe` says `v2.7a`. An older version: your push did not reach the place the server pulls from ([step 3](#step-3-copy-the-code-to-the-server), **Check**). From 2.5c, `check.sh` begins with the version of the folder, and says when the app still runs another one.
+`git describe` says `v2.7b`. An older version: your push did not reach the place the server pulls from ([step 3](#step-3-copy-the-code-to-the-server), **Check**). From 2.5c, `check.sh` begins with the version of the folder, and says when the app still runs another one.
 
 The tables of the database are upgraded automatically when IT Factory starts. What people entered is kept.
 
@@ -2696,11 +2828,11 @@ sudo docker compose up -d
 
 ### Each new version
 
-**1. On your PC, one command signs it** when your repository holds 2.5a or later: give the script the file itself. It takes the version out of it, signs it, and writes `it-factory-2.7a-signed.bundle` beside it. Your own files are not touched, changed by hand or not. Then it prints two lines to paste: one for GitHub, one that brings your folder to the new version.
+**1. On your PC, one command signs it** when your repository holds 2.5a or later: give the script the file itself. It takes the version out of it, signs it, and writes `it-factory-2.7b-signed.bundle` beside it. Your own files are not touched, changed by hand or not. Then it prints two lines to paste: one for GitHub, one that brings your folder to the new version.
 
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
-bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.7a.update
+bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.7b.update
 ```
 
 **Or step by step,** as before 2.5a: pull the `.update` file, sign it, and keep GitHub in step.
@@ -2708,23 +2840,23 @@ bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.7a.update
 ```bash
 cd /c/Users/jerem/Documents/NUTANIX/it-factory/it-factory
 git checkout main
-git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.7a.update main
-git fetch /c/Users/jerem/Downloads/it-factory-2.7a.update refs/tags/v2.7a:refs/tags/v2.7a
-ITFACTORY_OUT=/c/Users/jerem/Downloads bash scripts/sign-update.sh 2.7a
-git push origin main v2.7a release-2.7a
+git pull --ff-only /c/Users/jerem/Downloads/it-factory-2.7b.update main
+git fetch /c/Users/jerem/Downloads/it-factory-2.7b.update refs/tags/v2.7b:refs/tags/v2.7b
+ITFACTORY_OUT=/c/Users/jerem/Downloads bash scripts/sign-update.sh 2.7b
+git push origin main v2.7b release-2.7b
 ```
 
-Both ask for the passphrase of your signing key, and write `it-factory-2.7a-signed.bundle` in `C:\Users\jerem\Downloads`. That is the file to upload: the `.update` file I send you is not signed, and the server refuses it. Sign in the same shell where you made the key (`~/.ssh/it-factory-release` is not the same folder in Git Bash and in MSYS2).
+Both ask for the passphrase of your signing key, and write `it-factory-2.7b-signed.bundle` in `C:\Users\jerem\Downloads`. That is the file to upload: the `.update` file I send you is not signed, and the server refuses it. Sign in the same shell where you made the key (`~/.ssh/it-factory-release` is not the same folder in Git Bash and in MSYS2).
 
 **When the server is several versions behind:** from 2.5a, the same signed file works on a server on 2.2 or on any version after it, in one step. For a smaller file, give the version the server has now:
 
 ```bash
-bash scripts/sign-update.sh 2.7a --from 2.6k
+bash scripts/sign-update.sh 2.7b --from 2.6k
 ```
 
 A server on 2.2 to 2.4c needs the Python packages of the versions in between on your mirror first (the top of this guide lists them). The version in use is in **Maintenance, Updates**, under **This server**. The migrations in between run when IT Factory starts, in order.
 
-**2. In IT Factory:** **Maintenance, Updates**, **Update file**, choose `it-factory-2.7a-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
+**2. In IT Factory:** **Maintenance, Updates**, **Update file**, choose `it-factory-2.7b-signed.bundle`. The updater checks it, in this order, and stops at the first problem:
 
 | Check | Refused when |
 |---|---|
@@ -2738,7 +2870,7 @@ A server on 2.2 to 2.4c needs the Python packages of the versions in between on 
 
 **A small file is safer than a big one.** For servers that are all on the version just before, `--from` makes a file of about 1 MB instead of more than 60 (`sign-update.sh` prints the line).
 
-When all four pass, the page shows what is new. Press **Install 2.7a**. The updater makes a backup, moves the code to the signed version, builds it, restarts IT Factory and runs `check.sh`. The page follows each step, and goes on by itself while IT Factory restarts. Then press **Open the new version**.
+When all four pass, the page shows what is new. Press **Install 2.7b**. The updater makes a backup, moves the code to the signed version, builds it, restarts IT Factory and runs `check.sh`. The page follows each step, and goes on by itself while IT Factory restarts. Then press **Open the new version**.
 
 **If the new version fails its checks,** the updater goes back by itself: the code of before, and the backup made just before. The page says which check, and nothing is lost. From 2.5e, only what worked just before the update counts: a line that was a `PROBLEM` in `sudo bash scripts/check.sh` before (a DNS name to set, a certificate near its end) does not undo an update. On 2.5d and older every line counts: if `check.sh` shows a `PROBLEM`, settle it before you update from the page.
 
@@ -3464,7 +3596,7 @@ sudo docker compose logs --tail 50 app
 | Clean up: `Prism Central answered 500 when asked to delete msp-…` or `objects…`: `referenced by a resource group` (before 2.6d) | These containers are your Objects store's: nothing was deleted. 2.6d does not offer them any more, nor a container whose size is not read |
 | VMs with the category DNS in Environments (2.6d) | Given by a scan before 2.6d: the first start of 2.6d takes it off, once your DNS servers answer. Is your domain in **Administration, DNS**? |
 | IT operations: `Prism Central refused to delete …: the account that writes may not do it` | The role of that account in this Prism Central. Give it **Prism Admin** there (**Admin Center, IAM, Authorization Policies**), **Test it**, then **Write it again** on the change |
-| `sign-update.sh`: `Your folder has no version 2.5f` | Give it the file: `bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.7a.update` |
+| `sign-update.sh`: `Your folder has no version 2.5f` | Give it the file: `bash scripts/sign-update.sh /c/Users/jerem/Downloads/it-factory-2.7b.update` |
 | `sign-update.sh`: `error: Load key … incorrect passphrase` | The passphrase of your signing key. If it is lost, make a new key ([Your signing key](#your-signing-key)) |
 | `the database cannot connect out` is a PROBLEM in check.sh | Docker is too old to remove the server's address from the internal network. Update Docker, then `sudo docker compose down` and `sudo docker compose up -d` |
 | `standby.sh send`: `Not sent: Permission denied (publickey)` | On server B, `standby.sh receiver` was not run with the line of this server A, or it was run again since. Run it again on B and paste the line of `sudo cat /root/.ssh/it-factory-standby.pub` |
