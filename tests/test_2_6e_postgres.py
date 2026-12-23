@@ -231,7 +231,7 @@ def test_a_deleted_database_keeps_its_backups_7_days_in_staging_with_alarms(ndb,
     from itfactory.routes import monitor
     fake, nid = ndb
     r = made(carol, nid)
-    today = dt.date.today()
+    today = dt.datetime.now(dt.UTC).date()  # as IT Factory counts, also between midnight here and midnight in UTC
     plan = carol.get(f"/api/databases/{r['id']}/delete").json()
     assert (plan["kept"], plan["until"], plan["login"]) == (7, (today + dt.timedelta(days=7)).isoformat(), True)
     assert [s["what"] for s in plan["steps"]] == ["Read in NDB", "NDB deletes the database", "Its progress", "Its VMs"]

@@ -10,7 +10,7 @@ from itfactory import db, live, livepages
 from itfactory.core import put_setting
 from itfactory.tables import LiveSeries, now
 from pyVmomi import vim
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from test_2_7c_live import MIN, hy, lab, pcs, said, vc  # noqa: F401  the fixtures
 
 u = fakepc.u
@@ -165,6 +165,7 @@ def test_when_a_datastore_is_full(live_lab, admin, vc):  # noqa: F811
         for h in range(24 * 6):
             at = t - dt.timedelta(hours=24 * 6 - h)
             days.setdefault(at.replace(hour=0), []).extend([at.hour, round(810 + h / 4), 1, round(810 + h / 4), 1])
+        s.execute(delete(LiveSeries).where(LiveSeries.obj == obj, LiveSeries.res == "h"))  # those of the lab, when its looks went past an hour
         s.add_all(LiveSeries(obj=obj, res="h", start=d, v=v) for d, v in days.items())
         s.commit()
     x = admin.get("/api/live/cluster", params={"id": live_lab["vsphere-dmz"]}).json()
