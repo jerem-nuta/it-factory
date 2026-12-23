@@ -39,6 +39,7 @@ GROUPS = DISTROS | FAMILIES
 BUSL = "Business Source License: read what it allows. OpenTofu runs the same files, under an open source licence."
 ORACLE, MICROSOFT, REDHAT = "Lab use, under your Oracle agreement.", "Lab use, under your Microsoft agreement.", "Lab use, under your Red Hat subscription."
 
+ORACLES = ("oracle", "oraclegrid")
 # label, group, what it is, kinds (the first is proposed), note said before a download, open: every person with the menu sees it from the start
 PRODUCTS: dict[str, dict] = {
     "oracle": {
@@ -46,6 +47,14 @@ PRODUCTS: dict[str, dict] = {
         "group": "db",
         "about": "Installers, release updates, OPatch, OJVM",
         "kinds": ["Release update", "Installer", "OPatch", "OJVM", "One-off patch"],
+        "note": ORACLE,
+    },
+    # 2.7b (Jerem, 23 December 2026, 21:21): "in oracle you have oracle database and oracle grid infrastructure also"
+    "oraclegrid": {
+        "label": "Oracle Grid Infrastructure",
+        "group": "db",
+        "about": "For ASM and RAC: installers, release updates, OPatch",
+        "kinds": ["Installer", "Release update", "OPatch", "One-off patch"],
         "note": ORACLE,
     },
     "sqlserver": {"label": "SQL Server", "group": "db", "about": "ISOs and cumulative updates", "kinds": ["ISO", "Cumulative update"], "note": MICROSOFT},
@@ -144,14 +153,19 @@ def drop_app(c: Ctx, k: str) -> None:
     c.audit("Library application removed", r["apps"][k]["label"])
 
 
+def _as(r: dict, product: str) -> str:
+    """Grid Infrastructure follows the rights and the note of Oracle Database, where it was until 2.7b, until an admin gives it its own."""
+    return "oracle" if product == "oraclegrid" and product not in r["products"] else product
+
+
 def note(r: dict, product: str) -> str:
     """What is said before a download of this product."""
-    return str((r["products"].get(product) or {}).get("note", PRODUCTS[product]["note"]))
+    return str((r["products"].get(_as(r, product)) or {}).get("note", PRODUCTS[product]["note"]))
 
 
 def seen_by(r: dict, product: str) -> list[str]:
     """The AD groups that see it ("*": every person with the menu). Who manages the library sees everything."""
-    return list((r["products"].get(product) or {}).get("groups", ["*"] if PRODUCTS[product].get("open") else []))
+    return list((r["products"].get(_as(r, product)) or {}).get("groups", ["*"] if PRODUCTS[product].get("open") else []))
 
 
 def sees(c: Ctx, product: str, r: dict | None = None) -> bool:
@@ -223,8 +237,8 @@ def there(x: LibraryFile) -> str:
 RULES: list[tuple[str, str, str]] = [  # pattern on the name, product, kind
     (r"^p(?P<patch>\d{7,9})_(?P<ver>\d+)_(?P<plat>[A-Za-z0-9-]+)\.zip$", "oracle", "Release update"),
     (r"^LINUX\.X64_(?P<ver>\d{2})\d*_db_home\.zip$", "oracle", "Installer"),
-    (r"^LINUX\.X64_(?P<ver>\d{2})\d*_grid_home\.zip$", "oracle", "Installer"),
-    (r"^V982(?:063|068)-01\.zip$", "oracle", "Installer"),  # 2.7b: database and Grid Infrastructure 19.3, as Oracle Software Delivery Cloud names them
+    (r"^LINUX\.X64_(?P<ver>\d{2})\d*_grid_home\.zip$", "oraclegrid", "Installer"),
+    (r"^V982068-01\.zip$", "oraclegrid", "Installer"),  # 2.7b: 19.3, as Oracle Software Delivery Cloud names it; the database is V982063
     (r"^V\d{6,8}-\d\d(?:_\dof\d)?\.zip$", "oracle", "Installer"),
     (r"^SQLServer(?P<ver>20\d\d)-KB(?P<patch>\d+)-x64\.exe$", "sqlserver", "Cumulative update"),
     (r"^(?:enu_)?sql_?server_(?P<ver>20\d\d).*\.iso$", "sqlserver", "ISO"),
@@ -269,7 +283,7 @@ def guess(name: str) -> dict:
         if m:
             g = m.groupdict()
             v = g.get("ver") or ("19c" if name.startswith("V982") else "")
-            if product == "oracle":
+            if product in ORACLES:
                 v = f"{int(v[:2])}c" if v[:2].isdigit() else v
             if product == "oraclelinux":
                 v = v.replace("-", "").replace("U", ".")
@@ -390,7 +404,7 @@ def finish(c: Ctx, fid: str) -> str:
     if miss:
         raise Stop(400, f"{miss} parts are missing.")
     x.state = "checking"  # its name on the disk does not change until it is kept
-    tid = tasks.begin(c.s, "library", x.id, f"SHA-256 of {x.name}", by=c.me)
+    tid = tasks.begin(c.s, "library", x.id, f"SHA-256 of {x.name}", by=c.me, ends=True)
     c.s.commit()
     if INLINE:
         compare(tid, x.id)

@@ -24,10 +24,10 @@ def test_two_views_and_every_product_in_one(admin):
     where = {p["key"]: p["group"] for p in got["products"]}
     assert got["distros"] == ["redhat", "debian", "microsoft", "lab"] and set(where.values()) <= set(got["groups"])
     assert [k for k, g in where.items() if g == "redhat"] == ["rhel", "rocky", "oraclelinux"] and where["windows"] == "microsoft" and where["ubuntu"] == "debian"
-    assert {k for k, g in where.items() if g == "db"} == {"oracle", "sqlserver", "postgresql", "mysql", "mariadb", "mongodb"}
+    assert {k for k, g in where.items() if g == "db"} == {"oracle", "oraclegrid", "sqlserver", "postgresql", "mysql", "mariadb", "mongodb"}
     assert all("OVA" in p["kinds"] for p in got["products"] if p["group"] in got["distros"])
     for name, product, version, kind in (("rhel-9.7-x86_64-dvd.iso", "rhel", "9.7", "ISO"), ("rhel-10.1-x86_64-kvm.qcow2", "rhel", "10.1", "Disk image"), ("OL9U8_x86_64-olvm-b293.ova", "oraclelinux", "9.8", "OVA"),
-                                         ("my-image.ova", "golden", "", "OVA"), ("V982063-01.zip", "oracle", "19c", "Installer"), ("V980853-01_1of2.zip", "oracle", "", "Installer")):
+                                         ("my-image.ova", "golden", "", "OVA"), ("V982063-01.zip", "oracle", "19c", "Installer"), ("V982068-01.zip", "oraclegrid", "19c", "Installer"), ("LINUX.X64_193000_grid_home.zip", "oraclegrid", "19c", "Installer"), ("V980853-01_1of2.zip", "oracle", "", "Installer")):
         g = library.guess(name)
         assert (g["product"], g["version"], g["kind"]) == (product, version, kind), name
 
@@ -65,6 +65,7 @@ def script(*names, host="edelivery.oracle.com"):
 def test_the_script_of_oracle_is_read_and_its_files_fetched(admin, monkeypatch):
     s, who = script("V982063-01.zip", "V982068-01.zip", "V980853-01_1of2.zip")
     look = admin.post("/api/library/oracle/look", json={"form": {"script": s}}).json()["files"]
+    assert [x["product"] for x in look] == ["oracle", "oraclegrid", "oracle"]
     assert [(x["name"], x["what"], x["version"], x["have"]) for x in look] == [("V982063-01.zip", "Oracle Database 19.3, Linux x86-64", "19c", False), ("V982068-01.zip", "Grid Infrastructure 19.3, Linux x86-64", "19c", False), ("V980853-01_1of2.zip", "", "", False)]
     a = "https://edelivery.oracle.com/osdc/softwareDownload?fileName={}&token=" + who
     far, db_, seen = "https://download-cdn.oracle.com/db.zip?x=1", b"PK database", []
@@ -75,12 +76,13 @@ def test_the_script_of_oracle_is_read_and_its_files_fetched(admin, monkeypatch):
         cl.event_hooks = {"request": [lambda r: seen.append((r.url.host, r.headers.get("authorization")))]}
         return cl
     monkeypatch.setattr(libfetch, "CLIENT", client)
-    want = [{"name": "V982063-01.zip", "version": "19c", "sha": hashlib.sha256(db_).hexdigest()}, {"name": "V982068-01.zip", "version": "19c"}]
+    want = [{"name": "V982063-01.zip", "version": "19c", "sha": hashlib.sha256(db_).hexdigest()}, {"name": "V982068-01.zip", "version": "19c", "product": "oraclegrid"}]
     r = admin.post("/api/library/oracle", json={"form": {"script": s, "token": TOKEN, "files": want}})
     assert r.status_code == 200 and len(r.json()["tasks"]) == 2
     got = {f["name"]: f for f in files(admin)}
     assert got["V982063-01.zip"]["state"] == "kept" and got["V982063-01.zip"]["sum"] == "given by who fetched it" and not got["V982063-01.zip"]["first"]
     assert got["V982068-01.zip"]["state"] == "refused" and "the token or the script has ended" in got["V982068-01.zip"]["why"]
+    assert got["V982063-01.zip"]["product"] == "oracle" and got["V982068-01.zip"]["product"] == "oraclegrid"
     assert seen == [("edelivery.oracle.com", "Bearer " + TOKEN), ("download-cdn.oracle.com", None), ("edelivery.oracle.com", "Bearer " + TOKEN)], "the token goes to the first site only"
     # neither the token nor the personal address is anywhere in the database
     for (t,) in sql("SELECT tablename FROM pg_tables WHERE schemaname = 'public'"):
@@ -119,3 +121,13 @@ def test_a_project_takes_scripts_and_yaml(admin):
     r = up("bad.yaml", b"user: bob\npassword: Sample-Pass-77\n")
     assert r.status_code == 400 and r.json()["error"].startswith("Line 2") and "Sample-Pass-77" not in r.text
     assert up("binary.sh", b"\xff\xfe\x00").status_code == 400 and up("tool.exe", b"MZ").status_code == 400
+
+
+def test_grid_infrastructure_follows_oracle_database_until_it_has_its_own_rights(admin):
+    """Jerem, 23 December 2026, 21:21: "in oracle you have oracle database and oracle grid infrastructure also"."""
+    r = {"products": {"oracle": {"groups": ["DBA"], "note": "Ask first"}}}
+    assert library.seen_by(r, "oraclegrid") == ["DBA"] and library.note(r, "oraclegrid") == "Ask first"
+    r["products"]["oraclegrid"] = {"groups": [], "note": ""}
+    assert library.seen_by(r, "oraclegrid") == [] and library.seen_by(r, "oracle") == ["DBA"]
+    ks = {p["label"]: p["group"] for p in admin.get("/api/library").json()["products"]}
+    assert ks["Oracle Database"] == ks["Oracle Grid Infrastructure"] == "db"

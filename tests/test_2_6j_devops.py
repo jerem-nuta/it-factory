@@ -291,3 +291,15 @@ def test_a_version_without_its_last_number_is_said_before_the_site_is_called(adm
     assert set(libfetch.LIKE) == {*libfetch.KNOWN, "nkp"}  # nkp is uploaded only: its version is an example for the form
     for k, v in ((k, v) for k, v in libfetch.LIKE.items() if k != "nkp"):
         assert ask(k, v, libfetch.KNOWN[k][0][0]).status_code == 200, k
+
+
+def test_one_password_everywhere_reads_a_tool_of_any_environment(admin, tools, reader):
+    """Jerem, 23 December 2026, 21:24: "AWX: the vault account, or its password for this environment, is not in the vault any more": it was there, for every environment."""
+    r = add(admin, "awx", reader=reader, env="Production")
+    assert r.status_code == 200
+    x = admin.get("/api/devops").json()["tools"][0]
+    assert (x["st"], x["env"], x["templates"]) == ("up", "Production", 2), x
+    each = admin.post("/api/accounts", json={"name": "svc-each", "desc": "One for each", "pwMode": "env", "passwords": {"Staging": PW}}).json()["id"]
+    add(admin, "gitlab", reader=each, env="Production")
+    why = next(x for x in admin.get("/api/devops").json()["tools"] if x["key"] == "gitlab")["why"]
+    assert why == "gitlab: svc-each has no password for Production, it has one for Staging."

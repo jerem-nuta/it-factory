@@ -38,6 +38,10 @@ WORDS = {"scan": "Scan", "prism": "Prism reading", "automation": "Automation", "
          "logs": "Logs", "ndb": "NDB reading", "nsx": "NSX reading", "images": "Container images",
          "nkp": "Kubernetes change"}  # 2.7b
 HANDLERS: dict = {}  # kind: fn(row) called once by the server that finds the job lost; registered by each module
+# 2.7b (Jerem, 23 December 2026, 21:19: "add to queue to avoid kill a task running"): what an update waits for, because a restart would cut it in the middle.
+# Not here: scans, readings and exports, which start again by themselves, and builds, which go on inside their VM and are followed again.
+WHOLE = {"automation", "autotest", "deploy", "dr", "itops", "subnetprism", "library", "images", "ndb-make", "ndb-delete", "ndb-storage"}
+INSTALLING = dt.timedelta(minutes=60)  # an install handed to its updater longer ago than this holds nothing any more
 STOPPABLE = {"scan", "prism", "automation", "deploy", "images"}  # the kinds that look at "Stop after this step"
 
 
@@ -48,18 +52,55 @@ def me() -> str:
 
 
 def begin(s, kind: str, ref: str, title: str, by: str = "", by_name: str = "", steps: int = 0, total: int = 0, args: dict | None = None,
-          see: str = "admin", state: str = "running") -> str:
+          see: str = "admin", state: str = "running", ends: bool = False) -> str:
     """A new job on this server, in the session of the caller (it is saved with the caller's commit). Gives its id.
 
-    2.6d: none while all of IT Factory is closed by the red team.
+    2.6d: none while all of IT Factory is closed by the red team. 2.7b: nor long work while an update waits (ends: it ends something begun before).
     """
     from . import red
     red.starts_nothing(s)
+    if kind in WHOLE and not ends:
+        free_to_start(s)
     t = now()
     x = Task(id=new_id(), kind=kind, ref=ref[:64], title=title[:200], server=me(), state=state, steps=steps, total=total, by=by, by_name=by_name,
              see=see, args=args or {}, started=t, beat=t)
     s.add(x)
     return x.id
+
+
+def update_on(s) -> Task | None:
+    """2.7b: the update that waits for the end of what runs, or that its updater installs now."""
+    for x in s.scalars(select(Task).where(Task.kind == "update", Task.state.in_(LIVE))):
+        a = x.args or {}
+        if x.state == "queued" and a.get("held"):
+            return x
+        if a.get("given") and dt.datetime.fromisoformat(a["given"]) > now() - INSTALLING:
+            return x
+    return None
+
+
+def free_to_start(s) -> None:
+    """Long work does not start when an update would cut it."""
+    from .core import Stop
+    x = update_on(s)
+    if x is not None:
+        why = "the update waits for the end of what runs now." if x.state == "queued" else "it restarts soon."
+        raise Stop(409, f"IT Factory is about to be updated: {why} Start this in a few minutes, after it.")
+
+
+def whole(s) -> list[dict]:
+    """2.7b: what runs now and would be cut by a restart, on every server: the title, how far, the time left."""
+    from .tables import KubeChange
+    t = now()
+    rows = list(s.scalars(select(Task).where(Task.kind.in_(WHOLE), Task.state.in_(LIVE), Task.beat > t - LEASE).order_by(Task.started)))
+    usual = durations(s, {x.kind for x in rows})
+    out = [{"what": WORDS.get(x.kind, x.kind), "title": x.title, "pct": percent(x), "left": left(x, usual, t), "server": x.server} for x in rows]
+    # a change of NKP has no task: only its writing, some seconds, must not be cut; then NKP works alone and is read again
+    for k in s.scalars(select(KubeChange).where(KubeChange.st == "running", KubeChange.kind != "first")):
+        at = (k.info or {}).get("written")
+        if at and k.steps and k.steps[0].get("st") == "run" and dt.datetime.fromisoformat(at) > t - dt.timedelta(minutes=15):
+            out.append({"what": WORDS["nkp"], "title": k.title, "pct": None, "left": None, "server": ""})
+    return out
 
 
 def live(s, kind: str, ref: str) -> Task | None:

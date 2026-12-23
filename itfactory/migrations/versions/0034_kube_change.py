@@ -27,9 +27,12 @@ def upgrade() -> None:
     op.create_index("kube_change_cluster", "kube_change", ["source", "cluster"])
     for x in ("done", "total"):
         op.alter_column("task", x, type_=sa.BigInteger, existing_type=sa.Integer, existing_nullable=False)
+    # Grid Infrastructure is a product of its own (Jerem, 21:21): its installers leave Oracle Database
+    op.execute(r"UPDATE library_file SET product = 'oraclegrid' WHERE product = 'oracle' AND (name ~* '^LINUX\.X64_\d+_grid_home\.zip$' OR name = 'V982068-01.zip')")
 
 
 def downgrade() -> None:
+    op.execute("UPDATE library_file SET product = 'oracle' WHERE product = 'oraclegrid'")
     for x in ("done", "total"):
         op.execute(f"UPDATE task SET {x} = 2147483647 WHERE {x} > 2147483647")  # noqa: S608
         op.alter_column("task", x, type_=sa.Integer, existing_type=sa.BigInteger, existing_nullable=False)

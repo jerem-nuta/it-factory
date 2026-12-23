@@ -5883,6 +5883,7 @@ export interface Updates {
   server: string;
   servers: Record<string, UpdatesServer>;
   others: number;
+  waits: any;
 }
 export interface Updates2 {
   id: string;
@@ -6445,7 +6446,8 @@ export interface Answers {
   'POST /api/updates': DemandFormsAutomationTestDone;
   'POST /api/updates/back': DemandFormsAutomationTestDone;
   'GET /api/updates/{}': Updates2;
-  'POST /api/updates/{}/install': DemandFormsAutomationTestDone;
+  'POST /api/updates/{}/install': { id: string; busy?: { what: string; title: string; pct: number | null; left: number | null; server: string }[]; queued?: boolean };
+  'POST /api/updates/{}/cancel': DemandFormsAutomationTestDone;
   'GET /api/vcenter/portgroups': { vcenters: VcenterPortgroupsVcenter[]; rows: VcenterPortgroupsRow[] };
   'DELETE /api/vlans/{}': AccountsGone;
   'GET /api/vms/find': { vms: VmsFindVms[]; more?: number };

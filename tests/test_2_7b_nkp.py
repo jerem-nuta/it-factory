@@ -233,13 +233,20 @@ def test_what_cannot_be_upgraded(admin, lab):
     assert "nothing to upgrade to" in look(admin, "upgrade", ref=ref(admin, "nkp-staging"), image=IMG).json()["error"]
 
 
-def test_at_a_time_that_is_chosen(admin, lab):
+def test_at_a_time_that_is_chosen(admin, lab, monkeypatch):
     r = ref(admin, "nkp-prod")
     at = now() + dt.timedelta(hours=2)
     i = ask(admin, "upgrade", ref=r, image=IMG, when=at.isoformat()).json()["id"]
     assert one(admin, i)["st"] == "planned" and lab.wrote == []
     minute()
     assert lab.wrote == []
+    # an update of IT Factory that waits holds it, and refuses a new one (21:19): a restart would cut the writing
+    with monkeypatch.context() as m:
+        m.setattr(nkpmake.tasks, "update_on", lambda s: type("X", (), {"state": "queued"})())
+        nkpmake.tick(at + dt.timedelta(minutes=1))
+        assert one(admin, i)["st"] == "planned" and lab.wrote == []
+        r = ask(admin, "nodes", ref=ref(admin, "nkp-staging"), pool="md-0", n=5)
+        assert r.status_code == 409 and "about to be updated" in r.json()["error"]
     nkpmake.tick(at + dt.timedelta(minutes=1))
     assert one(admin, i)["st"] == "running" and len(lab.wrote) == 1
     assert ask(admin, "upgrade", ref=ref(admin, "nkp-edge"), image=IMG, when="2020-01-01T00:00:00Z").status_code == 400

@@ -76,11 +76,11 @@ export class Library extends Base<St> {
         <div className="grow border-box col gap-18 min-0" style={{ padding: '28px' }}>
           <div>
             {!top && (at !== 'images' || id) ? (
-              <a href={at === 'images' && id ? '#Library/images' : at === 'oracle-files' ? '#Library/oracle' : home} className="fs-14">
+              <a href={at === 'images' && id ? '#Library/images' : at === 'oracle-files' ? '#Library/apps' : home} className="fs-14">
                 {at === 'images' && id
                   ? 'Software library, Container images'
                   : at === 'oracle-files'
-                    ? 'Software library, Oracle Database'
+                    ? 'Software library, Applications'
                     : p
                       ? `Software library, ${home === '#Library' ? 'Distributions' : 'Applications'}`
                       : 'Software library'}
@@ -342,7 +342,7 @@ function Product({ lib, p, onDone }: { lib: Lib; p: LibProduct; onDone: () => vo
               Fetch from its site
             </a>
           ) : null}
-          {p.key === 'oracle' ? (
+          {p.key === 'oracle' || p.key === 'oraclegrid' ? (
             <a href="#Library/oracle-files" className="btn">
               Fetch from Oracle
             </a>

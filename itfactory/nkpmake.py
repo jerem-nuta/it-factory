@@ -28,7 +28,7 @@ import httpx
 import yaml
 from sqlalchemy import func, select, text
 
-from . import access, apps, crypto, db, k8s, k8sinv, net, nkp, nkpcli, registry, vmlists, web
+from . import access, apps, crypto, db, k8s, k8sinv, net, nkp, nkpcli, registry, tasks, vmlists, web
 from .approval import ENVS, NONE
 from .core import Ctx, Stop, get_setting, put_setting, record
 from .net import Refused
@@ -1065,6 +1065,8 @@ def submit(c: Ctx, kind: str, f: dict, why: str) -> KubeChange:
         info={"goal": p.goal, "undo": p.undo, "cmd": p.more.get("cmd", "")},
         start=start,
     )
+    if x.st == "running":
+        tasks.free_to_start(s)
     s.add(x)
     for a in p.hold:
         home = subnet_with(s, a)
@@ -1108,6 +1110,8 @@ def answer(c: Ctx, cid: str, yes: bool, reason: str = "") -> KubeChange:
         raise Stop(400, "Say why.")
     x.by, x.by_name, x.by_at, x.reason = c.me, c.name, now(), "" if yes else reason.strip()[:500]
     late = x.start is not None and x.start > now()
+    if yes and not late:
+        tasks.free_to_start(c.s)  # 2.7b: an update would cut the writing
     x.st = "refused" if not yes else "planned" if late else "running"
     if not yes:
         x.done = now()
@@ -1220,6 +1224,8 @@ def tick(t: dt.datetime | None = None) -> None:
     t = t or now()
     with db.session() as s:
         due = [x.id for x in s.scalars(select(KubeChange).where(KubeChange.st == "planned", KubeChange.start <= t).with_for_update(skip_locked=True))]
+        if due and tasks.update_on(s) is not None:
+            due = []  # 2.7b: at the first minute after the update
         for i in due:
             s.get(KubeChange, i).st = "running"
         ids = list(s.scalars(select(KubeChange.id).where(KubeChange.st == "running", KubeChange.kind != "first")))

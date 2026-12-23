@@ -49,11 +49,12 @@ def read(script: str) -> dict[str, str]:
 
 def look(s, script: str) -> list[dict]:
     """The files of the script, with what their names say, and those the library has already."""
-    have = {x for (x,) in s.execute(select(LibraryFile.name).where(LibraryFile.product == "oracle", LibraryFile.state.in_(("kept", "retired"))))}
+    have = {x for (x,) in s.execute(select(LibraryFile.name).where(LibraryFile.product.in_(library.ORACLES), LibraryFile.state.in_(("kept", "retired"))))}
     out = []
     for name in read(script):
         g = library.guess(name)
-        out.append({"name": name, "what": WHAT.get(name, ""), "version": g["version"], "kind": g["kind"], "have": name in have})
+        product = g["product"] if g["product"] in library.ORACLES else "oracle"
+        out.append({"name": name, "what": WHAT.get(name, ""), "product": product, "version": g["version"], "kind": g["kind"], "have": name in have})
     return out
 
 
@@ -74,19 +75,21 @@ def start(c: Ctx, f: dict) -> list[str]:
         name, version, sha = str(x.get("name") or ""), str(x.get("version") or "").strip(), str(x.get("sha") or "").strip().lower()
         if name not in urls:
             raise Stop(400, "This file is not in the script.")
+        if (product := str(x.get("product") or "oracle")) not in library.ORACLES:
+            raise Stop(400, "Choose Oracle Database or Oracle Grid Infrastructure.")
         if not library.WORD.match(version):
             raise Stop(400, f"Type the version of {name}, such as 19c.")
         if sha and not library.SHA.match(sha):
             raise Stop(400, f"The SHA-256 of {name} has 64 characters, 0 to 9 and a to f.")
-        if c.s.scalars(select(LibraryFile.id).where(LibraryFile.product == "oracle", LibraryFile.name == name, LibraryFile.state.in_(("kept", "part", "checking")))).first():
+        if c.s.scalars(select(LibraryFile.id).where(LibraryFile.product.in_(library.ORACLES), LibraryFile.name == name, LibraryFile.state.in_(("kept", "part", "checking")))).first():
             raise Stop(409, f"{name} is in the library already, or on its way.")
         row = LibraryFile(
-            id=new_id(), product="oracle", version=version, kind="Installer", platform="Linux x86-64", name=name, size=0, sha=sha, state="part", server=tasks.me(), way="fetch",
+            id=new_id(), product=product, version=version, kind="Installer", platform="Linux x86-64", name=name, size=0, sha=sha, state="part", server=tasks.me(), way="fetch",
             url=f"https://{SITE}/osdc/softwareDownload?fileName={name}", by=c.me, meta={"sums": ""},
         )  # fmt: skip
         c.s.add(row)
         c.s.flush()
-        c.audit("Library fetch started", f"Oracle Database {version}", f"{name}, from {SITE}")
+        c.audit("Library fetch started", f"{library.PRODUCTS[product]['label']} {version}", f"{name}, from {SITE}")
         jobs.append((tasks.begin(c.s, "library", row.id, f"Fetch {name} from Oracle", by=c.me, by_name=c.name), row.id, (urls[name], f"Bearer {token}", "oracle.com")))
     c.s.commit()
     if libfetch.INLINE:

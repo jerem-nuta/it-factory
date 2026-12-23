@@ -748,7 +748,7 @@ def two_six_g(monkeypatch) -> list[str]:
     monkeypatch.setattr(library, "there", lambda x: "")
     monkeypatch.setattr(library, "folder", lambda: pathlib.PurePosixPath("/library"))
     at = dt.datetime.now(dt.timezone.utc)
-    files = [("oracle", "19c", "LINUX.X64_193000_db_home.zip", 3.06, "Installer", 40, {}), ("oracle", "19c", "p37960098_190000_Linux-x86-64.zip", 1.7, "Release update", 2, {"release": "19.33", "patch": "37960098"}),
+    files = [("oracle", "19c", "LINUX.X64_193000_db_home.zip", 3.06, "Installer", 40, {}), ("oraclegrid", "19c", "LINUX.X64_193000_grid_home.zip", 2.89, "Installer", 40, {}), ("oracle", "19c", "p37960098_190000_Linux-x86-64.zip", 1.7, "Release update", 2, {"release": "19.33", "patch": "37960098"}),
              ("oracle", "19c", "p37641958_190000_Linux-x86-64.zip", 1.7, "Release update", 60, {"release": "19.32", "patch": "37641958"}), ("sqlserver", "2022", "SQLServer2022-KB5041321-x64.exe", .4, "Cumulative update", 9, {"patch": "5041321"}),
              ("windows", "2025", "en-us_windows_server_2025_x64_dvd.iso", 5.6, "ISO", 30, {}), ("virtio", "1.2.4", "Nutanix-VirtIO-1.2.4.iso", .5, "ISO", 30, {}),
              ("postgresql", "18.6", "postgresql-18.6.tar.bz2", .022, "Source", 12, {"sum": "published on ftp.postgresql.org"}), ("mariadb", "11.8.4", "mariadb-11.8.4.tar.gz", .12, "Source", 12, {"sum": "published on archive.mariadb.org"}),
@@ -757,7 +757,7 @@ def two_six_g(monkeypatch) -> list[str]:
              ("golden", "rocky97-build v3", "rocky97-build-v3.qcow2", 6.2, "Disk image", 1, {})]
     with db.session() as s:
         s.add_all([LibraryFile(product=p, version=v, name=n, size=int(gb * 10**9), kind=k, sha=sha256(n.encode()).hexdigest(), state="kept", server="it-factory-1", way="fetch" if "sum" in m else "upload", by="alice@lab.test", at=at - dt.timedelta(days=d),
-                               platform="Linux x86-64" if p == "oracle" else "", meta={"sum": "typed by who uploaded it"} | m) for p, v, n, gb, k, d, m in files])
+                               platform="Linux x86-64" if p in library.ORACLES else "", meta={"sum": "typed by who uploaded it"} | m) for p, v, n, gb, k, d, m in files])
         put_setting(s, library.KEY, {"proxy": "http://proxy.lab.example:3128", "products": {"oracle": {"groups": ["DB-Admins", "Oracle-DBAs"], "note": library.ORACLE}, "sqlserver": {"groups": ["DB-Admins"], "note": library.MICROSOFT}}})
         ids = []
         for kit, system, vm, state in (("pg18-ha", "ubuntu2404", "pg-build-01.lab.example", "good"), ("pg18", "rocky97", "pg-build-02.lab.example", "failed")):

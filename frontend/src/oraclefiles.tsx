@@ -7,6 +7,7 @@ import { ALERT, GREEN, TABLE, TD, TH, why } from './core/library';
 interface Named {
   name: string;
   what: string;
+  product: string;
   version: string;
   have: boolean;
 }
@@ -40,7 +41,7 @@ export function FromOracle({ onDone }: { onDone: () => void }) {
   const send = async () => {
     setErr('');
     try {
-      const r = await call('POST', '/api/library/oracle', { form: { script, token, files: chosen.map(({ name, version, sha }) => ({ name, version, sha })) } });
+      const r = await call('POST', '/api/library/oracle', { form: { script, token, files: chosen.map(({ name, product, version, sha }) => ({ name, product, version, sha })) } });
       setSent(r.tasks.length);
       setRows([]);
       setScript('');
@@ -68,7 +69,7 @@ export function FromOracle({ onDone }: { onDone: () => void }) {
               <table aria-label="The files of the script" style={TABLE}>
                 <thead>
                   <tr>
-                    {['File', 'What it is', 'Version', 'SHA-256, on Oracle’s page'].map((h) => (
+                    {['File', 'What it is', 'Kept in', 'Version', 'SHA-256, on Oracle’s page'].map((h) => (
                       <th key={h} scope="col" className="muted w-500" style={TH}>
                         {h}
                       </th>
@@ -86,6 +87,12 @@ export function FromOracle({ onDone }: { onDone: () => void }) {
                       </td>
                       <td data-l="What it is" style={TD}>
                         {r.have ? <span style={GREEN}>In the library</span> : r.what || <span className="muted">See the list on Oracle’s page</span>}
+                      </td>
+                      <td data-l="Kept in" style={TD}>
+                        <select className="field" aria-label={`Product of ${r.name}`} value={r.product} disabled={!r.on} onChange={(e) => put(r.name, { product: e.target.value })}>
+                          <option value="oracle">Oracle Database</option>
+                          <option value="oraclegrid">Oracle Grid Infrastructure</option>
+                        </select>
                       </td>
                       <td data-l="Version" style={{ ...TD, width: 110 }}>
                         <input
@@ -131,7 +138,7 @@ export function FromOracle({ onDone }: { onDone: () => void }) {
       ) : null}
       {sent ? (
         <p role="status" className="m-0">
-          {sent} {sent === 1 ? 'file is' : 'files are'} on the way. You can close this page. <a href="#Library/oracle">See Oracle Database</a>
+          {sent} {sent === 1 ? 'file is' : 'files are'} on the way. You can close this page. <a href="#Library/oracle">Oracle Database</a>, <a href="#Library/oraclegrid">Oracle Grid Infrastructure</a>
         </p>
       ) : null}
       {err ? (

@@ -21,7 +21,7 @@ import time
 from sqlalchemy import delete, select
 
 from . import config, db, tasks
-from .core import put_setting
+from .core import put_setting, record
 from .tables import RelayFile, Task, now
 
 log = logging.getLogger("itfactory")
@@ -29,6 +29,7 @@ KINDS = ("update", "addon", "ha", "logs", "run")  # 2.3b: ha, the ops of Deploym
 END = {"checked": "done", "done": "done", "refused": "failed", "failed": "failed", "rolledback": "failed", "broken": "failed"}  # 2.6j: broken said Running for ever
 EVERY = 3  # seconds between two looks
 SILENT = 170 * 60  # 2.6j: seconds; the updater is stopped after 160 minutes, so a job it says nothing of for longer was cut (a server that restarted)
+PATIENCE = dt.timedelta(hours=12)  # 2.7b: an install that waited longer gives up, so that it does not hold the work of everybody
 LOCK = threading.Lock()
 
 
@@ -57,18 +58,36 @@ def _write(job: str, request: dict, data: bytes | None) -> None:
     os.replace(path + ".part", path)
 
 
-def ask(s, server: str, kind: str, job: str, request: dict, title: str, by: str, by_name: str, data: bytes | None = None) -> None:
-    """A request for the updater of server, in the session of the caller. For this server it is written at once."""
-    here = server == tasks.me()
+def ask(s, server: str, kind: str, job: str, request: dict, title: str, by: str, by_name: str, data: bytes | None = None, wait: bool = False) -> None:
+    """A request for the updater of server, in the session of the caller. For this server it is written at once.
+
+    2.7b, wait: the request is kept until nothing runs that a restart would cut (tick gives it to the updater then).
+    """
+    here = server == tasks.me() and not wait
     x = s.get(Task, job)  # the same job asked again (install after check): one task, its new request
     if x is None:
         x = Task(id=job, kind=kind, ref=server, server=server, see="maint", started=now())
         s.add(x)
     x.title, x.state, x.by, x.by_name, x.args, x.beat, x.ended, x.detail = title[:200], "running" if here else "queued", by, by_name, {"request": request}, now(), None, ""
+    if request.get("action") in ("install", "back"):
+        if wait:
+            x.args = {**x.args, "held": {"at": now().isoformat(timespec="seconds"), "by": by_name, "version": title.removeprefix("Install ").partition(" on ")[0]}}
+        else:
+            x.args = {**x.args, "given": now().isoformat(timespec="seconds")}
     if here:
         _write(job, request, data)
     elif data is not None:
         s.add(RelayFile(id=job, data=data, at=now()))
+
+
+def held(s, job: str) -> dict | None:
+    """2.7b: an install that waits for the end of what runs, as the page shows it; or that waited too long."""
+    x = s.get(Task, job)
+    h = (x.args or {}).get("held") if x is not None and x.kind == "update" else None
+    if not h:
+        return None
+    st = {"id": job, "action": "install", "version": h["version"], "at": h["at"], "by": h["by"], "server": x.server}
+    return st | ({"state": "queued", "busy": tasks.whole(s)} if x.state == "queued" else {"state": "failed", "error": x.detail})
 
 
 def status(s, job: str) -> dict | None:
@@ -111,6 +130,16 @@ def tick() -> None:
             if not ready():
                 x.state, x.ended, x.detail = "failed", now(), f"The updater is not installed on {me}: run sudo bash scripts/install-updater.sh there."
                 continue
+            if (x.args or {}).get("held"):
+                x.beat = now()
+                busy = tasks.whole(s)
+                if busy and dt.datetime.fromisoformat(x.args["held"]["at"]) < now() - PATIENCE:
+                    x.state, x.ended = "failed", now()
+                    x.detail = f"Not installed: after {PATIENCE.seconds // 3600} hours, this still runs: {', '.join(b['title'] for b in busy)}"[:600]
+                    record(s, x.by, "", "Update not installed", x.args["held"]["version"], x.detail)
+                if busy:
+                    continue
+                x.args = {k: v for k, v in x.args.items() if k != "held"} | {"given": now().isoformat(timespec="seconds")}
             f = s.get(RelayFile, x.id)
             _write(x.id, (x.args or {}).get("request", {}), f.data if f else None)
             x.state, x.beat = "running", now()
@@ -118,6 +147,8 @@ def tick() -> None:
         for x in s.scalars(select(Task).where(Task.kind.in_(KINDS), Task.server == me, Task.state == "running")):
             st = _read(os.path.join("status", x.id + ".json"))
             x.beat = now()
+            if st is not None and (x.args or {}).get("given") and st.get("action") not in ("install", "back"):
+                st = None  # 2.7b: still the answer of the check: the updater has not taken the install yet
             if st is not None:
                 _say(x, st)
                 if x.state == "running" and _silent(x.id):

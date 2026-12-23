@@ -252,13 +252,19 @@ def clean(auto: dict | None, fields: list[dict], s=None, strict: bool = False) -
 
 def _account(s, st: dict) -> tuple[str, str]:
     """The user name and password of the vault account of a step."""
-    a = s.get(Account, st.get("acc", ""))
-    row = s.get(AccountPassword, (a.id, st.get("env", ""))) if a else None
-    if a is None or row is None:
-        raise Refused(f"{st.get('name', 'A step')}: the vault account, or its password for this environment, is not in the vault any more.")
+    a, env, who = s.get(Account, st.get("acc", "")), st.get("env", ""), st.get("name", "A step")
+    if a is None:
+        raise Refused(f"{who}: its account is not in the vault any more. Choose another one.")
+    if a.pw_mode == "one":  # 2.7b (Jerem, 23 December 2026, 21:24): one password for every environment is kept under no name, whatever the environment of the tool
+        env = ""
+    row = s.get(AccountPassword, (a.id, env))
+    if row is None:
+        has = sorted(s.scalars(select(AccountPassword.env).where(AccountPassword.account_id == a.id)))
+        said = f", it has one for {', '.join(has)}." if any(has) else " in the vault: type it there."
+        raise Refused(f"{who}: {a.label} has no password{f' for {env}' if env else ' without an environment' if any(has) else ''}{said}")
     if a.approval:
-        raise Refused(f"{st.get('name', 'A step')}: {a.label} needs an approval to open, so IT Factory cannot use it by itself. Choose an account without approval.")
-    return a.name, crypto.box().unseal(row.secret, f"account password:{a.id}:{st.get('env', '')}")
+        raise Refused(f"{who}: {a.label} needs an approval to open, so IT Factory cannot use it by itself. Choose an account without approval.")
+    return a.name, crypto.box().unseal(row.secret, f"account password:{a.id}:{env}")
 
 
 def _op(s, st: dict) -> dict:

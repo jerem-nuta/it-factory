@@ -5,6 +5,7 @@ import { act, call } from '../core/api';
 import { form } from '../core/browser';
 import { Base } from '../core/page';
 import { S, nOf, short } from '../core/state';
+import { Choice, Waiting, type Busy } from '../updatewait';
 
 export interface UpdatesState {
   info: null | Updates;
@@ -17,6 +18,7 @@ export interface UpdatesState {
   upErr: string;
   since: number; // 2.6g: when the updater was asked, to say so when it does not answer
   err?: string;
+  choice?: Busy[] | null; // 2.7b: what runs now, before an install
 }
 
 export class Updates extends Base<UpdatesState> {
@@ -39,7 +41,10 @@ export class Updates extends Base<UpdatesState> {
     try {
       const info = await call('GET', '/api/updates');
       if (!(this as any).gone) this.setState({ info: info as any });
-      if (info.last && info.last.state === 'running' && !this.state.job) {
+      if (info.waits && !this.state.job) {
+        this.setState({ st: info.waits });
+        this.watch(info.waits.id, 'install');
+      } else if (info.last && info.last.state === 'running' && !this.state.job) {
         this.setState({ st: info.last });
         this.watch(info.last.id, info.last.action);
       }
@@ -61,7 +66,7 @@ export class Updates extends Base<UpdatesState> {
           return;
         }
         this.setState({ st, away: false });
-        if (['waiting', 'running'].includes(st.state)) (this as any).timer = setTimeout(tick, 1500);
+        if (['waiting', 'running', 'queued'].includes(st.state)) (this as any).timer = setTimeout(tick, 1500);
         else this.load();
       } catch (e) {
         this.setState({ away: true });
@@ -112,12 +117,17 @@ export class Updates extends Base<UpdatesState> {
         if (!(this as any).gone) this.setState({ busy: false, st: null, upErr: f.name + ' was not sent: ' + errorText(e) });
       }
     };
-    const install = async () => {
-      const r = await act('POST', `/api/updates/${s.job}/install`, {});
+    const install = async (when: string) => {
+      const r = await act('POST', `/api/updates/${s.job}/install${when && '?when=' + when}`, {});
+      if (r && r.busy) return this.setState({ choice: r.busy });
       if (r) {
-        this.setState({ st: { ...st, action: 'install', state: 'waiting', steps: [] } as any, since: Date.now() });
+        this.setState({ choice: null, st: { ...st, action: 'install', state: r.queued ? 'queued' : 'waiting', busy: s.choice || [], steps: [] }, since: Date.now() });
         this.watch(r.id, 'install');
       }
+    };
+    // an install that waits is taken back: the file stays checked, ready to install
+    const unwait = async () => {
+      if (await act('POST', `/api/updates/${s.job}/cancel`, {}, 'The update does not wait any more')) this.setState({ st: null, job: null, choice: null, file: '' });
     };
     const goBack = async () => {
       if (!s.warn)
@@ -148,20 +158,22 @@ export class Updates extends Base<UpdatesState> {
         ? ''
         : s.away
           ? 'IT Factory is restarting… This page goes on by itself.'
-          : st.state === 'waiting'
-            ? action
-              ? 'Waiting for the updater…'
-              : 'Checking ' + s.file + '…'
-            : st.state === 'running'
-              ? action === 'back'
-                ? 'Going back to ' + st.version + '… Do not close this page.'
-                : 'Installing ' + st.version + '… Do not close this page.'
-              : st.state === 'done'
-                ? (action === 'back' ? 'Back on ' + st.version + '. ' + st.from + ' is no longer in use.' : 'IT Factory ' + st.version + ' is installed.') +
-                  (st.kept || []).map((k: any) => ' ' + k.name + ' kept its version: ' + k.why).join('')
-                : st.state === 'rolledback'
-                  ? st.error + ' ' + (st.from || '') + ' is in use again, with the data of just before.'
-                  : st.error || 'It did not work.';
+          : st.state === 'queued'
+            ? st.version + ' waits for the end of what runs now'
+            : st.state === 'waiting'
+              ? action
+                ? 'Waiting for the updater…'
+                : 'Checking ' + s.file + '…'
+              : st.state === 'running'
+                ? action === 'back'
+                  ? 'Going back to ' + st.version + '… Do not close this page.'
+                  : 'Installing ' + st.version + '… Do not close this page.'
+                : st.state === 'done'
+                  ? (action === 'back' ? 'Back on ' + st.version + '. ' + st.from + ' is no longer in use.' : 'IT Factory ' + st.version + ' is installed.') +
+                    (st.kept || []).map((k: any) => ' ' + k.name + ' kept its version: ' + k.why).join('')
+                  : st.state === 'rolledback'
+                    ? st.error + ' ' + (st.from || '') + ' is in use again, with the data of just before.'
+                    : st.error || 'It did not work.';
     const alive = (S.copies || []).filter((x) => x.alive && !x.waits);
     return {
       copiesWarn: info.others
@@ -205,8 +217,14 @@ export class Updates extends Base<UpdatesState> {
       install,
       cancel: () => {
         clearTimeout((this as any).timer);
-        this.setState({ st: null, job: null, file: '' });
+        this.setState({ st: null, job: null, file: '', choice: null });
       },
+      choice: s.choice || null,
+      unchoose: () => this.setState({ choice: null }),
+      queued: running && st.state === 'queued',
+      busy: ((st && st.busy) || []) as Busy[],
+      askedBy: (st && st.by) || '',
+      unwait,
       cancelLabel: checking && st.state === 'checked' ? 'Cancel' : 'Choose another file',
       runTitle: titleOf(),
       steps: ((st && st.steps) || []).map((x: any) => ({
@@ -373,9 +391,10 @@ function View(v: Vals) {
                     </p>
                   </>
                 ) : null}
-                <div className="row wrap gap-8">
+                {v.good && v.choice ? <Choice ver={v.newVer} busy={v.choice} go={v.install} cancel={v.unchoose} /> : null}
+                <div className="row wrap gap-8" style={{ display: v.choice ? 'none' : 'flex' }}>
                   {v.good ? (
-                    <button type="button" onClick={v.install} className="btn dark" style={{ textDecoration: 'none' }}>
+                    <button type="button" onClick={() => void v.install('')} className="btn dark" style={{ textDecoration: 'none' }}>
                       {v.installLabel}
                     </button>
                   ) : null}
@@ -390,6 +409,7 @@ function View(v: Vals) {
                 <p role="status" aria-live="polite" className="m-0 w-600">
                   {v.runTitle}
                 </p>
+                {v.queued ? <Waiting busy={v.busy} by={v.askedBy} go={v.install} cancel={v.unwait} /> : null}
                 {v.silent ? <Silent stopped={false} /> : null}
                 <ol aria-label="Progress" className="m-0 col gap-8" style={{ padding: '0', listStyle: 'none' }}>
                   {v.steps?.map((st: any, i: any) => (
