@@ -9,11 +9,15 @@ one takes its time, or words its refusals.
 """
 
 import contextlib
+import datetime as dt
 
 from pyVmomi import VmomiSupport, vim, vmodl
 from pyVmomi.SoapAdapter import StubAdapterBase
 
 URL, WRITER = "https://vcenter.lab.test", "svc-itf-vc"
+COUNTERS = {2: "net.usage.average", 5: "disk.usage.average", 7: "net.droppedRx.summation", 8: "net.droppedTx.summation", 11: "datastore.maxTotalLatency.latest",
+            12: "datastore.numberReadAveraged.average", 13: "datastore.numberWriteAveraged.average", 21: "virtualDisk.totalReadLatency.average", 22: "virtualDisk.totalWriteLatency.average",
+            23: "virtualDisk.numberReadAveraged.average", 24: "virtualDisk.numberWriteAveraged.average", 30: "cpu.usage.average"}
 INSIDE = ("vSwitchNutanix", "vSwitch-inside")  # with no network card: nothing on them leaves the host
 
 
@@ -45,9 +49,10 @@ class World:
         self.stub, self.props, self.calls, self.n, self.fail, self.login = Stub(self), {}, [], 0, {}, []
         self.no_right: set[str] = set()
         self.down: set[str] = set()
-        self.root = self.mo(vim.Folder, "group-d1")
+        self.alarms, self.events, self.asked, self.perf, self.perf_most = [], [], [], {}, 50
+        self.root = self.mo(vim.Folder, "group-d1", triggeredAlarmState=lambda: list(self.alarms))
         self.views = self.mo(vim.view.ViewManager, "ViewManager")
-        self.clusters, self.hosts, self.dvs, self.vms, self.alone = [], [], [], [], []
+        self.clusters, self.hosts, self.dvs, self.vms, self.alone, self.stores = [], [], [], [], [], []
 
     def mo(self, kind, i: str, **props):
         """A managed object, with its properties."""
@@ -57,6 +62,7 @@ class World:
     def store(self, i: str, name: str, kind: str = "VMFS", cap: int = 1000, free: int = 400, shared: bool = True, nas: str = "", ok: bool = True, secret: bool = False):
         """A datastore, its sizes in GiB. secret: the account may not see it. ok: vCenter reaches it."""
         gb = 1 << 30
+        self.stores.append(vim.Datastore(i, self.stub))
         x = self.mo(vim.Datastore, i, name=name, info=vim.host.NasDatastoreInfo(name=name, nas=vim.host.NasVolume(type=kind, name=name, capacity=cap * gb, remoteHost=nas, remotePath="/" + name),
                                                                                url="ds:///", freeSpace=free * gb, maxFileSize=0) if nas else vim.host.VmfsDatastoreInfo(name=name, url="ds:///", freeSpace=free * gb, maxFileSize=0))
         self.props[i]["summary"] = (lambda: self._may_not(i)) if secret else vim.Datastore.Summary(name=name, url="ds:///", type=kind, capacity=cap * gb, freeSpace=free * gb, multipleHostAccess=shared, accessible=ok)
@@ -108,6 +114,8 @@ class World:
         """A cluster with its hosts and its datastores."""
         x = self.mo(vim.ClusterComputeResource, i, name=name, host=list(hosts), datastore=list(stores), configurationEx=vim.cluster.ConfigInfoEx(dasConfig=vim.cluster.DasConfigInfo(enabled=True), drsConfig=vim.cluster.DrsConfigInfo(enabled=True)))
         self.clusters.append(x)
+        for h in hosts:
+            self.props[h._moId]["parent"] = x
         return x
 
     def switch(self, i: str, name: str, hosts: list, pgs=()):
@@ -156,7 +164,7 @@ class World:
         if name in ("createContainerView", "CreateContainerView"):
             self.n += 1
             kind = args[1][0]
-            rows = [*self.clusters, *self.alone, *self.hosts, *self.dvs, *[v for v, _h, _g in self.vms]]
+            rows = [*self.clusters, *self.alone, *self.hosts, *self.stores, *self.dvs, *[v for v, _h, _g in self.vms]]
             return self.mo(vim.view.ContainerView, f"view-{self.n}", view=[x for x in rows if isinstance(x, kind)])
         if name.lower().startswith("destroy") and i.startswith("view-"):
             return None
@@ -164,6 +172,13 @@ class World:
             return [vim.AuthorizationManager.EntityPrivilege(entity=args[0][0], privAvailability=[vim.AuthorizationManager.PrivilegeAvailability(privId=p, isGranted=p not in self.no_right) for p in args[2]])]
         if name.lower() == "querynetworkhint":
             return []
+        if name == "RetrievePropertiesEx":
+            return self._properties(args[0][0])
+        if name == "QueryStats":
+            return self._perf(args[0])
+        if name == "QueryEvent":
+            self.asked.append(args[0])
+            return [e for e in self.events if e.createdTime >= args[0].time.beginTime and self._kind(e) in args[0].eventTypeId]
         self.calls.append((i, name))
         if (i, name) in self.fail:
             raise self.fail.pop((i, name))
@@ -196,6 +211,78 @@ class World:
             return self._task()
         raise AssertionError(f"the stand-in vCenter has no {name}")
 
+    # ---------- 2.7c: live monitoring
+
+    def _properties(self, spec):
+        """PropertyCollector: the properties asked of every object of a view; one it may not see is left out."""
+        from pyVmomi import vmodl
+        q, ps = vmodl.query.PropertyCollector, spec.propSet[0]
+        out = []
+        for o in self.props[spec.objectSet[0].obj._moId]["view"]:
+            got = []
+            for path in ps.pathSet:
+                v = o
+                try:
+                    for k in path.split("."):
+                        v = getattr(v, k) if v is not None else None
+                except vim.fault.NoPermission:
+                    continue
+                if v is not None:
+                    got.append(vmodl.DynamicProperty(name=path, val=v))
+            if got:
+                out.append(q.ObjectContent(obj=o, propSet=got))
+        return q.RetrieveResult(objects=out)
+
+    @staticmethod
+    def _kind(e) -> str:
+        return getattr(e, "eventTypeId", None) or e.__class__.__name__
+
+    def _perf(self, specs):
+        """PerformanceManager: the counters of self.perf {VM: {counter: values, or {instance: values}}}."""
+        pm = vim.PerformanceManager
+        if len(specs) > self.perf_most:
+            raise vmodl.fault.InvalidArgument(msg="A specified parameter was not correct: querySpec.size")
+        out = []
+        for q in specs:
+            assert q.intervalId == 20 and q.maxSample <= 180
+            rows, has = [], self.perf.get(self.props[q.entity._moId]["name"], {})
+            for m in q.metricId:
+                v = has.get(COUNTERS[m.counterId])
+                if v is None:
+                    continue
+                for inst, vals in (v if isinstance(v, dict) else {"": v}).items():
+                    if (m.instance == "*") == bool(inst):
+                        rows.append(pm.IntSeries(id=pm.MetricId(counterId=m.counterId, instance=inst), value=vals))
+            out.append(pm.EntityMetric(entity=q.entity, value=rows))
+        return out
+
+    def use(self, vm, cpu=300, top=5200, mem=1200, size=4096, ready=1, balloon=0, swapped=0, on=True) -> None:
+        """What a VM uses: MHz, the most it may, MB of active memory and of memory, percent of the time it waits."""
+        p = self.props[vm._moId]
+        old = p["runtime"]
+        p["runtime"] = vim.vm.RuntimeInfo(host=old.host, connectionState="connected", powerState="poweredOn" if on else "poweredOff", maxCpuUsage=top)
+        qs = vim.vm.Summary.QuickStats(overallCpuUsage=cpu, overallCpuReadiness=ready, guestMemoryUsage=mem, balloonedMemory=balloon, swappedMemory=swapped)
+        p["summary"] = vim.vm.Summary(vm=vm, runtime=p["runtime"], overallStatus="green", quickStats=qs,
+                                      config=vim.vm.Summary.ConfigSummary(name=p["name"], template=False, vmPathName="x", memorySizeMB=size, instanceUuid=f"uuid-{vm._moId}"))
+
+    def alarm(self, on, name: str, color: str = "red", at=None) -> None:
+        """An alarm that is on."""
+        i = f"alarm-{len(self.alarms) + 1}"
+        a = self.mo(vim.alarm.Alarm, i, info=vim.alarm.AlarmInfo(key=i, name=name, description=name, enabled=True, entity=self.root, alarm=vim.alarm.Alarm(i, self.stub), creationEventId=1,
+                                                                lastModifiedUser="x", lastModifiedTime=at or dt.datetime.now(dt.UTC), expression=vim.alarm.OrAlarmExpression(expression=[vim.alarm.AlarmExpression()])))
+        self.alarms.append(vim.alarm.AlarmState(key=f"{i}.{on._moId}", entity=on, alarm=a, overallStatus=color, time=at or dt.datetime.now(dt.UTC), acknowledged=False))
+
+    def event(self, kind, text: str, at, vm=None, host=None, who: str = "LAB\\dave"):
+        """Something that happened."""
+        self.n += 1
+        e = kind(key=self.n, chainId=self.n, createdTime=at, userName=who, fullFormattedMessage=text)
+        if vm is not None:
+            e.vm = vim.event.VmEventArgument(name=self.props[vm._moId]["name"], vm=vm)
+        if host is not None:
+            e.host = vim.event.HostEventArgument(name=self.props[host._moId]["name"], host=host)
+        self.events.append(e)
+        return e
+
     # ---------- in place of the real one
 
     @property
@@ -204,6 +291,10 @@ class World:
         return vim.ServiceInstanceContent(
             rootFolder=self.root, viewManager=self.views, about=vim.AboutInfo(name="VMware vCenter Server", version="8.0.3", build="24280767", fullName="x", vendor="x", osType="x", productLineId="vpx", apiType="VirtualCenter", apiVersion="8.0.3.0"),
             authorizationManager=self.mo(vim.AuthorizationManager, "AuthorizationManager"),
+            propertyCollector=self.mo(vmodl.query.PropertyCollector, "propertyCollector"), eventManager=self.mo(vim.event.EventManager, "EventManager"),
+            perfManager=self.mo(vim.PerformanceManager, "PerfMgr", perfCounter=lambda: [vim.PerformanceManager.CounterInfo(
+                key=i, groupInfo=vim.ElementDescription(key=n.split(".")[0], label="x", summary="x"), nameInfo=vim.ElementDescription(key=n.split(".")[1], label="x", summary="x"),
+                unitInfo=vim.ElementDescription(key="x", label="x", summary="x"), rollupType=n.split(".")[2], statsType="absolute") for i, n in COUNTERS.items()]),
             sessionManager=self.mo(vim.SessionManager, "SessionManager", currentSession=vim.UserSession(key="sess", userName="x", fullName="x", locale="en", messageLocale="en")))
 
     @contextlib.contextmanager

@@ -1359,3 +1359,61 @@ class KubeChange(Base):
 
 
 CONTENT += [KubeChange]
+
+
+# ---------- 2.7c: live monitoring
+
+class LiveSeries(Base):
+    """2.7c: the numbers of one object: a cluster, a host, a datastore or a VM (Jerem, 23 December 2026, 22:15).
+
+    res "m": one row an hour, a point each minute (each 5 minutes for a VM): v is [minute, value, value, ...] again and again, each value a whole
+    number, -1 when the source did not say (itfactory/live.py, FIELDS). res "h": one row a day, a point each hour: [hour, the averages, the highest].
+    Neither in CONTENT nor in TEMPORARY, as the hits of Flow: not backed up, not moved. The next minute writes again.
+    """
+    __tablename__ = "live_series"
+    __table_args__ = (Index("live_series_start", "res", "start"),)
+    obj: Mapped[str] = mapped_column(String(140), primary_key=True)
+    res: Mapped[str] = mapped_column(String(1), primary_key=True)
+    start: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    v: Mapped[list] = mapped_column(ARRAY(Integer), default=list)
+
+
+class LiveAlert(Base):
+    """2.7c: something to look at: an alert of Prism Central, an alarm of vCenter, a failed job of HYCU, or a number above its limit. It ends by itself."""
+    __tablename__ = "live_alert"
+    __table_args__ = (Index("live_alert_open", "src", "key", unique=True, postgresql_where=text("ended IS NULL")), Index("live_alert_when", "first"), Index("live_alert_obj", "obj"))
+    id: Mapped[str] = Id()
+    src: Mapped[str] = mapped_column(String(32))  # the component it comes from: a Prism Central, a vCenter, a HYCU
+    key: Mapped[str] = mapped_column(String(200))  # the same problem again is the same alert
+    by: Mapped[str] = mapped_column(String(12))  # Prism, vCenter, HYCU
+    kind: Mapped[str] = mapped_column(String(12))  # said, load, vm, source, backup, target, store
+    cl: Mapped[str] = mapped_column(String(32), default="", server_default="")  # the cluster in Components
+    obj: Mapped[str] = mapped_column(String(140), default="", server_default="")  # v:<cluster>:<VM>, or h:, s:, c:
+    name: Mapped[str] = mapped_column(String(253), default="", server_default="")
+    env: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    sev: Mapped[str] = mapped_column(String(4))  # crit, warn, info
+    title: Mapped[str] = mapped_column(String(300))
+    more: Mapped[str] = mapped_column(Text, default="", server_default="")
+    first: Mapped[dt.datetime] = When()
+    last: Mapped[dt.datetime] = When()
+    ended: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    seen_by: Mapped[str] = mapped_column(Sealed("live_alert.seen_by"), default="")  # who said "I am on it"
+    seen_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    meta: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
+
+
+class LiveEvent(Base):
+    """2.7c: what happened, as the source tells it: who changed what in Prism Central, the events of vCenter, the jobs of HYCU."""
+    __tablename__ = "live_event"
+    __table_args__ = (Index("live_event_at", "at"), Index("live_event_obj", "obj", "at"))
+    src: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ext: Mapped[str] = mapped_column(String(80), primary_key=True)  # its number in the source
+    at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    by: Mapped[str] = mapped_column(String(12))
+    what: Mapped[str] = mapped_column(String(300))
+    more: Mapped[str] = mapped_column(Text, default="", server_default="")
+    who: Mapped[str] = mapped_column(Sealed("live_event.who"), default="")
+    name: Mapped[str] = mapped_column(String(253), default="", server_default="")
+    obj: Mapped[str] = mapped_column(String(140), default="", server_default="")
+    cl: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    sev: Mapped[str] = mapped_column(String(4), default="", server_default="")  # crit and warn; empty for the ordinary ones

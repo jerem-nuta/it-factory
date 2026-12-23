@@ -41,8 +41,8 @@ class Calls:
     the code that reads them: {address: {"n": objects read, "of": how many the source says it has, "cut": why it stopped before its end}}.
     """
 
-    def __init__(self, ask, hook=None, at: int = AT_ONCE):
-        self.ask, self.hook, self.at = ask, hook, at
+    def __init__(self, ask, hook=None, at: int = AT_ONCE, most: int = MOST_WAIT):
+        self.ask, self.hook, self.at, self.most = ask, hook, at, most  # most: 2.7c, live monitoring does not wait ten minutes, it looks again a minute later
         self.n = self.again = self.lost = 0
         self.room = self.low = at  # how many at the same time now, and the fewest it came down to
         self._out, self._good, self._cut, self._free = 0, 0, 0.0, threading.Condition()
@@ -71,7 +71,7 @@ class Calls:
                 st, ans = 0, {}
             said = ans.pop("_after", 0) if isinstance(ans, dict) else 0
             self._felt(st in BUSY, sent)
-            if not wait or self._waited > MOST_WAIT or not (st in BUSY or (turn < 2 and (st in SHAKY or not st))):
+            if not wait or self._waited > self.most or not (st in BUSY or (turn < 2 and (st in SHAKY or not st))):
                 return st, ans
             with self._lock:
                 now, self.again = time.monotonic(), self.again + 1

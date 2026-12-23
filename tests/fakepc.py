@@ -11,6 +11,7 @@ pc-anna (DC1) has anna (AHV, Production) and angharad (ESXi, Lab); pc-vortirgen 
 
 import base64
 import copy
+import datetime as dt
 import json
 import pathlib
 import re
@@ -147,6 +148,10 @@ class Prisms:
         self.polls = 1  # a task succeeds at this reading
         self.gone40 = False  # the address v4.0 is not served any more
         self.logins: set[str] = set()
+        self.said: dict[str, list[dict]] = {}  # 2.7c: "pc-anna alerts", "pc-anna audits", "pc-anna events": what serviceability gives
+        self.load: dict[str, dict] = {}  # 2.7c: the name of a cluster, a node or a VM -> its metrics, over the usual ones
+        self.picky: set[str] = set()  # 2.7c: a query with one of these is refused with 400
+        self.now = lambda: dt.datetime.now(dt.UTC)
         fill(self)
 
     # ---------- the two ways IT Factory calls
@@ -220,6 +225,10 @@ class Prisms:
             return self.listed(list(pc.db[PC.LISTS[key]].values()), query, key)
         if key.startswith("prism/config/tasks/"):
             return self.task(pc, parts[-1])
+        if area == "monitoring" and method == "GET" and parts[0] == "serviceability":
+            return self.lines(self.said.get(f"{pc.name} {parts[1]}", []), query)
+        if "stats" in parts[:2] and "$samplingInterval=" in query and "$samplingInterval=3600" not in query:
+            return self.live(pc, area, parts, query)
         if "/stats/" in f"/{rest}/":
             return 200, {"data": self.stats(pc, rest)}, {}
         owner = next((v for k, v in PC.LISTS.items() if key.startswith(k + "/")), None) or ("new" if method == "POST" and key in PC.LISTS else None)
@@ -403,6 +412,55 @@ class Prisms:
             return 200, {"data": {"extId": t, "status": "FAILED", "errorMessages": [{"message": x["why"]}]}}, {}
         return 200, {"data": {"extId": t, "status": "SUCCEEDED", "progressPercentage": 100, "entitiesAffected": [{"extId": x["ext"]}] if x["ext"] else []}}, {}
 
+    # ---------- 2.7c: live monitoring
+
+    def lines(self, rows: list[dict], query: str):
+        """Alerts, audits, events: isResolved eq false, creationTime gt, $orderby a date desc."""
+        if any(x in query for x in self.picky):
+            return 400, {"data": {"error": [{"message": "Invalid query"}]}}, {}
+        q = dict(x.split("=", 1) for x in query.split("&") if "=" in x)
+        f = q.get("$filter", "")
+        assert f in ("", "isResolved eq false") or re.fullmatch(r"creationTime gt \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", f), f
+        if f == "isResolved eq false":
+            rows = [x for x in rows if not x.get("isResolved")]
+        elif f:
+            rows = [x for x in rows if dt.datetime.fromisoformat(x["creationTime"]) > dt.datetime.fromisoformat(f[16:])]
+        if q.get("$orderby"):
+            k, _, way = q["$orderby"].partition(" ")
+            assert k in ("creationTime", "lastUpdatedTime") and way == "desc"
+            rows = sorted(rows, key=lambda x: x.get(k) or x["creationTime"], reverse=True)
+        n, page = int(q.get("$limit", 50)), int(q.get("$page", 0))
+        return 200, {"data": copy.deepcopy(rows[page * n:(page + 1) * n]), "metadata": {"totalAvailableResults": len(rows)}}, {}
+
+    def live(self, pc: PC, area: str, parts: list[str], query: str):
+        """The statistics with a sampling interval: a list of {"value", "timestamp"} for a cluster or a node, points for a VM."""
+        q = dict(x.split("=", 1) for x in query.split("&") if "=" in x)
+        start, end, step = dt.datetime.fromisoformat(q["$startTime"]), dt.datetime.fromisoformat(q["$endTime"]), int(q["$samplingInterval"])
+        assert start < end and step >= 30
+        at = [start + dt.timedelta(seconds=step * i) for i in range(1, int((end - start).total_seconds() // step) + 1)]
+        z = lambda t: t.isoformat().replace("+00:00", "Z")  # noqa: E731
+        if area == "clustermgmt":
+            what = "hosts" if len(parts) == 5 else "clusters"
+            x = pc.db[what][parts[-1]]
+            name = x.get("name") or x["hostName"]
+            usual = {"hypervisorCpuUsagePpm": 390000, "aggregateHypervisorMemoryUsagePpm": 580000, "controllerAvgIoLatencyUsecs": 900, "controllerNumIops": 5200, "ioBandwidthKbps": 88000,
+                     "storageCapacityBytes": 80 * TIB, "storageUsageBytes": 41 * TIB}
+            return 200, {"data": {"extId": parts[-1]} | {k: [{"value": v, "timestamp": z(t)} for t in at] for k, v in (usual | self.load.get(name, {})).items()}}, {}
+        usual = {"hypervisorCpuUsagePpm": 220000, "hypervisorMemoryUsagePpm": 610000, "controllerAvgIoLatencyMicros": 1800, "controllerNumIops": 140, "controllerIoBandwidthKbps": 3100,
+                 "hypervisorNumReceivedBytes": 3072000, "hypervisorNumTransmittedBytes": 3072000, "hypervisorTimespanMicros": 30_000_000, "hypervisorCpuReadyTimePpm": 6000,
+                 "hypervisorMemoryBalloonReclaimedBytes": 0, "hypervisorNumReceivePacketsDropped": 0}
+
+        def points(name: str) -> list[dict]:
+            return [{"timestamp": z(t), **usual, **self.load.get(name, {})} for t in at]
+        vms = pc.db["vms" if parts[0] == "ahv" else "esx"]
+        if len(parts) == 6:  # one disk
+            return 200, {"data": {"extId": parts[5], "vmExtId": parts[3], "stats": points(f"{vms[parts[3]]['name']} {parts[5][:4]}")}}, {}
+        if len(parts) == 4:
+            return 200, {"data": {"extId": parts[3], "stats": points(vms[parts[3]]["name"])}}, {}
+        n, page, rows = int(q["$limit"]), int(q["$page"]), list(vms.values())
+        named = self.load.get("only when asked by name") is None or q.get("$select") == "*"
+        return 200, {"data": [{"extId": x["extId"], "stats": points(x["name"]) if named else []} for x in rows[page * n:(page + 1) * n]], "metadata": {"totalAvailableResults": len(rows)}}, {}
+
     def stats(self, pc: PC, rest: str) -> dict:
         """A few numbers of a cluster or a container."""
         ext = rest.rsplit("/", 1)[1]
@@ -527,7 +585,7 @@ def fill(w: Prisms) -> None:
         pc.put("vms", {"extId": u(f"vm {name}"), "name": name, "cluster": {"extId": u(cl)}, "powerState": "ON" if on else "OFF", "numSockets": 2, "numCoresPerSocket": 1,
                        "memorySizeBytes": 8 * GIB, "categories": [{"extId": pc.cat(c)} for c in cats], "_o": owner, "_p": project,
                        "nics": [{"networkInfo": {"subnet": {"extId": u(f"net {cl} {vlan}")}, "ipv4Config": {"ipAddress": {"value": ip}}}}],
-                       "disks": [{"diskAddress": {"busType": "SCSI", "index": 0}, "backingInfo": {"diskSizeBytes": gib * GIB, "storageContainer": {"extId": u(f"ctr {cl} {box}")}}}]})
+                       "disks": [{"extId": u(f"disk {name}"), "diskAddress": {"busType": "SCSI", "index": 0}, "backingInfo": {"diskSizeBytes": gib * GIB, "storageContainer": {"extId": u(f"ctr {cl} {box}")}}}]})
         assert all(c["extId"] for c in pc.db["vms"][u(f"vm {name}")]["categories"]), cats
     env = "Environment: Production"
     for name, ip, cats in (("pay-web-01", 11, ["AppType: Unclassified", env]), ("pay-web-02", 12, ["AppType: Unclassified", env]), ("pay-app-01", 21, [env]), ("pay-db-01", 31, [env])):
