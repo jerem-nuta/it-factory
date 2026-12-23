@@ -66,7 +66,7 @@ NDB: dict[str, list[tuple[str, str, str, str]]] = {
 NOTES = {
     "postgresql": "NDB lists version 16 too, on Rocky Linux: its exact numbers are in the release notes.",
     "mysql": "On Ubuntu 24.04, NDB lists 8.0 only.",
-    "mongodb": "NDB lists it on Rocky Linux 9.7, not on Ubuntu 24.04.",
+    "mongodb": "NDB lists it on Rocky Linux 9.7, not on Ubuntu 24.04. MongoDB warns of 8.0.0 to 8.0.36: some queries with $or give too few documents (SERVER-131802), corrected in 8.0.37.",
     "haproxy": "The newest of each branch, and those NDB lists. For another one, type its number.",
     "pgvector": "NDB qualifies pgvector with PostgreSQL 17 and 18 on RHEL 10.2 only: it works on Rocky Linux and Ubuntu, without the word of Nutanix.",
     "postgis": "NDB qualifies PostGIS with PostgreSQL 17 and 18 on RHEL 10.2 only: it works on Rocky Linux and Ubuntu, without the word of Nutanix.",
