@@ -932,6 +932,34 @@ def nkp_lab(admin, monkeypatch) -> list[str]:
     return ["/api/kubernetes", *(f"/api/clusters/{anna}/vms/vm-nkp-prod-{n}" for n in ("cp-1", "worker-1", "worker-2", "worker-3"))] + [f"/api/kubernetes/one?ref={urllib.parse.quote(r['id'], safe='')}" for r in ok(admin.get("/api/kubernetes"))["rows"]]
 
 
+def registry_lab(admin, monkeypatch, tmp_path) -> list[str]:
+    """2.7b: the container registry of the sample lab: one NKP version, copies from Docker Hub, the images of a team. No password is recorded."""
+    import fakeimages
+
+    from itfactory import registry
+    from itfactory.core import put_setting
+    conf = tmp_path / "registryconf"
+    conf.mkdir()
+    (conf / "on").touch()
+    monkeypatch.setattr(config, "REGISTRY_CONF", str(conf))
+    monkeypatch.setattr(registry, "WAIT", 0)
+    monkeypatch.setattr(registry, "disk", lambda: {"total": 1000 * 10**9, "free": 588 * 10**9, "used": 412 * 10**9})
+    fake = fakeimages.Images(tmp_path / "sent")
+    monkeypatch.setattr(registry, "http", fake)
+    loaded = {"platform": [f"mesosphere/platform-{n}:v2.19.0" for n in range(142)], "apps": [f"mesosphere/application-{n}:v2.19.0" for n in range(204)]}
+    fake.have |= {x: 1 for xs in loaded.values() for x in xs} | {"library/nginx:1.29": 1, "library/redis:8.2": 1, "shop/web:4.7.0": 1, "shop/web:4.6.2": 1}
+    with db.session() as s:
+        registry.write(s)
+        registry.keep_version(s, "own", "2.19.0", {"images": loaded, "size": 38 * 10**9, "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"), "by": "alice", "name": "Alice Admin", "ok": True})
+        put_setting(s, "registryworks", {"ok": True, "why": "", "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes")})
+        s.commit()
+    with db.session() as s:
+        registry.count(s)
+        s.commit()
+    ok(admin.put("/api/admin/library/registry/rbac", json={"form": {"rows": [{"group": "Network", "folder": "shop", "del": True}]}}))
+    return ["/api/library/images", "/api/admin/library/registry", "/api/admin/kubernetes", "/api/kubernetes/changes"]
+
+
 def access_answers(b: Browser, refs: list[str]) -> dict:
     """What the card Access of each thing answers this person, when it has a line."""
     got = {}
@@ -978,7 +1006,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     adm += two_six_j(admin, monkeypatch)
     dns, dns_looks = two_six_k(admin, user, monkeypatch)
     refs = two_seven_a(admin)
-    adm += nkp_lab(admin, monkeypatch)
+    adm += nkp_lab(admin, monkeypatch) + registry_lab(admin, monkeypatch, tmp_path)
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
             "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + ["/api/map/apps"] + map_pages(user)) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}
