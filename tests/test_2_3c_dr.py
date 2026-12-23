@@ -48,6 +48,8 @@ class FakePrisms:
     def __call__(self, c, method, url, auth, body=None, headers=None):
         base, _, path = url.partition(":9440")
         base += ":9440"
+        if method == "OPTIONS":  # 2.6k: the version of the API is asked here too; this one does not say it
+            return 404, {}, {}
         self.calls.append((base, method, path, copy.deepcopy(body)))
         p = path.split("?")[0]
         if p in self.refuse:

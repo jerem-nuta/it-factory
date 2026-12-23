@@ -23,6 +23,8 @@ def test_a_script_says_its_version_and_checks_every_source(kit, system):
     assert "patroni" not in text.lower() and "/opt/pgsql" not in text
     names = [s["k"] for s in buildsets.steps(text)]
     assert ("test-ha" in names) == (kit != "mariadb") and "server" not in names and "server" in [s["k"] for s in buildsets.steps(text, True)]
+    assert '" p || true; echo; [[ "$p" =~' in text, "register-on with no keyboard says why it stops"
+    assert (text.find("install -d -m 755 /etc/my.cnf.d") < text.find("ninja -C $SRC/build install") and "/etc/my.cnf.d" in text) == (kit == "mariadb"), "the /etc/my.cnf of MariaDB names this folder"
 
 
 @pytest.mark.parametrize(("kit", "system"), NEW)

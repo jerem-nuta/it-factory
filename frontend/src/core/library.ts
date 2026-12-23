@@ -107,6 +107,7 @@ export interface LibKit {
   data: string;
   logs: string;
   server: boolean;
+  time: string;
   listed: boolean;
   says: { t: string; ok: boolean; note: string }[];
   file: string;

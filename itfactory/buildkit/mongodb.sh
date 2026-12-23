@@ -45,7 +45,7 @@ do_tools(){
 }
 ok_tools(){ is mongosh "$SHELL_" "$(HOME=$(mktemp -d) $SOFT/bin/mongosh --version)"; local t; for t in mongodump mongorestore bsondump; do is "$t" "$TOOLS" "$($SOFT/bin/$t --version)"; done; }
 
-#@ names | The names NDB looks for | The user $DBUSER, the folders, and links in /usr/bin. The software home to give NDB is @HOME@: never /usr, because NDB mounts the software disk on that folder.
+#@ names | The names NDB looks for | The user @DBUSER@, the folders, and links in /usr/bin. The software home to give NDB is @HOME@: never /usr, because NDB mounts the software disk on that folder.
 do_names(){
   install -d -o $DBUSER -g $DBUSER -m 750 /var/lib/mongo /var/log/mongodb
   local p; for p in $SOFT/bin/*; do [ -x "$p" ] && ln -sf "$p" "/usr/bin/$(basename "$p")"; done
@@ -84,7 +84,7 @@ ok_test(){ free 57017 && ok "the test database is stopped" || ko "the test datab
 #@ test-ha | Test: a replica set | Three MongoDB servers on this VM for a minute, in one replica set. The primary is killed: another one must take the writes, with no document lost. NDB makes the real one; this only proves that the programs work together.
 do_test-ha(){
   test_off; rm -rf $TRY; install -d -o $DBUSER -g $DBUSER -m 700 $TRY; cd $TRY
-  local n i t0 u="mongodb://127.0.0.1:57011,127.0.0.1:57012,127.0.0.1:57013/shop?replicaSet=try&w=majority&serverSelectionTimeoutMS=60000"
+  local n t0 u="mongodb://127.0.0.1:57011,127.0.0.1:57012,127.0.0.1:57013/shop?replicaSet=try&w=majority&serverSelectionTimeoutMS=60000"
   for n in 1 2 3; do try_up $n 5701$n --replSet try; done
   js 57011 'rs.initiate({_id:"try",settings:{electionTimeoutMillis:3000},members:[{_id:1,host:"127.0.0.1:57011",priority:2},{_id:2,host:"127.0.0.1:57012"},{_id:3,host:"127.0.0.1:57013"}]}).ok' >/dev/null
   for _ in $(seq 60); do [ "$(js 57011 'rs.status().members.filter(m=>[1,2].includes(m.state)).length' 2>/dev/null)" != 3 ] || [ "$(js 57011 'db.hello().isWritablePrimary')" != true ] || break; sleep 1; done
@@ -145,7 +145,7 @@ register_on(){
   systemd-run -q --collect --unit=$SET-register -p User=$DBUSER -p LimitNOFILE=64000 $SOFT/bin/mongod --config $CNF
   for _ in $(seq 60); do server_says >/dev/null 2>&1 && break; sleep 1; done
   if [ ! -e "$STATE/admin" ]; then
-    read -rsp "  A password for the database user admin: " p; echo; [[ "$p" =~ ^[A-Za-z0-9._-]{12,}$ ]] || { register_off; ko "12 characters at least: letters, digits, dot, dash and underscore"; return 1; }
+    read -rsp "  A password for the database user admin: " p || true; echo; [[ "$p" =~ ^[A-Za-z0-9._-]{12,}$ ]] || { register_off; ko "12 characters at least: letters, digits, dot, dash and underscore"; return 1; }
     P="$p" HOME=$(mktemp -d) mongosh --quiet --norc "mongodb://127.0.0.1:27017/admin?directConnection=true" --eval 'db.createUser({user:"admin",pwd:process.env.P,roles:["root"]}).ok' >/dev/null && touch $STATE/admin
   fi
   ok "MongoDB runs on port 27017, its data in $d, its user admin. Software home for NDB: $SOFT. It does not start with the VM"

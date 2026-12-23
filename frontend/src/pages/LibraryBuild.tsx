@@ -175,7 +175,7 @@ const USES = [
   ['', 'Not used'],
   ['software', 'Software'],
   ['data', 'Data'],
-  ['logs', 'Logs (WAL)'],
+  ['logs', 'Logs'],
 ];
 
 function Build({ kit, onBack }: { kit: LibKit; onBack: () => void }) {
@@ -463,7 +463,7 @@ function Build({ kit, onBack }: { kit: LibKit; onBack: () => void }) {
           <li>The VM restarts, then the final tests.</li>
           <li>The key, the rule and the sources are removed. The runbook and the script are kept with the build.</li>
         </ol>
-        <p className="muted m-0 fs-14">About 25 minutes with 2 vCPU.</p>
+        <p className="muted m-0 fs-14">{kit.time}</p>
         <button type="button" className={disks.length ? 'btn danger' : 'btn main'} disabled={!ready || !!busy} onClick={() => void go_()}>
           {busy === 'build' ? 'Starting…' : disks.length ? `Format ${disks.length} disk${disks.length > 1 ? 's' : ''} and build` : 'Build'}
         </button>

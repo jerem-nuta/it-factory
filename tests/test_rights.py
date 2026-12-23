@@ -21,6 +21,7 @@ USERS = {
     "POST /api/projects/{project_id}/give", "PUT /api/me/prefs", "POST /api/subnets/{subnet_id}/scan", "GET /api/subnets/{subnet_id}/scan",
     "POST /api/projects/{project_id}/links", "DELETE /api/projects/{project_id}/links/{link_id}", "POST /api/projects/{project_id}/files",
     "GET /api/projects/{project_id}/files/{file_id}", "DELETE /api/projects/{project_id}/files/{file_id}",
+    "GET /api/projects/{project_id}/notes", "POST /api/projects/{project_id}/notes", "PUT /api/projects/{project_id}/notes/{note_id}", "DELETE /api/projects/{project_id}/notes/{note_id}",  # 2.6k
     "PUT /api/projects/{project_id}/objective", "PUT /api/projects/{project_id}/dates", "POST /api/projects/{project_id}/due-requests",
     "POST /api/due-requests/{request_id}/cancel", "POST /api/project-requests/{request_id}/files", "GET /api/project-requests/{request_id}/files/{file_id}",
     "POST /api/bookings", "POST /api/bookings/{booking_id}/cancel", "POST /api/bookings/{booking_id}/end",

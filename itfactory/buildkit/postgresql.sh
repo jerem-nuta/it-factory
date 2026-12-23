@@ -554,7 +554,7 @@ run(){
   if [ "$s" = disks ] || [ "$s" = sources ] || [[ "$s" == test* ]]; then "do_$s"; else "do_$s" >> "$LOG.$s" 2>&1; fi
   "ok_$s"; mkdir -p $STATE; echo $((SECONDS-t)) > "$STATE/$s"; say "   done in $((SECONDS-t)) s"
 }
-failed(){ say ""; say "STOPPED at the step ${CURRENT:-?}. Nothing after it was done."; [ ! -f "$LOG.${CURRENT:-}" ] || { say "The end of its log, $LOG.$CURRENT:"; tail -15 "$LOG.$CURRENT"; }; say "Once it is fixed: sudo bash $0 from ${CURRENT:-check}"; }
+failed(){ trap - ERR; say ""; say "STOPPED at the step ${CURRENT:-?}. Nothing after it was done."; [ ! -f "$LOG.${CURRENT:-}" ] || { say "The end of its log, $LOG.$CURRENT:"; tail -15 "$LOG.$CURRENT"; }; say "Once it is fixed: sudo bash $0 from ${CURRENT:-check}"; }
 
 [ "$(id -u)" = 0 ] || { say "Run it with sudo."; exit 1; }
 case "${1:-}" in

@@ -114,8 +114,9 @@ do_server(){
   if [ ! -d "$d/mysql" ]; then
     install -d -o mysql -g mysql -m 750 "$d"; mysql_conf "$d"
     asdb mysqld --defaults-file=$CNF --initialize-insecure
-    asdb mysqld --defaults-file=$CNF --skip-networking --plugin-load-add=auth_socket.so --daemonize
-    asdb mysql --defaults-file=$CNF -u root -e "install plugin auth_socket soname 'auth_socket.so'; alter user root@localhost identified with auth_socket" 2>/dev/null || asdb mysql --defaults-file=$CNF -u root -e "alter user root@localhost identified with auth_socket"
+    sed -i '/^server-id=/a plugin-load-add=auth_socket.so' $CNF   # loaded at each start: the user root signs in with it
+    asdb mysqld --defaults-file=$CNF --skip-networking --daemonize
+    asdb mysql --defaults-file=$CNF -u root -e "alter user root@localhost identified with auth_socket"
     kill "$(cat /run/mysqld/mysqld.pid)"; while [ -e /run/mysqld/mysqld.pid ]; do sleep 1; done
   fi
   cat > /etc/systemd/system/$UNIT <<U
@@ -163,7 +164,7 @@ server_says(){ mysql --defaults-file=$CNF -u root -BN -e 'select version()'; }
 register_on(){
   local d p; d=$(data_at)
   if [ ! -d "$d/mysql" ]; then
-    read -rsp "  A password for the database user root: " p; echo; [[ "$p" =~ ^[A-Za-z0-9._-]{12,}$ ]] || { ko "12 characters at least: letters, digits, dot, dash and underscore"; return 1; }
+    read -rsp "  A password for the database user root: " p || true; echo; [[ "$p" =~ ^[A-Za-z0-9._-]{12,}$ ]] || { ko "12 characters at least: letters, digits, dot, dash and underscore"; return 1; }
     install -d -o mysql -g mysql -m 750 "$d"; mysql_conf "$d"; printf "alter user root@localhost identified by '%s';\n" "$p" > /run/mysqld/first.sql; chown mysql: /run/mysqld/first.sql; chmod 600 /run/mysqld/first.sql
     asdb mysqld --defaults-file=$CNF --initialize-insecure; asdb mysqld --defaults-file=$CNF --init-file=/run/mysqld/first.sql --daemonize; rm -f /run/mysqld/first.sql
   else asdb mysqld --defaults-file=$CNF --daemonize; fi

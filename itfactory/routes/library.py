@@ -371,7 +371,7 @@ def kit(kit: str, system: str, c: Ctx = Depends(signed_in)):
         "kit": kit,
         "system": system,
         "label": buildsets.SYSTEMS[system]["label"],
-        **{k: buildsets.KITS[kit][k] for k in ("engine", "profile", "home", "data", "logs", "server")},
+        **{k: buildsets.KITS[kit][k] for k in ("engine", "profile", "home", "data", "logs", "server", "time")},
         "name": buildsets.KITS[kit]["label"],
         "listed": buildsets.SAYS[(kit, system)][0],
         "says": buildsets.says(kit, system),

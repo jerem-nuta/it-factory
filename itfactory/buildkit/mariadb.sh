@@ -39,6 +39,7 @@ do_mariadb(){
     -DMYSQL_DATADIR=/var/lib/mysql -DMYSQL_UNIX_ADDR=/var/lib/mysql/mysql.sock -DWITH_SSL=system -DWITH_SYSTEMD=yes -DWITH_NUMA=ON -DWITH_PCRE=system -DWITH_ZLIB=system \
     -DWITH_LIBFMT=system -DLIBFMT_INCLUDE_DIR=$SRC/fmt/include -DWITH_MARIABACKUP=ON -DWITH_WSREP=OFF -DWITH_UNIT_TESTS=OFF -DGIT_SUBMODULE_UPDATE=OFF -DUPDATE_SUBMODULES=OFF $no
   ninja -C $SRC/build -j "$JOBS"
+  install -d -m 755 /etc/my.cnf.d                 # the /etc/my.cnf that comes with MariaDB reads this folder: without it no program of MariaDB starts
   ninja -C $SRC/build install
   rm -rf $SOFT/mariadb-test $SOFT/mysql-test $SOFT/sql-bench
 }
@@ -141,7 +142,7 @@ server_says(){ mariadb --defaults-file=$CNF -u root -BN -e 'select version()'; }
 register_on(){
   local d p; d=$(data_at)
   if [ ! -d "$d/mysql" ]; then
-    read -rsp "  A password for the database user root: " p; echo; [[ "$p" =~ ^[A-Za-z0-9._-]{12,}$ ]] || { ko "12 characters at least: letters, digits, dot, dash and underscore"; return 1; }
+    read -rsp "  A password for the database user root: " p || true; echo; [[ "$p" =~ ^[A-Za-z0-9._-]{12,}$ ]] || { ko "12 characters at least: letters, digits, dot, dash and underscore"; return 1; }
     install -d -o mysql -g mysql -m 750 "$d"; maria_conf "$d"; printf "alter user root@localhost identified by '%s';\n" "$p" > /run/mysqld/first.sql; chown mysql: /run/mysqld/first.sql; chmod 600 /run/mysqld/first.sql
     asdb $SOFT/scripts/mariadb-install-db --defaults-file=$CNF --basedir=$SOFT --auth-root-authentication-method=normal --skip-test-db >/dev/null
     systemd-run -q --collect --unit=$SET-register -p User=mysql -p Type=notify $SOFT/bin/mariadbd --defaults-file=$CNF --init-file=/run/mysqld/first.sql; rm -f /run/mysqld/first.sql

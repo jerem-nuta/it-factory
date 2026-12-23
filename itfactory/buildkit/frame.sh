@@ -116,7 +116,7 @@ do_clean(){
   { echo "$SET, built on $(date '+%Y-%m-%d %H:%M') on $(. /etc/os-release; echo "$PRETTY_NAME")"; echo "$SOURCES"; echo "$FILES"; } | grep . > $SOFT/BUILD.txt
   cd /; rm -rf $SRC $TRY; if [ "$SYSTEM" = ubuntu ]; then apt-get clean; else dnf clean all -q; fi
 }
-ok_clean(){ [ ! -e $SRC ] && [ -s $SOFT/BUILD.txt ] && ok "the sources are gone; $SOFT/BUILD.txt says what was built"; }
+ok_clean(){ if [ -e $SRC ]; then ko "the sources are still in $SRC: the step clean did not run"; elif [ -s $SOFT/BUILD.txt ]; then ok "the sources are gone; $SOFT/BUILD.txt says what was built"; else ko "$SOFT/BUILD.txt is missing"; fi; }
 
 # ------------------------------------------------------------------------------------------------------ the checks before
 check(){
