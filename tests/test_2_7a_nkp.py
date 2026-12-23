@@ -236,3 +236,10 @@ def test_removed_from_security_nothing_stays(admin, lab):
 def test_a_server_that_gives_a_plain_list(admin, lab, monkeypatch):
     monkeypatch.setattr(fakenkp, "table", lambda nodes: {"kind": "NodeList", "items": nodes})
     assert minute() == 2 and rows(admin)["nkp-prod"]["nodes"] == [9, 9, 3]
+
+
+def test_the_files_of_nkp_have_their_place_in_the_library():
+    from itfactory import library
+    got = [library.guess(n) for n in ("nkp_v2.19.0_linux_amd64.tar.gz", "nkp-air-gapped-bundle_v2.19.0_linux_amd64.tar.gz", "nkp-rocky-9.8-release-cis-1.36.2-20261130.qcow2")]
+    assert [(g["product"], g.get("version") or "", g["kind"]) for g in got] == [("nkp", "2.19.0", "Program"), ("nkp", "2.19.0", "Bundle"), ("nkp", "", "Disk image")]
+    assert not library.PRODUCTS["nkp"].get("open")  # an admin says who sees it, as for the other vendor files

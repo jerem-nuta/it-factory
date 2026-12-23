@@ -2214,7 +2214,9 @@ On the management cluster the answers are `yes`, then `no`. The token does not c
 
 **4. Add it to Components:** a cluster that only its management cluster knows is seen by admins and the Security right. The button on its page makes it a component: give it a team, and the team sees it.
 
-**5. Give the menu to your groups:** **Administration, Menus and groups**, **Kubernetes**, **Sees it**. A team sees the clusters whose component is theirs, and the namespaces it owns ([step 49](#step-49-kubernetes-inside-the-dependency-map-24d)).
+**5. Keep the files of NKP in the Software library** (optional today, needed by the next version, which runs `nkp` for you): **Applications, Software library**, **Upload**, the program `nkp` for Linux, the bundle without internet and the image of the nodes, from the Nutanix portal. The product **Nutanix Kubernetes Platform** and the version are read in the name of the file.
+
+**6. Give the menu to your groups:** **Administration, Menus and groups**, **Kubernetes**, **Sees it**. A team sees the clusters whose component is theirs, and the namespaces it owns ([step 49](#step-49-kubernetes-inside-the-dependency-map-24d)).
 
 **What the page says first,** the worst on top: it does not answer, a node not ready (since when, and why), an upgrade that runs or stopped, a node on the way, a node nearly full, a node closed to new pods, a disk still waiting, and **2.19.0 is available** when the management cluster is ahead. **Upgrade** lists the pods that may not be stopped now: an upgrade would wait for them.
 

@@ -70,7 +70,7 @@ NOTES = {
     "postgis": "NDB qualifies PostGIS with PostgreSQL 17 and 18 on RHEL 10.2 only: it works on Rocky Linux and Ubuntu, without the word of Nutanix.",
 }
 SOME = {"postgresql": ("16",)}  # listed too, but its exact numbers are not in the pages Jerem sent
-SILENT = ("ansible", "opentofu", "terraform", "packer", "kubectl", "helm", "oraclelinux")  # not parts of what NDB makes: nothing is said of it
+SILENT = ("ansible", "opentofu", "terraform", "packer", "kubectl", "helm", "oraclelinux", "nkp")  # not parts of what NDB makes: nothing is said of it
 PINNED = {  # where the script of the build sets says each version
     "postgresql": r"^postgres\s+\S+\s+REL_(\d+_\d+)\s",
     "pgvector": r"^pgvector\s+\S+\s+v(\S+)",

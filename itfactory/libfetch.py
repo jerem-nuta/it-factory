@@ -93,9 +93,11 @@ KNOWN: dict[str, list[tuple[str, str, str]]] = {
 }
 VERSION = re.compile(r"^\d{1,4}(\.\d{1,4}){0,3}$")
 # 2.6j (Jerem, 22 December 2026, 19:03: "18" for PostgreSQL, and a 404): a version as each project writes it. A shorter one has no file.
-LIKE = {"postgresql": "18.6", "mysql": "8.4.5", "mariadb": "11.8.4", "mongodb": "8.0.34", "pgvector": "0.8.1", "postgis": "3.6.1", "patroni": "4.1.5", "etcd": "3.6.14", "haproxy": "3.4.6",
-        "keepalived": "2.4.3", "pgbackrest": "2.59.0", "ansible": "2.20.1", "opentofu": "1.11.2", "terraform": "1.14.3", "packer": "1.14.3", "kubectl": "1.35.0", "helm": "4.0.4",
-        "rocky": "9.7", "oraclelinux": "9.6", "ubuntu": "24.04"}
+LIKE = {
+    "nkp": "2.19.0", "postgresql": "18.6", "mysql": "8.4.5", "mariadb": "11.8.4", "mongodb": "8.0.34", "pgvector": "0.8.1", "postgis": "3.6.1", "patroni": "4.1.5",
+    "etcd": "3.6.14", "haproxy": "3.4.6", "keepalived": "2.4.3", "pgbackrest": "2.59.0", "ansible": "2.20.1", "opentofu": "1.11.2", "terraform": "1.14.3",
+    "packer": "1.14.3", "kubectl": "1.35.0", "helm": "4.0.4", "rocky": "9.7", "oraclelinux": "9.6", "ubuntu": "24.04",
+}
 MOVED = (  # a version that is not the newest goes to the archive of its project: the same path there
     ("https://download.rockylinux.org/pub/rocky/", "https://dl.rockylinux.org/vault/rocky/"),
     ("https://cdn.mysql.com/Downloads/MySQL-", "https://cdn.mysql.com/archives/mysql-"),
