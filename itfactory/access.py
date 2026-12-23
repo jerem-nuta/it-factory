@@ -27,7 +27,8 @@ def can_see(c, a: Account) -> bool:
 
 
 def must_ask(c, a: Account) -> bool:
-    return a.approval is not None and not c.is_admin
+    """Someone must agree first, unless one of their teams copies it without asking (2.7a: RBAC settings of the account)."""
+    return a.approval is not None and not c.is_admin and not (set(a.approval.get("free") or []) & my_team_ids(c))
 
 
 def can_answer(c, x: AccessRequest, a: Account) -> bool:

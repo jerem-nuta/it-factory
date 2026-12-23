@@ -14,7 +14,7 @@ from .routes import names as name_lists
 from .routes import adpasswords, bookings, demands, firststart, freesubnets, licences, network, places, vpcs
 from .routes.codes import my_code
 from .routes.look import look, look_admin
-from .tables import (AccessRequest, Account, LocalAccount, AccountPassword, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
+from .tables import (AccessRequest, Account, LocalAccount, AccountPassword, AccountPlace, AccountServer, ApiCall, ApiEnvironment, ApiForm, ApiModel, CertRequest, Certificate, Dependency, Directory,
                      DueRequest, Element, GroupRight, IpAddress, Person, PersonalSecret, Project, ProjectFile, ProjectLink, ProjectLog,
                      ProjectRequest, ProjectRequestFile, Server, Subnet, Team)
 
@@ -40,9 +40,13 @@ def soon(t: dt.datetime) -> str:
 
 def accounts(c: Ctx) -> list[dict]:
     s = c.s
-    links, keys = {}, {}
+    links, keys, places = {}, {}, {}
     for x in s.scalars(select(AccountServer)):
         links.setdefault(x.account_id, []).append(x.server_id)
+    unseen = hidden(c)
+    for p in s.scalars(select(AccountPlace)):  # 2.7a: a component this person may not see is not named
+        if p.element_id not in unseen:
+            places.setdefault(p.account_id, ([], []))[0 if p.element_id else 1].append(p.element_id or p.env)
     for account_id, env in s.execute(select(AccountPassword.account_id, AccountPassword.env)):
         keys.setdefault(account_id, []).append(env)
     out = []
@@ -50,7 +54,8 @@ def accounts(c: Ctx) -> list[dict]:
         if not access.can_see(c, a):
             continue
         x = {"id": a.id, "name": a.name, "use": a.use, "desc": a.descr, "cats": a.cats, "restricted": a.restricted, "pwMode": a.pw_mode, "has": keys.get(a.id, []),
-             "key": a.public_key, "hasKey": a.secret is not None, "srv": links.get(a.id, []), "teams": a.teams, "approval": a.approval}
+             "key": a.public_key, "hasKey": a.secret is not None, "srv": links.get(a.id, []), "teams": a.teams, "approval": a.approval,
+             "ask": access.must_ask(c, a), "els": places.get(a.id, ([], []))[0], "envs": sorted(places.get(a.id, ([], []))[1])}
         if c.is_admin:
             x["seenNote"] = a.seen_note
         out.append(x)

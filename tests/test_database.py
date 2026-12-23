@@ -73,7 +73,7 @@ def without(table: dict, column: str) -> dict:
     return {"columns": cut(table["columns"]), "rows": [cut(r) for r in table["rows"]]}
 
 
-NEWER = ("prism_change", "cleanup_ask", "library_file", "library_link", "library_build", "devops_tool", "app_icon", "project_note", "dns_change")
+NEWER = ("prism_change", "cleanup_ask", "library_file", "library_link", "library_build", "devops_tool", "app_icon", "project_note", "dns_change", "account_place")
 
 
 def before_it_operations(content: dict) -> dict:

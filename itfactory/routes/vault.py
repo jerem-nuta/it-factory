@@ -9,9 +9,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from ..answer import APIRouter
-from .. import access, accfor, config, crypto, kubeconfig, net, pki, readonly, state
+from .. import access, accessto, accfor, config, crypto, kubeconfig, net, pki, readonly, state
 from ..core import Ctx, Stop, admin, signed_in
-from ..tables import Account, AccountPassword, AccountServer, IpAddress, PersonalSecret, Server, Team, now
+from ..tables import Account, AccountPassword, AccountPlace, AccountServer, Element, IpAddress, PersonalSecret, Server, Team, now
 
 router = APIRouter(prefix="/api")
 Category = Field(default_factory=list, max_length=30)
@@ -28,6 +28,7 @@ class Approval(BaseModel):
     """Part of what the browser sends."""
     by: str = Field("", max_length=32)  # a team id, or "" for admins
     max: int = Field(4, ge=1, le=168)
+    free: list[str] = Field(default_factory=list, max_length=50)  # 2.7a: the teams that copy it without asking
 
 
 class Key(BaseModel):
@@ -47,6 +48,8 @@ class AccountIn(BaseModel):
     passwords: dict[str, str] = Field(default_factory=dict)  # only those to change; "" is the one for every server
     key: Key = Key()
     srv: list[str] = Field(default_factory=list, max_length=2000)
+    els: list[str] | None = Field(None, max_length=200)  # 2.7a: the applications and components it shows on; None: as they are
+    envs: list[str] | None = Field(None, max_length=20)  # 2.7a: the whole environments it shows on; None: as they are
     teams: list[str] = Field(default_factory=list, max_length=50)  # who sees it, when not everyone
     approval: Approval | None = None  # people must ask before they see the password
 
@@ -68,6 +71,9 @@ def _save(c: Ctx, a: Account, body: AccountIn, new: bool) -> None:
     if body.approval and body.approval.by and body.approval.by not in known:
         raise Stop(400, "This team does not exist any more. Choose another one.")
     a.approval = None if body.restricted or body.approval is None else {"by": body.approval.by, "max": body.approval.max}
+    free = [x for x in dict.fromkeys(body.approval.free) if x in known and (not a.teams or x in a.teams)] if a.approval else []
+    if free:
+        a.approval = {**a.approval, "free": free}
     if not a.name:
         raise Stop(400, "Enter a name.")
     if body.use is not None or new:
@@ -111,8 +117,9 @@ def _save(c: Ctx, a: Account, body: AccountIn, new: bool) -> None:
         else:
             a.public_key, a.secret = pki.check_ssh_public(body.key.text), None
     _link(c, a, body.srv)
+    where = _places(c, a, body.els, body.envs)
     detail = [f"password changed for {', '.join(changed)}" if changed else "", {"new": "new SSH key", "import": "SSH key imported", "remove": "SSH key removed"}.get(body.key.do, ""),
-              "admins only" if a.restricted else "", "seen by some teams" if a.teams else "", "approval needed" if a.approval else ""]
+              "admins only" if a.restricted else "", "seen by some teams" if a.teams else "", "approval needed" if a.approval else "", where]
     c.audit("Account created" if new else "Account changed", a.label, ", ".join(x for x in detail if x))
 
 
@@ -120,6 +127,22 @@ def _link(c: Ctx, a: Account, servers: list[str]) -> None:
     known = set(c.s.scalars(select(Server.id)))
     c.s.execute(delete(AccountServer).where(AccountServer.account_id == a.id))
     c.s.add_all(AccountServer(account_id=a.id, server_id=x) for x in dict.fromkeys(servers) if x in known)
+
+
+def _places(c: Ctx, a: Account, els: list[str] | None, envs: list[str] | None) -> str:
+    """2.7a: the applications, components and environments an account shows on. Gives the words for Activity when they changed."""
+    s = c.s
+    have = list(s.scalars(select(AccountPlace).where(AccountPlace.account_id == a.id)))
+    was = {p.element_id or p.env for p in have}
+    names = dict(s.execute(select(Element.id, Element.name)).all())
+    want = {x: x for x in (config.ENVIRONMENTS if envs is None else envs) if x in config.ENVIRONMENTS and (envs is not None or x in was)}
+    want |= {x: names[x] for x in (was if els is None else els) if x in names}
+    for p in have:
+        if (p.element_id or p.env) not in want:
+            s.delete(p)
+    s.add_all(AccountPlace(account_id=a.id, element_id=x if x in names else None, env="" if x in names else x) for x in want if x not in was)
+    s.flush()
+    return "" if was == set(want) else f"shows on {', '.join(want.values())}" if want else "shows on no application and no environment"
 
 
 @router.post("/accounts")
@@ -153,6 +176,8 @@ class Add(BaseModel):
     """Part of what the browser sends."""
     category: str = Field("", max_length=40)
     server: str = Field("", max_length=32)
+    element: str = Field("", max_length=32)  # 2.7a: an application or another component
+    env: str = Field("", max_length=40)  # 2.7a: a whole environment
 
 
 @router.post("/accounts/{account_id}/add")
@@ -169,7 +194,25 @@ def add_to_account(account_id: str, body: Add, c: Ctx = Depends(admin)):
         if c.s.get(AccountServer, (a.id, x.id)) is None:
             c.s.add(AccountServer(account_id=a.id, server_id=x.id))
             c.audit("Account changed", a.label, f"server {x.f} added")
+    if body.element or body.env:
+        _place(c, a, body, True)
     return c.done()
+
+
+def _place(c: Ctx, a: Account, body: Add, on: bool) -> None:
+    """2.7a: show an account on one component or one environment more, or not any more."""
+    e = c.s.get(Element, body.element) if body.element else None
+    if e is None and (body.element or body.env not in config.ENVIRONMENTS):
+        raise Stop(404, "This component does not exist." if body.element else "This environment does not exist.")
+    which = [AccountPlace.element_id == e.id] if e is not None else [AccountPlace.element_id.is_(None), AccountPlace.env == body.env]
+    p = c.s.scalar(select(AccountPlace).where(AccountPlace.account_id == a.id, *which))
+    if on == (p is not None):
+        return
+    if on:
+        c.s.add(AccountPlace(account_id=a.id, element_id=e.id if e is not None else None, env="" if e is not None else body.env))
+    else:
+        c.s.delete(p)
+    c.audit("Account changed", a.label, f"{'shows' if on else 'no longer shows'} on {e.name if e is not None else body.env}")
 
 
 @router.post("/accounts/{account_id}/remove")
@@ -180,7 +223,15 @@ def remove_from_account(account_id: str, body: Add, c: Ctx = Depends(admin)):
     if k and k in a.cats:
         a.cats = [x for x in a.cats if x != k]
         c.audit("Account changed", a.label, f"category {k} removed")
+    if body.element or body.env:
+        _place(c, a, body, False)
     return c.done()
+
+
+@router.get("/access")
+def access_to(of: str, c: Ctx = Depends(signed_in)):
+    """2.7a: the accounts this person may use on one thing: GET /api/access?of=c:<component>, v:<cluster>:<VM>, s:<server> or e:<environment>. Anyone signed in, for what they see."""
+    return accessto.of(c, of[:300])
 
 
 @router.delete("/accounts/{account_id}/servers/{server_id}")

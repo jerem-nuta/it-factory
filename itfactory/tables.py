@@ -129,7 +129,7 @@ class Account(Base):
     public_key: Mapped[str] = mapped_column(Text, default="")
     secret: Mapped[bytes | None] = mapped_column(LargeBinary)  # SSH private key
     teams: Mapped[list] = mapped_column(Json, default=list)  # team ids that see it; empty: everyone (unless restricted)
-    approval: Mapped[dict | None] = mapped_column(Json)  # {"by": team id or "" for admins, "max": hours}; None: no approval
+    approval: Mapped[dict | None] = mapped_column(Json)  # {"by": team id or "" for admins, "max": hours, "free": [team ids that do not ask, 2.7a]}; None: no approval
     seen_note: Mapped[str] = mapped_column(Sealed("account.seen_note"), default="")  # "X saw this password on ...": until it is changed
     # 2.2, rotation in AD: {"on", "every", "day", "from", "to", "seen", "mode", "dn", "b", "used": [...], "runs": [...], "next"}; no secret
     rotate: Mapped[dict] = mapped_column(Json, default=dict, server_default=text("'{}'::jsonb"))
@@ -153,6 +153,16 @@ class AccountServer(Base):
     __tablename__ = "account_server"
     account_id: Mapped[str] = mapped_column(ForeignKey("account.id", ondelete="CASCADE"), primary_key=True)
     server_id: Mapped[str] = mapped_column(ForeignKey("server.id", ondelete="CASCADE"), primary_key=True)
+
+
+class AccountPlace(Base):
+    """2.7a: where else an account shows: on a component (an application, a database...) or on a whole environment. It gives no right: those stay on the account."""
+    __tablename__ = "account_place"
+    __table_args__ = (UniqueConstraint("account_id", "element_id", "env", name="uq_account_place"),)
+    id: Mapped[str] = Id()
+    account_id: Mapped[str] = mapped_column(ForeignKey("account.id", ondelete="CASCADE"), index=True)
+    element_id: Mapped[str | None] = mapped_column(ForeignKey("element.id", ondelete="CASCADE"), index=True)
+    env: Mapped[str] = mapped_column(String(40), default="", server_default="")
 
 
 class PersonalSecret(Base):
@@ -489,7 +499,7 @@ class ProjectNote(Base):
 
 
 # Teams, approvals and projects, in the copies and backups too.
-CONTENT += [Team, AccessRequest, Project, ProjectLog, ProjectRequest, ProjectLink, ProjectFile, ProjectRequestFile, DueRequest, ProjectNote]
+CONTENT += [AccountPlace, Team, AccessRequest, Project, ProjectLog, ProjectRequest, ProjectLink, ProjectFile, ProjectRequestFile, DueRequest, ProjectNote]
 
 
 # ---------- phone codes and sign-in numbers

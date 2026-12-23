@@ -70,7 +70,7 @@ def delete_team(team_id: str, c: Ctx = Depends(admin)):
     if t is None:
         raise Stop(404, "This team does not exist.")
     # deleting a team in use would show its accounts to everyone, or leave projects without owner
-    used = [a.label for a in c.s.scalars(select(Account)) if team_id in (a.teams or []) or (a.approval or {}).get("by") == team_id]
+    used = [a.label for a in c.s.scalars(select(Account)) if team_id in (a.teams or []) or team_id in ((a.approval or {}).get("by"), *((a.approval or {}).get("free") or []))]
     used += [p.title for p in c.s.scalars(select(Project).where(Project.owner_team == team_id))]
     if used:
         raise Stop(409, f"Used by {', '.join(used[:5])}. Change {'it' if len(used) == 1 else 'them'} first.")
