@@ -61,7 +61,7 @@ def test_the_updater_runs_ha_with_its_steps_and_never_shows_the_password(server)
     assert st["lines"] == [f"op add args 10.68.40.72 itf-2 Lyon DC2 {FP}", f"job {job} by jeremie@local", "password given: 10 characters"]
     assert "S3cret-pw!" not in json.dumps(st) and not os.listdir(server.sec)  # the one-shot file is gone, even when ha.sh left it
     hello = json.loads((server.up / "updater.json").read_text())
-    assert hello["updater"] == "3" and hello["secrets"] is True and "never-shown" not in json.dumps(hello)
+    assert hello["updater"] == "4" and hello["secrets"] is True and "never-shown" not in json.dumps(hello)
 
 
 def test_a_failed_op_says_why_and_which_step(server):

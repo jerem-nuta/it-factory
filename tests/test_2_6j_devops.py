@@ -288,6 +288,6 @@ def test_a_version_without_its_last_number_is_said_before_the_site_is_called(adm
     r = ask("postgresql", "18")
     assert r.status_code == 400 and r.json()["error"] == "Type the full version, such as 18.6: PostgreSQL has no file called only 18."
     assert ask("postgresql", "18.7").status_code == 200 and ask("terraform", "1.14").status_code == 400 and ask("ubuntu", "24.04.3", "Server ISO").status_code == 200
-    assert set(libfetch.LIKE) == set(libfetch.KNOWN)
-    for k, v in libfetch.LIKE.items():
+    assert set(libfetch.LIKE) == {*libfetch.KNOWN, "nkp"}  # nkp is uploaded only: its version is an example for the form
+    for k, v in ((k, v) for k, v in libfetch.LIKE.items() if k != "nkp"):
         assert ask(k, v, libfetch.KNOWN[k][0][0]).status_code == 200, k
