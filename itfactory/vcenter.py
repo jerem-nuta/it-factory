@@ -20,6 +20,7 @@ by itopsvc.py, with an account of their own (2.5d).
 """
 
 import contextlib
+import datetime as dt
 import ipaddress
 import re
 import time
@@ -48,12 +49,13 @@ def inv_key(e: Element | str) -> str:
 def credentials(s, cfg: dict) -> tuple[str, str]:
     """The user name and password of the vault account chosen to read this vCenter."""
     a = s.get(Account, cfg.get("acc", ""))
-    row = s.get(AccountPassword, (a.id, cfg.get("env", ""))) if a else None
+    env = "" if a is not None and a.pw_mode == "one" else cfg.get("env", "")  # one password for every environment is kept under no name
+    row = s.get(AccountPassword, (a.id, env)) if a else None
     if a is None or row is None:
         raise Refused("The account chosen to read vCenter, or its password for this environment, is not in the vault any more.")
     if a.approval:
         raise Refused(f"{a.label} needs an approval to open: choose a read-only account that does not.")
-    return a.name, crypto.box().unseal(row.secret, f"account password:{a.id}:{cfg['env']}")
+    return a.name, crypto.box().unseal(row.secret, f"account password:{a.id}:{env}")
 
 
 # ---------- the REST API
@@ -226,17 +228,52 @@ def _view(content, vim, kind) -> list:
         v.Destroy()
 
 
+def _load(hs) -> dict:
+    """What a host can give and what it uses now, as vCenter counts it (2.7c): MHz, and bytes of memory. Empty when it does not say, or is not connected."""
+    if hs.runtime is not None and str(hs.runtime.connectionState) != "connected":
+        return {}
+    sm = hs.summary
+    hw, qs = getattr(sm, "hardware", None), getattr(sm, "quickStats", None)
+    cpu, mem = getattr(qs, "overallCpuUsage", None), getattr(qs, "overallMemoryUsage", None)
+    if hw is None or cpu is None or mem is None:
+        return {}
+    return {"mhz": int(hw.cpuMhz or 0) * int(hw.numCpuCores or 0), "mhzUsed": int(cpu), "memUsed": int(mem) << 20}
+
+
+def _stores(rows) -> tuple[list[dict], int]:
+    """The datastores of a cluster or of a host, and how many could not be read.
+
+    2.7c (Jerem, 23 December 2026, 22:04): one that vCenter refuses leaves the others; one it cannot reach says so ("ok"): the size it gives then
+    is an old one, and its free space may be 0, which looked like a full datastore. "id" says that two clusters share the same one.
+    """
+    out, lost = [], 0
+    for ds in rows or []:
+        try:
+            sm = ds.summary
+            nfs = str(sm.type).upper().startswith("NFS")
+            try:
+                nas = (getattr(getattr(ds.info, "nas", None), "remoteHost", "") or "") if nfs else ""
+            except Exception:  # noqa: BLE001  its server is a detail
+                nas = ""
+            out.append({"id": ds._moId, "name": sm.name, "type": str(sm.type), "cap": int(sm.capacity or 0), "free": int(sm.freeSpace or 0), "shared": bool(sm.multipleHostAccess), "nas": nas,
+                        "ok": sm.accessible is not False})
+        except Exception:  # noqa: BLE001  pyVmomi gives many kinds of errors, such as no permission on one datastore
+            lost += 1
+    return out, lost
+
+
 def _walk(content, vim) -> dict:
     """What a vCenter has, in the shape that is kept. Run in the tests on a stand-in that answers with the types of pyVmomi (tests/fakevc.py)."""
-    out = {"hosts": {}, "dvs": [], "clusters": {}}
+    out = {"hosts": {}, "dvs": [], "clusters": {}, "alone": {}}
     for cl in _view(content, vim, vim.ClusterComputeResource):
-        dss = []
-        for ds in cl.datastore or []:
-            sm = ds.summary
-            nas = getattr(getattr(ds.info, "nas", None), "remoteHost", "") or "" if str(sm.type).upper().startswith("NFS") else ""
-            dss.append({"name": sm.name, "type": str(sm.type), "cap": int(sm.capacity or 0), "free": int(sm.freeSpace or 0), "shared": bool(sm.multipleHostAccess), "nas": nas})
+        dss, lost = _stores(cl.datastore)
         ex = cl.configurationEx
-        out["clusters"][cl._moId] = {"name": cl.name, "ds": dss, "ha": bool(getattr(ex.dasConfig, "enabled", False)), "drs": bool(getattr(ex.drsConfig, "enabled", False))}
+        out["clusters"][cl._moId] = {"name": cl.name, "ds": dss, "dsLost": lost, "ha": bool(getattr(ex.dasConfig, "enabled", False)), "drs": bool(getattr(ex.drsConfig, "enabled", False))}
+    for cr in _view(content, vim, vim.ComputeResource):  # 2.7c: a host outside every cluster is a ComputeResource of its own
+        if not isinstance(cr, vim.ClusterComputeResource):
+            dss, lost = _stores(cr.datastore)
+            for h in cr.host or []:
+                out["alone"][h._moId] = {"ds": dss, "dsLost": lost}
     for hs in _view(content, vim, vim.HostSystem):
         net = hs.config.network if hs.config else None
         pn = {p.key: p for p in (net.pnic if net else [])}
@@ -265,6 +302,7 @@ def _walk(content, vim) -> dict:
             "model": getattr(sysinfo, "model", "") or "", "serial": getattr(sysinfo, "serialNumber", "") or "",
             "cores": int(getattr(hs.summary.hardware, "numCpuCores", 0) or 0) if hs.summary else 0, "mem": int(getattr(hs.summary.hardware, "memorySize", 0) or 0) if hs.summary else 0,
             "maint": bool(hs.runtime.inMaintenanceMode) if hs.runtime else False,
+            **_load(hs),
             "pnics": [{"dev": p.device, "speed": p.linkSpeed.speedMb if p.linkSpeed else 0, "mac": p.mac, **({"peer": peers[p.device]} if p.device in peers else {})} for p in pn.values()],
             "vss": [{"name": v.name, "mtu": v.mtu, "nics": [pn[k].device for k in v.pnic or [] if k in pn]} for v in (net.vswitch if net else [])],
             "pgs": [{"name": g.spec.name, "vlan": g.spec.vlanId, "sw": g.spec.vswitchName} for g in (net.portgroup if net else [])],
@@ -419,7 +457,7 @@ def inventory(got: dict) -> dict:
         x = ws.get("hosts", {}).get(h["id"], {})
         manage = [v for v in x.get("vmks", []) if "Management" in v["uses"]]
         mgmt = next((v["ip"] for v in manage), "") or next((v["ip"] for v in x.get("vmks", []) if v["dev"] == "vmk0"), "")
-        hosts.append(h | {k: x.get(k) for k in ("version", "build", "vendor", "model", "serial", "cores", "mem", "maint")} | {
+        hosts.append(h | {k: x.get(k) for k in ("version", "build", "vendor", "model", "serial", "cores", "mem", "maint", "mhz", "mhzUsed", "memUsed")} | {
             "pnics": x.get("pnics", []), "vss": x.get("vss", []), "vmks": x.get("vmks", []), "mgmt": mgmt,
             # 2.5a: its cards on each distributed switch, and the switches its management is on
             "dvsn": [{"name": d["name"], "nics": d["hosts"][h["id"]]} for d in ws.get("dvs", []) if d["hosts"].get(h["id"])],
@@ -431,9 +469,24 @@ def inventory(got: dict) -> dict:
         x = ws.get("clusters", {}).get(cl["id"], {})
         mine = [h for h in hosts if h["cluster"] == cl["id"]]
         kind = storage_kind(x.get("ds", [])) or ("Nutanix (AOS)" if mine and all(h["cvm"] for h in mine) else "")
-        clusters.append(cl | {"storage": kind, "ds": x.get("ds", []), "vms": sum(1 for v in got["vms"] if v["cluster"] == cl["id"]), "hosts": [h["id"] for h in mine]})
+        clusters.append(cl | {"storage": kind, "ds": x.get("ds", []), "dsLost": x.get("dsLost", 0), "vms": sum(1 for v in got["vms"] if v["cluster"] == cl["id"]), "hosts": [h["id"] for h in mine]})
     dvs = [{k: d[k] for k in ("name", "mtu", "version", "uplinks")} | {"hosts": len(d["hosts"])} for d in ws.get("dvs", [])]
-    return {"version": got.get("version", ""), "clusters": clusters, "hosts": hosts, "dvs": dvs, "pgs": portgroups(got), "wsErr": got.get("wsErr", "")}
+    names = {h["id"]: h["name"] for h in hosts}
+    alone = [{"id": i, "name": names.get(i, i), "vms": sum(1 for v in got["vms"] if v["host"] == i)} | x for i, x in (ws.get("alone") or {}).items()]
+    return {"version": got.get("version", ""), "clusters": clusters, "hosts": hosts, "dvs": dvs, "pgs": portgroups(got), "wsErr": got.get("wsErr", ""),
+            "alone": sorted(alone, key=lambda x: x["name"].lower())}
+
+
+def numbers(inv: dict, cl: dict) -> dict:
+    """2.7c (Jerem, 23 December 2026, 22:14: "metrics from vcenter should be taken by vcenter"): CPU and memory of a cluster on ESXi, from its hosts.
+
+    A host in maintenance or that says nothing is left out of both sides. Empty when no host said anything.
+    """
+    hosts = [h for h in inv.get("hosts") or [] if h["cluster"] == cl["id"] and h.get("mhz") and h.get("mhzUsed") is not None and not h.get("maint")]
+    if not hosts:
+        return {}
+    mhz, mem = sum(h["mhz"] for h in hosts), sum(h.get("mem") or 0 for h in hosts)
+    return {"hz": mhz * 1_000_000, "cpuPct": round(100 * sum(h["mhzUsed"] for h in hosts) / mhz, 1), "mem": mem, "memUsed": sum(h["memUsed"] for h in hosts)}
 
 
 def versions(s, vc: Element, when: str) -> list[str]:
@@ -508,6 +561,7 @@ def keep(s, vc: Element, got: dict, when: str) -> list[str]:
         mine = [h for h in inv["hosts"] if h["cluster"] == cl["id"]]
         cap |= {"nodes": len(mine), "cores": sum(h.get("cores") or 0 for h in mine) or None, "mem": sum(h.get("mem") or 0 for h in mine) or None,
                 "vms": len(rows), "vmsOn": sum(1 for r in rows if r["p"] == "ON"), "vcpu": sum(r["cpu"] for r in rows), "vmem": sum(r["mem"] for r in rows), "vmsAt": when}
+        cap = theirs(cap, numbers(inv, cl), when)
         meta["cap"], meta["vc"] = {k: v for k, v in cap.items() if v is not None}, vc.id
         meta["vcsrc"] = {"vc": vc.id, "id": cl["id"], "storage": cl["storage"]}
         e.meta = meta
@@ -517,6 +571,32 @@ def keep(s, vc: Element, got: dict, when: str) -> list[str]:
     if inv["wsErr"]:
         words.append(inv["wsErr"])
     return words
+
+
+def theirs(cap: dict, mine: dict, when: str) -> dict:
+    """The numbers of a cluster with those of its vCenter in place of the others: "vc" keeps them, so that a reading of Prism does not cover them."""
+    return cap | mine | {"vc": mine | {"at": when}} if mine else cap
+
+
+def kept(cap: dict, when: str) -> dict:
+    """What vCenter said of a cluster less than two days ago; empty after that, when nobody reads this vCenter any more: Prism's numbers are better than old ones."""
+    x = cap.get("vc") or {}
+    try:
+        fresh = dt.datetime.fromisoformat(x["at"]) > dt.datetime.fromisoformat(when) - dt.timedelta(days=2)
+    except (KeyError, ValueError, TypeError):
+        return {}
+    return {k: v for k, v in x.items() if k != "at"} if fresh else {}
+
+
+def on_nutanix(s, vc: Element, inv: dict, when: str) -> None:
+    """2.7c: the clusters of Nutanix on ESXi under this vCenter take its CPU and memory; Prism keeps the disks (its copies, its compression)."""
+    for e in s.scalars(select(Element).where(Element.kind == "Nutanix ESXi cluster")):
+        if (e.meta or {}).get("vc") != vc.id:
+            continue
+        at = cluster_in(s, e)
+        mine = numbers(inv, at[2]) if at else {}
+        if mine:
+            e.meta = {**e.meta, "cap": theirs(dict(e.meta.get("cap") or {}), mine, when)}
 
 
 def groups_of(s, e: Element) -> dict[str, dict]:
@@ -618,6 +698,7 @@ def run_one(s, vc: Element, who: str, ip: str = "", auto: bool = False, step=Non
         words += [moved] if moved else []
         said = new.end()
     tie(s)
+    on_nutanix(s, vc, get_setting(s, inv_key(vc), {}) or {}, when)
     vers = versions(s, vc, when)
     vc.meta = {**(vc.meta or {}), "vc": {**cfg, "err": "", "at": when, "seen": ", ".join(words), "took": got["took"], "calls": got["calls"], "version": got.get("version", "")}}
     record(s, who, ip, "vCenter read", vc.name, "; ".join(words + vers)[:3000])

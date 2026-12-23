@@ -1223,6 +1223,8 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
                  "memUsed": st.get("memUsed") if st.get("memUsed") is not None else (int(st["mem"] * st["memPpm"] / 1e6) if st.get("memPpm") is not None and st.get("mem") else None),
                  "stoUsed": st.get("stoUsed"), "stoFree": st.get("stoFree"), "logical": st.get("logical")}
         cap |= {k: v for k, v in found.items() if v is not None}
+        if fresh := vcenter.kept(cap, when):  # 2.7c: on ESXi, CPU and memory stay those of vCenter
+            cap |= fresh
         if st:
             cap["statsAt"] = when
         if vms is not None and cid not in missed:
@@ -1301,12 +1303,13 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
 def credentials(s, cfg: dict) -> tuple[str, str]:
     """The user name and password of the vault account chosen for this Prism."""
     a = s.get(Account, cfg.get("acc", ""))
-    row = s.get(AccountPassword, (a.id, cfg.get("env", ""))) if a else None
+    env = "" if a is not None and a.pw_mode == "one" else cfg.get("env", "")  # one password for every environment is kept under no name
+    row = s.get(AccountPassword, (a.id, env)) if a else None
     if a is None or row is None:
         raise Refused("The account chosen to read Prism, or its password for this environment, is not in the vault any more.")
     if a.approval:
         raise Refused(f"{a.label} needs an approval to open: choose a read-only account that does not.")
-    return a.name, crypto.box().unseal(row.secret, f"account password:{a.id}:{cfg['env']}")
+    return a.name, crypto.box().unseal(row.secret, f"account password:{a.id}:{env}")
 
 
 def run_one(s, e: Element, who: str, ip: str = "", auto: bool = False) -> list[str]:

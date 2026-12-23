@@ -47,12 +47,35 @@ class World:
         self.down: set[str] = set()
         self.root = self.mo(vim.Folder, "group-d1")
         self.views = self.mo(vim.view.ViewManager, "ViewManager")
-        self.clusters, self.hosts, self.dvs, self.vms = [], [], [], []
+        self.clusters, self.hosts, self.dvs, self.vms, self.alone = [], [], [], [], []
 
     def mo(self, kind, i: str, **props):
         """A managed object, with its properties."""
         self.props[i] = props
         return kind(i, self.stub)
+
+    def store(self, i: str, name: str, kind: str = "VMFS", cap: int = 1000, free: int = 400, shared: bool = True, nas: str = "", ok: bool = True, secret: bool = False):
+        """A datastore, its sizes in GiB. secret: the account may not see it. ok: vCenter reaches it."""
+        gb = 1 << 30
+        x = self.mo(vim.Datastore, i, name=name, info=vim.host.NasDatastoreInfo(name=name, nas=vim.host.NasVolume(type=kind, name=name, capacity=cap * gb, remoteHost=nas, remotePath="/" + name),
+                                                                               url="ds:///", freeSpace=free * gb, maxFileSize=0) if nas else vim.host.VmfsDatastoreInfo(name=name, url="ds:///", freeSpace=free * gb, maxFileSize=0))
+        self.props[i]["summary"] = (lambda: self._may_not(i)) if secret else vim.Datastore.Summary(name=name, url="ds:///", type=kind, capacity=cap * gb, freeSpace=free * gb, multipleHostAccess=shared, accessible=ok)
+        return x
+
+    def _may_not(self, i: str):
+        raise vim.fault.NoPermission(msg="Permission to perform this operation was denied.", object=vim.Datastore(i, self.stub), privilegeId="System.Read")
+
+    def lone(self, i: str, name: str, host, stores=()):
+        """A host outside every cluster: a ComputeResource of its own."""
+        x = self.mo(vim.ComputeResource, i, name=name, host=[host], datastore=list(stores))
+        self.alone.append(x)
+        return x
+
+    def load(self, host, cores: int, mhz: int, gib: int, cpu: int, mem: int) -> None:
+        """What a host has (cores, MHz of one, GiB) and uses (MHz, GiB)."""
+        self.props[host._moId]["summary"] = vim.host.Summary(
+            host=host, hardware=vim.host.Summary.HardwareSummary(vendor="x", model="y", uuid="u", memorySize=gib << 30, cpuModel="Xeon", cpuMhz=mhz, numCpuPkgs=2, numCpuCores=cores, numCpuThreads=cores * 2, numNics=1, numHBAs=0),
+            quickStats=vim.host.Summary.QuickStats(overallCpuUsage=cpu, overallMemoryUsage=mem << 10), overallStatus="green", rebootRequired=False)
 
     def host(self, i: str, name: str, vss=("vSwitch0",), pgs=(), vmks=()):
         """A host: its vSwitches, its port groups [(name, VLAN, vSwitch)], its VMkernel adapters [(device, port group, address)]."""
@@ -81,9 +104,9 @@ class World:
             out.append(vim.Network(i, self.stub))
         return out
 
-    def cluster(self, i: str, name: str, hosts: list):
-        """A cluster with its hosts."""
-        x = self.mo(vim.ClusterComputeResource, i, name=name, host=list(hosts), datastore=[], configurationEx=vim.cluster.ConfigInfoEx(dasConfig=vim.cluster.DasConfigInfo(enabled=True), drsConfig=vim.cluster.DrsConfigInfo(enabled=True)))
+    def cluster(self, i: str, name: str, hosts: list, stores=()):
+        """A cluster with its hosts and its datastores."""
+        x = self.mo(vim.ClusterComputeResource, i, name=name, host=list(hosts), datastore=list(stores), configurationEx=vim.cluster.ConfigInfoEx(dasConfig=vim.cluster.DasConfigInfo(enabled=True), drsConfig=vim.cluster.DrsConfigInfo(enabled=True)))
         self.clusters.append(x)
         return x
 
@@ -133,7 +156,7 @@ class World:
         if name in ("createContainerView", "CreateContainerView"):
             self.n += 1
             kind = args[1][0]
-            rows = [*self.clusters, *self.hosts, *self.dvs, *[v for v, _h, _g in self.vms]]
+            rows = [*self.clusters, *self.alone, *self.hosts, *self.dvs, *[v for v, _h, _g in self.vms]]
             return self.mo(vim.view.ContainerView, f"view-{self.n}", view=[x for x in rows if isinstance(x, kind)])
         if name.lower().startswith("destroy") and i.startswith("view-"):
             return None
@@ -201,10 +224,10 @@ class World:
     def read(self, url, login, password, cas, step=None) -> dict:
         """vcenter.read: the part REST gives is written here, the rest is read from this stand-in by the code that reads a real one."""
         from itfactory import vcenter
-        of = {h._moId: c for c in self.clusters for h in c.host}
-        vms = [{"id": v._moId, "name": v.name, "power": "ON", "cpu": 2, "mem": 4 << 30, "host": h, "cluster": of[h]._moId, "os": "", "nics": [{"net": pg, "mac": "", "ips": []}], "disks": []} for v, h, pg in self.vms]
+        of = {h._moId: c._moId for c in self.clusters for h in c.host}
+        vms = [{"id": v._moId, "name": v.name, "power": "ON", "cpu": 2, "mem": 4 << 30, "host": h, "cluster": of.get(h, ""), "os": "", "nics": [{"net": pg, "mac": "", "ips": []}], "disks": []} for v, h, pg in self.vms]
         got = {"version": "8.0.3", "clusters": [{"id": c._moId, "name": c.name, "dc": "DC1", "ha": True, "drs": True, "hosts": [h._moId for h in c.host]} for c in self.clusters],
-               "hosts": [{"id": h._moId, "name": h.name, "cluster": of[h._moId]._moId, "state": "CONNECTED", "power": "POWERED_ON"} for h in self.hosts], "nets": {}, "vms": vms, "gws": {}}
+               "hosts": [{"id": h._moId, "name": h.name, "cluster": of.get(h._moId, ""), "state": "CONNECTED", "power": "POWERED_ON"} for h in self.hosts], "nets": {}, "vms": vms, "gws": {}}
         return got | {"ws": vcenter.ws_read(url, login, password, cas), "wsErr": "", "took": 0.1, "calls": 1}
 
 
@@ -214,8 +237,13 @@ def lab_vcenter() -> World:
     base = [("Management Network", 0, "vSwitch0"), ("pg-dmz-160", 160, "vSwitch0")]
     dmz = [w.host(f"host-1{n}", f"esx-dmz-{n}.lab.test", ("vSwitch0", "vSwitch1") if n < 3 else ("vSwitch0",), base, [("vmk0", "Management Network", f"10.68.40.9{n}")]) for n in (1, 2, 3)]
     ang = [w.host(f"host-2{n}", f"angharad-{n}.lab.test", ("vSwitch0", "vSwitchNutanix", "vSwitch-inside"), base, [("vmk0", "Management Network", f"10.68.40.8{n}")]) for n in (1, 2)]
-    w.cluster("domain-c8", "vsphere-dmz", dmz)
-    w.cluster("domain-c9", "angharad", ang)
+    san = w.store("datastore-1", "san-prod-01", cap=20480, free=2660)
+    w.cluster("domain-c8", "vsphere-dmz", dmz, [san, *[w.store(f"datastore-1{n}", f"esx-dmz-{n}-local", cap=446, free=440, shared=False) for n in (1, 2, 3)]])
+    w.cluster("domain-c9", "angharad", ang, [w.store("datastore-21", "ctr-esx", "NFS", 9000, 5200, nas="192.168.5.2"), w.store("datastore-22", "ctr-iso", "NFS", 5260, 5200, nas="192.168.5.2")])
+    for n, h in enumerate(dmz):
+        w.load(h, 32, 2600, 512, 21000 + 9000 * n, 201 + 40 * n)
+    for n, h in enumerate(ang):
+        w.load(h, 48, 2900, 1024, 41000 + 6000 * n, 690 + 20 * n)
     w.switch("dvs-21", "dvs-prod", [*dmz, *ang], [("dv-web-141", 141)])
     w.vm("vm-31", "dmz-proxy-01", dmz[0], "pg-dmz-160")
     w.vm("vm-32", "dmz-web-01", dmz[1], "dv-web-141")

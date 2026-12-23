@@ -159,13 +159,24 @@ const order = (rows: any, by: any) =>
       n = (a.name || '').toLowerCase() < (b.name || '').toLowerCase() ? -1 : 1;
     return x < y ? -by.dir : x > y ? by.dir : n;
   });
+const copies = (r: any) =>
+  ['RF ' + (r.rf || '–'), r.comp ? 'compression' : '', r.dedup && r.dedup !== 'NONE' && r.dedup !== 'OFF' ? 'dedup' : '', r.ec && r.ec !== 'OFF' && r.ec !== 'NONE' ? 'EC-X' : '']
+    .filter(Boolean)
+    .join(', ');
+// 2.7c (Jerem, 23 December 2026, 22:14): on ESXi the sizes are those of vCenter; a container of Nutanix says its copies beside, from Prism
 const how = (r: any) =>
-  r.type
-    ? [r.type, r.shared === false ? 'local to a host' : r.type === 'vSAN' ? '' : 'shared', r.nas && 'from ' + r.nas].filter(Boolean).join(', ')
-    : ['RF ' + (r.rf || '–'), r.comp ? 'compression' : '', r.dedup && r.dedup !== 'NONE' && r.dedup !== 'OFF' ? 'dedup' : '', r.ec && r.ec !== 'OFF' && r.ec !== 'NONE' ? 'EC-X' : '']
+  !r.type
+    ? copies(r)
+    : [
+        r.disk !== null && r.disk !== undefined ? 'Nutanix container, ' + copies(r) : r.type,
+        r.shared === false ? 'local to a host' : r.type === 'vSAN' || r.rf ? '' : 'shared',
+        r.nas && !r.rf && 'from ' + r.nas,
+        r.also && r.also.length ? 'also on ' + r.also.join(', ') : '',
+      ]
         .filter(Boolean)
         .join(', ');
-const full = (r: any) => [r.pct === null || r.pct === undefined ? '–' : pill(r.level, r.pct + '%'), bar(r.pct)];
+const lostWords = (n: number) => (n === 1 ? '1 datastore that vCenter does not show to this account' : n + ' datastores that vCenter does not show to this account');
+const full = (r: any) => (r.ok === false ? pill('bad', 'Not reachable') : [r.pct === null || r.pct === undefined ? '–' : pill(r.level, r.pct + '%'), bar(r.pct)]);
 const nOf = (n: any, one: string, many: string) => n.toLocaleString('en-US') + ' ' + (n === 1 ? one : many);
 const boxKey = (r: any) => r.cl + '/' + r.name;
 
@@ -278,10 +289,10 @@ function StorageTree({
   const lines: React.JSX.Element[] = [];
   groups.forEach((g: any) => {
     if (!alone) {
-      const sto = sum(g.clusters, 'sto'),
-        used = sum(g.clusters, 'used'),
-        p = sto ? Math.round((100 * used) / sto) : null,
-        t = { vms: sum(g.clusters, 'vms'), used, sto, pct: p, level: p === null ? '' : p >= 95 ? 'bad' : p >= 85 ? 'warn' : 'ok' };
+      // counted by the server: a datastore that two clusters see is there once. Not while something is searched: a part of the clusters has no total
+      const all = (!d.part && d.tops && d.tops[g.name]) || {},
+        p = all.pct === undefined ? null : all.pct,
+        t = { vms: sum(g.clusters, 'vms'), used: all.used || null, sto: all.sto || null, pct: p, level: p === null ? '' : p >= 95 ? 'bad' : p >= 85 ? 'warn' : 'ok' };
       lines.push(
         <tr key={'g' + g.name} style={{ background: C.soft }}>
           {td(
@@ -312,8 +323,15 @@ function StorageTree({
                 {c.name}
               </span>,
               <div key={2} style={{ color: C.grey, fontSize: 13 }}>
-                {[c.kind, (c.over || [])[1] && 'under ' + c.over[1].name, c.site, c.vgn ? nOf(c.vgn, 'volume group', 'volume groups') : ''].filter(Boolean).join(' · ')}
+                {[c.kind, (c.over || [])[1] && 'under ' + c.over[1].name, c.site, c.vgn ? nOf(c.vgn, 'volume group', 'volume groups') : '', c.lost ? lostWords(c.lost) : '']
+                  .filter(Boolean)
+                  .join(' · ')}
               </div>,
+              c.phys ? (
+                <div key={3} style={{ color: C.grey, fontSize: 13 }}>
+                  {'On the Nutanix disks, with the copies: ' + size(c.phys.used) + ' of ' + size(c.phys.sto) + (c.phys.pct === null ? '' : ', ' + c.phys.pct + '%')}
+                </div>
+              ) : null,
             ],
             { th: 1, k: 'n', s: { paddingLeft: alone ? 10 : 30 } },
           )}
@@ -334,7 +352,7 @@ function StorageTree({
           <tr key={'b' + boxKey(r)}>
             {td(
               <>
-                {link(r.name, () => setShown(on ? '' : boxKey(r)), { open: on, aria: 'The VMs in ' + r.name + ' on ' + r.cluster })}
+                {r.alone ? r.name : link(r.name, () => setShown(on ? '' : boxKey(r)), { open: on, aria: 'The VMs in ' + r.name + ' on ' + r.cluster })}
                 {mark(r)}
               </>,
               { th: 1, k: 'n', s: { paddingLeft: alone ? 34 : 54, ...(on ? { borderBottom: 0 } : {}) } },
@@ -353,8 +371,10 @@ function StorageTree({
       });
     });
   });
+  const fromVc = d.admin && d.clusters.some((c: any) => c.from === 'vCenter');
   return (
     <div style={{ overflowX: 'auto' }}>
+      {fromVc ? muted('On ESXi, the sizes are the ones vCenter shows. Prism adds the copies and the compression.') : null}
       <table style={{ width: '100%', minWidth: d.admin ? 820 : 520, borderCollapse: 'collapse' }}>
         <thead>
           <tr>
@@ -407,14 +427,24 @@ export function StorageView({
       </p>
     );
   if (d.err) return <p role="alert">{d.err}</p>;
-  const alert = d.containers
-    .filter((x: any) => x.level === 'warn' || x.level === 'bad')
-    .concat(d.clusters.filter((x: any) => x.level === 'warn' || x.level === 'bad').map((x: any) => ({ ...x, cluster: '' })));
+  const hot = (x: any) => x.level === 'warn' || x.level === 'bad';
+  // a datastore that several clusters see is said once
+  const once = new Set<string>();
+  const alert = [
+    ...d.containers
+      .filter((x: any) => hot(x) || x.ok === false)
+      .map((x: any) => {
+        const on = [x.cluster, ...(x.also || [])].sort().join(', ');
+        return x.name + ' on ' + on + (x.ok === false ? ' is not reachable, vCenter says' : ' is ' + x.pct + '% full');
+      }),
+    ...d.clusters.filter(hot).map((x: any) => (x.phys && (x.phys.pct || 0) > (x.pct || 0) ? 'the Nutanix disks of ' + x.name + ' are ' + x.phys.pct + '% full' : x.name + ' is ' + x.pct + '% full')),
+  ].filter((x) => !once.has(x) && once.add(x));
   const w = q.trim().toLowerCase();
   const containers = d.containers.filter((r: any) => !w || [r.name, r.cluster, r.pc, r.site, r.type].join(' ').toLowerCase().includes(w));
   const seen = w
     ? {
         ...d,
+        part: true,
         containers,
         clusters: d.clusters.filter((c: any) => containers.some((r: any) => r.cl === c.id) || [c.name, c.pc, c.site, c.kind].join(' ').toLowerCase().includes(w)),
       }
@@ -444,7 +474,7 @@ export function StorageView({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
       {alert.length ? (
         <p role="alert" style={{ margin: 0, padding: 12, borderRadius: 12, background: C.amberBg, color: C.amber }}>
-          {alert.map((x: any) => x.name + (x.cluster ? ' on ' + x.cluster : '') + ' is ' + x.pct + '% full').join('; ') + '.'}
+          {alert.join('; ').replace(/^./, (x) => x.toUpperCase()) + '.'}
         </p>
       ) : null}
       {d.admin ? null : muted('Where your VMs keep their disks. The capacity is seen by admins.')}
@@ -483,10 +513,12 @@ export function StorageView({
               (r: any) => r.name.toLowerCase(),
               (r: any) => (
                 <>
-                  {link(r.name, () => setShown(shown === boxKey(r) ? '' : boxKey(r)), {
-                    open: shown === boxKey(r),
-                    aria: 'The VMs in ' + r.name + ' on ' + r.cluster,
-                  })}
+                  {r.alone
+                    ? r.name
+                    : link(r.name, () => setShown(shown === boxKey(r) ? '' : boxKey(r)), {
+                        open: shown === boxKey(r),
+                        aria: 'The VMs in ' + r.name + ' on ' + r.cluster,
+                      })}
                   {mark(r)}
                 </>
               ),
