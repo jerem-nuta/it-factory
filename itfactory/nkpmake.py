@@ -1483,6 +1483,7 @@ def choices(c: Ctx, kind: str, ref: str = "") -> dict:
         "hub": st["hub"]["clusters"] and bool(st["hub"]["user"]),
         "programs": [v for v in nkpcli.programs(s) if nkpcli.ready(v)],
         "first": c.is_admin,
+        "machines": [{"id": m.id, "name": m.name, "pcs": m.pcs, "busy": nkpbox.busy(m), "job": m.job_title if nkpbox.busy(m) and c.is_admin else ""} for m in nkpbox.ready(s)],  # 2.7d
     }
 
 

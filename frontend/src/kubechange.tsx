@@ -391,7 +391,7 @@ export function NewCluster({ first }: { first: boolean }) {
     <>
       <p className="muted m-0" style={{ maxWidth: '80ch' }}>
         {first
-          ? 'No management cluster yet, or another one beside it. It makes and manages the next ones. It is made from the server of IT Factory, in about one hour.'
+          ? 'No management cluster yet, or another one beside it. It makes and manages the next ones. It is made from a machine for nkp, in about one hour.'
           : `Made and managed by ${boss?.name}. Start from a cluster that works: its sizes, its image and its networks are copied, and you change what you want.`}
       </p>
       <nav aria-label="Steps" style={{ ...SEG, flexWrap: 'wrap', maxWidth: '100%' }}>
@@ -512,7 +512,7 @@ export function NewCluster({ first }: { first: boolean }) {
                 ['Nodes', `${f.cp} control, ${many(Number(f.workers), 'worker')}`, `${f.cpCpu} vCPU ${f.cpMem} GB, ${f.wCpu} vCPU ${f.wMem} GB`],
                 ['API', String(f.api || 'Not given'), ''],
                 ['Load balancer', f.lbFrom ? `${f.lbFrom} to ${f.lbTo}` : 'Not given', ''],
-                ['NKP', ver, first ? 'Made from this server' : `By ${boss?.name}`],
+                ['NKP', ver, first ? (c.machines?.length ? 'Made from a machine for nkp' : 'Made from this server') : `By ${boss?.name}`],
               ].map(([k, t, more]) => (
                 <div key={k} className="card col" style={{ padding: '14px 18px', gap: 4, minWidth: 0 }}>
                   <span className="muted fs-14">{k}</span>
@@ -522,6 +522,24 @@ export function NewCluster({ first }: { first: boolean }) {
               ))}
             </div>
           </Card>
+          {c.machines?.length ? (
+            <Card title="Where nkp runs">
+              <div className="row wrap gap-14">
+                {list(
+                  'Machine for nkp',
+                  'box',
+                  String(f.box || ''),
+                  c.machines.filter((m) => !m.pcs.length || m.pcs.includes(String(pc?.id))).map((m) => ({ v: m.id, t: m.busy ? `${m.name}, busy now` : m.name })),
+                  first ? 'It makes the cluster, in about one hour. One job at a time on a machine' : 'It tries the cluster before anything is written',
+                  'IT Factory chooses',
+                )}
+              </div>
+            </Card>
+          ) : first ? (
+            <p className="m-0" style={LOOK}>
+              No machine for nkp is ready: the first cluster is made from the server of IT Factory, as before 2.7d. <a href="#KubeAdmin">Add a machine</a> to keep nkp away from your vault.
+            </p>
+          ) : null}
           {full ? (
             <Finish kind={first ? 'first' : 'cluster'} form={form} look={look} back="#Kubernetes" press={first ? 'Start' : 'Make the cluster'} />
           ) : (
@@ -544,7 +562,7 @@ export function NewCluster({ first }: { first: boolean }) {
               .
             </p>
           )}
-          {first ? (
+          {first && !c.machines?.length ? (
             <p className="muted m-0 fs-14">
               No update of IT Factory can start during it.{' '}
               <button

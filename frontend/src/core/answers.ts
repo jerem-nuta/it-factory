@@ -7,7 +7,7 @@ import type { DevIcon, DevOne, DevTools } from './devops';
 import type { KubeList, KubeOne } from './nkp';
 import type { LiveAlert, LiveBackups, LiveClusters, LiveNow, LiveOne, LivePast, LiveSettings, LiveVmNow, LiveVmOne, LiveVms } from './live';
 import type { Images, ImgCheck, RegAdmin } from './images';
-import type { KubeAdminView, KubeChange, KubeChangeOne, KubeChoices, KubeForm, KubeLook, KubeRight, Kind as KubeKind } from './kube';
+import type { BoxForm, BoxLook, BoxView, KubeAdminView, KubeChange, KubeChangeOne, KubeChoices, KubeForm, KubeLook, KubeRight, Kind as KubeKind } from './kube';
 import type { Lib, LibBuildOne, LibCheck, LibForm, LibKit, LibRules, LibVersions } from './library';
 export interface Account {
   id: string;
@@ -6032,6 +6032,12 @@ export interface Answers {
   'PUT /api/admin/kubernetes': { ok: boolean };
   'PUT /api/admin/kubernetes/{}/writer': { ok: boolean; user: string };
   'POST /api/admin/kubernetes/server': { ok: boolean };
+  'GET /api/admin/nkp-machines': BoxView; // 2.7d
+  'POST /api/admin/nkp-machines/key': { type: string; fp: string };
+  'POST /api/admin/nkp-machines/look': BoxLook;
+  'POST /api/admin/nkp-machines': { ok: boolean; id: string };
+  'PUT /api/admin/nkp-machines/{}': { ok: boolean };
+  'POST /api/admin/nkp-machines/{}/{}': { ok: boolean };
   'GET /api/library/images': Images;
   'POST /api/library/images/check': ImgCheck;
   'POST /api/library/images/load': { ok: boolean; task: string };
@@ -7634,6 +7640,11 @@ export interface Takes {
   'POST /api/kubernetes/changes/{}/{}': { reason?: string };
   'PUT /api/admin/kubernetes': { rows: Record<string, KubeRight[]>; approve: Record<string, boolean> };
   'PUT /api/admin/kubernetes/{}/writer': { token: string };
+  'POST /api/admin/nkp-machines/key': { form: BoxForm };
+  'POST /api/admin/nkp-machines/look': { form: BoxForm };
+  'POST /api/admin/nkp-machines': { form: BoxForm };
+  'PUT /api/admin/nkp-machines/{}': { form: BoxForm };
+  'POST /api/admin/nkp-machines/{}/{}': { form: BoxForm };
   'POST /api/library/images/check': LibForm;
   'POST /api/library/images/load': LibForm;
   'POST /api/library/images/copy': LibForm;

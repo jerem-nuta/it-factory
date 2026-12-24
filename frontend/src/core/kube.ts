@@ -70,6 +70,7 @@ export interface KubeChoices {
   bosses?: { id: string; name: string; nkp: string; ok: boolean; writer: boolean; ws: string[]; like: KubeLike[] }[]; // a new cluster
   pcs?: { id: string; name: string; clusters: { name: string; boxes: string[]; subnets: string[]; projects: string[] }[] }[];
   accounts?: { id: string; name: string }[];
+  machines?: { id: string; name: string; pcs: string[]; busy: boolean; job: string }[]; // 2.7d: the machines for nkp that are ready
   envs?: string[];
   registry?: { on: boolean; address: string; versions: Record<string, boolean> };
   others?: { id: string; name: string; versions: Record<string, boolean> }[];
@@ -127,3 +128,58 @@ export const lasted = (from?: string, to?: string, now = Date.now()): string => 
 
 /** The form of a new cluster at first: sizes that work for a lab. */
 export const FRESH: KubeForm = { cp: 3, cpCpu: 4, cpMem: 16, cpDisk: 80, workers: 4, wCpu: 8, wMem: 32, wDisk: 80, pods: '192.168.0.0/16', services: '10.96.0.0/12', from: 'own' };
+
+// 2.7d: the machines for nkp (Administration, Kubernetes)
+export interface BoxLine {
+  lv: 'ok' | 'look' | 'bad';
+  t: string;
+  more: string;
+}
+export interface BoxRow {
+  id: string;
+  name: string;
+  host: string;
+  st: 'new' | 'ready' | 'failed' | 'lost';
+  why: string;
+  pcs: { id: string; name: string }[];
+  busy: boolean;
+  job: string;
+  free: number;
+  disk: number;
+  cpu: number;
+  mem: number;
+  system: string;
+  tool: string;
+  versions: string[];
+  seen: string;
+  lines: BoxLine[];
+  steps: { t: string; st: '' | 'run' | 'ok' | 'bad'; say: string }[];
+  ran: { at: string; t: string; ok: boolean; say: string }[];
+}
+export interface BoxView {
+  rows: BoxRow[];
+  pcs: { id: string; name: string }[];
+  versions: string[];
+  user: string;
+  server: boolean;
+}
+export interface BoxLook {
+  system: string;
+  name: string;
+  sudo: string;
+  lines: BoxLine[];
+  ok: boolean;
+  kit: boolean;
+  versions: string[];
+}
+export interface BoxForm {
+  name?: string;
+  host?: string;
+  port?: number;
+  user?: string;
+  password?: string;
+  fp?: string;
+  pcs?: string[];
+  version?: string;
+  from?: string;
+}

@@ -7,6 +7,7 @@ import type { KubeAdminView, KubeRight } from '../core/kube';
 import { ALERT, AMBER, GREEN, LOOK, SEG, SEGB, TABLE, TD, TH, day, why } from '../core/library';
 import { Base } from '../core/page';
 import { toast } from '../core/state';
+import { Machines } from '../nkpboxes';
 import { F } from './Library';
 import { Groups } from './LibraryAdmin';
 
@@ -56,6 +57,7 @@ function All() {
   const b = v.bosses.find((x) => x.id === at) || v.bosses[0];
   return (
     <>
+      <Machines />
       {b ? null : (
         <p className="m-0" style={LOOK}>
           No management cluster of NKP is read yet. Add yours in <a href="#Security">Security</a>, Sources, or <a href="#Kubernetes/first">make the first one</a>.
