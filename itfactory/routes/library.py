@@ -249,6 +249,22 @@ def nutanix_fetch(body: FormIn, c: Ctx = Depends(signed_in)):
     return {"ok": True, "task": libnutanix.start(c, body.form)}
 
 
+@router.get("/api/library/inbox")
+def inbox(c: Ctx = Depends(signed_in)):
+    """2.7e: the files brought to the server with scp, waiting in the folder inbox of the library: GET /api/library/inbox. Who manages the library."""
+    from .. import libinbox
+
+    return libinbox.rows(c)
+
+
+@router.post("/api/library/inbox")
+def inbox_take(body: FormIn, c: Ctx = Depends(signed_in)):
+    """Take one of them into the library, its SHA-256 compared: POST /api/library/inbox. Activity: "Library file taken from the inbox"."""
+    from .. import libinbox
+
+    return {"ok": True, "task": libinbox.take(c, body.form)}
+
+
 @router.post("/api/library/guess")
 def guess(body: FormIn, c: Ctx = Depends(signed_in)):
     """What the name of a file says of it."""

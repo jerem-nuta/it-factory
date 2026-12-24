@@ -6,6 +6,7 @@ import { ALERT, AMBER, BLUE, CODE, GREEN, LOOK, RED, SEG, SEGB, TABLE, TD, TH, d
 import { Base } from '../core/page';
 import { FromNutanix } from '../nutanixlink';
 import { SendImages } from '../sendimages';
+import { Inbox } from '../inbox';
 import { FromOracle } from '../oraclefiles';
 import { AddApp, Distros, DropApp, Families } from '../libviews';
 import { Images, LibTabs, type LibView } from './Images';
@@ -70,13 +71,15 @@ export class Library extends Base<St> {
                 ? 'Fetch with a link of Nutanix'
                 : at === 'send'
                   ? 'Send images to Prism Central'
-                  : at === 'prism'
-                    ? 'Add to Prism Central'
-                    : at === 'images' && id === 'load'
-                      ? 'Load an NKP version'
-                      : p
-                        ? p.label
-                        : 'Software library';
+                  : at === 'inbox'
+                    ? 'Take a file brought with scp'
+                    : at === 'prism'
+                      ? 'Add to Prism Central'
+                      : at === 'images' && id === 'load'
+                        ? 'Load an NKP version'
+                        : p
+                          ? p.label
+                          : 'Software library';
     return (
       <Shell area="user" page="Library" v={v}>
         <div className="grow border-box col gap-18 min-0" style={{ padding: '28px' }}>
@@ -123,6 +126,8 @@ export class Library extends Base<St> {
             <FromNutanix onDone={reload} />
           ) : at === 'send' ? (
             <SendImages lib={lib} onDone={reload} />
+          ) : at === 'inbox' ? (
+            <Inbox lib={lib} onDone={reload} />
           ) : at === 'copy' ? (
             <CopyIn lib={lib} onDone={reload} />
           ) : at === 'prism' ? (
@@ -190,6 +195,9 @@ function Products({ lib, view, onDone }: { lib: Lib; view: LibView; onDone: () =
           <>
             <a href="#Library/upload" className="btn main">
               Upload
+            </a>
+            <a href="#Library/inbox" className="btn">
+              Take a file brought with scp
             </a>
             <a href="#Library/fetch" className="btn">
               Fetch from a project site
@@ -742,8 +750,18 @@ function Upload({ lib, onDone }: { lib: Lib; onDone: () => void }) {
                 ))}
               </select>
             </F>
-            <F label="Patch number (if it has one)">
-              <input className="field" value={f.patch} onChange={(e) => put({ patch: e.target.value })} data-lpignore="true" />
+            <F label="Patch number (if it has one)" note="A number, such as 36866578. Not the SHA-256: its field is the last one.">
+              <input
+                className="field"
+                value={f.patch}
+                onChange={(e) => {
+                  const v = e.target.value.replace(/\s/g, '');
+                  // 2.7e: a SHA-256 pasted here goes to its own field
+                  if (/^[0-9a-fA-F]{64}$/.test(v)) put({ patch: '', sha: v.toLowerCase() });
+                  else put({ patch: e.target.value });
+                }}
+                data-lpignore="true"
+              />
             </F>
             <F label="Platform (if it has one)">
               <input className="field" value={f.platform} onChange={(e) => put({ platform: e.target.value })} data-lpignore="true" />

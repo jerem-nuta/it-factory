@@ -6035,6 +6035,8 @@ export interface Answers {
   'GET /api/admin/nkp-machines': BoxView; // 2.7d
   'POST /api/library/nutanix/look': { name: string; plain: string; until: string; product: string; version: string; kind: string; platform: string; have: boolean; label: string; disk: string };
   'POST /api/library/nutanix': { ok: boolean; task: string };
+  'GET /api/library/inbox': { rows: { name: string; size: number; why: string; product?: string; version?: string; kind?: string; platform?: string; patch?: string }[]; folder: string; host: string };
+  'POST /api/library/inbox': { ok: boolean; task: string };
   'POST /api/library/prism': { ok: boolean; tasks: string[]; skipped: { file: string; pc: string; why: string }[] };
   'POST /api/library/prism/category': { ok: boolean; was: boolean };
   'GET /api/kubernetes/found': KubeFound;

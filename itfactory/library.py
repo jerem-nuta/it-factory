@@ -324,7 +324,14 @@ def guess(name: str) -> dict:
 def begin(c: Ctx, f: dict) -> LibraryFile:
     """A new upload, or the same one that was cut: same person, name, size and SHA-256."""
     boss(c)
-    name, sha, size = str(f.get("name") or "").strip(), str(f.get("sha") or "").strip().lower(), int(f.get("size") or 0)
+    f = dict(f)
+    for k in ("patch", "release", "version", "platform"):  # 2.7e (Jerem, 24 December 2026, 14:05): a SHA-256 pasted in another field, such as Patch number
+        v = "".join(str(f.get(k) or "").split()).lower()
+        if SHA.match(v):
+            if str(f.get("sha") or "").strip().lower() not in ("", v):
+                raise Stop(400, f"The field {k} holds a SHA-256, and it is not the one of the field SHA-256. Keep one, in the field SHA-256 from its vendor.")
+            f |= {k: "", "sha": v}
+    name, sha, size = str(f.get("name") or "").strip(), "".join(str(f.get("sha") or "").split()).lower(), int(f.get("size") or 0)
     p = str(f.get("product") or "")
     if p not in PRODUCTS:
         raise Stop(400, "Choose the product.")
@@ -337,7 +344,8 @@ def begin(c: Ctx, f: dict) -> LibraryFile:
     for k in ("version", "kind", "platform", "release", "patch"):
         v = str(f.get(k) or "").strip()
         if v and (not WORD.match(v) or len(v) > {"kind": 30, "platform": 40}.get(k, 60)):
-            raise Stop(400, f"This {k} is too long, or has a character that is refused: {v[:40]}")
+            more = " A patch number is a number, such as 36866578." if k == "patch" else ""
+            raise Stop(400, f"This {k} is too long, or has a character that is refused: {v[:40]}{'…' if len(v) > 40 else ''}.{more}")
     if not str(f.get("version") or "").strip():
         raise Stop(400, "Type the version.")
     same = c.s.scalars(select(LibraryFile).where(LibraryFile.sha == sha, LibraryFile.state.in_(("kept", "retired")))).first()

@@ -2591,6 +2591,31 @@ sudo rsync -a "$(docker volume inspect -f '{{.Mountpoint}}' it-factory_library)/
 | The app does not start, `lsetxattr … operation not supported` | `LIBRARY_LABEL=` is missing in `.env` (2) |
 | Permission denied in the library | The export squashes the user: it must let uid 10001 write (`chown 10001:10001`, no `all_squash`) |
 
+## Step 76. A file brought with scp (2.7e)
+
+For a file too big for a browser, or one that is already on another machine (an Oracle installer, a patch). The folder is **`inbox`**, inside the folder of the library: `/data/library/inbox` when `.env` has `LIBRARY_DIR=/data/library`.
+
+**1. Find the folder,** on the server, and open the page once so that IT Factory makes it: **Applications, Software library, Take a file brought with scp**.
+
+```bash
+cd /opt/it-factory; d=$(grep -s '^LIBRARY_DIR=' .env | cut -d= -f2); echo "${d:-$(docker volume inspect -f '{{.Mountpoint}}' it-factory_library)}/inbox"
+```
+
+**2. Copy the file there,** from the machine that has it (here to `/data/library/inbox` of `itf-01.lab.example`):
+
+```bash
+scp LINUX.X64_193000_grid_home.zip sysadmin@itf-01.lab.example:/data/library/inbox/
+```
+
+**3. Take it:** the same page lists it once scp has ended (30 seconds without a change). Choose it, say what it is (the product, the version and the kind are proposed from its name), paste the **SHA-256 that its vendor gives**, then **Take it into the library**. IT Factory moves it and compares: it is kept, or removed when the SHA-256 differs. Activity: `Library file taken from the inbox`.
+
+| If it says | Then |
+|---|---|
+| Its name has a space or a character that is refused | Rename it in the inbox: letters, digits, `. _ - + ~ ( )` |
+| It is still being copied | Wait for the end of scp, then **Look again** |
+| scp: Permission denied | The page was never opened (1), or the folder of the library is the Docker volume: copy with `sudo`, or give the library a folder of its own (`LIBRARY_DIR`) |
+| With several servers, the file is not listed | Without a shared library (step 75), copy it to the server whose page you use |
+
 # Part 2. Testing
 
 ## Test 1. Automated tests
