@@ -45,7 +45,7 @@ def test_the_runbook_speaks_of_its_engine(kit, system, aim):
 
 def test_who_sees_a_set_is_who_sees_its_product(admin, user):
     sets = lambda who: [k["key"] for k in who.get("/api/library").json()["sets"]]  # noqa: E731
-    assert sets(admin) == ["pg18", "pg18-ha", "mysql", "mariadb", "mongodb"]
+    assert sets(admin) == ["pg18", "pg18-ha", "pg17", "pg17-ha", "mysql", "mariadb", "mongodb"]  # 2.7e: PostgreSQL 17
     with db.session() as s:
         r = get_setting(s, library.KEY, {})
         put_setting(s, library.KEY, r | {"products": {k: {"groups": ["DB-Admins"]} for k in ("postgresql", "mongodb")}})

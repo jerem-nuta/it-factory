@@ -139,7 +139,7 @@ def build(admin, ok=200, **more):
 def test_each_set_has_its_script_on_each_system(kit, system, tmp_path):
     text = buildsets.script(kit, system)
     assert not re.search(r"@[A-Z_]{2,}@", text) and f"SET={kit}; SYSTEM=" in text and buildsets.SYSTEMS[system]["label"] in text
-    assert ("do_patroni" in text) == (kit == "pg18-ha") and ("do_server" in text) == buildsets.KITS[kit]["server"]
+    assert ("do_patroni" in text) == (kit in ("pg18-ha", "pg17-ha")) and ("do_server" in text) == buildsets.KITS[kit]["server"]
     p = tmp_path / buildsets.file(kit, system)
     p.write_text(text)
     assert subprocess.run([shutil.which("bash"), "-n", str(p)], capture_output=True).returncode == 0
@@ -151,7 +151,7 @@ def test_each_set_has_its_script_on_each_system(kit, system, tmp_path):
     assert names[0] == "disks" and names[-2:] == ["off", "clean"] and all(n in line or n in text for n in names)
     for s in buildsets.steps(text):
         assert buildsets.body(text, "do_" + s["k"]) and buildsets.body(text, "ok_" + s["k"]), s["k"]
-        assert "HA only" not in s["why"] or kit == "pg18-ha"
+        assert "HA only" not in s["why"] or kit in ("pg18-ha", "pg17-ha")
 
 
 def test_what_ndb_says_warns_and_never_blocks(admin):

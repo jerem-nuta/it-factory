@@ -32,14 +32,14 @@ export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
 for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem; do [ ! -f $f ] || export PIP_CERT=$f; done   # pip trusts what the system trusts
 
 SRC=/opt/src                    # the sources, removed at the end
-PG=/opt/pgsql/18                # PostgreSQL and its extensions, on the software disk
+PG=/opt/pgsql/@PGM@                # PostgreSQL and its extensions, on the software disk
 LOG=/var/log/$SET-build.log
 STATE=/var/lib/$SET-build       # one small file for each step done
 TRY=/var/tmp/$SET-try           # the test databases, removed at the end
 
 # What is built. Each source is a tag of the project's own GitHub; its commit is compared before anything is compiled.
 SOURCES='
-postgres    https://github.com/postgres/postgres       REL_18_6        724edf9bde9d356724ad384a2e196edc3c9f80f7
+postgres    https://github.com/postgres/postgres       @PGTAG@        @PGCOMMIT@
 pgvector    https://github.com/pgvector/pgvector       v0.8.1          778dacf20c07caf904557a88705142631818d8cb
 geos        https://github.com/libgeos/geos            3.14.1          c389f532d25fe6228861d9b19339f9cb57ca4bdb
 proj        https://github.com/OSGeo/PROJ              9.7.1           e37c81729a6c52e3ee49ad6ae5bed8f1ab7826e5
@@ -50,11 +50,11 @@ pgbackrest  https://github.com/pgbackrest/pgbackrest   release/2.59.0  f84c8357d
 SOURCES_HA='
 keepalived  https://github.com/acassen/keepalived      v@KEEPALIVED@          @KEEPALIVED_COMMIT@
 '
-ETCD=3.6.14                     # its official release file, not built, with its SHA-256
-ETCD_SHA=ffe840ff9295808e88cce2794a18a5ac87f12a5203c8314d0bf6aa119b41bac5
+ETCD=@ETCD@                     # its official release file, not built, with its SHA-256
+ETCD_SHA=@ETCD_SHA@
 KEEPALIVED=@KEEPALIVED@
 HAPROXY="${HAPROXY:-@HAPROXY@}"    # from haproxy.org, compared with the SHA-256 published beside it
-PATRONI=4.1.5
+PATRONI=@PATRONI@
 PATRONI_PACKAGES='
 certifi==2026.11.20 --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
 charset-normalizer==3.5.3 --hash=sha256:e5e4785d8a0adeadfbdf75f4efc357911842674651cbafd7e97f69b11ec3cbc6
@@ -62,7 +62,7 @@ click==8.5.1 --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d0
 dnspython==2.9.2 --hash=sha256:af15f7d385a6ae2fb35a796fde2138004c8c42c7389090e2addc83e3b3340fd8
 idna==3.22 --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
 packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
-patroni==4.1.5 --hash=sha256:7aad8c1539e6c51c269a8005169dd54ddc7668437b7900fa6099d7894e224c84
+patroni==@PATRONI@ --hash=sha256:@PATRONI_SHA@
 prettytable==3.19.0 --hash=sha256:66d0eaf75f21198e92ce09e59a12c140be76c78b8a89252e7e87ac8994f96383
 psutil==7.2.2 --hash=sha256:076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9
 psycopg==3.3.10 --hash=sha256:a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440
@@ -191,14 +191,14 @@ do_sources(){
   mkdir -p $SRC/python
   if [ -n "$SOURCES_URL" ]; then curl -fsSL "$SOURCES_URL" | tar -xz -C $SRC && ok "the pack of the sources"; fi
   local name url tag commit list="$SOURCES"
-  [ "$SET" = pg18 ] || list="$list$SOURCES_HA"
+  [ "$SET" = @SINGLE@ ] || list="$list$SOURCES_HA"
   while read -r name url tag commit; do
     [ -n "$name" ] || continue
     [ "$(git -c safe.directory='*' -C $SRC/$name rev-parse HEAD 2>/dev/null)" = "$commit" ] || { rm -rf "${SRC:?}/$name"; git -c advice.detachedHead=false clone -q --depth 1 -b "$tag" "$url" $SRC/$name; }
     git -c safe.directory='*' -C $SRC/$name reset -q --hard      # every file as this commit has it, also from a pack or an earlier try
     [ "$(git -c safe.directory='*' -C $SRC/$name rev-parse HEAD)" = "$commit" ] && ok "$name $tag, commit ${commit:0:12}" || ko "$name $tag is not the commit $commit"
   done <<< "$list"
-  [ "$SET" = pg18 ] || sources_ha
+  [ "$SET" = @SINGLE@ ] || sources_ha
   [ -z "$PACK" ] || pack "$PACK"
 }
 sources_ha(){
@@ -243,7 +243,7 @@ ok_geo(){
   is GDAL 3.12.0 "$(/usr/local/bin/gdal-config --version)"
 }
 
-#@ postgresql | PostgreSQL 18.6 | Built with TLS, systemd, ICU, LZ4 and Zstandard. Its own regression tests run before it is installed: one that fails stops the build.
+#@ postgresql | PostgreSQL @PGV@ | Built with TLS, systemd, ICU, LZ4 and Zstandard. Its own regression tests run before it is installed: one that fails stops the build.
 do_postgresql(){
   getent passwd postgres >/dev/null || useradd -r -m -d /var/lib/postgresql -s /bin/bash postgres
   cd $SRC/postgres
@@ -252,10 +252,10 @@ do_postgresql(){
   chown -R postgres: $SRC/postgres
   runuser -u postgres -- make -s check
   make -s install-world-bin
-  echo "$PG/lib" > /etc/ld.so.conf.d/pg18.conf && ldconfig
-  echo "export PATH=$PG/bin:\$PATH" > /etc/profile.d/pg18.sh
+  echo "$PG/lib" > /etc/ld.so.conf.d/pg@PGM@.conf && ldconfig
+  echo "export PATH=$PG/bin:\$PATH" > /etc/profile.d/pg@PGM@.sh
 }
-ok_postgresql(){ is PostgreSQL 18.6 "$($PG/bin/postgres --version)"; is "its options" "--with-openssl" "$($PG/bin/pg_config --configure)"; }
+ok_postgresql(){ is PostgreSQL @PGV@ "$($PG/bin/postgres --version)"; is "its options" "--with-openssl" "$($PG/bin/pg_config --configure)"; }
 
 #@ pgvector | pgvector 0.8.1 | OPTFLAGS is empty on purpose: by default pgvector is compiled for the CPU of the build VM only, and a copy on an older CPU would crash.
 do_pgvector(){
@@ -284,14 +284,14 @@ do_pgbackrest(){
 }
 ok_pgbackrest(){ is pgBackRest 2.59 "$(pgbackrest version)"; }
 
-#@ etcd | etcd 3.6.14 | HA only. The official release file: no Go compiler is needed.
+#@ etcd | etcd @ETCD@ | HA only. The official release file: no Go compiler is needed.
 do_etcd(){
   cd $SRC && tar -xzf etcd-v$ETCD-linux-amd64.tar.gz
   install -m 755 etcd-v$ETCD-linux-amd64/etcd etcd-v$ETCD-linux-amd64/etcdctl etcd-v$ETCD-linux-amd64/etcdutl /usr/local/bin/
 }
 ok_etcd(){ is etcd $ETCD "$(/usr/local/bin/etcd --version)"; }
 
-#@ patroni | Patroni 4.1.5 | HA only. In a Python folder of its own, /opt/patroni: no update of the system can break Patroni. Only the files already compared are used, never the Internet.
+#@ patroni | Patroni @PATRONI@ | HA only. In a Python folder of its own, /opt/patroni: no update of the system can break Patroni. Only the files already compared are used, never the Internet.
 do_patroni(){
   rm -rf /opt/patroni && python3.12 -m venv /opt/patroni
   cd $SRC
@@ -375,7 +375,7 @@ C
   aspg pg_ctl -D $TRY/db -l $TRY/log -w start >/dev/null
   local q="aspg psql -h 127.0.0.1 -p 55432 -U postgres -XAtqc" b="aspg pgbackrest --config=$TRY/pgbackrest.conf --stanza=try"
   $q "create extension vector; create extension postgis; create extension postgis_raster; create extension pg_stat_statements"
-  is "server" 18.6 "$($q 'show server_version')"
+  is "server" @PGV@ "$($q 'show server_version')"
   is "TLS" t "$(aspg psql "host=127.0.0.1 port=55432 user=postgres dbname=postgres sslmode=require" -XAtqc 'select ssl from pg_stat_ssl where pid=pg_backend_pid()')"
   $q "create table near(id int, v vector(3)); insert into near values (1,'[1,2,3]'),(2,'[4,5,6]'); create index on near using hnsw (v vector_l2_ops)"
   is "pgvector, the nearest row" 2 "$($q "select id from near order by v <-> '[4,5,5]' limit 1")"
@@ -467,7 +467,7 @@ do_server(){
   fi
   cat > /etc/systemd/system/postgresql.service <<U
 [Unit]
-Description=PostgreSQL 18, $SET
+Description=PostgreSQL @PGM@, $SET
 After=network-online.target
 Wants=network-online.target
 RequiresMountsFor=$d
@@ -487,13 +487,13 @@ U
 }
 ok_server(){
   [ "$(systemctl is-enabled postgresql.service)" = enabled ] && [ "$(systemctl is-active postgresql.service)" = active ] && ok "PostgreSQL runs, and starts with the VM" || ko "PostgreSQL does not run, or does not start with the VM"
-  is "it answers" 18.6 "$(aspg psql -d postgres -XAtqc 'show server_version')"; ok "its data: $(aspg psql -d postgres -XAtqc 'show data_directory')"
+  is "it answers" @PGV@ "$(aspg psql -d postgres -XAtqc 'show server_version')"; ok "its data: $(aspg psql -d postgres -XAtqc 'show data_directory')"
   say "  A first user: sudo -u postgres $PG/bin/createuser --createdb --pwprompt NAME"
 }
 
 #@ clean | Clean | The sources and the tests are removed. What stays: the programs, the log, and /opt/pgsql/BUILD.txt, which says what was built and from which commits.
 do_clean(){
-  { echo "$SET, built on $(date '+%Y-%m-%d %H:%M') on $(. /etc/os-release; echo "$PRETTY_NAME")"; echo "$SOURCES"; [ "$SET" = pg18 ] || { echo "$SOURCES_HA"; echo "etcd $ETCD"; echo "haproxy $HAPROXY"; echo "$PATRONI_PACKAGES"; }; } | grep . > /opt/pgsql/BUILD.txt
+  { echo "$SET, built on $(date '+%Y-%m-%d %H:%M') on $(. /etc/os-release; echo "$PRETTY_NAME")"; echo "$SOURCES"; [ "$SET" = @SINGLE@ ] || { echo "$SOURCES_HA"; echo "etcd $ETCD"; echo "haproxy $HAPROXY"; echo "$PATRONI_PACKAGES"; }; } | grep . > /opt/pgsql/BUILD.txt
   cd /; rm -rf $SRC $TRY; if [ "$SYSTEM" = ubuntu ]; then apt-get clean; else dnf clean all -q; fi
   chown -R postgres: $PG                 # NDB: the software belongs to the user who runs the database
 }
@@ -509,7 +509,7 @@ check(){
   f=$(df -BG --output=avail / | tail -1 | tr -dc 0-9); [ "$f" -ge 12 ] && ok "$f GB free on /" || { ko "$f GB free on /: 12 GB at least" || bad=1; }
   if free 5432 && free 2379 && free 2380 && free 8008; then ok "no database runs here"; else ko "a database or an etcd already runs here" || bad=1; fi
   if [ -n "$SOURCES_URL" ]; then curl -fsSL -r 0-0 -o /dev/null --max-time 15 "$SOURCES_URL" && ok "reaches the pack of the sources" || { ko "does not reach the pack of the sources" || bad=1; }
-  else for f in 'https://github.com/postgres/postgres/info/refs?service=git-upload-pack' $([ "$SET" = pg18 ] || echo https://pypi.org/simple/patroni/ https://www.haproxy.org/); do
+  else for f in 'https://github.com/postgres/postgres/info/refs?service=git-upload-pack' $([ "$SET" = @SINGLE@ ] || echo https://pypi.org/simple/patroni/ https://www.haproxy.org/); do
     curl -fsSL -o /dev/null --max-time 15 "$f" 2>/dev/null && ok "reaches ${f%/postgres/postgres*}" || warn "does not reach ${f%/postgres/postgres*}: set PROXY, or put the sources in $SRC first"; done; fi
   say "== The disks"; lsblk -do NAME,SIZE,TYPE,MOUNTPOINTS | grep -v loop || true
   if disks_plan; then case "$LAYOUT" in none) warn "no empty disk: the software would go on the system disk";; *) ok "software: $SOFTWARE_DISK"; [ -z "$DATA_DISKS" ] || ok "data, striped: $DATA_DISKS"; [ -z "$LOG_DISKS" ] || ok "logs, striped: $LOG_DISKS";; esac; else bad=1; fi
@@ -534,7 +534,7 @@ validate(){ # every test is done, also after one that is KO
   [ "$FOR" = server ] || group services_are_off
   group ok_clean; group ok_owner
   libraries(){ [ -z "$(ldd "$1" | grep "not found")" ] && ok "$1 finds its libraries" || ko "$1 misses a library"; }
-  for s in $PG/bin/postgres /usr/local/bin/pgbackrest $([ "$SET" = pg18 ] || echo /usr/local/sbin/haproxy /usr/local/sbin/keepalived); do group libraries "$s"; done
+  for s in $PG/bin/postgres /usr/local/bin/pgbackrest $([ "$SET" = @SINGLE@ ] || echo /usr/local/sbin/haproxy /usr/local/sbin/keepalived); do group libraries "$s"; done
   [ $bad = 0 ] && say "ALL GOOD: $n groups of tests" || { say "$bad of $n groups of tests are KO"; return 1; }
 }
 # ------------------------------------------------------ a database to register the VM in NDB, if NDB asks for one that runs
@@ -549,7 +549,7 @@ register_on(){
   say "  Once NDB has registered the VM: sudo bash $0 register-off"
 }
 register_off(){ local d; for d in /pgdata/$SET /var/lib/postgresql/$SET; do [ ! -f "$d/postmaster.pid" ] || aspg pg_ctl -D "$d" -m fast -w stop >/dev/null; done; free 5432 && ok "PostgreSQL is stopped" || ko "something still listens on 5432"; }
-steps(){ if [ "$SET" = pg18 ]; then echo disks packages sources geo postgresql pgvector postgis pgbackrest settings test "$([ "$FOR" = server ] && echo server || echo off)" clean
+steps(){ if [ "$SET" = @SINGLE@ ]; then echo disks packages sources geo postgresql pgvector postgis pgbackrest settings test "$([ "$FOR" = server ] && echo server || echo off)" clean
   else echo disks packages sources geo postgresql pgvector postgis pgbackrest etcd patroni haproxy keepalived names settings test test-ha off clean; fi; }
 run(){
   local s="$1" t=$SECONDS; CURRENT=$s; say ""; say "== $s, $(date '+%H:%M:%S')"

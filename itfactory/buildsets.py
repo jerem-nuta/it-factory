@@ -80,6 +80,39 @@ KITS = {
         "time": "About 25 minutes with 2 vCPU.",
         "server": False,
     },
+    # 2.7e (Jerem, 23 December 2026, 20:57: "no postgresql 17 will be also source and compilation"): the same script, with the versions NDB lists for 17
+    "pg17": {
+        "label": "PostgreSQL 17, single instance",
+        "profile": "PostgreSQL",
+        "holds": "PostgreSQL 17.11, pgBackRest, pgvector, PostGIS",
+        "note": "Single instance",
+        "file": "postgresql.sh",
+        "engine": "PostgreSQL",
+        "product": "postgresql",
+        "products": ["postgresql", "pgvector", "postgis", "pgbackrest"],
+        "home": "/opt/pgsql",
+        "data": "/pgdata",
+        "logs": "/pgwal",
+        "port": 5432,
+        "time": "About 25 minutes with 2 vCPU.",
+        "server": True,
+    },
+    "pg17-ha": {
+        "label": "PostgreSQL 17 with high availability",
+        "profile": "PostgreSQL HA",
+        "holds": "The set pg17, with Patroni, etcd, HAProxy and Keepalived",
+        "note": "Built on one VM too: NDB makes the cluster from it",
+        "file": "postgresql.sh",
+        "engine": "PostgreSQL",
+        "product": "postgresql",
+        "products": ["postgresql", "pgvector", "postgis", "pgbackrest", "patroni", "etcd", "haproxy", "keepalived"],
+        "home": "/opt/pgsql",
+        "data": "/pgdata",
+        "logs": "/pgwal",
+        "port": 5432,
+        "time": "About 25 minutes with 2 vCPU.",
+        "server": False,
+    },
 }
 MORE = {  # 2.6k: the sets of frame.sh, on each system: the version built, its commit, and what NDB 2.12 says of it
     "mysql": {
@@ -151,7 +184,37 @@ KITS |= {
         "says": [],
     },
 }
+# 2.7e: what changes with the major version of PostgreSQL: its tag and commit, and for high availability the Patroni and etcd that NDB lists with it
+PG = {
+    "18": {"v": "18.6", "tag": "REL_18_6", "commit": "724edf9bde9d356724ad384a2e196edc3c9f80f7", "patroni": "4.1.5",
+           "patroni_sha": "7aad8c1539e6c51c269a8005169dd54ddc7668437b7900fa6099d7894e224c84", "etcd": "3.6.14", "etcd_sha": "ffe840ff9295808e88cce2794a18a5ac87f12a5203c8314d0bf6aa119b41bac5"},
+    "17": {"v": "17.11", "tag": "REL_17_11", "commit": "083ac033419f690758508e08c1736089384bbee8", "patroni": "4.0.5",
+           "patroni_sha": "9d8954f2cb4fa616db55584158726d3d6d4c34aa9b969c9c66cd33dd23aa1087", "etcd": "3.5.12", "etcd_sha": "f2ff0cb43ce119f55a85012255609b61c64263baea83aa7c8e6846c0938adca5",
+           # NDB 2.12 lists, with PostgreSQL 17 in high availability on Rocky Linux 9.7: HAProxy 2.8.9 and Keepalived 2.2.8
+           "ha": {"rocky97": ("2.8.9", "2.2.8", "a3f90a1683d9a7d4e3f465fab14bfd8fce3599c9")}},
+}
+
+
+def major(kit: str) -> str:
+    """The major version of PostgreSQL of a set: 18 for pg18 and pg18-ha. An empty text for another engine."""
+    m = re.fullmatch(r"pg(\d+)(-ha)?", kit)
+    return m[1] if m else ""
+
+
+def ha_of(kit: str, system: str) -> tuple[str, str, str]:
+    """HAProxy, Keepalived and the commit of Keepalived for a set on a system."""
+    y = SYSTEMS[system]
+    return PG.get(major(kit), {}).get("ha", {}).get(system) or (y["haproxy"], y["keepalived"], y["commit"])
+
+
+SINGLE = ("pg18", "pg17")
 SAYS: dict[tuple[str, str], tuple[bool, str]] = {  # set, system: listed by NDB, and what it says
+    ("pg17", "rocky97"): (True, "17.0 to 17.12 for a single instance"),
+    ("pg17", "rocky10"): (False, "NDB lists RHEL 10.2, not Rocky Linux 10"),
+    ("pg17", "ubuntu2404"): (False, "Not in the list of NDB that IT Factory has for 17 on this system: built the same way, without the word of Nutanix"),
+    ("pg17-ha", "rocky97"): (True, "17.2 to 17.11 for high availability"),
+    ("pg17-ha", "rocky10"): (False, "NDB lists no high availability on version 10"),
+    ("pg17-ha", "ubuntu2404"): (False, "Not in the list of NDB that IT Factory has for 17 on this system: built the same way, without the word of Nutanix"),
     ("pg18", "rocky97"): (True, "18.0 to 18.7 for a single instance"),
     ("pg18", "rocky10"): (False, "NDB lists RHEL 10.2, not Rocky Linux 10"),
     ("pg18", "ubuntu2404"): (True, "18.0 to 18.7 for a single instance"),
@@ -168,21 +231,23 @@ def says(kit: str, system: str) -> list[dict]:
     if kit in MORE:
         return [{"t": f"{KITS[kit]['engine']} {MORE[kit][system][0]} on {y['label']}", "ok": ok, "note": why}, *KITS[kit]["says"]]
     out = [{"t": f"{KITS[kit]['label']} on {y['label']}", "ok": ok, "note": why}, {"t": "pgBackRest 2.59", "ok": True, "note": "2.56 to 2.59"}]
-    if kit == "pg18-ha":
+    g = PG[major(kit)]
+    if kit.endswith("-ha"):
+        hap, keep, _ = ha_of(kit, system)
         out += [
-            {"t": "Patroni 4.1.5, etcd 3.6.14", "ok": ok, "note": "or 4.0.5 and 3.5.12"},
+            {"t": f"Patroni {g['patroni']}, etcd {g['etcd']}", "ok": ok, "note": "or 4.0.5 and 3.5.12" if g["patroni"] == "4.1.5" else "the pair NDB lists with PostgreSQL 17"},
             {
-                "t": f"HAProxy {y['haproxy']}, Keepalived {y['keepalived']}",
+                "t": f"HAProxy {hap}, Keepalived {keep}",
                 "ok": ok,
                 "note": "the versions listed for " + ("Rocky Linux 9.7" if system == "rocky10" else y["label"]),
             },
         ]
-    return [*out, {"t": "pgvector 0.8.1, PostGIS 3.6.1", "ok": False, "note": "qualified on RHEL 10.2 only with PostgreSQL 18"}]
+    return [*out, {"t": "pgvector 0.8.1, PostGIS 3.6.1", "ok": False, "note": "qualified on RHEL 10.2 only with PostgreSQL 18" if major(kit) == "18" else "not qualified by NDB with this build"}]
 
 
 def version(kit: str, system: str) -> str:
     """The version of the database a set builds on a system."""
-    return MORE[kit][system][0] if kit in MORE else "18.6"
+    return MORE[kit][system][0] if kit in MORE else PG[major(kit)]["v"]
 
 
 def file(kit: str, system: str) -> str:
@@ -210,11 +275,15 @@ def script(kit: str, system: str) -> str:
         "OS_MATCH": y["match"],
         "HA_WHY": ha,
         "SETTINGS_WHY": asks,
-        "HAPROXY": y["haproxy"],
-        "KEEPALIVED": y["keepalived"],
-        "KEEPALIVED_COMMIT": y["commit"],
-        "FOR_LINE": "#   FOR      image (default): every service stopped, for NDB; server: a first database, started, to use now\n" if kit == "pg18" else "",
+        "FOR_LINE": "#   FOR      image (default): every service stopped, for NDB; server: a first database, started, to use now\n" if kit in SINGLE else "",
     }
+    if kit not in MORE:
+        g = PG[major(kit)]
+        hap, keep, commit = ha_of(kit, system)
+        words |= {"HAPROXY": hap, "KEEPALIVED": keep, "KEEPALIVED_COMMIT": commit, "PGM": major(kit), "PGV": g["v"], "PGTAG": g["tag"], "PGCOMMIT": g["commit"], "SINGLE": f"pg{major(kit)}",
+                  "ETCD": g["etcd"], "ETCD_SHA": g["etcd_sha"], "PATRONI": g["patroni"], "PATRONI_SHA": g["patroni_sha"]}
+    else:
+        words |= {"HAPROXY": y["haproxy"], "KEEPALIVED": y["keepalived"], "KEEPALIVED_COMMIT": y["commit"]}
     text = _framed(kit, system) if kit in MORE else (HERE / k["file"]).read_text()
     for w, v in words.items():
         text = text.replace(f"@{w}@", v)
@@ -223,7 +292,7 @@ def script(kit: str, system: str) -> str:
         raise ValueError(f"{left.group(0)} is not filled")
     if kit in MORE:
         return text
-    if kit == "pg18":  # nothing of the high availability in the script of the single instance: shorter to read, nothing to get wrong
+    if kit in SINGLE:  # nothing of the high availability in the script of the single instance: shorter to read, nothing to get wrong
         text = _without_ha(text)
     else:
         i, j = text.index("#@ server |"), text.index("#@ clean |")
@@ -415,7 +484,7 @@ def time_of(sec: int) -> str:
 def runbook(kit: str, system: str, text: str, out: str, after: str, took: dict[str, int], m: dict) -> str:
     """The runbook of a build, from its script, what it answered (out), what the final tests answered after the restart (after), and its times."""
     y, k, f = SYSTEMS[system], KITS[kit], file(kit, system)
-    ha, server = kit == "pg18-ha", m.get("for") == "server"
+    ha, server = kit.endswith("-ha") and kit not in MORE, m.get("for") == "server"
     todo, sha, total = steps(text, server), hashlib.sha256(text.encode()).hexdigest(), sum(took.values())
     listed, why = SAYS[(kit, system)]
     before = "\n".join(x for x in out.split("\n\n== disks,")[0].strip().split("\n") if re.match(r"  (OK|LOOK|KO) |==|Ready", x))
@@ -425,8 +494,9 @@ def runbook(kit: str, system: str, text: str, out: str, after: str, took: dict[s
     words = _words(kit, system) if mine else {}
     sites = "`github.com`" + (", `pypi.org`, `files.pythonhosted.org`, `www.haproxy.org`" if ha else "")
     sites = words.get("sites", sites)
-    build = words.get("build") or "PostgreSQL 18.6, pgvector 0.8.1, PostGIS 3.6.1, pgBackRest 2.59" + (
-        f", etcd 3.6.14, Patroni 4.1.5, HAProxy {m.get('haproxy') or y['haproxy']} and Keepalived {y['keepalived']}" if ha else ""
+    g = PG.get(major(kit)) or PG["18"]
+    build = words.get("build") or f"PostgreSQL {g['v']}, pgvector 0.8.1, PostGIS 3.6.1, pgBackRest 2.59" + (
+        f", etcd {g['etcd']}, Patroni {g['patroni']}, HAProxy {m.get('haproxy') or ha_of(kit, system)[0]} and Keepalived {ha_of(kit, system)[1]}" if ha else ""
     )
     aim = (
         f"a server to use now: {k['engine']} runs, and starts with the VM"
