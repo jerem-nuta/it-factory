@@ -2061,6 +2061,8 @@ One set for each profile of NDB, **each built on one VM:** NDB makes the servers
 |---|---|---|---|---|
 | **pg18** | PostgreSQL, single instance | 18.6 | 18.6, not listed | 18.6 |
 | **pg18-ha** | PostgreSQL HA: with Patroni, etcd, HAProxy and Keepalived | 18.6 | 18.6, not listed | 18.6 |
+| **pg17** (2.7e) | PostgreSQL 17, single instance | 17.11 | 17.11, not listed | 17.11, not listed |
+| **pg17-ha** (2.7e) | PostgreSQL 17 HA: Patroni 4.0.5, etcd 3.5.12; on Rocky Linux 9.7, HAProxy 2.8.9 and Keepalived 2.2.8, as NDB lists them with 17 | 17.11 | 17.11, not listed | 17.11, not listed |
 | **mysql** (2.6k) | MySQL with Group Replication, Clone and MySQL Router: single instance and high availability | 8.4.5 | 8.4.11, not listed | 8.0.45 |
 | **mariadb** (2.6k) | MariaDB with mariadb-backup: single instance | 10.11.20 | 11.8.4, not listed | 11.8.4 |
 | **mongodb** (2.6k) | MongoDB, mongosh and the database tools: single instance and replica set | 8.0.34 | 8.0.34, not listed | 8.0.34, not listed |
@@ -2082,7 +2084,20 @@ PostgreSQL, MySQL and MariaDB are compiled from the source of their projects. **
 
 **If a step fails:** the VM is left as it is, the page says which step and why. Correct it, then **Go on from this step**; or **Leave this VM**, which removes the key and the rule.
 
-Then in NDB, by hand until 2.8: part 6 of the runbook. **For MongoDB on Rocky Linux, it begins with SELinux:** the guide of NDB asks for it to be disabled before the VM is registered, and says how to turn it on again on the servers NDB made.
+**Is it ready for NDB? (2.7e)** Every set has one more step, **What NDB asks of the VM**, and the final tests end with its checks. It follows the document of Nutanix for a reference VM and the list of `ndb_linux_prechecks.sh`, the check script of NDB.
+
+| It does | It does not |
+|---|---|
+| Installs the programs the checks look for: lvm, cron, rsync, zip, lsof, lsscsi, the iSCSI tools, sshpass, cloud-init | Install firewalld or iptables-services: the checks do not ask for them, and a firewall would appear at the next start |
+| Turns on cloud-init and cron for the next start | Change SELinux. When it is enforcing, a **LOOK** line says that the checks want it permissive: your choice |
+| Makes the user **`ndb`** (field **The user NDB signs in with**; `none` when the VM has yours), with `sudo` without a password in `/etc/sudoers.d/90-ndb`, and the umask 0002 | **Give that user a password.** Nobody can sign in with it until you do: `sudo passwd ndb` (none of `; : ! ( )` in it, Nutanix KB-20450), or an SSH key in its home |
+| For PostgreSQL, writes the limits of the document in `/etc/security/limits.d/90-postgres.conf` | Install the Python packages of Patroni in the system: they stay in `/opt/patroni`. The line `pip_packages` of the checks can say NO, as it does in the document of Nutanix |
+
+Its checks: the programs, cloud-init, cron, `/tmp` and `/var/tmp` (mode 1777, not `noexec`), `sudo` without a password, its `secure_path`, no `requiretty`, the umask, cron for the user. **A server to use now** has no such step and no such user.
+
+**Tried in my workspace (2.7e):** the step and its checks, for real, on Ubuntu 24.04: 10 checks OK and the line about the password; it stops with the right words on a `requiretty` line and on a user name that is refused. **Not tried:** on Rocky Linux; against the real `ndb_linux_prechecks.sh` (IT Factory does not have it); a registration in NDB. **PostgreSQL 17 was never built for real:** its script is the one of 18 with other versions, the tag `REL_17_11`, the etcd file and the Patroni package were fetched and their sums compared. The first build on your VM is the test.
+
+Then in NDB, by hand until 2.9: part 6 of the runbook, which begins with the password of `ndb` and the check script of NDB. **For MongoDB on Rocky Linux, it begins with SELinux:** the guide of NDB asks for it to be disabled before the VM is registered, and says how to turn it on again on the servers NDB made.
 
 Activity and syslog: `Build VM read`, `Build started`, `Build good`, `Build failed`, `Build stopped`, `Build went on`, `Build left`, `Build file downloaded`.
 
@@ -2625,6 +2640,8 @@ scp LINUX.X64_193000_grid_home.zip sysadmin@itf-01.lab.example:/data/library/inb
 | It is still being copied | Wait for the end of scp, then **Look again** |
 | scp: Permission denied | The page was never opened (1), or the folder of the library is the Docker volume: copy with `sudo`, or give the library a folder of its own (`LIBRARY_DIR`) |
 | With several servers, the file is not listed | Without a shared library (step 75), copy it to the server whose page you use |
+
+**Files of My Oracle Support** (OPatch, the Release Updates, one-off patches) come this way. **IT Factory does not download them itself:** the new portal of My Oracle Support (end of 2025) no longer gives a download script, and it signs in with a second factor, which a server cannot do for you. Download the patch with your browser, bring it with `scp`, and paste its SHA-256 from the page of the patch. Its name says the rest: `p6880880_190000_Linux-x86-64.zip` is proposed as **OPatch** for Oracle 19c on Linux x86-64, `p37957391_190000_Linux-x86-64.zip` as a **Release update** with its patch number. Correct the product to **Oracle Grid Infrastructure** when the patch is for it. The files of Oracle Software Delivery Cloud still come with its download script (step 57, part 10: **Fetch from Oracle**).
 
 # Part 2. Testing
 

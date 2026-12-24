@@ -75,3 +75,14 @@ def test_a_sha_pasted_in_the_field_of_the_patch_goes_to_its_own(admin, folder, m
     assert "holds a SHA-256, and it is not the one of the field SHA-256" in other.json()["error"]
     long = send(admin, DATA + b"y", name="p6880881_190000_Linux-x86-64.zip", product="oracle", kind="OPatch", patch="Z" * 61, ok=400)
     assert long.json()["error"].endswith("A patch number is a number, such as 36866578.")
+
+
+def test_a_file_of_my_oracle_support_is_known_by_its_name():
+    """2.7e: My Oracle Support gives no download script any more (its new portal, December 2025): its files come with a browser, then scp.
+    Their name says what they are; the patch 6880880 is OPatch, whatever the release."""
+    from itfactory import library
+
+    assert library.guess("p6880880_190000_Linux-x86-64.zip") == {"product": "oracle", "version": "19c", "kind": "OPatch", "platform": "Linux x86-64", "patch": "6880880"}
+    assert library.guess("p6880880_230000_Linux-x86-64.zip")["kind"] == "OPatch"
+    assert library.guess("p37957391_190000_Linux-x86-64.zip") | {"version": ""} == {"product": "oracle", "version": "", "kind": "Release update", "platform": "Linux x86-64", "patch": "37957391"}
+    assert "OPatch" in library.PRODUCTS["oracle"]["kinds"] and "OPatch" in library.PRODUCTS["oraclegrid"]["kinds"]

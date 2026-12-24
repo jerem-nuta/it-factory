@@ -256,6 +256,7 @@ def there(x: LibraryFile) -> str:
 # ---------- what a file name says
 
 RULES: list[tuple[str, str, str]] = [  # pattern on the name, product, kind
+    (r"^p(?P<patch>6880880)_(?P<ver>\d+)_(?P<plat>[A-Za-z0-9-]+)\.zip$", "oracle", "OPatch"),  # 2.7e: the patch 6880880 of My Oracle Support is always OPatch
     (r"^p(?P<patch>\d{7,9})_(?P<ver>\d+)_(?P<plat>[A-Za-z0-9-]+)\.zip$", "oracle", "Release update"),
     (r"^LINUX\.X64_(?P<ver>\d{2})\d*_db_home\.zip$", "oracle", "Installer"),
     (r"^LINUX\.X64_(?P<ver>\d{2})\d*_grid_home\.zip$", "oraclegrid", "Installer"),
