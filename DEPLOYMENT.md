@@ -2475,13 +2475,13 @@ IT Factory reads the HYCU controller of your lab: its jobs each minute; its VMs,
 
 The program `nkp` starts a small temporary cluster in a container engine, so it is as strong as root where it runs. From 2.7d it runs on **Linux VMs of their own**, and no longer on the server that holds your vault. The whole guide, with the VM to make, its cloud-init file and what to do when something fails, is **[docs/NKP-MACHINES.md](docs/NKP-MACHINES.md)**. In short:
 
-**1. Make the VM:** Rocky Linux 9 or 10, or Ubuntu 22.04 or 24.04; 4 vCPU, 8 GB of memory, 80 GB of disk; Podman or Docker (IT Factory installs Podman from the repositories of the machine when there is none); a user that may use `sudo`. It must reach Prism Central (9440), the network of the nodes, and IT Factory (443, and the port of the registry). `deploy/cloud-init/nkp-machine.yaml` makes such a VM: put your public key in it first.
+**1. Make the VM:** Rocky Linux 9 or 10, RHEL 9, or Ubuntu 22.04 or 24.04; 4 vCPU, 16 GB of memory, one disk of 128 GB; Podman or Docker (IT Factory installs Podman from the repositories of the machine when there is none); a user that may use `sudo`. It must reach Prism Central (9440), the network of the nodes, and IT Factory (443, and the port of the registry). `deploy/cloud-init/nkp-machine.yaml` makes such a VM: put your public key in it first.
 
-**2. Administration, Kubernetes, The machines for nkp, Add a machine:** its name, its address, the user, and **its password or its private key, used once and never kept**. **Read its SSH key**, compare the fingerprint with the one the machine shows (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), tick that it is the same.
+**2. Administration, Applications, Kubernetes, The machines for nkp, Add a machine:** its name, its address, the user, and **its password or its private key, used once and never kept**. **Read its SSH key**, compare the fingerprint with the one the machine shows (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`), tick that it is the same.
 
 **3. Look at it:** IT Factory signs in and reads only: the system, the container engine, the room, the memory, what the machine reaches. A red line says what to correct. Nothing is changed yet.
 
-**4. Add it.** The page lists what will be done there, then does it in about 5 minutes: a user `itfactory-nkp` with one folder, `/var/lib/it-factory-nkp`; one program of IT Factory, the only thing this user may run with `sudo`; a key that IT Factory makes for itself and keeps sealed in its database, which opens from the address of IT Factory only; the program `nkp` of the versions of your library, their SHA-256 compared on both sides.
+**4. Set it up.** The page lists what will be done there, then does it in about 5 minutes: a user `itfactory-nkp` with one folder, `/var/lib/it-factory-nkp`; one program of IT Factory, the only thing this user may run with `sudo`; a key that IT Factory makes for itself and keeps sealed in its database, which opens from the address of IT Factory only; the program `nkp` of the versions of your library, their SHA-256 compared on both sides.
 
 **5. Which Prism Centrals it works for:** none ticked means every one. With several sites, put one machine beside each Prism Central.
 
@@ -2508,7 +2508,7 @@ The program `nkp` starts a small temporary cluster in a container engine, so it 
 | **The subnet** | One of this cluster that has a pool of addresses or a DHCP in Network: the nodes take theirs there |
 | **The API address and the range of the load balancer** | Fixed addresses **outside** that pool: free in Network, on no VM, in no change that waits. The gateway is never proposed. The check then looks whether something answers there (a ping, the ports 22, 443 and 6443) |
 
-**The usual choices, in Administration, Kubernetes:** for each cluster, the subnet of the nodes, the fixed addresses kept for NKP (a first and a last one, outside every pool), the container and the project; and how many addresses the load balancer gets, 10 at first. With a line for a cluster, the form proposes from it. A person can still type other values: the check says if they are free.
+**The usual choices, in Administration, Applications, Kubernetes:** for each cluster, the subnet of the nodes, the fixed addresses kept for NKP (a first and a last one, outside every pool), the container and the project; and how many addresses the load balancer gets, 10 at first. With a line for a cluster, the form proposes from it. A person can still type other values: the check says if they are free.
 
 **Put the category on your images once.** A name only says the Kubernetes version, and two NKP versions can share it. In the form, beside an image found by its name: **Put the category NKPImage: 2.19.0 on it** (admins; the step is shown first, and nothing else changes on the image). Images sent from the library get it by themselves.
 
@@ -2852,8 +2852,8 @@ You need two accounts: yours, in `GG-ITFactory-Admins`, and a test one in `GG-IT
 | 277 | As a user, with the menu given to their group | Only the VMs of their teams, and no tab **Clusters** |
 | 278 | Admin: **Add HYCU**, with its key in the vault | **Backups** shows the jobs of the last day and the last good backup of each VM: the same as in HYCU |
 | 279 | An ESXi cluster: **Storage**, then its page | The room of its datastores is the one that vCenter shows |
-| 280 | Admin: **Administration, Kubernetes, Add a machine**, with a test VM (step 71) | **Is it the right machine?** shows a fingerprint: the same as on the VM. **Look at it**: every line green, or a red one that says what to correct |
-| 281 | **Add it**, then open the machine | **Free**, its system, Podman or Docker, its room, and the NKP versions of your library under **Programs on it** |
+| 280 | Admin: **Administration, Applications, Kubernetes, Add a machine**, with a test VM (step 71) | **Is it the right machine?** shows a fingerprint: the same as on the VM. **Look at it**: every line green, or a red one that says what to correct |
+| 281 | **Set it up**, then open the machine | **Free**, its system, Podman or Docker, its room, and the NKP versions of your library under **Programs on it** |
 | 282 | On the VM: `sudo -l -U itfactory-nkp` and `ls /var/lib/it-factory-nkp` | One line of `sudo`, for one program; the folder with `programs` |
 | 283 | **Applications, Kubernetes, New NKP cluster**, a Prism Central and a cluster | The node image, a subnet, an API address and a range are filled; **5 Check and start** has the line **Nothing answers there** in green. Send nothing: go back |
 | 284 | **Software library, Fetch with a link of Nutanix**, a fresh link of the portal for the program `nkp` | The file, its version and the end of the link; after **Fetch**, the file is kept, and Activity names it without the link |
