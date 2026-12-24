@@ -85,6 +85,7 @@ export const TITLES: Record<string, string> = {
   Demands: 'IT demands',
   SubnetAsk: 'Ask for a subnet',
   OpsAsk: 'IT demand',
+  AdReset: 'Reset an AD password',
   FreeSubnets: 'Free subnets',
   DemandForms: 'IT demand forms',
   MyText: 'Text size and font',

@@ -86,15 +86,15 @@ export class AdPasswords extends Base<AdPasswordsState> {
       ['banner', 'Warn before the password ends', 'A banner on every page, from the number of days below, red in the last 3.', NONE],
       ['expired', 'Change an expired password at sign-in', 'When AD says the password has expired or must change (532, 773), ask for a new one instead of refusing.', NONE],
       ['mine', 'My AD password, for everyone', 'Under each person’s name. A change: AD checks the current password.', NONE],
-      ['reset', 'Reset an AD password, in IT demands', 'The built-in form: a manager approves, the team resets, the new password is shown once.', RST],
+      ['reset', 'Reset an AD password, in IT demands', 'The built-in form: a manager approves, the team reads the steps and resets, the new password is shown one time or goes into the vault.', RST],
       ['rot', 'Rotate vault accounts in AD', 'On the vault accounts where an admin turns it on, with the applications that use each one.', RST],
     ];
     const free = S.accounts.filter((x) => !x.approval),
       saved = JSON.stringify(this.body()) === (this as any).first;
     return {
       noAd: !(a.dirs || []).length,
-      feats: F.filter(([k]) => k !== 'reset' && k !== 'rot').map(([k, t, h_, g]) => ({
-        // reset and rotation: the next part of 2.2
+      feats: F.filter(([k]) => k !== 'rot').map(([k, t, h_, g]) => ({
+        // 2.7e: the reset by IT demand is here; the rotation of vault accounts is not built yet
         t,
         h: h_,
         on: (s.f! as any)[k as any],

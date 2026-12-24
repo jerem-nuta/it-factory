@@ -1,6 +1,7 @@
 import { errorText } from '../core/words';
 import { Shell } from '../app/Shell';
 import { CleanAsks } from '../cleanasks';
+import { AdResetBox } from '../adreset';
 import type { Shown } from '../core/shown';
 import { Icon } from '../core/icons';
 import { Fragment } from 'react';
@@ -193,6 +194,20 @@ export class Demands extends Base<DemandsState> {
                 },
               ]
             : [];
+        // 2.7e: Reset an AD password, when an admin turned it on (Administration, Directories, Passwords)
+        const P = S.adpw;
+        if (P.reset)
+          built.push({
+            id: '',
+            builtIn: 'AdReset',
+            name: 'Reset an AD password',
+            cat: 'Accounts',
+            icon: 'key',
+            team: P.resetTeam || '',
+            approve: !!P.resetApprove,
+            time: P.resetTime || '',
+            descr: 'For a service or test account you look after. The team resets it; the new password is shown to you one time, or goes into the vault.',
+          });
         // 2.5a: what IT operations offers: a security policy, a storage container, copies
         for (const f of D.opsAsk || []) built.push({ id: '', builtIn: 'OpsAsk/' + f.kind, name: f.name, cat: f.cat, icon: f.icon, team: '', approve: true, time: f.time, descr: f.descr });
         const q = s.q.trim().toLowerCase(),
@@ -321,7 +336,7 @@ export class Demands extends Base<DemandsState> {
     };
   }
   giveVals(d: Demand, guard: (a: () => Promise<void>) => any) {
-    if (!d.ask || d.ask.op || !d.canWork) return { give: false };
+    if (!d.ask || d.ask.op || !d.canWork || d.formId === 'adreset') return { give: false }; // 2.7e: a reset of an AD password gives no subnet
     const g = this.state.gv;
     if (!g || g.id !== d.id) {
       this.loadGive(d.id);
@@ -518,6 +533,7 @@ export class Demands extends Base<DemandsState> {
         ...this.giveVals(d, guard),
         ...this.prismVals(d, guard),
         ops: !!(d.ask && d.ask.op) && d.canWork && S.role === 'Admin',
+        adreset: d.formId === 'adreset' ? <AdResetBox key={d.id + d.st} d={d} done={(st) => st && set(st as Parameters<typeof set>[0])} /> : null,
         openOps: () => go('Operations/' + d.ask?.op + '/' + d.id),
       },
       note: s.note,
@@ -1635,6 +1651,7 @@ function View(v: Vals) {
                     ))}
                   </section>
                 ) : null}
+                {v.o?.adreset}
                 {v.o?.reasonText ? (
                   <div style={{ padding: '16px 20px', borderRadius: '16px', background: v.o?.reasonBg }}>
                     <h2 className="w-650" style={{ margin: '0 0 4px', fontSize: '17px' }}>

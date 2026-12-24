@@ -2643,6 +2643,42 @@ scp LINUX.X64_193000_grid_home.zip sysadmin@itf-01.lab.example:/data/library/inb
 
 **Files of My Oracle Support** (OPatch, the Release Updates, one-off patches) come this way. **IT Factory does not download them itself:** the new portal of My Oracle Support (end of 2025) no longer gives a download script, and it signs in with a second factor, which a server cannot do for you. Download the patch with your browser, bring it with `scp`, and paste its SHA-256 from the page of the patch. Its name says the rest: `p6880880_190000_Linux-x86-64.zip` is proposed as **OPatch** for Oracle 19c on Linux x86-64, `p37957391_190000_Linux-x86-64.zip` as a **Release update** with its patch number. Correct the product to **Oracle Grid Infrastructure** when the patch is for it. The files of Oracle Software Delivery Cloud still come with its download script (step 57, part 10: **Fetch from Oracle**).
 
+## Step 77. Reset an AD password by IT demand (2.7e)
+
+**Where:** your browser. To turn it on: **Administration, Directories, Passwords**, for admins. To ask: **Requests, IT demands, Forms**, for everyone.
+
+For an account a person cannot sign in with any more: a service account they look after, a test account. Their own password is changed in **My AD password** (2.2). **Nothing is written in Active Directory before the team has read the steps.**
+
+**1. The account that resets, in Active Directory.** One account for this alone, such as `svc-it-factory-reset`, with three rights on each OU where resets are allowed, and nowhere else: Reset Password, write `pwdLastSet`, write `lockoutTime`. The page gives the `dsacls` commands for each OU. Put the account in the vault, without an approval.
+
+**2. Turn it on:** in **Passwords**, choose the account that resets and the OUs for each directory, tick **Reset an AD password, in IT demands**, choose **A manager approves first** or not, the team that resets (the admins when empty) and the expected time. **Check** reads the rights of the account on each OU.
+
+**3. A person asks:** **IT demands, Forms, Reset an AD password**. They type a part of the name, choose the account, say why, and choose where the new password goes: **To me** (shown one time) or **Into the vault** when a vault account has this user name with one password.
+
+| An account is greyed | Because |
+|---|---|
+| Not in an OU allowed for resets | Add its OU in step 2, or reset it by hand |
+| In a protected group | Domain Admins and the other groups AD protects (`adminCount`): a delegated reset never applies to them. By hand, in AD |
+
+**4. The team resets:** the demand shows **Before the reset** (the OU, no protected group, locked or not, the right of the account, the server it goes to: the PDC emulator first), then **What IT Factory writes in Active Directory**, line by line. **Reset the password** does it. IT Factory makes the password itself, to the rules of the domain: nobody chooses it, and nobody of the team sees it.
+
+**5. The person who asked** opens the demand: **Show the new password**, **one time**. It is then removed from IT Factory. Not shown within 24 hours, it is gone: a new demand gives another one. Into the vault, nobody sees it.
+
+Activity and syslog: `IT demand sent`, `AD password reset` (with the server and the account that did it), `AD password not reset`, `Reset password shown`, `Password changed` for the vault. Never the password.
+
+| If it says | Then |
+|---|---|
+| … lacks the right there | Run the `dsacls` command of **Passwords** for this OU, then **Check** |
+| The directory refused … or its password | The password of the account that resets changed in AD: correct it in the vault |
+| … cannot be reached at the moment. Nothing was changed | LDAPS (636) from the server to a domain controller |
+| The new password is gone | It was shown already, or 24 hours passed: ask again |
+
+**Tried in my workspace:** the whole path in a browser, wide and on a phone, with the directory played by the tests (a person asks, an admin reads the steps and resets, the person sees the password one time). **Never tried on a real Active Directory:** the reset itself (`adpw.reset`, written for 2.2) has only run against a played directory. Try it first on a test account of a test OU.
+
+**Not in 2.7e:** the rotation of the vault accounts in AD (every 30, 60 or 90 days, with the applications that use each account). Its box stays hidden.
+
+**Check:** after a reset, `Get-ADUser svc-backup -Properties pwdLastSet,LockedOut` on a domain controller shows `pwdLastSet` at 0 when **must be changed at the next logon** was asked, and `LockedOut` False.
+
 # Part 2. Testing
 
 ## Test 1. Automated tests

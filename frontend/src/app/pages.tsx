@@ -50,6 +50,7 @@ const FILES = {
   Demands: () => import('../pages/Demands').then((m) => m.Demands),
   SubnetAsk: () => import('../pages/SubnetAsk').then((m) => m.SubnetAsk),
   OpsAsk: () => import('../pages/OpsAsk').then((m) => m.OpsAsk),
+  AdReset: () => import('../pages/AdReset').then((m) => m.AdReset),
   FreeSubnets: () => import('../pages/FreeSubnets').then((m) => m.FreeSubnets),
   DemandForms: () => import('../pages/DemandForms').then((m) => m.DemandForms),
   MyText: () => import('../pages/MyText').then((m) => m.MyText),

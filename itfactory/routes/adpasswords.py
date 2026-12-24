@@ -89,8 +89,10 @@ def view(c: Ctx) -> dict:
     ends = (p.prefs or {}).get("adEnds") if p else None
     out = {"ad": ad, "banner": bool(x.get("banner")) and ad, "warn": int(x.get("warn") or 14), "ends": ends, "mine": bool(x.get("mine")) and ad,
            "reset": bool(x.get("reset")), "rot": bool(x.get("rot")), "dir": d.name if d else ""}
+    team = s.get(Team, x.get("team", "")) if x.get("team") else None
+    if out["reset"]:  # 2.7e: the card of the form in IT demands, for everyone
+        out |= {"resetTeam": team.name if team else "", "resetApprove": bool(x.get("approve", True)), "resetTime": x.get("time") or ""}
     if c.is_admin:
-        team = s.get(Team, x.get("team", "")) if x.get("team") else None
         dirs = [{"id": y.id, "name": y.name, "base": ",".join("DC=" + part for part in y.name.split(".")), "acc": (x.get("dirs", {}).get(y.id) or {}).get("acc", ""),
                  "ous": (x.get("dirs", {}).get(y.id) or {}).get("ous", [])}
                 for y in s.scalars(select(Directory).order_by(Directory.name)) if y.type == directory.AD]

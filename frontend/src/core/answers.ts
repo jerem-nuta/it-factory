@@ -51,6 +51,9 @@ export interface AdPw {
   reset: boolean;
   rot: boolean;
   dir: string;
+  resetTeam?: string;
+  resetApprove?: boolean;
+  resetTime?: string;
   cfg?: StateCfg2;
   dirs?: StateDir[];
 }

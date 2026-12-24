@@ -44,6 +44,8 @@ USERS = {
     # 2.2, Ask for a subnet: anyone signed in asks when admins offer it; who sees and gives the subnets is checked inside
     "GET /api/ops-ask/{kind}", "POST /api/ops-ask/{kind}", "POST /api/ops-ask/policy/seen",  # 2.5a: their own VMs only
     "POST /api/subnet-requests", "GET /api/demands/{demand_id}/subnets", "POST /api/demands/{demand_id}/subnet", "POST /api/demands/{demand_id}/subnet/prism",
+    # 2.7e: Reset an AD password by IT demand: anyone asks (when an admin turned it on), the team that answers resets, the person who asked sees it
+    "GET /api/adpw/accounts", "POST /api/adpw-requests", "GET /api/demands/{demand_id}/adreset", "POST /api/demands/{demand_id}/adreset", "POST /api/demands/{demand_id}/adreset/show",
     # 2.2, AD passwords: my own, when an admin turned it on (checked inside)
     "GET /api/me/ad-password", "POST /api/me/ad-password",
     "GET /api/bookings/{booking_id}/run",  # 2.2: the run of a cluster to deploy, for who booked it (checked inside) and admins
