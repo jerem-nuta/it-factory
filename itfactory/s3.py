@@ -75,6 +75,26 @@ class Bucket:
             raise Refused(_why(r))
         return r
 
+    def policy(self) -> dict | None:
+        """2.7e: the policy of the bucket (GetBucketPolicy), None when it has none: then only its owner opens it. Reading only."""
+        url = self._url(query="policy")
+        web.check_target(url)
+        h = sign("GET", url, {}, EMPTY, self.access, self.secret, self.region, dt.datetime.now(dt.timezone.utc))
+        try:
+            with web.client(self.cas, timeout=15) as c:
+                r = c.request("GET", url, headers=h)
+        except httpx.HTTPError as e:
+            raise Refused(f"{urlsplit(url).netloc} cannot be reached. {web.why(e)}") from None
+        if r.status_code == 404 and b"NoSuchBucketPolicy" in r.content:
+            return None
+        if r.status_code >= 300:
+            raise Refused(_why(r))
+        try:
+            doc = r.json()
+        except ValueError:
+            raise Refused("The policy of the bucket cannot be read: is this an S3 endpoint?") from None
+        return doc if isinstance(doc, dict) else None
+
     def put(self, key: str, data: bytes) -> None:
         """Upload one object."""
         self._call("PUT", self._url(key), data, {"content-type": "application/octet-stream"})

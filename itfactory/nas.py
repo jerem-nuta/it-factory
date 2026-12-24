@@ -21,14 +21,17 @@ of their directory groups, or their own login, may open, and the buckets they ow
 """
 
 import ipaddress
+import logging
 import re
 
 from sqlalchemy import select
 
 from . import menus, prism, vmlists
-from .core import Ctx, get_setting, put_setting
-from .tables import Element
+from .core import Ctx, Stop, get_setting, put_setting
+from .net import Refused
+from .tables import Account, Element
 
+log = logging.getLogger("itfactory")
 FILES, OBJECTS = "files", "objects"
 EVERYONE = {"everyone", "authenticated users", "domain users", "users", "builtin\\users", "*"}  # what opens a share to every person of the directory
 CAN = {"READ": "Reads", "CHANGE": "Changes", "FULL_CONTROL": "Full control", "READ_ONLY": "Reads", "READ_WRITE": "Changes", "NO_ACCESS": "Nothing"}
@@ -128,7 +131,141 @@ def keep(s, pc: Element, got: dict, clusters: dict[str, str], when: str) -> list
         n = sum(len(r[under] or []) for r in rows)
         if rows:
             words.append(f"{len(rows)} {word}, {n} {under}")
+    if got.get("objstores") is not None and get_setting(s, KEYS, {}):  # a new reading has no policy in it: they are asked again, for the stores that have a key
+        try:
+            policies(s, pc)
+        except Exception:  # noqa: BLE001  never the reading for a policy
+            log.exception("bucket policies of %s", pc.name)
     return words
+
+
+# ---------- the policy of each bucket: who may read, who may write (Jerem, 24 December 2026, 14:29)
+
+KEYS = "nas:keys"  # {object store id: {"acc": a vault account (its user name is the access key, its password the secret key), "url": the S3 endpoint}}
+MOST_BUCKETS = 300
+READS, WRITES = ("s3:get", "s3:list"), ("s3:put", "s3:delete", "s3:abort", "s3:restore")
+
+
+def _many(x) -> list:
+    return x if isinstance(x, list) else [] if x is None else [x]
+
+
+def said(doc: dict | None) -> list[dict]:
+    """A bucket policy in plain lines: [{"who": [...], "allow", "reads", "writes", "on": the part of the bucket}]. Who is "Everyone" for *."""
+    out = []
+    for st in _many((doc or {}).get("Statement")):
+        if not isinstance(st, dict):
+            continue
+        p = st.get("Principal")
+        names = ["*"] if p == "*" else [str(n) for v in (p.values() if isinstance(p, dict) else [p]) for n in _many(v)]
+        who = sorted({"Everyone" if n == "*" else n.rsplit(":user/", 1)[-1][:200] for n in names if n})
+        acts = [str(a).lower() for a in _many(st.get("Action"))]
+        wide = any(a in ("*", "s3:*") for a in acts)
+        parts = sorted({str(x).split(":::", 1)[-1].partition("/")[2] or "the bucket itself" for x in _many(st.get("Resource"))})
+        out.append({"who": who, "allow": st.get("Effect") != "Deny", "reads": wide or any(a.startswith(READS) for a in acts), "writes": wide or any(a.startswith(WRITES) for a in acts),
+                    "on": ", ".join(parts)[:300]})
+    return [x for x in out if x["who"] and (x["reads"] or x["writes"])][:50]
+
+
+def keys(c: Ctx) -> dict:
+    """Administration of Object storage: for each store, the vault account whose access key reads the policies, and its S3 endpoint."""
+    if not (c.is_admin or menus.manages(c, "objects")):
+        raise Stop(403, "This is for who manages Object storage.")
+    kept = get_setting(c.s, KEYS, {})
+    stores = [{"id": o["id"], "name": o["name"], "pc": e.name, "guess": f"https://{o['name']}.{o['domain']}" if o["domain"] else "", "acc": (kept.get(o["id"]) or {}).get("acc", ""),
+               "url": (kept.get(o["id"]) or {}).get("url", ""), "at": (kept.get(o["id"]) or {}).get("at", ""), "why": (kept.get(o["id"]) or {}).get("why", "")}
+              for e, k in _every(c, OBJECTS) for o in k["rows"]]
+    accs = [{"id": a.id, "name": a.label} for a in c.s.scalars(select(Account).order_by(Account.name)) if not a.approval]
+    return {"stores": stores, "accounts": accs}
+
+
+def save_key(c: Ctx, f: dict) -> dict:
+    """Give a store its access key (a vault account) and its endpoint, or take them away; then read its policies at once."""
+    from . import s3
+
+    if not (c.is_admin or menus.manages(c, "objects")):
+        raise Stop(403, "This is for who manages Object storage.")
+    sid, acc, url = str(f.get("store") or ""), str(f.get("acc") or ""), str(f.get("url") or "").strip().rstrip("/")
+    found = next(((e, o) for e, k in _every(c, OBJECTS) for o in k["rows"] if o["id"] == sid), None)
+    if found is None:
+        raise Stop(404, "This object store is not read any more.")
+    kept = dict(get_setting(c.s, KEYS, {}))
+    if not acc:
+        kept.pop(sid, None)
+        put_setting(c.s, KEYS, kept)
+        c.audit("Object store key removed", found[1]["name"], "Its bucket policies are not read any more")
+        return {"ok": True, "read": 0}
+    a = c.s.get(Account, acc)
+    if a is None or a.approval:
+        raise Stop(400, "Choose a vault account that opens without approval: its user name is the access key, its password the secret key.")
+    try:
+        s3.Bucket(url, "check-only", "x", "x")  # the same rules as an export to S3: https, no path
+    except Refused as e:
+        raise Stop(400, str(e)) from None
+    kept[sid] = {"acc": acc, "url": url}
+    put_setting(c.s, KEYS, kept)
+    c.audit("Object store key given", found[1]["name"], f"{a.label}, {url}: the policy of each bucket is read, nothing is written")
+    return {"ok": True, "read": policies(c.s, found[0], only=sid)}
+
+
+def policies(s, pc: Element, only: str = "") -> int:
+    """Read the policy of each bucket of the stores of this Prism Central that have a key. Gives how many buckets were asked. Reading only."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import s3, web
+    from .automation import _account
+
+    kept = get_setting(s, prism.pc_key(OBJECTS, pc), None)
+    conf = dict(get_setting(s, KEYS, {}))
+    if not kept:
+        return 0
+    cas, n, when = web.published_cas(s), 0, prism.now().isoformat(timespec="minutes")
+    for o in kept["rows"]:
+        k = conf.get(o["id"])
+        if not k or (only and o["id"] != only) or not o["buckets"]:
+            continue
+        try:
+            access, secret = _account(s, {"acc": k["acc"], "env": "", "name": f"The object store {o['name']}"})
+        except Exception as e:  # noqa: BLE001  the account is gone, or sealed with a key this server does not have
+            conf[o["id"]] = k | {"at": when, "why": str(e)[:300]}
+            continue
+
+        def one(b, k=k, o=o, access=access, secret=secret):
+            try:
+                if not s3.BUCKET.match(b["name"]):
+                    return None, "Its name is not one that S3 takes."
+                return said(s3.Bucket(k["url"], b["name"], access, secret, o["region"] or "us-east-1", cas).policy()), ""
+            except Refused as e:
+                return None, str(e)[:200]
+
+        todo = o["buckets"][:MOST_BUCKETS]
+        first = one(todo[0])
+        if "cannot be reached" in first[1] or "access key" in first[1] or "secret key" in first[1]:  # the endpoint or the key: the others would say the same, one by one
+            got = [first] * len(todo)
+        else:
+            with ThreadPoolExecutor(8) as pool:
+                got = [first, *pool.map(one, todo[1:])]
+        for b, (lines, why) in zip(todo, got, strict=True):
+            b["policy"], b["policyWhy"] = lines, why
+        bad = [w for _, w in got if w]
+        conf[o["id"]] = k | {"at": when, "why": bad[0] if bad and len(bad) == len(got) else ""}
+        n += len(todo)
+    if n:
+        put_setting(s, prism.pc_key(OBJECTS, pc), kept)
+    put_setting(s, KEYS, conf)
+    return n
+
+
+def _may(b: dict, names: set[str]) -> str:
+    """What these names may do in a bucket by its policy: "", Reads, Writes, Reads and writes. A Deny line for them takes that part away."""
+    r = w = False
+    for x in b.get("policy") or []:
+        if not ("Everyone" in x["who"] or any(_named(n, names) for n in x["who"])):
+            continue
+        if not x["allow"]:
+            return ""
+        r, w = r or x["reads"], w or x["writes"]
+    return "Reads and writes" if r and w else "Reads" if r else "Writes" if w else ""
 
 
 # ---------- the pages
@@ -259,7 +396,17 @@ def objects(c: Ctx) -> dict:
     stores, n = [], 0
     for e, kept in _every(c, OBJECTS):
         for o in kept["rows"]:
-            rows = [b for b in o["buckets"] or [] if all_ or _named(b["owner"], names)]
+            rows = []
+            for b in o["buckets"] or []:
+                can = "Owner" if _named(b["owner"], names) else _may(b, names)
+                if not (all_ or can):
+                    continue
+                open_ = any(x["allow"] and "Everyone" in x["who"] for x in b.get("policy") or [])
+                row = {k: v for k, v in b.items() if k not in ("policy", "policyWhy")} | {"can": can, "wide": "Everyone may " + ("write" if any(x["writes"] and "Everyone" in x["who"] and x["allow"]
+                                                                                                                                 for x in b.get("policy") or []) else "read") + " it" if open_ else ""}
+                if all_:
+                    row |= {"policy": b.get("policy"), "policyWhy": b.get("policyWhy", ""), "read": "policy" in b}
+                rows.append(row)
             n += len(rows)
             if rows or all_:
                 more = {"cap": o["cap"], "used": o["used"], "objects": o["objects"], "nodes": o["nodes"], "ips": o["ips"], "state": o["state"]} if all_ else {}

@@ -63,6 +63,15 @@ interface Bucket {
   nfs: boolean;
   out: string;
   in: string;
+  can: string;
+  wide: string;
+  policy?: { who: string[]; allow: boolean; reads: boolean; writes: boolean; on: string }[] | null;
+  policyWhy?: string;
+  read?: boolean;
+}
+interface KeysView {
+  stores: { id: string; name: string; pc: string; guess: string; acc: string; url: string; at: string; why: string }[];
+  accounts: { id: string; name: string }[];
 }
 interface Store {
   id: string;
@@ -368,13 +377,115 @@ export function Shares() {
   );
 }
 
+const does = (x: { reads: boolean; writes: boolean }) => (x.reads && x.writes ? 'reads and writes' : x.writes ? 'writes' : 'reads');
+
+function Policy({ b }: { b: Bucket }) {
+  if (!b.read) return <span className="muted">Not read</span>;
+  if (b.policyWhy) return <span className="muted break">Not read: {b.policyWhy}</span>;
+  if (!b.policy?.length) return <span>Its owner only</span>;
+  return (
+    <span className="col" style={{ gap: 2 }}>
+      {b.policy.map((x, i) => (
+        <span key={i} className="break">
+          {x.who.join(', ')}: {x.allow ? does(x) : <span style={AMBER}>refused</span>}
+          {x.on && x.on !== '*, the bucket itself' && x.on !== '*' ? <small className="muted"> in {x.on}</small> : null}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function StoreKey({ id, onDone }: { id: string; onDone: () => void }) {
+  const [k, setK] = useState<KeysView | null>(null),
+    [acc, setAcc] = useState(''),
+    [url, setUrl] = useState(''),
+    [say, setSay] = useState(''),
+    [busy, setBusy] = useState(false);
+  const load = () =>
+    (call('GET', '/api/apps/objects/keys') as Promise<KeysView>).then((r) => {
+      const s = r.stores.find((x) => x.id === id);
+      setK(r);
+      setAcc(s?.acc || '');
+      setUrl(s?.url || s?.guess || '');
+    });
+  const save = async (account: string) => {
+    setBusy(true);
+    setSay('');
+    try {
+      const r = (await call('PUT', '/api/apps/objects/keys', { store: id, acc: account, url })) as { read: number };
+      setSay(account ? `Saved. ${many(r.read, 'bucket', 'buckets')} asked.` : 'Taken away.');
+      await load();
+      onDone();
+    } catch (e) {
+      setSay(why(e));
+    }
+    setBusy(false);
+  };
+  const s = k?.stores.find((x) => x.id === id);
+  return (
+    <details onToggle={(e) => (e.target as HTMLDetailsElement).open && !k && void load()}>
+      <summary className="w-600" style={{ minHeight: 40, cursor: 'pointer' }}>
+        Who may read and write its buckets: the access key that reads the policies
+      </summary>
+      {k ? (
+        <div className="col gap-10" style={{ maxWidth: 760 }}>
+          <span className="muted fs-14">
+            A vault account that opens without approval: its user name is the access key, its password the secret key. IT Factory only asks the policy of each bucket (S3 GetBucketPolicy), at each
+            reading of Prism Central. Give it a key that may read the policies and nothing more.
+          </span>
+          <div className="row wrap gap-10">
+            <select className="field" aria-label="Vault account" value={acc} onChange={(e) => setAcc(e.target.value)} style={{ flex: '1 1 220px' }}>
+              <option value="">Choose a vault account</option>
+              {k.accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+            <input
+              className="field"
+              aria-label="S3 endpoint"
+              placeholder="https://objects.lab.example"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              style={{ flex: '2 1 280px' }}
+              data-lpignore="true"
+            />
+          </div>
+          <div className="row wrap gap-10 middle">
+            <button type="button" className="btn main" disabled={busy || !acc || !url.trim()} onClick={() => void save(acc)}>
+              {busy ? 'Reading…' : s?.acc ? 'Save and read again' : 'Save and read'}
+            </button>
+            {s?.acc ? (
+              <button type="button" className="btn" disabled={busy} onClick={() => void save('')}>
+                Take the key away
+              </button>
+            ) : null}
+            {say ? <span role="status">{say}</span> : null}
+          </div>
+          {s?.why ? (
+            <p className="m-0" style={LOOK}>
+              Last reading{s.at ? `, ${day(s.at)}` : ''}: {s.why}
+            </p>
+          ) : s?.at ? (
+            <span className="muted fs-14">Policies read {day(s.at)}.</span>
+          ) : null}
+        </div>
+      ) : (
+        <span className="muted">Reading…</span>
+      )}
+    </details>
+  );
+}
+
 const days = (secs: number) => (secs >= 86400 ? many(Math.round(secs / 86400), 'day', 'days') : secs ? many(Math.round(secs / 3600), 'hour', 'hours') : '');
 
 export function Buckets() {
   const [v, setV] = useState<ObjectsView | null>(null),
     [err, setErr] = useState('');
+  const load = () => call('GET', '/api/apps/objects/buckets').then(setV, (e) => setErr(why(e)));
   useEffect(() => {
-    call('GET', '/api/apps/objects/buckets').then(setV, (e) => setErr(why(e)));
+    void load();
   }, []);
   if (err)
     return (
@@ -391,7 +502,7 @@ export function Buckets() {
           {many(v.n, 'bucket', 'buckets')}
           {v.all ? ` in ${many(v.stores.length, 'object store', 'object stores')}` : ''}
         </b>
-        {!v.all ? <span className="muted fs-14">Those you own.</span> : null}
+        {!v.all ? <span className="muted fs-14">Those you own, and those whose policy names you or one of your groups.</span> : null}
       </div>
       {v.stores.map((o) => (
         <div key={o.id} className="col gap-8">
@@ -422,7 +533,7 @@ export function Buckets() {
               <table aria-label={`Buckets of ${o.name}`} style={{ width: '100%', borderCollapse: 'collapse', minWidth: 640 }}>
                 <thead>
                   <tr>
-                    {['Bucket', 'Owner', 'Objects', 'Size', 'Protection'].map((h) => (
+                    {['Bucket', 'Owner', v.all ? 'Who may read and write' : 'You', 'Objects', 'Size', 'Protection'].map((h) => (
                       <th key={h} scope="col" className="muted w-500" style={TH}>
                         {h}
                       </th>
@@ -436,6 +547,14 @@ export function Buckets() {
                         <b className="break">{b.name}</b>
                       </td>
                       <td style={TD}>{b.owner || '—'}</td>
+                      <td style={TD}>
+                        {v.all ? <Policy b={b} /> : b.can || '—'}
+                        {b.wide ? (
+                          <span className="block" style={{ marginTop: 4 }}>
+                            <span style={AMBER}>{b.wide}</span>
+                          </span>
+                        ) : null}
+                      </td>
                       <td style={TD}>{b.objects ?? '—'}</td>
                       <td style={TD}>{b.used != null ? size(b.used) : '—'}</td>
                       <td style={TD}>
@@ -456,9 +575,9 @@ export function Buckets() {
           ) : (
             <span className="muted">No bucket.</span>
           )}
+          {v.all ? <StoreKey id={o.id} onDone={() => void load()} /> : null}
         </div>
       ))}
-      <span className="muted fs-14">The policy of a bucket, who may read or write it, is not read: Prism Central does not give it.</span>
     </section>
   );
 }

@@ -2546,13 +2546,23 @@ IT Factory reads Nutanix Files and Nutanix Objects **from Prism Central**, with 
 
 **3. Applications, Files:** each file server with **its VMs (FSVM)**, the storage card and the client card of each with their subnet and addresses (the storage card is the one on the network of the CVMs; the VMs are those named `NTNX-<file server>-<n>` on its cluster), and its shares: SMB or NFS, access-based enumeration, root squash, who may open it, its size limit, **open to everybody** in amber (a line for Everyone, or an NFS export for every machine), WORM, encryption. **Applications, Object storage:** each store with its buckets: owner, objects, size, object lock, versions, copies to another store.
 
-**What is not read,** because Prism Central does not give it: the rights of the folders inside a share (NTFS), and the policy of a bucket (S3). Groups inside groups are not followed: a share that names a group is shown to the people IT Factory knows in that very group.
+**4. Who may read and write each bucket** (the bucket policy). Prism Central does not give it: IT Factory asks the store itself, over S3, and only reads (`GetBucketPolicy`).
+
+- In Prism Central, **Objects, Access Keys**: make a key for a user that may read the policies of the buckets, and nothing more if you can.
+- In the vault of IT Factory: **New account**, its **user name is the access key**, its **password the secret key**, no approval. Never send this key in a chat or in an e-mail.
+- **Applications, Object storage**, under the store: **Who may read and write its buckets**, choose the account, check the S3 endpoint (`https://`, the name of the store, no path), **Save and read**. Its CA must be in **Certificates** ([step 26](#step-26-trust-the-ca-of-a-server-optional)).
+
+Each bucket then says who reads, who writes, in which part of the bucket, **Its owner only** when it has no policy, and **Everyone may read it** in amber. The policies are asked again at each reading of Prism Central. A person who sees the menu gets, beside their own buckets, those whose policy names them or one of their groups.
+
+**What is not read:** the rights of the folders inside a share (NTFS); Prism Central does not give them, and IT Factory does not open the shares. Groups inside groups are not followed: a share that names a group is shown to the people IT Factory knows in that very group.
 
 | If it says | Then |
 |---|---|
 | No Prism Central gave a file server at its last reading | Read it once (1). No Files on this Prism Central: nothing to do |
 | Prism Central did not give the shares of this server | The role of the account that reads does not show Files: give it **Prism Viewer**, or the Files viewer role of your Prism Central |
 | Prism Central did not give the buckets of this store | It needs the Objects API 4.1 (a recent Prism Central), or the account may not see them. The store itself is listed |
+| A bucket says **Not read: The access key may not do this in this bucket** | This key may not read the policy of that bucket: only its owner, or a user its policy allows, may. The other buckets are read |
+| Last reading: … cannot be reached | The S3 endpoint: its name in the DNS, port 443 from the server of IT Factory, its CA in Certificates |
 
 ## Step 75. One library for several servers (2.7e)
 

@@ -8,6 +8,7 @@ Files and AI are what IT Factory reads already: the versions that LCM gives each
 import re
 
 from fastapi import Depends
+from pydantic import BaseModel
 
 from .. import apps, icons
 from ..answer import APIRouter
@@ -70,6 +71,32 @@ def object_buckets(c: Ctx = Depends(signed_in)):
     from .. import nas
 
     return nas.objects(c)
+
+
+class StoreKey(BaseModel):
+    """2.7e: the access key of an object store: a vault account and the S3 endpoint. An empty account takes it away."""
+
+    store: str
+    acc: str = ""
+    url: str = ""
+
+
+@router.get("/api/apps/objects/keys")
+def object_keys(c: Ctx = Depends(signed_in)):
+    """2.7e: for each object store, the vault account and the endpoint that read its bucket policies: GET /api/apps/objects/keys. Who manages Object storage."""
+    from .. import nas
+
+    return nas.keys(c)
+
+
+@router.put("/api/apps/objects/keys")
+def object_key(body: StoreKey, c: Ctx = Depends(signed_in)):
+    """Give or take away the key of one store, then read its policies: PUT /api/apps/objects/keys. Activity: "Object store key given" or "removed"."""
+    from .. import nas
+
+    got = nas.save_key(c, body.model_dump())
+    c.s.commit()
+    return got
 
 
 @router.get("/api/apps/{kind}")

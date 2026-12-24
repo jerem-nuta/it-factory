@@ -104,3 +104,47 @@ def test_a_prism_central_without_files_keeps_what_was_read(admin, w):
     (st,) = admin.get("/api/apps/objects/buckets").json()["stores"]
     assert st["unread"] and st["buckets"] == [], "the store is there, its buckets were not given"
     assert admin.delete(f"/api/components/{w.ids['pc-anna']}").status_code in (200, 409)
+
+
+def test_the_policy_of_a_bucket_says_who_reads_and_who_writes(admin, user, carol, w, monkeypatch):
+    """Jerem, 24 December 2026, 14:29: "Policy for bucket agree just permissions to read and write"."""
+    import httpx
+    from conftest import audit
+
+    from itfactory import s3
+    asked = []
+    docs = {"backups": {"Statement": [{"Effect": "Allow", "Principal": {"AWS": ["arn:aws:iam::1:user/svc-hycu"]}, "Action": ["s3:GetObject", "s3:PutObject", "s3:ListBucket"],
+                                       "Resource": ["arn:aws:s3:::backups", "arn:aws:s3:::backups/*"]}]},
+            "logs": {"Statement": [{"Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::logs/public/*"},
+                                   {"Effect": "Allow", "Principal": {"AWS": "carol"}, "Action": "s3:*", "Resource": "arn:aws:s3:::logs/*"}]}}
+
+    def answer(r: httpx.Request) -> httpx.Response:
+        asked.append((r.method, r.url.host, r.url.path, r.url.query.decode(), r.headers["authorization"][:60]))
+        name = r.url.path.strip("/")
+        if name not in docs:
+            return httpx.Response(404, content=b"<Error><Code>NoSuchBucketPolicy</Code></Error>")
+        return httpx.Response(200, json=docs[name])
+    monkeypatch.setattr(s3.web, "client", lambda cas="", timeout=0: httpx.Client(transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(s3.web, "check_target", lambda url: None)
+    acc = admin.post("/api/accounts", json={"name": "AKIAOBJECTSREAD", "desc": "Reads the bucket policies", "passwords": {"": "s3-Secret-Key-77"}}).json()["id"]
+    k = admin.get("/api/apps/objects/keys").json()
+    (st,) = k["stores"]
+    assert st["guess"] == "https://objects-paris.objects.lab.example" and acc in {a["id"] for a in k["accounts"]} and user.get("/api/apps/objects/keys").status_code in (403, 404)
+    put = lambda **f: admin.put("/api/apps/objects/keys", json={"store": st["id"], "acc": acc, "url": "https://objects.lab.example"} | f)  # noqa: E731
+    assert put(url="http://objects.lab.example").status_code == 400 and put(store="nope").status_code == 404 and not asked
+    r = put()
+    assert r.status_code == 200 and r.json()["read"] == 3, r.text
+    assert {a[0] for a in asked} == {"GET"} and {a[3] for a in asked} == {"policy"} and all(a[4].startswith("AWS4-HMAC-SHA256 Credential=AKIAOBJECTSREAD") for a in asked), "reads only, signed"
+    b = {x["name"]: x for x in admin.get("/api/apps/objects/buckets").json()["stores"][0]["buckets"]}
+    assert b["backups"]["policy"] == [{"who": ["svc-hycu"], "allow": True, "reads": True, "writes": True, "on": "*, the bucket itself"}] and b["backups"]["wide"] == ""
+    assert b["logs"]["wide"] == "Everyone may read it" and b["logs"]["policy"][0]["on"] == "public/*" and b["carol-data"]["policy"] == [] and b["carol-data"]["read"]
+    assert "s3-Secret-Key-77" not in str(admin.get("/api/apps/objects/buckets").json()) + str(admin.get("/api/apps/objects/keys").json()) + str(audit())
+    menu(admin, "Users", objects="sees")
+    mine = {x["name"]: x["can"] for s_ in carol.get("/api/apps/objects/buckets").json()["stores"] for x in s_["buckets"]}
+    assert mine == {"carol-data": "Owner", "logs": "Reads and writes"} and "policy" not in str(carol.get("/api/apps/objects/buckets").json())
+    assert [x["name"] for s_ in user.get("/api/apps/objects/buckets").json()["stores"] for x in s_["buckets"]] == ["logs"], "open to everybody"
+    with db.session() as s:  # a new reading keeps the policies: they are asked again
+        prism.run_one(s, s.get(Element, w.ids["pc-anna"]), "test")
+        s.commit()
+    assert admin.get("/api/apps/objects/buckets").json()["stores"][0]["buckets"][0]["read"]
+    assert admin.put("/api/apps/objects/keys", json={"store": st["id"], "acc": ""}).status_code == 200 and any("Object store key removed" in a for a in audit())
