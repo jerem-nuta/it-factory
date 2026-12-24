@@ -28,7 +28,7 @@ import httpx
 import yaml
 from sqlalchemy import func, select, text
 
-from . import access, apps, crypto, db, k8s, k8sinv, net, nkp, nkpcli, registry, tasks, vmlists, web
+from . import access, apps, crypto, db, k8s, k8sinv, net, nkp, nkpbox, nkpcli, registry, tasks, vmlists, web
 from .approval import ENVS, NONE
 from .core import Ctx, Stop, get_setting, put_setting, record
 from .net import Refused
@@ -865,8 +865,26 @@ def mirror(p: Plan, version: str) -> dict:
         return {"opts": [], "password": "", "ca": "", "label": ""}
 
 
-def objects(prog, opts: list[tuple], creds: tuple[str, str], m: dict, ca: str, ssh: str, kube: str = "") -> tuple[list[dict], str]:
-    """What nkp would make: its objects, and the command as a page shows it. Nothing is written: --dry-run."""
+def objects(prog, opts: list[tuple], creds: tuple[str, str], m: dict, ca: str, ssh: str, kube: str = "", box=None, version: str = "") -> tuple[list[dict], str]:
+    """What nkp would make: its objects, and the command as a page shows it. Nothing is written: --dry-run. box (2.7d): the machine for nkp that tries it."""
+    if box is not None:
+        files = {n: text for n, text in (("mirror.pem", m["ca"]), ("ssh.pub", ssh), ("ca.pem", ca), ("kube", kube)) if text.strip()}
+        more = [
+            *opts,
+            *m["opts"],
+            ("registry-mirror-password", m["password"]),
+            ("registry-mirror-cacert", "./mirror.pem" if "mirror.pem" in files else ""),
+            ("ssh-public-key-file", "./ssh.pub" if "ssh.pub" in files else ""),
+            ("additional-trust-bundle", "./ca.pem" if "ca.pem" in files else "", False),
+            ("kubeconfig", "./kube" if "kube" in files else ""),
+            ("dry-run", True),
+            ("output", "yaml"),
+        ]
+        hide = tuple(x for x in (creds[1], m["password"]) if x)
+        code, out, args = nkpbox.trial(box, version, more, {"NUTANIX_USER": creds[0], "NUTANIX_PASSWORD": creds[1]}, files)
+        if code:
+            raise Refused("nkp says no: " + nkpcli.clean(next((x for x in reversed(out.splitlines()) if x.strip()), "nothing"), hide)[-500:])
+        return _docs(out), nkpcli.shown([a for a in args if not a.startswith(("--dry-run", "--output"))], hide)
     with tempfile.TemporaryDirectory(prefix="nkp-files-") as d:
 
         def put(n: str, t: str) -> str:
@@ -893,6 +911,11 @@ def objects(prog, opts: list[tuple], creds: tuple[str, str], m: dict, ca: str, s
         if code:
             raise Refused("nkp says no: " + nkpcli.clean(next((x for x in reversed(out.splitlines()) if x.strip()), "nothing"), hide)[-500:])
         cmd = nkpcli.shown([a for a in args if not a.startswith(("--dry-run", "--output"))], hide).replace(d, ".")
+    return _docs(out), cmd
+
+
+def _docs(out: str) -> list[dict]:
+    """The objects that nkp printed."""
     out = out[out.find("apiVersion:") :] if "apiVersion:" in out else ""
     docs: list[dict] = []
     try:
@@ -902,7 +925,7 @@ def objects(prog, opts: list[tuple], creds: tuple[str, str], m: dict, ca: str, s
         raise Refused("nkp printed something that is not its objects.") from None
     if not docs:
         raise Refused("nkp printed no object.")
-    return sorted(docs, key=lambda x: {"Namespace": 0, "Secret": 1, "ConfigMap": 1}.get(x["kind"], 2)), cmd
+    return sorted(docs, key=lambda x: {"Namespace": 0, "Secret": 1, "ConfigMap": 1}.get(x["kind"], 2))
 
 
 def masked(docs: list[dict]) -> str:
@@ -932,6 +955,20 @@ def _kube(api: k8s.Api) -> str:
     )
 
 
+def machine(p: Plan, pc_id: str, version: str):
+    """2.7d: the machine for nkp that tries this change, with the version on it; None while no machine is ready for this Prism Central."""
+    box = nkpbox.pick(p.s, pc_id, str(p.f.get("box") or ""))
+    if box is None:
+        if p.f.get("box"):
+            raise Stop(400, "This machine for nkp is not ready for this Prism Central.")
+        return None
+    nkpbox.ensure(p.s, box, version)
+    p.s.flush()
+    p.s.expunge(box)
+    p.say("ok", f"Tried on {box.name}", "A machine for nkp: the program does not run on the server of IT Factory")
+    return box
+
+
 def plan_cluster(p: Plan) -> None:
     """A new cluster, made by a management cluster (sample 6)."""
     f, s = p.f, p.s
@@ -957,7 +994,9 @@ def plan_cluster(p: Plan) -> None:
     if m.get("bundle"):
         raise Stop(400, "The registry inside NKP is for the first cluster: choose another place for the images.")
     try:
-        docs, cmd = objects(nkpcli.program(s, b.nkp), [*form["opts"], ("namespace", p.ns)], creds, m, "" if f.get("insecure") else web.published_cas(s), form["ssh"], _kube(api))
+        box = machine(p, form["pc"].id, b.nkp)
+        prog, ca = None if box else nkpcli.program(s, b.nkp), "" if f.get("insecure") else web.published_cas(s)
+        docs, cmd = objects(prog, [*form["opts"], ("namespace", p.ns)], creds, m, ca, form["ssh"], _kube(api), box, b.nkp)
         p.say("ok", "nkp says yes", f"{len(docs)} objects, nothing written yet (dry run)")
         p.more |= {"cmd": cmd, "objects": masked(docs)}
         for x in docs:

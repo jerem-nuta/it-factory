@@ -1361,6 +1361,32 @@ class KubeChange(Base):
 CONTENT += [KubeChange]
 
 
+class NkpMachine(Base):
+    """2.7d: a Linux VM where the program nkp runs, in place of the server of IT Factory (Jerem, 24 December 2026, 08:41 and 09:00).
+
+    IT Factory signs in there with a key of its own, kept sealed here and never shown. One job at a time: job, job_title and lease say which one.
+    """
+    __tablename__ = "nkp_machine"
+    id: Mapped[str] = Id()
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    host: Mapped[str] = mapped_column(String(253))
+    port: Mapped[int] = mapped_column(Integer, default=22)
+    user: Mapped[str] = mapped_column(String(40), default="")
+    fp: Mapped[str] = mapped_column(String(100), default="")  # the SSH key of the machine, as the admin accepted it
+    key: Mapped[str] = mapped_column(Sealed("nkp_machine.key"), default="")
+    pcs: Mapped[list] = mapped_column(Json, default=list)  # the Prism Centrals it works for
+    st: Mapped[str] = mapped_column(String(8), default="new", index=True)  # new (being set up), ready, failed, lost
+    meta: Mapped[dict] = mapped_column(Json, default=dict)  # {"look": what it has, "progs": {version: [sha, sha, sha]}, "seen": when, "why", "ran": the last jobs}
+    job: Mapped[str] = mapped_column(String(32), default="")
+    job_title: Mapped[str] = mapped_column(String(300), default="")
+    lease: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    by: Mapped[str] = mapped_column(Name(), default="")
+    at: Mapped[dt.datetime] = When()
+
+
+CONTENT += [NkpMachine]
+
+
 # ---------- 2.7c: live monitoring
 
 class LiveSeries(Base):

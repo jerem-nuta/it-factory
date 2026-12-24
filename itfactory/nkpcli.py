@@ -38,6 +38,7 @@ log = logging.getLogger("itfactory")
 KEY = "nkpload"  # the load that runs, or the last one: {id, v, to, file, st, steps, lines, by, name, at, end, n, all}
 FIRST = (2, 19)  # nothing is written with an older one
 INLINE = False  # tests
+PAUSE = 3.0  # seconds between two looks at a load on a machine for nkp
 PARTS = {  # in the order they are sent: what the page calls them, the name of the file in the bundle
     "platform": ("Platform", "Kubernetes, network, storage. Always needed", r"konvoy-image-bundle-v[\w.+-]+\.tar"),
     "apps": ("Platform applications", "Dashboard, monitoring, certificates", r"kommander-image-bundle-v[\w.+-]+\.tar"),
@@ -146,7 +147,15 @@ def listed(bundle: pathlib.Path) -> list[str]:
         m = next((m for m in t if m.isreg() and m.name.lstrip("./") == "images.yaml"), None)
         if m is None or m.size > 20_000_000:
             raise Refused(f"{bundle.name} does not say which images it holds.")
-        d = yaml.safe_load(t.extractfile(m).read())
+        return names(t.extractfile(m).read())
+
+
+def names(text: bytes | str) -> list[str]:
+    """The images an images.yaml names."""
+    try:
+        d = yaml.safe_load(text)
+    except yaml.YAMLError:
+        raise Refused("The list of images of this bundle cannot be read.") from None
     out = []
     for reg in (d or {}).values():
         for name, tags in ((reg or {}).get("images") or {}).items():
@@ -291,7 +300,16 @@ def check(c: Ctx, f: dict) -> dict:
     now_ = state(s)
     if now_.get("st") == "running":
         say("bad", "Another load runs", f"NKP {now_['v']}: wait for its end")
-    return {"v": x.version, "name": x.name, "size": x.size, "parts": parts, "lines": lines, "ok": not any(y["lv"] == "bad" for y in lines), "where": registry.label(s, to)}
+    from . import nkpbox
+
+    box = nkpbox.pick(s, "", str(f.get("box") or ""))
+    if box is not None:  # 2.7d
+        wait = nkpbox.busy(box)
+        say("look" if wait else "ok", f"Sent from {box.name}", f"It is busy now: {box.job_title}" if wait else "A machine for nkp reads the bundle from this library over HTTPS, and sends the images")
+    elif f.get("box"):
+        say("bad", "The machine for nkp", "It is not ready any more")
+    ok = not any(y["lv"] == "bad" for y in lines)
+    return {"box": box.id if box else "", "v": x.version, "name": x.name, "size": x.size, "parts": parts, "lines": lines, "ok": ok, "where": registry.label(s, to)}
 
 
 def load(c: Ctx, f: dict) -> str:
@@ -316,6 +334,7 @@ def load(c: Ctx, f: dict) -> str:
             "where": got["where"],
             "file": f["file"],
             "parts": got["parts"],
+            "box": got["box"],
             "gone": bool(f.get("gone")),
             "st": "running",
             "at": now().isoformat(timespec="seconds"),
@@ -402,6 +421,8 @@ def _load(tid: str) -> None:
             x = s.get(LibraryFile, st["file"])
             file, size, by = library.path(x), x.size, st["by"]
         work.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if st.get("box"):
+            return _finish(j, st, v, by, *_by_box(j, st, v, size))
         j.step(0)
 
         def reading(at: int) -> None:
@@ -461,6 +482,16 @@ def _load(tid: str) -> None:
                     raise Refused(f"nkp push bundle stopped on {PARTS[k][0]}: {next((x.strip() for x in reversed(said.splitlines()) if x.strip()), 'it said nothing')[-300:]}")
                 gone += len(images[k])
                 st["n"] = gone
+        _finish(j, st, v, by, images, r, sum(p.stat().st_size for p in found.values()))
+    except Exception as e:  # noqa: BLE001  the page always gets an end
+        _failed(j, st, e)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _finish(j: "_Load", st: dict, v: str, by: str, images: dict[str, list[str]], r, total: int) -> None:
+    """Every image is read again in the registry, then the version is kept as loaded."""
+    if True:
         j.say(f"{st['all']} images sent, or there already")
         j.step(2)
         lost, n = [], 0
@@ -474,7 +505,6 @@ def _load(tid: str) -> None:
                 n += 1
                 j.say(f"{n} of {st['all']} images")
         with db.session() as s:
-            total = sum(p.stat().st_size for p in found.values())
             registry.keep_version(s, st["to"], v, {"images": images, "size": total, "at": now().isoformat(timespec="minutes"), "by": by, "name": st["name"], "ok": not lost})
             if lost:
                 record(s, by, "", "NKP images not complete", f"NKP {v}", f"{len(lost)} missing: {', '.join(lost[:5])}")
@@ -491,7 +521,10 @@ def _load(tid: str) -> None:
         st |= {"st": "done", "end": now().isoformat(timespec="seconds")}
         j.save(True)
         j.work.end("done", f"NKP {v}: {st['all']} images in {st['where']}")
-    except Exception as e:  # noqa: BLE001  the page always gets an end
+
+
+def _failed(j: "_Load", st: dict, e: Exception) -> None:
+    if True:
         if not isinstance(e, Refused):
             log.exception("The images of NKP")
         why = str(e) if isinstance(e, Refused) else f"It stopped: {type(e).__name__}."
@@ -501,5 +534,96 @@ def _load(tid: str) -> None:
         st |= {"st": "stopped" if halted else "failed", "why": why, "end": now().isoformat(timespec="seconds")}
         j.save(True)
         j.work.end("stopped" if halted else "failed", why)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+
+
+class _By:
+    """Who asked, for a link of the library made by a load."""
+
+    def __init__(self, s, me: str):
+        self.s, self.me = s, me
+
+
+def _by_box(j: "_Load", st: dict, v: str, size: int) -> tuple[dict[str, list[str]], object, int]:
+    """2.7d: a machine for nkp reads the bundle from the library over HTTPS and sends its images. Gives (the images by part, the registry, the size)."""
+    from . import libimages, nkpbox
+    from .tables import NkpMachine
+
+    j.step(0)
+    with contextlib.ExitStack() as after:
+        with db.session() as s:
+            m = s.get(NkpMachine, st["box"])
+            if m is None:
+                raise Refused("The machine for nkp was taken away from the list.")
+            nkpbox.ensure(s, m, v)
+            token, _ = library.link(_By(s, st["by"]), s.get(LibraryFile, st["file"]), 12)
+            link_ca = registry.ca_pem(s)
+            if st["to"] == "own":
+                user, pw = after.enter_context(registry.once())
+                r, ca = registry.own(s, True), link_ca
+            else:
+                r = registry.other(s, st["to"], True)
+                ca, (user, pw) = r.cas, r.auth
+            job = {
+                "version": v,
+                "url": f"{libimages.base()}/library/f/{token}",
+                "ca": link_ca,
+                "parts": {k: r"(?:^|/)" + PARTS[k][2] + "$" for k in st["parts"]},
+                "registry": {"url": r.url + (f"/{r.base}" if r.base else ""), "user": user, "password": pw, "ca": ca},
+            }
+            jid = nkpbox.start(s, m, "push", job, f"NKP {v} to the registry")
+            s.commit()
+            s.expunge(m)
+        seen, part, gone, quiet, got = 0, "", 0, 0.0, {}
+        try:
+            while True:
+                if j.halted():
+                    with contextlib.suppress(Refused):
+                        nkpbox.call(m, f"stop {jid}")
+                    raise Refused("Stopped, as asked.")
+                try:
+                    now_ = nkpbox.status(m, jid, seen)
+                    quiet = 0.0
+                except Refused as e:
+                    quiet = quiet or time.monotonic()
+                    if time.monotonic() - quiet > 900:
+                        raise Refused(f"{m.name} has not answered for 15 minutes: {str(e)[:160]}. The load may go on there: look at the machine.") from None
+                    time.sleep(PAUSE)
+                    continue
+                for x in now_["lines"]:
+                    x = clean(x, (pw,))
+                    if x == "STEP 2":
+                        j.say("The parts are on the machine")
+                        j.step(1)
+                    elif x.startswith("PART "):
+                        gone, part = gone + got.get(part, 0), x[5:]
+                    elif (hit := SENT.search(x)) is not None:
+                        got[part] = int(hit.group(2))
+                        st["n"], st["all"] = gone + int(hit.group(1)), max(st["all"], gone + int(hit.group(2)))
+                        j.work.count(st["n"], st["all"])
+                        j.st["steps"][1]["say"] = f"{PARTS.get(part, (part,))[0]}: {hit.group(1)} of {hit.group(2)} images"
+                        j.line(x)
+                    elif not x.startswith(("STEP ", "STEPS ", "KIND ")):
+                        if j.i == 0:
+                            j.say(x[:120])
+                        j.line(x)
+                seen = now_["n"]
+                j.save()
+                if now_["st"] == "done":
+                    break
+                if now_["st"] != "running":
+                    raise Refused(now_["why"] or f"{m.name} does not know this load any more.")
+                with db.session() as s:
+                    nkpbox.beat(s, m.id, jid)
+                    s.commit()
+                time.sleep(PAUSE)
+            images = {k: names(text) for k, text in nkpbox.result(m, jid)["images"].items()}
+        except Exception as e:
+            with db.session() as s:
+                nkpbox.free(s, m.id, jid, str(e)[:200] if isinstance(e, Refused) else type(e).__name__, False)
+                s.commit()
+            raise
+        with db.session() as s:
+            nkpbox.free(s, m.id, jid, f"{sum(len(i) for i in images.values())} images sent")
+            s.commit()
+    st["all"] = st["n"] = sum(len(i) for i in images.values())
+    return images, r, size

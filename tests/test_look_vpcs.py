@@ -207,7 +207,7 @@ def test_a_1_2_database_is_upgraded_without_losing_anything(admin, user, ext):
         command.downgrade(db._alembic(c), "0008")
     assert db.revision(engine) == "0008" and not {"look_file", "vpc", "vpc_external"} & set(inspect(engine).get_table_names())
     db.migrate(engine)
-    assert db.revision(engine) == db.newest_revision() == "0035"
+    assert db.revision(engine) == db.newest_revision() == "0036"
     after = admin.state()
     assert keep(after) == before and user.state()["accounts"] == before_user["accounts"]
     assert after["vpc"]["list"] == [] and after["look"]["pic"] == "" and after["rules"] == {"mfa": "choose", "idle": 30, "pause": 60}

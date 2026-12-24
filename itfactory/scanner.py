@@ -368,9 +368,9 @@ def scheduler() -> None:
             # 2.6k: the DNS records of Active Directory, every night; 2.7a: the state of the Kubernetes nodes, every minute; 2.7c: live monitoring
             from . import pgcare
             from .routes.addons import sync_keep
-            from . import adrecords, devops, library, live, ndbmake, nkp, nkpfirst, nkpmake, registry
+            from . import adrecords, devops, library, live, ndbmake, nkp, nkpbox, nkpfirst, nkpmake, registry
             for job in (tasks.sweep, tick, replication.tick, sync_keep, pgcare.tick, ndbmake.tick, library.tick, devops.tick, adrecords.tick, nkp.tick, registry.tick, nkpmake.tick,
-                        nkpfirst.tick, live.tick):
+                        nkpfirst.tick, live.tick, nkpbox.tick):
                 try:
                     job()
                 except Exception:  # noqa: BLE001, S110  a database that is moving or down: try again in a minute

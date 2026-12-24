@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import secrets
 import ssl
 import tempfile
@@ -27,10 +28,10 @@ import httpx
 import yaml
 from sqlalchemy import select
 
-from . import accfor, config, crypto, db, k8s, nkpcli, nkpmake, registry, relay, tasks, web
+from . import accfor, config, crypto, db, k8s, nkpbox, nkpcli, nkpmake, registry, relay, tasks, web
 from .core import Ctx, Stop, record
 from .net import Refused
-from .tables import Account, AccountPassword, KubeChange, SecSource, Subnet, new_id, now
+from .tables import Account, AccountPassword, KubeChange, NkpMachine, SecSource, Subnet, new_id, now
 
 log = logging.getLogger("itfactory")
 MEM, DISK = 8 * 1024**3, 20 * 10**9
@@ -104,6 +105,27 @@ def this_server(p: "nkpmake.Plan", version: str) -> dict:
     return out
 
 
+def that_machine(p: "nkpmake.Plan", box) -> dict:
+    """2.7d: the machine for nkp, looked at now: its memory, its disk, its container tool, a network for the small cluster."""
+    try:
+        d = nkpbox.parse(nkpbox.call(box, "look", timeout=90))
+    except Refused as e:
+        p.say("bad", f"{box.name} does not answer", str(e)[:200])
+        return {"net": "", "allow": ""}
+    gb = lambda n: f"{(n or 0) / 1024**3:.0f} GB"  # noqa: E731
+    p.say("ok" if d.get("mem2", 0) >= MEM else "bad", f"Memory of {box.name}", f"8 GB needed for about one hour, {gb(d.get('mem2'))} free")
+    p.say("ok" if d.get("disk", 0) >= DISK else "bad", f"Disk of {box.name}", f"20 GB needed, {d.get('disk', 0) / 1e9:.0f} GB free")
+    p.say("ok" if d.get("tool") else "bad", "Its container tool", f"{d['tool'].capitalize()} {d.get('toolv', '')}" if d.get("tool") else "No Docker and no Podman there: set the machine up again")
+    if d.get("busy") or nkpbox.busy(box):
+        p.say("look", f"{box.name} is busy now", f"{box.job_title or 'Another job'}: this one waits for its end, or choose another machine")
+    if d.get("small"):
+        p.say("bad", "A small cluster is left there", "From an install that stopped: Administration, Kubernetes, Clean it")
+    net = quiet_net(p.s, {})
+    none = "Every network IT Factory could use for the small cluster crosses one of yours"
+    p.say("ok" if net else "bad", "Its network", f"The small cluster uses {net}, which crosses no subnet of Network" if net else none)
+    return {"net": net, "allow": ""}
+
+
 def plan_first(p: "nkpmake.Plan") -> None:
     """The first cluster: only an admin."""
     f, s = p.f, p.s
@@ -121,19 +143,21 @@ def plan_first(p: "nkpmake.Plan") -> None:
     m = nkpmake.mirror(p, version)
     if m.get("bundle"):
         raise Stop(400, "The registry inside NKP is not ready in IT Factory yet: load the images in the registry of IT Factory.")
-    got = this_server(p, version)
+    box = nkpmake.machine(p, form["pc"].id, version)
+    got = that_machine(p, box) if box else this_server(p, version)
     ca = "" if f.get("insecure") else web.published_cas(s)
     try:
-        docs, cmd = nkpmake.objects(nkpcli.program(s, version), [o for o in opts if o[0] != "timeout"], creds, m, ca, form["ssh"])
+        prog = None if box else nkpcli.program(s, version)
+        docs, cmd = nkpmake.objects(prog, [o for o in opts if o[0] != "timeout"], creds, m, ca, form["ssh"], "", box, version)
         p.say("ok", "nkp says yes", f"Tried without writing anything (dry run): {len(docs)} objects")
         p.more |= {"cmd": cmd + " \\\n  --self-managed", "objects": nkpmake.masked(docs)}
     except Refused as e:
         p.say("bad", "nkp", str(e))
     p.more |= {"allow": got["allow"]}
     p.title = f"First cluster of NKP: {p.cluster}"
-    me = tasks.me()
-    p.step(f"{me} is checked", "Its memory, its disk, the program: again, by the updater")
-    p.step(f"A small cluster starts on {me}", "The updater runs it, with one fixed script. The pages of IT Factory never touch Docker")
+    me = box.name if box else tasks.me()
+    p.step(f"{me} is checked", "Its memory, its disk, the program: again, " + ("there" if box else "by the updater"))
+    p.step(f"A small cluster starts on {me}", "A machine for nkp, apart from IT Factory" if box else "The updater runs it, with one fixed script. The pages of IT Factory never touch Docker")
     p.step(f"The {form['n']} nodes are made on {f.get('pe')}", "By the small cluster")
     p.step(f"{p.cluster} manages itself", "The small cluster gives it the management")
     p.step("The platform applications", "The dashboard, monitoring, certificates")
@@ -142,6 +166,7 @@ def plan_first(p: "nkpmake.Plan") -> None:
     p.hold = form["every"]
     p.goal = {"new": p.cluster, "n": form["n"], "api": f.get("api")}
     p.job = {
+        "box": box.id if box else "",
         "version": version,
         "files": os.path.join((hello().get("server") or {}).get("library") or "", ".nkp", version),
         "net": got["net"],
@@ -172,7 +197,13 @@ def ask(s, op: str, title: str, by: str, by_name: str, data: dict | str | None =
 
 
 def send(s, x: KubeChange, p: "nkpmake.Plan") -> None:
-    """The last button was pressed, and everything was checked again: hand it to the updater."""
+    """The last button was pressed, and everything was checked again: hand it to the machine for nkp, or to the updater."""
+    if p.job.get("box"):
+        box = s.get(NkpMachine, p.job["box"])
+        job = nkpbox.start(s, box, "first", {k: v for k, v in p.job.items() if k not in ("box", "files")}, x.title)
+        x.info = x.info | {"job": job, "box": box.id, "server": box.name, "cmd": p.more.get("cmd", ""), "version": p.job["version"]}
+        record(s, x.who, "", "Kubernetes change written", f"{nkpmake.label(x)}: {x.title}", f"on the machine for nkp {box.name}")
+        return
     job = ask(s, "nkp-first", x.title, x.who, x.who_name, p.job)
     x.info = x.info | {"job": job, "server": tasks.me(), "cmd": p.more.get("cmd", ""), "version": p.job["version"]}
     record(s, x.who, "", "Kubernetes change written", f"{nkpmake.label(x)}: {x.title}", f"by the updater of {tasks.me()}")
@@ -181,7 +212,7 @@ def send(s, x: KubeChange, p: "nkpmake.Plan") -> None:
 def tick() -> None:
     """Each minute, on the server that makes it: how far the updater is, and what it left."""
     with db.session() as s:
-        ids = [x.id for x in s.scalars(select(KubeChange).where(KubeChange.kind == "first", KubeChange.st == "running")) if (x.info or {}).get("server") == tasks.me()]
+        ids = [x.id for x in s.scalars(select(KubeChange).where(KubeChange.kind == "first", KubeChange.st == "running")) if (x.info or {}).get("server") == tasks.me() or (x.info or {}).get("box")]
     for i in ids:
         with db.session() as s:
             x = s.get(KubeChange, i, with_for_update={"skip_locked": True})
@@ -198,6 +229,8 @@ def tick() -> None:
 
 def follow(s, x: KubeChange) -> None:
     """Copy what the updater says; at its end, take the kubeconfig and finish."""
+    if x.info.get("box"):
+        return follow_box(s, x)
     st = relay.status(s, x.info["job"]) or {}
     x.info = x.info | {"lines": (st.get("lines") or [])[-40:]}
     mark = {"done": "ok", "run": "run", "failed": "bad"}
@@ -229,6 +262,48 @@ def follow(s, x: KubeChange) -> None:
         record(s, x.who, "", "Kubernetes change done", f"{nkpmake.label(x)}: {x.title}", "")
         s.commit()
         os.remove(out)
+
+
+def follow_box(s, x: KubeChange) -> None:
+    """2.7d: the same, when a machine for nkp makes it. A machine that does not answer changes nothing: the job goes on there."""
+    m, job = s.get(NkpMachine, x.info["box"]), x.info["job"]
+    if m is None:
+        return nkpmake.fail(s, x, "Its machine for nkp was taken away from the list.")
+    try:
+        st = nkpbox.status(m, job)
+    except Refused as e:
+        x.info = x.info | {"quiet": str(e)[:200]}
+        return None
+    here = max([int(y.split()[1]) for y in st["lines"] if re.fullmatch(r"STEP \d+", y)] or [0])
+    x.info = {k: v for k, v in x.info.items() if k != "quiet"} | {"lines": [y for y in st["lines"] if not y.startswith(("STEP ", "STEPS ", "KIND "))][-40:]}
+    for i in range(min(here, 6)):
+        want = "run" if i == here - 1 and st["st"] == "running" else "ok" if i < here - 1 or st["st"] == "done" else ""
+        if want and x.steps[i]["st"] != want:
+            nkpmake._step(x, i, want)
+    if st["st"] == "running":
+        return nkpbox.beat(s, m.id, job)
+    if st["st"] != "done":
+        i = max(here - 1, 0)
+        nkpmake._step(x, i, "run")
+        nkpmake.fail(s, x, st["why"] or f"{m.name} does not know this job any more.")
+        if i:
+            x.info = x.info | {"left": True}
+        return nkpbox.free(s, m.id, job, st["why"], False)
+    try:
+        got = nkpbox.result(m, job)
+    except (Refused, ValueError):
+        nkpmake._step(x, 6, "run")
+        nkpmake.fail(s, x, f"The cluster is made, but its kubeconfig is not on {m.name} any more: there, nkp get kubeconfig gives it again.")
+        return nkpbox.free(s, m.id, job, "No kubeconfig", False)
+    nkpmake._step(x, 6, "run")
+    made = settle(s, x, got)
+    for i in range(7):
+        nkpmake._step(x, i, "ok", x.steps[i].get("say") or ("; ".join(made["said"]) if i == 6 else ""))
+    x.info = x.info | {"made": made}
+    x.st, x.done = "done", now()
+    record(s, x.who, "", "Kubernetes change done", f"{nkpmake.label(x)}: {x.title}", "")
+    nkpbox.free(s, m.id, job, "Made")
+    return None
 
 
 # ---------- what IT Factory does with the new cluster
@@ -406,7 +481,15 @@ def clean(c: Ctx, x: KubeChange) -> None:
     """Remove the small cluster that a failed install left on the server. Nothing is removed in Prism Central."""
     if x.kind != "first" or not (x.info or {}).get("left"):
         raise Stop(409, "Nothing is left to clean up.")
-    ask(c.s, "nkp-clean", f"Clean up after {x.cluster}", c.me, c.name)
+    if x.info.get("box"):
+        m = c.s.get(NkpMachine, x.info["box"])
+        if m is not None:
+            try:
+                nkpbox.call(m, "clean", timeout=300)
+            except Refused as e:
+                raise Stop(502, str(e)) from None
+    else:
+        ask(c.s, "nkp-clean", f"Clean up after {x.cluster}", c.me, c.name)
     x.info = x.info | {"left": False}
     nkpmake.free(c.s, x)
     c.audit("Kubernetes install cleaned up", f"{nkpmake.label(x)}: {x.title}")
