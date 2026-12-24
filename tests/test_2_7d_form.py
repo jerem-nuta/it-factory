@@ -83,6 +83,10 @@ def test_addresses_are_proposed_beside_the_pool(admin, ready):  # noqa: F811
         assert (got["subnet"], got["why"], got["of"], got["none"]) == ("k8s-nodes", "It has a pool of addresses", 111, "")
         assert (got["api"], got["lbFrom"], got["lbTo"]) == ("198.51.100.121", "198.51.100.122", "198.51.100.131")  # .1 to .9 hold a taken one; the pool is .10 to .120
         assert nkpform.proposed(s, taken, ["vm-lan"], "cluster-a")["none"].startswith("No subnet of this cluster has a pool")
+        x = nkpform.subnet_named(s, "k8s-nodes")
+        gw, x.gw = x.gw, ""  # Network does not know the gateway: the first and the last address are never proposed
+        assert nkpform.proposed(s, {}, ["k8s-nodes"], "cluster-a", "", 3)["api"] == "198.51.100.2"
+        x.gw = gw
         # the admins keep a range for NKP
         c = type("C", (), {"s": s, "audit": lambda *a: None})()
         nkpform.save_usual(c, {"clusters": {"cluster-a": {"subnet": "k8s-nodes", "from": "198.51.100.200", "to": "198.51.100.212"}}, "lb": 5})

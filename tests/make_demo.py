@@ -15,6 +15,7 @@ import urllib.parse
 import uuid
 
 from conftest import DIR, Browser, sql
+from sqlalchemy import select
 from sqlalchemy import text as sql_text
 import test_2_2_cluster_deploy as cd
 from test_2_2_free_subnets import FakePrism
@@ -965,6 +966,72 @@ def registry_lab(admin, monkeypatch, tmp_path) -> list[str]:
     return ["/api/library/images", "/api/admin/library/registry", "/api/admin/kubernetes", "/api/kubernetes/changes"]
 
 
+def machines_lab(admin, monkeypatch, tmp_path) -> list[str]:
+    """2.7d: two machines for nkp (no SSH here: their rows say what the last look found), the usual choices, and what the form of a new cluster finds in
+    Prism Central. No key of a machine is recorded: it is sealed in its row and never sent."""
+    import contextlib
+
+    from itfactory import nkpbox, nkpcli, nkpform
+    from itfactory.tables import Element, NkpMachine
+    (tmp_path / "nkp" / "2.19.0").mkdir(parents=True)  # the program of one version, as a server keeps it
+    (tmp_path / "nkp" / "2.19.0" / "nkp").write_text("")
+    monkeypatch.setattr(nkpcli, "folder", lambda v="": tmp_path / "nkp" / v)
+    now = dt.datetime.now(dt.timezone.utc)
+    at = lambda h: (now - dt.timedelta(hours=h)).isoformat(timespec="minutes")  # noqa: E731
+    look = {"system": "Rocky Linux 9.7", "cpu": 4, "mem": 8 * 1024**3, "disk": 212 * 10**9, "disk2": 300 * 10**9, "tool": "podman", "toolv": "5.4.0"}
+    with db.session() as s:
+        pcs = {e.name: e.id for e in s.scalars(select(Element).where(Element.kind == "Prism Central"))}
+        one = sorted(pcs)[0]
+        for i, (name, host, mine, ran) in enumerate([
+                ("nkp-tools-01", "10.68.40.71", [], [{"at": at(20), "t": "NKP 2.19.0 to the registry", "ok": True, "say": "346 images sent"}]),
+                ("nkp-tools-02", "10.68.40.72", [pcs[one]], [{"at": at(30), "t": "First cluster of NKP: nkp-old", "ok": False, "say": "nkp stopped: no address answers for the API"}])]):
+            m = NkpMachine(id=f"{i + 1:x}" * 16, name=name, host=host, port=22, user=nkpbox.USER, fp="SHA256:" + "demo" * 10 + "abc", key="", pcs=mine, st="ready", by="alice",
+                           meta={"look": look, "progs": {"2.19.0": {"sha": "0" * 64}}, "seen": at(0), "ran": ran, "lines": [], "steps": []})
+            s.add(m)
+            s.flush()
+            if i == 1:
+                nkpbox.take(s, m.id, "demo", "NKP 2.19.0 to the registry")
+        s.commit()
+    ok(admin.put("/api/admin/kubernetes/usual", json={"clusters": {}, "lb": 10}))
+    sid = ok(admin.post("/api/subnets", json={"name": "k8s-nodes", "cidr": "10.68.45.0/24", "envs": ["Staging"], "who": "all"}))["id"]
+    with db.session() as s:  # its pool, as the reading of Prism Central writes it: the form proposes fixed addresses beside it
+        from itfactory.tables import Subnet, new_id as nid
+        cl = s.scalars(select(Element).where(Element.name == "vortigern")).first()
+        s.get(Subnet, sid).gw = "10.68.45.1"
+        s.get(Subnet, sid).ranges = [{"id": nid(), "type": "ipam", "from": "10.68.45.20", "to": "10.68.45.99", "note": "IPAM pool of Prism on vortigern", "el": cl.id}]
+        s.commit()
+
+    class Pc:
+        def get(self, method, path, *a):
+            if "categories" in path:
+                return 200, {"data": [{"extId": "c-219", "key": "NKPImage", "value": "2.19.0"}]}, {}
+            if "clusters" in path:
+                return 200, {"data": []}, {}
+            return 200, {"data": [{"extId": "i1", "name": "nkp-rocky-9.8-release-cis-1.36.2-20260914011927.qcow2", "type": "DISK_IMAGE", "categoryExtIds": ["c-219"]},
+                                  {"extId": "i2", "name": "nkp-ubuntu-24.04-1.36.2-20260914011927.qcow2", "type": "DISK_IMAGE"},
+                                  {"extId": "i3", "name": "nkp-rocky-9.7-release-cis-1.35.0-20260504011927.qcow2", "type": "DISK_IMAGE"}]}, {}
+
+    monkeypatch.setattr(nkpform, "reader", contextlib.contextmanager(lambda s, e: (yield Pc().get)))
+    from itfactory import nkpmake
+    real = nkpmake.choices
+
+    def with_clusters(c, kind, ref=""):  # the first lab of the demo has not read its clusters: the two of the NKP pages, for the form of a new cluster
+        got = real(c, kind, ref)
+        if kind != "upgrade" and got["pcs"] and not got["pcs"][0]["clusters"]:
+            got["pcs"][0]["clusters"] = [{"name": n, "boxes": boxes, "subnets": ["k8s-nodes", "k8s-lab"], "projects": projects}
+                                         for n, boxes, projects in (("anna", ["default-container"], ["Default"]), ("vortigern", ["k8s-stg", "k8s-mgmt", "k8s-edge"], ["k8s-stg", "k8s-mgmt", "k8s-edge"]))]
+        return got
+
+    monkeypatch.setattr(nkpmake, "choices", with_clusters)
+    ch = ok(admin.get("/api/kubernetes/choices?kind=cluster"))
+    out = ["/api/admin/nkp-machines", "/api/admin/kubernetes/usual", "/api/kubernetes/choices?kind=cluster", "/api/kubernetes/choices?kind=first",
+           f"/api/kubernetes/found?kind=cluster&pc={ch['pcs'][0]['id']}&pe=vortigern&boss={ch['bosses'][0]['id']}&version=&subnet=&n=7"]
+    got = [admin.get(x) for x in out]
+    assert [r.status_code for r in got] == [200] * len(out), [r.status_code for r in got]
+    assert got[-1].json()["pick"] and got[-1].json()["net"]["api"], got[-1].json()
+    return out
+
+
 def access_answers(b: Browser, refs: list[str]) -> dict:
     """What the card Access of each thing answers this person, when it has a line."""
     got = {}
@@ -1012,6 +1079,7 @@ def test_make_demo(admin, user, carol, maint, monkeypatch, tmp_path):
     dns, dns_looks = two_six_k(admin, user, monkeypatch)
     refs = two_seven_a(admin)
     adm += nkp_lab(admin, monkeypatch) + registry_lab(admin, monkeypatch, tmp_path)
+    adm += machines_lab(admin, monkeypatch, tmp_path)
     data = {"admin": record(admin, adm) | directory_answers(ids["dir"]),
             "user": record(user, GETS_USER + more + c23["user"] + c24["user"] + c24c["user"] + c24d["user"] + ["/api/map/apps"] + map_pages(user)) | c24c["kube"],
             "maint": record(maint, adm + GETS_MAINT + c23["maint"] + c24b["maint"]) | directory_answers(ids["dir"])}

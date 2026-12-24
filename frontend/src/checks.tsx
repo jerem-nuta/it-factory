@@ -135,7 +135,7 @@ export function Tick({ on, t, more, off, set }: { on: boolean; t: string; more?:
   return (
     <label className="option" style={{ alignItems: 'flex-start', padding: '12px 16px' }}>
       <input type="checkbox" className="check" checked={on} disabled={off} onChange={(e) => set(e.target.checked)} />
-      <span className="min-0">
+      <span className="min-0" style={{ overflowWrap: 'anywhere' }}>
         <b>{t}</b>
         {more ? <span className="block muted fs-15">{more}</span> : null}
       </span>

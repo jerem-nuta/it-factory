@@ -307,6 +307,10 @@ window.fetch = async (input: any, o = {}) => {
     return answer(200, { rules: rec.SEEN.body.rules.filter((x: any) => [x.from, x.to].some((e: any) => on.has(e.t))) } as any);
   }
   if (path === '/api/scans' || path === '/api/dns/test') return answer(409, { error: 'Not in the demo: it asks the servers of your lab.' });
+  // 2.7d: the machines for nkp, the check of a change of Kubernetes, the images sent to Prism Central and the link of Nutanix all ask a machine of the lab
+  if (path === '/api/kubernetes/look') return answer(409, { error: 'Not in the demo: the check asks Prism Central and the management cluster of your lab.' });
+  if (/^\/api\/admin\/nkp-machines(\/|$)/.test(path)) return answer(409, { error: 'Not in the demo: it signs in to a machine of your lab.' });
+  if (/^\/api\/library\/(prism|nutanix)(\/|$)/.test(path)) return answer(409, { error: 'Not in the demo: it asks a Prism Central of your lab, or the site of Nutanix.' });
   note('Demo: this change is not saved. Nothing leaves this window.');
   if (path === '/api/dns' && method === 'PUT' && rec['GET /api/dns']) return answer(200, { ...rec['GET /api/dns'].body, ...JSON.parse((o.body || '{}') as any), added: [] });
   if (path === '/api/dr/requests') return answer(200, { ok: true, num: 'DR-0001', st: 'wait', steps: [], envs: [], on: [], others: [], now: false } as any);

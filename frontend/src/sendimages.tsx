@@ -19,12 +19,16 @@ export function SendImages({ lib, onDone }: { lib: Lib; onDone: () => void }) {
     [pick, setPick] = useState<string[]>([]),
     [on, setOn] = useState<Record<string, string[]>>({}),
     [err, setErr] = useState(''),
+    [where, setWhere] = useState(''),
     [busy, setBusy] = useState(false),
     [sent, setSent] = useState<{ tasks: string[]; skipped: { file: string; pc: string; why: string }[] } | null>(null);
   useEffect(() => {
     call('GET', '/api/library/prisms').then(
       (r) => setPcs(r.prisms),
-      (e) => setErr(why(e)),
+      (e) => {
+        setPcs([]);
+        setWhere(why(e));
+      },
     );
   }, []);
   const open = async (id: string) => {
@@ -111,7 +115,13 @@ export function SendImages({ lib, onDone }: { lib: Lib; onDone: () => void }) {
         </Card>
         <Card title="2. Where">
           {pcs === null ? <span className="muted">Reading…</span> : null}
-          {pcs?.length === 0 ? <span className="muted">No Prism Central has an address for its readings.</span> : null}
+          {where ? (
+            <p className="m-0" style={LOOK}>
+              {where}
+            </p>
+          ) : pcs?.length === 0 ? (
+            <span className="muted">No Prism Central has an address for its readings.</span>
+          ) : null}
           {(pcs || []).map((p) => {
             const t = there[p.id];
             return (

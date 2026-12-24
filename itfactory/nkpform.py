@@ -212,6 +212,8 @@ def proposed(s, taken: dict[str, str], subnets: list[str], cluster: str, wish: s
     out["free"] = sum(1 for a, b in ps for i in range(a, b + 1) if str(ipaddress.IPv4Address(i)) not in busy)
     kept = bool(mine.get("from") and mine.get("subnet") == name)
     lo, hi = (net.num(mine["from"]), net.num(mine["to"])) if kept else (x.lo + 1, x.hi - 1)
+    if not kept and not x.gw:  # Network does not know the gateway: it is most often the first or the last address, never proposed
+        lo, hi = lo + 1, hi - 1
     ok = [i for i in range(lo, hi + 1) if (a := str(ipaddress.IPv4Address(i))) not in busy and a != x.gw and not any(p <= i <= q for p, q in ps) and net.status(x, a, {}) not in ("gateway", "system")]
     run = next((ok[i] for i in range(len(ok) - n) if ok[i + n] - ok[i] == n), None)
     if run is None:
