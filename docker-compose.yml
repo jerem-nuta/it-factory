@@ -20,6 +20,7 @@ services:
       ITFACTORY_DATABASE_URL: ${DATABASE_URL:-postgresql://itfactory:${DB_PASSWORD}@db:5432/itfactory}
       ITFACTORY_PLATFORM: docker
       ITFACTORY_COPY_NAME: ${ITFACTORY_COPY_NAME:-it-factory}  # 2.0: the name of this copy in Administration, Replication (two servers: one name each)
+      ITFACTORY_LIBRARY_SHARED: ${LIBRARY_SHARED:-}  # 2.7e: yes when every server mounts the same folder of the Software library
       ITFACTORY_ZTF_URL: http://ztf:8790  # 2.2: the ZTF container, when COMPOSE_PROFILES has "ztf"
       ITFACTORY_VIP: ${ITFACTORY_VIP:-}  # 2.3: the moving address (scripts/ha.sh vip), shown in Deployment and recovery
       ITFACTORY_PAGE_WORKERS: ${ITFACTORY_PAGE_WORKERS:-}  # 2.6a: the processes that make the pages: empty, one less than the processors, 3 at most; 0 for none
@@ -41,7 +42,9 @@ services:
       - ${VAULT_KEY_DIR:-/etc/it-factory/vault}:/run/secrets/vault:ro,z
       - data:/data
       # 2.6g: the files of the Software library: the volume "library", or a folder of a disk of its own (LIBRARY_DIR in .env, owned by 10001)
-      - ${LIBRARY_DIR:-library}:/library:z
+      # 2.7e: with several servers, the same folder on each (NFS or Nutanix Files): LIBRARY_SHARED=yes. On NFS, which takes no SELinux label from Docker,
+      # also LIBRARY_LABEL= (empty), and mount the folder with context="system_u:object_r:container_file_t:s0"
+      - ${LIBRARY_DIR:-library}:/library${LIBRARY_LABEL-:z}
       # 2.7b: the files IT Factory writes for the container registry (scripts/setup-registry.sh), and its images, read only: the room left
       - ${REGISTRY_CONF_DIR:-/etc/it-factory/registry}:/run/registry:z
       - ${REGISTRY_DIR:-registry}:/registry:ro,z

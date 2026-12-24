@@ -2536,6 +2536,61 @@ The program `nkp` starts a small temporary cluster in a container engine, so it 
 | … is in the library already, or on its way | Nothing to do |
 | Prism Central could not copy the file | It does not trust the CA of IT Factory, or cannot reach it: the task says which |
 
+## Step 74. Files and Object storage (2.7e)
+
+IT Factory reads Nutanix Files and Nutanix Objects **from Prism Central**, with the account that reads (a Viewer is enough), at each reading. **It writes nothing there.**
+
+**1. Read each Prism Central once** after the update: **Administration, Components**, its page, **Read now**. Its line then says, for example, `2 file server(s), 31 shares` and `1 object store(s), 12 buckets`.
+
+**2. Give the menus:** **Administration, Menus and groups**, **Files** and **Object storage** (both hidden at first). **Sees it:** a person gets the shares that name their login or one of their directory groups, or that are open to everybody, and the buckets they own. **Manages:** every share with its rights, its NFS clients and its quotas; every bucket; and **What can this person or group open?**
+
+**3. Applications, Files:** each file server with its shares: SMB or NFS, who may open it, its size limit, **open to everybody** in amber (a line for Everyone, or an NFS export for every machine), WORM, encryption. **Applications, Object storage:** each store with its buckets: owner, objects, size, object lock, versions, copies to another store.
+
+**What is not read,** because Prism Central does not give it: the rights of the folders inside a share (NTFS), and the policy of a bucket (S3). Groups inside groups are not followed: a share that names a group is shown to the people IT Factory knows in that very group.
+
+| If it says | Then |
+|---|---|
+| No Prism Central gave a file server at its last reading | Read it once (1). No Files on this Prism Central: nothing to do |
+| Prism Central did not give the shares of this server | The role of the account that reads does not show Files: give it **Prism Viewer**, or the Files viewer role of your Prism Central |
+| Prism Central did not give the buckets of this store | It needs the Objects API 4.1 (a recent Prism Central), or the account may not see them. The store itself is listed |
+
+## Step 75. One library for several servers (2.7e)
+
+With two or three servers of IT Factory, the files of the Software library are on the disk of the server that received them: another server lists them and says **It is on the server …**. To have them everywhere, give every server **the same folder**: an NFS export, or a share of Nutanix Files mounted by NFS.
+
+**1. On each server,** mount it at the same place. With `nfs-01.lab.example:/it-factory-library` as the export:
+
+```bash
+sudo dnf install -y nfs-utils
+sudo mkdir -p /data/library
+echo 'nfs-01.lab.example:/it-factory-library /data/library nfs4 rw,hard,noatime,_netdev,context="system_u:object_r:container_file_t:s0" 0 0' | sudo tee -a /etc/fstab
+sudo mount /data/library && sudo chown 10001:10001 /data/library
+```
+
+**2. On each server,** in `/opt/it-factory/.env`: the folder, no SELinux label from Docker (NFS takes none: the `context=` of the mount gives it), and the word that says it is shared:
+
+```bash
+cd /opt/it-factory
+sudo sed -i '/^LIBRARY_DIR=/d;/^LIBRARY_LABEL=/d;/^LIBRARY_SHARED=/d' .env
+printf 'LIBRARY_DIR=/data/library\nLIBRARY_LABEL=\nLIBRARY_SHARED=yes\n' | sudo tee -a .env
+```
+
+**3. Copy what the first server has,** once, before its restart (from its old folder, or from the Docker volume `it-factory_library`):
+
+```bash
+sudo rsync -a "$(docker volume inspect -f '{{.Mountpoint}}' it-factory_library)/" /data/library/
+```
+
+**4. Restart IT Factory on each server:** `cd /opt/it-factory && sudo docker compose up -d`.
+
+**Check:** on the second server, **Applications, Software library**: a file that the first one received has **Download**, and no **It is on the server**. An upload begun on one server can go on on another.
+
+| If it says | Then |
+|---|---|
+| Its bytes are not in the shared folder of the library, as … sees it | The folder is not mounted on that server (`findmnt /data/library`), or step 3 was not done |
+| The app does not start, `lsetxattr … operation not supported` | `LIBRARY_LABEL=` is missing in `.env` (2) |
+| Permission denied in the library | The export squashes the user: it must let uid 10001 write (`chown 10001:10001`, no `all_squash`) |
+
 # Part 2. Testing
 
 ## Test 1. Automated tests

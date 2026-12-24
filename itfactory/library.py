@@ -224,12 +224,33 @@ def disk() -> dict:
     return {"ok": True, "why": "", "total": d.total, "free": d.free, "used": d.used}
 
 
+def shared() -> bool:
+    """2.7e: whether every server has the same folder (config.LIBRARY_SHARED): a file is then where each of them looks."""
+    return config.LIBRARY_SHARED
+
+
+def here():
+    """The files whose bytes this server may read and write: its own, or all of them when the folder is shared. For a query."""
+    from sqlalchemy import true
+
+    return true() if shared() else LibraryFile.server == tasks.me()
+
+
+def mine(x: LibraryFile) -> bool:
+    """The same, for one file."""
+    return shared() or x.server in ("", tasks.me())
+
+
 def there(x: LibraryFile) -> str:
     """An empty text when this server holds the file whole, else why not."""
-    if x.server and x.server != tasks.me():
+    if not mine(x):
         return f"It is on the server {x.server}."
     p = path(x)
-    return "" if p.is_file() and p.stat().st_size == x.size else "Its bytes are not on the disk any more: upload it again."
+    if p.is_file() and p.stat().st_size == x.size:
+        return ""
+    if shared() and x.server not in ("", tasks.me()):
+        return f"Its bytes are not in the shared folder of the library, as {tasks.me()} sees it: is the folder mounted on this server? {x.server} received it."
+    return "Its bytes are not on the disk any more: upload it again."
 
 
 # ---------- what a file name says
@@ -324,7 +345,7 @@ def begin(c: Ctx, f: dict) -> LibraryFile:
         raise Stop(409, f"This file is in the library already: {same.name}, {PRODUCTS.get(same.product, {}).get('label', same.product)} {same.version}.", file=same.id)
     old = c.s.scalars(
         select(LibraryFile).where(
-            LibraryFile.sha == sha, LibraryFile.name == name, LibraryFile.size == size, LibraryFile.state == "part", LibraryFile.server == tasks.me(), LibraryFile.way == "upload"
+            LibraryFile.sha == sha, LibraryFile.name == name, LibraryFile.size == size, LibraryFile.state == "part", here(), LibraryFile.way == "upload"
         )
     ).first()
     if old is not None and path(old).is_file():
@@ -332,7 +353,7 @@ def begin(c: Ctx, f: dict) -> LibraryFile:
     d = disk()
     if not d["ok"]:
         raise Stop(503, d["why"])
-    coming = sum(x.size for x in c.s.scalars(select(LibraryFile).where(LibraryFile.state == "part", LibraryFile.server == tasks.me())))
+    coming = sum(x.size for x in c.s.scalars(select(LibraryFile).where(LibraryFile.state == "part", here())))
     if size + coming > d["free"] - 2 * 1024**3:
         raise Stop(507, f"Not enough room: this file needs {size / 1e9:.1f} GB, and the disk has {d['free'] / 1e9:.1f} GB free ({coming / 1e9:.1f} GB of it for other uploads).")
     x = LibraryFile(
@@ -368,7 +389,7 @@ def put(c: Ctx, fid: str, n: int, data: bytes) -> LibraryFile:
     x = c.s.scalars(select(LibraryFile).where(LibraryFile.id == fid).with_for_update()).first()
     if x is None or x.state != "part" or x.way != "upload":
         raise Stop(404, "This upload is not open any more.")
-    if x.server != tasks.me():
+    if not mine(x):
         raise Stop(409, f"This upload is on the server {x.server}.")
     total = parts(x.size)
     want = PART if n < total - 1 else x.size - PART * (total - 1)
@@ -536,7 +557,7 @@ def used_by(s, x: LibraryFile) -> list[str]:
 
 def remove(s, x: LibraryFile) -> None:
     """The row and its bytes."""
-    if x.server in ("", tasks.me()) and x.state != "refused":
+    if mine(x) and x.state != "refused":
         path(x).unlink(missing_ok=True)
     for k in s.scalars(select(LibraryLink).where(LibraryLink.file == x.id)):
         s.delete(k)
@@ -546,7 +567,7 @@ def remove(s, x: LibraryFile) -> None:
 def tidy(s) -> int:
     """Uploads left for 7 days, refused files after 7 days, and links that ended. Gives how many went."""
     old, n = now() - dt.timedelta(days=7), 0
-    for x in s.scalars(select(LibraryFile).where(LibraryFile.state.in_(("part", "refused")), LibraryFile.changed < old, LibraryFile.server == tasks.me())):
+    for x in s.scalars(select(LibraryFile).where(LibraryFile.state.in_(("part", "refused")), LibraryFile.changed < old, here())):
         remove(s, x)
         n += 1
     for k in s.scalars(select(LibraryLink).where(LibraryLink.until < now() - dt.timedelta(days=1))):

@@ -30,6 +30,9 @@ READONLY_TLS_KEY = os.environ.get("ITFACTORY_READONLY_TLS_KEY", "/etc/it-factory
 DATA_DIR = os.environ.get("ITFACTORY_DATA", "/data")
 # 2.6g: the files of the Software library. In Docker, the volume "library", or the folder LIBRARY_DIR of .env (a disk of its own).
 LIBRARY_DIR = os.environ.get("ITFACTORY_LIBRARY", "/library")
+# 2.7e (Jerem, 24 December 2026, 12:06: "library is sync between all the instances of it-factory ?"): with several servers, one folder that every
+# server mounts at the same place (NFS, or a share of Nutanix Files). LIBRARY_SHARED=yes in .env, on every server, says that it is so.
+LIBRARY_SHARED = os.environ.get("ITFACTORY_LIBRARY_SHARED", "").strip().lower() in ("1", "yes", "true", "on")
 # 2.7b: the container registry (scripts/setup-registry.sh): the files IT Factory writes for it, and its images (read here only to say the room left).
 REGISTRY_CONF = os.environ.get("ITFACTORY_REGISTRY_CONF", "/run/registry")
 REGISTRY_DIR = os.environ.get("ITFACTORY_REGISTRY", "/registry")
