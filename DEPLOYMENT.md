@@ -2544,7 +2544,7 @@ IT Factory reads Nutanix Files and Nutanix Objects **from Prism Central**, with 
 
 **2. Give the menus:** **Administration, Menus and groups**, **Files** and **Object storage** (both hidden at first). **Sees it:** a person gets the shares that name their login or one of their directory groups, or that are open to everybody, and the buckets they own. **Manages:** every share with its rights, its NFS clients and its quotas; every bucket; and **What can this person or group open?**
 
-**3. Applications, Files:** each file server with its shares: SMB or NFS, who may open it, its size limit, **open to everybody** in amber (a line for Everyone, or an NFS export for every machine), WORM, encryption. **Applications, Object storage:** each store with its buckets: owner, objects, size, object lock, versions, copies to another store.
+**3. Applications, Files:** each file server with **its VMs (FSVM)**, the storage card and the client card of each with their subnet and addresses (the storage card is the one on the network of the CVMs; the VMs are those named `NTNX-<file server>-<n>` on its cluster), and its shares: SMB or NFS, access-based enumeration, root squash, who may open it, its size limit, **open to everybody** in amber (a line for Everyone, or an NFS export for every machine), WORM, encryption. **Applications, Object storage:** each store with its buckets: owner, objects, size, object lock, versions, copies to another store.
 
 **What is not read,** because Prism Central does not give it: the rights of the folders inside a share (NTFS), and the policy of a bucket (S3). Groups inside groups are not followed: a share that names a group is shown to the people IT Factory knows in that very group.
 

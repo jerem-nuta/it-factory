@@ -23,6 +23,8 @@ interface Share {
   worm: boolean;
   enc: boolean;
   abe: boolean;
+  squash: string;
+  nfsCan: string;
   acl?: Ace[];
   nfs?: { can: string; squash: string; auth: string; clients: { clients: string[]; can: string; squash: string }[] } | null;
   quotas?: { who: string; kind: string; bytes: number; how: string }[] | null;
@@ -39,6 +41,7 @@ interface Server {
   at: string;
   unread: boolean;
   shares: Share[];
+  vms: { name: string; on: boolean; host: string; cards: { role: string; subnet: string; vlan: string; ips: string[] }[] }[];
 }
 export interface FilesView {
   servers: Server[];
@@ -230,6 +233,54 @@ export function Shares() {
             <b style={{ fontSize: 17 }}>{f.name}</b>
             <span className="muted fs-14">{[f.on && `on ${f.on}`, f.pc, f.version && `Files ${f.version}`, f.domain, `read ${day(f.at)}`].filter(Boolean).join(' · ')}</span>
           </div>
+          {f.vms?.length ? (
+            <details>
+              <summary className="w-600" style={{ minHeight: 40, cursor: 'pointer' }}>
+                Its {many(f.vms.length, 'VM', 'VMs')} (FSVM), with their storage and client addresses
+              </summary>
+              <div style={BOX}>
+                <table aria-label={`VMs of ${f.name}`} style={{ width: '100%', borderCollapse: 'collapse', minWidth: 560 }}>
+                  <thead>
+                    <tr>
+                      {['VM', 'Host', 'Card', 'Subnet', 'Addresses'].map((h) => (
+                        <th key={h} scope="col" className="muted w-500" style={TH}>
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {f.vms.flatMap((m) =>
+                      (m.cards.length ? m.cards : [{ role: '—', subnet: '', vlan: '', ips: [] }]).map((k, i) => (
+                        <tr key={m.name + i} style={{ borderTop: '1px solid var(--line)' }}>
+                          <td style={TD}>
+                            {i === 0 ? (
+                              <>
+                                <b className="break">{m.name}</b> {m.on ? null : <span style={AMBER}>Off</span>}
+                              </>
+                            ) : null}
+                          </td>
+                          <td style={TD}>{i === 0 ? m.host || '—' : ''}</td>
+                          <td style={TD}>{k.role}</td>
+                          <td style={TD}>
+                            {k.subnet || '—'}
+                            {k.vlan ? ` (VLAN ${k.vlan})` : ''}
+                          </td>
+                          <td style={TD} className="break">
+                            {k.ips.join(', ') || '—'}
+                          </td>
+                        </tr>
+                      )),
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <small className="block muted" style={{ marginTop: 6 }}>
+                Storage: the card on the network of the CVMs. Client: the other one, where people reach the shares. Network: no CVM of Components is on these subnets, so IT Factory cannot tell them
+                apart.
+              </small>
+            </details>
+          ) : null}
           {f.unread ? (
             <p className="m-0" style={LOOK}>
               Prism Central did not give the shares of this server: the account that reads may not see them.
@@ -259,6 +310,12 @@ export function Shares() {
                           <td style={TD}>
                             {x.proto || '—'}
                             {x.proto2 && x.proto2 !== 'NONE' ? ` and ${x.proto2}` : ''}
+                            {x.nfsCan ? (
+                              <small className="block muted">
+                                {NFS[x.nfsCan] || x.nfsCan}
+                                {x.squash ? `, ${SQUASH[x.squash] || x.squash}` : ''}
+                              </small>
+                            ) : null}
                             {x.nested ? <small className="block muted">inside another share</small> : null}
                           </td>
                           <td style={TD}>
@@ -277,6 +334,7 @@ export function Shares() {
                               {x.wide ? <span style={AMBER}>{x.wide}</span> : null}
                               {x.worm ? <span style={BLUE}>Cannot be changed (WORM)</span> : null}
                               {x.enc ? <span style={GREEN}>Encrypted on the wire</span> : null}
+                              {x.abe ? <span style={BLUE}>Access-based enumeration</span> : null}
                             </span>
                           </td>
                           <td style={TD}>{x.max ? `${x.max} GB` : '—'}</td>

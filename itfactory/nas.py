@@ -20,11 +20,12 @@ Who sees what: the menus Files and Object storage (menus.py) decide who opens th
 of their directory groups, or their own login, may open, and the buckets they own; who manages the menu, and the admins, get everything.
 """
 
+import ipaddress
 import re
 
 from sqlalchemy import select
 
-from . import menus, prism
+from . import menus, prism, vmlists
 from .core import Ctx, get_setting, put_setting
 from .tables import Element
 
@@ -177,12 +178,57 @@ def _open_to_all(share: dict) -> str:
     return ""
 
 
+def _fsvms(c: Ctx) -> dict[tuple[str, str], list[dict]]:
+    """(cluster name, file server name in small letters) -> its VMs (FSVMs), from the VMs each cluster already gave: NTNX-<file server>-<n>.
+
+    Jerem, 24 December 2026, 14:28: "fsvm with storage ip and front ips". Prism Central's Files API names no VM and no network, so each card
+    of an FSVM is said by where it is: on the network of the CVMs, it is the storage card; another one is the client card, the front.
+    """
+    every = list(c.s.scalars(select(Element)))
+    cvms = [ipaddress.ip_address(ip) for e in every if e.kind == "CVM" for ip in e.ips or [] if _ip(ip)]
+    names = {e.id: e.name for e in every}
+    out: dict[tuple[str, str], list[dict]] = {}
+    for cid, kept in vmlists.every(c.s).items():
+        for _, v in kept.rows:
+            m = re.fullmatch(r"NTNX-(.+)-(\d+)", str(v.get("n") or ""), re.I)
+            if not m:
+                continue
+            cards = []
+            for n in v.get("nics") or []:
+                net = _net(n.get("cidr"))
+                cards.append({"subnet": n.get("name", ""), "vlan": str(n.get("vlan") or ""), "ips": list(n.get("ips") or [])[:8], "storage": bool(net and any(a in net for a in cvms))})
+            has = any(x["storage"] for x in cards)
+            for x in cards:
+                st = x.pop("storage")
+                x["role"] = ("Storage and client" if len(cards) == 1 else "Storage") if st else "Client" if has else "Network"
+            out.setdefault((names.get(cid, ""), m[1].lower()), []).append({"name": v["n"], "on": v.get("p") == "ON", "host": v.get("host", ""), "cards": cards})
+    for rows in out.values():
+        rows.sort(key=lambda x: x["name"].lower())
+    return out
+
+
+def _ip(x: str) -> bool:
+    try:
+        ipaddress.ip_address(x)
+    except ValueError:
+        return False
+    return True
+
+
+def _net(cidr):
+    try:
+        return ipaddress.ip_network(cidr, strict=False) if cidr else None
+    except ValueError:
+        return None
+
+
 def files(c: Ctx, who: str = "") -> dict:
     """The page Files. who: "What can this person or group open?", for who manages the menu."""
     all_ = c.is_admin or menus.manages(c, "files")
     asked = {x.strip().lower() for x in re.split(r"[,;]", who) if x.strip()} if who and all_ else set()
     names = asked or _mine(c)
     servers, n, wide = [], 0, 0
+    fsvms = _fsvms(c) if all_ else {}
     for e, kept in _every(c, FILES):
         for f in kept["rows"]:
             rows = []
@@ -193,7 +239,8 @@ def files(c: Ctx, who: str = "") -> dict:
                 why = _open_to_all(x)
                 wide += bool(why)
                 row = {"id": x["id"], "name": x["name"], "path": x["path"], "proto": x["proto"], "proto2": x["proto2"], "type": x["type"], "max": x["max"], "can": CAN.get(can, ""), "wide": why,
-                       "nested": bool(x["parent"]), "worm": x["worm"], "enc": x["enc"], "abe": x["abe"]}
+                       "nested": bool(x["parent"]), "worm": x["worm"], "enc": x["enc"], "abe": x["abe"],
+                       "squash": (x["nfs"] or {}).get("squash", ""), "nfsCan": (x["nfs"] or {}).get("can", "")}
                 if all_:
                     acl = [{"who": a["who"], "allow": a["allow"], "can": CAN.get(a["can"], a["can"])} for a in x["acl"]]
                     row |= {"acl": acl, "nfs": x["nfs"], "quotas": x["quotas"], "noext": x["noext"], "desc": x["desc"]}
@@ -201,7 +248,7 @@ def files(c: Ctx, who: str = "") -> dict:
             n += len(rows)
             if rows or all_:
                 servers.append({"id": f["id"], "name": f["name"], "pc": e.name, "pcId": e.id, "on": f.get("on", ""), "domain": f["domain"], "version": f["version"], "at": kept["at"],
-                                "unread": f["shares"] is None, "shares": sorted(rows, key=lambda r: r["name"].lower())})
+                                "unread": f["shares"] is None, "shares": sorted(rows, key=lambda r: r["name"].lower()), "vms": fsvms.get((f.get("on", ""), f["name"].lower()), [])})
     return {"servers": servers, "n": n, "wide": wide if all_ else 0, "all": all_, "who": sorted(asked), "read": bool(_every(c, FILES)) or _any_pc(c)}
 
 

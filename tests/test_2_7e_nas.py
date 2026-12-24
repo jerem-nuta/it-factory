@@ -21,6 +21,11 @@ def fill(w: fakepc.Prisms, url: str = P1) -> None:
                        ("hr", {"protocol": "SMB", "maxSizeGB": 200, "smbProperties": {"shareACL": [ace("LAB\\Users", "READ"), ace("bob", "FULL_CONTROL", False)], "isSmb3EncryptionEnabled": True}}),
                        ("builds", {"protocol": "NFS", "nfsProperties": {"accessType": "READ_WRITE", "squashType": "ROOT_SQUASH", "authenticationType": "SYSTEM"}})):
         pc.put("shares", {"extId": u(f"share {name}"), "name": name, "path": f"/{name}", "type": "GENERAL", "_of": fs} | more)
+    for i in (1, 2, 3):  # its three VMs: one card on the network of the CVMs (storage), one for the clients
+        pc.put("vms", {"extId": u(f"vm fsvm {i}"), "name": f"NTNX-fs-paris-{i}", "cluster": {"extId": cl}, "powerState": "ON", "numSockets": 4, "numCoresPerSocket": 1, "memorySizeBytes": 12 * 2**30,
+                       "categories": [], "_o": "admin", "_p": "", "disks": [],
+                       "nics": [{"networkInfo": {"subnet": {"extId": u("net anna 140")}, "ipv4Config": {"ipAddress": {"value": f"10.68.40.{60 + i}"}}}},
+                                {"networkInfo": {"subnet": {"extId": u("net anna 145")}, "ipv4Config": {"ipAddress": {"value": f"10.68.45.{60 + i}"}}}}]})
     pc.put("quotas", {"extId": u("q1"), "principalName": "LAB\\Users", "principalType": "GROUP", "sizeInBytes": 50 * 2**30, "enforcementType": "HARD", "_of": u("share hr")})
     pc.put("oss", {"extId": osid, "name": "objects-paris", "domain": "objects.lab.example", "region": "paris", "state": "OBJECT_STORE_AVAILABLE", "numWorkerNodes": 3, "totalCapacityGiB": 2048,
                    "storageUsageBytes": 310 * 2**30, "objectCount": 120000, "clusterExtId": cl, "publicNetworkIps": [{"ipv4": {"value": "192.0.2.90"}}]})
@@ -50,6 +55,10 @@ def test_the_reading_keeps_shares_and_buckets_and_writes_nothing(admin, w):
     assert by["public"]["wide"] == "Everyone may open it" and by["builds"]["wide"] == "Every machine may mount it" and got["wide"] == 2 and not by["hr"]["wide"]
     assert by["hr"]["quotas"] == [{"who": "LAB\\Users", "kind": "GROUP", "bytes": 50 * 2**30, "how": "HARD"}] and by["hr"]["max"] == 200 and by["hr"]["enc"]
     assert by["builds"]["nfs"]["squash"] == "ROOT_SQUASH" and by["builds"]["proto"] == "NFS"
+    assert (by["builds"]["squash"], by["builds"]["nfsCan"], by["finance"]["abe"], by["hr"]["abe"]) == ("ROOT_SQUASH", "READ_WRITE", True, False)
+    vms = fs["vms"]
+    assert [v["name"] for v in vms] == ["NTNX-fs-paris-1", "NTNX-fs-paris-2", "NTNX-fs-paris-3"] and all(v["on"] and len(v["cards"]) == 2 for v in vms), vms
+    assert {c["role"] for v in vms for c in v["cards"]} <= {"Storage", "Client", "Network"} and all(c["ips"] for v in vms for c in v["cards"]), vms
     obj = admin.get("/api/apps/objects/buckets").json()
     (st,) = obj["stores"]
     assert (st["name"], st["on"], st["nodes"], st["ips"], obj["n"]) == ("objects-paris", "anna", 3, ["192.0.2.90"], 3) and st["buckets"][0] | {} == st["buckets"][0]
@@ -67,6 +76,7 @@ def test_a_person_sees_what_their_groups_may_open(admin, user, carol, w):
     names = lambda r: sorted(x["name"] for f in r["servers"] for x in f["shares"])  # noqa: E731
     assert names(bob) == ["public"] and not bob["all"] and bob["wide"] == 0, "hr has a Deny line for bob; finance is for Network"
     assert "acl" not in bob["servers"][0]["shares"][0] and "quotas" not in str(bob)
+    assert bob["servers"][0]["vms"] == [], "the VMs of a file server and their addresses are for who manages Files"
     car = carol.get("/api/apps/files/shares").json()
     assert names(car) == ["finance", "hr", "public"] and {x["name"]: x["can"] for x in car["servers"][0]["shares"]} == {"finance": "Changes", "hr": "Reads", "public": "Reads"}
     assert user.get("/api/apps/files/shares?who=network").json()["who"] == [], "only who manages Files asks for someone else"
