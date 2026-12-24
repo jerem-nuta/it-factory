@@ -1,0 +1,68 @@
+#cloud-config
+# =============================================================================
+# A machine for nkp: the Linux VM where IT Factory runs the program nkp
+# (2.7d). Rocky Linux 9 or 10 GenericCloud image on Nutanix AHV.
+# The guide is docs/NKP-MACHINES.md.
+#
+# The VM in Prism Central: 4 vCPU, 16 GB of memory, the image disk grown to
+# 128 GB. One network card, in a subnet that reaches Prism Central (9440),
+# IT Factory (443) and its registry (5443).
+#
+# Edit these first:
+#   - Name     : nkp-tools-01      -> `hostname:` and `fqdn:` below
+#   - SSH key  : the PUBLIC key of sysadmin -> `ssh_authorized_keys:` below
+#   - Address  : given by the subnet (IPAM or DHCP). Give the VM a fixed
+#                address in Prism Central: IT Factory keeps it.
+#
+# What this file does, and nothing more: the user sysadmin with your key and
+# sudo, no password over SSH, the disk grown, the clock, Podman and Python.
+# IT Factory does the rest when you press "Set it up": a user of its own, its
+# own key, one sudo rule, the programs of NKP.
+#
+# YAML rules that matter here: indent with SPACES only; the key goes on its
+# own line, starting with "- ", indented UNDER `ssh_authorized_keys:`.
+#
+# AHV: VM > Guest Customization > Cloud-init (Linux) > "Custom Script",
+#      paste this file as-is (the first line must stay "#cloud-config").
+#
+# After the first start, on the console of the VM, read its SSH fingerprint
+# (the page of IT Factory asks you to compare it):
+#   ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+# =============================================================================
+
+hostname: nkp-tools-01
+fqdn: nkp-tools-01.lab.example
+preserve_hostname: false
+
+users:
+  - name: sysadmin
+    gecos: Admin of the machine for nkp
+    groups: [wheel]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPUT-YOUR-OWN-PUBLIC-KEY-HERE-SAMPLE-ONLY sysadmin
+
+ssh_pwauth: false
+disable_root: true
+
+growpart:
+  mode: auto
+  devices: ["/"]
+resize_rootfs: true
+
+timezone: Europe/Paris
+
+package_update: true
+packages:
+  - podman
+  - python3
+  - tar
+  - chrony
+
+runcmd:
+  - systemctl enable --now chronyd
+  - echo "prepared for nkp $(date -Is)" > /etc/it-factory-nkp-prepared
+
+final_message: "The machine for nkp is ready for IT Factory: Administration, Kubernetes, Add a machine."

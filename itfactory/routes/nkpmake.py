@@ -44,6 +44,40 @@ def choices(kind: str = Query(max_length=10), ref: str = Query("", max_length=30
     return nkpmake.choices(c, kind, ref)
 
 
+@router.get("/api/kubernetes/found")
+def found(kind: str = "cluster", pc: str = "", pe: str = "", boss: str = "", version: str = "", subnet: str = "", n: int = 0, c: Ctx = Depends(signed_in)):
+    """What the form of a new cluster finds by itself: GET /api/kubernetes/found. The versions, the node images of the Prism Central, a subnet and addresses."""
+    return nkpmake.found(c, {"kind": kind, "pc": pc, "pe": pe, "boss": boss, "version": version, "subnet": subnet, "n": n})
+
+
+class UsualIn(BaseModel):
+    """The usual choices for new clusters: by cluster of Nutanix its subnet, its fixed addresses, its container and project; and what people may change."""
+
+    clusters: dict = Field(default_factory=dict)
+    lb: int = 10
+    subnet: bool = True
+    type: bool = True
+
+
+@router.get("/api/admin/kubernetes/usual")
+def usual(c: Ctx = Depends(admin)):
+    """The usual choices for new clusters: GET /api/admin/kubernetes/usual. Admins only."""
+    from .. import nkpform
+
+    got = nkpmake.choices(c, "first")
+    return nkpform.usual(c.s) | {"pcs": got["pcs"]}
+
+
+@router.put("/api/admin/kubernetes/usual")
+def save_usual(body: UsualIn, c: Ctx = Depends(admin)):
+    """Save them: PUT /api/admin/kubernetes/usual. Activity: "Usual choices for new clusters changed"."""
+    from .. import nkpform
+
+    nkpform.save_usual(c, body.model_dump())
+    c.s.commit()
+    return {"ok": True}
+
+
 @router.post("/api/kubernetes/look")
 def look(body: ChangeIn, c: Ctx = Depends(signed_in)):
     """What a change would write, checked now: POST /api/kubernetes/look. It writes nothing."""

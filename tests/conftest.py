@@ -53,6 +53,9 @@ def erase(url=URL):
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     """An empty IT Factory with one directory, for each test."""
+    from itfactory import nkpform
+
+    monkeypatch.setattr(nkpform, "_answers", lambda ip: "")  # 2.7d: no test waits for sample addresses that never answer
     (FOLDER / "database.json").unlink(missing_ok=True)
     if db.db.engine is not None:
         db.db.engine.dispose()

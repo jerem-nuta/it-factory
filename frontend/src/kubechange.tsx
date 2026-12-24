@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Behind, Card, Checked, Pick, Says, Tick, TWO, Where, Will } from './checks';
 import { call } from './core/api';
 import { copyText, saveFrom } from './core/browser';
-import { FRESH, type KubeChange, type KubeChangeOne, type KubeChoices, type KubeForm, type KubeLike, type KubeLook, type KubeSt, type Kind, ST, lasted, stepOf } from './core/kube';
+import { FRESH, type KubeChange, type KubeChangeOne, type KubeChoices, type KubeForm, type KubeFound, type KubeLike, type KubeLook, type KubeSt, type Kind, ST, lasted, stepOf } from './core/kube';
 import { ALERT, AMBER, BLUE, CODE, GREEN, LOOK, RED, SEG, SEGB, day, why } from './core/library';
 import { type KubeOne, gb, many, poolName } from './core/nkp';
 import { S, toast } from './core/state';
@@ -339,6 +339,33 @@ export function NewCluster({ first }: { first: boolean }) {
     ctr: f.ctr || pe?.boxes[0],
     ...(first ? { version: ver } : { boss: boss?.id, ws: f.ws || boss?.ws[0] }),
   };
+  // 2.7d: what IT Factory finds by itself for this Prism Central and this cluster: the node images, a subnet with a pool, free addresses beside it
+  const [got, setGot] = useState<KubeFound | null>(null),
+    [again, setAgain] = useState(0);
+  const ask =
+    c && pc && pe
+      ? `kind=${first ? 'first' : 'cluster'}&pc=${pc.id}&pe=${encodeURIComponent(pe.name)}&boss=${first ? '' : boss?.id || ''}&version=${ver}&subnet=${encodeURIComponent(String(f.subnet || ''))}`
+      : '';
+  useEffect(() => {
+    if (!ask) return;
+    let live = true;
+    call('GET', `/api/kubernetes/found?${ask}`).then(
+      (x) => live && setGot(x),
+      () => live && setGot(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [ask, again]);
+  const net = got?.net;
+  const usual: KubeForm = {
+    subnet: f.subnet || net?.subnet || pe?.subnets[0],
+    ctr: f.ctr || (net?.ctr && pe?.boxes.includes(net.ctr) ? net.ctr : pe?.boxes[0]),
+    project: f.project || (net?.project && pe?.projects.includes(net.project) ? net.project : undefined),
+    image: f.image || got?.pick || undefined,
+    ...(f.api || f.lbFrom || f.lbTo || !net?.api ? {} : { api: net.api, lbFrom: net.lbFrom, lbTo: net.lbTo }),
+  };
+  Object.assign(form, usual);
   const full = !!(form.name && form.api && form.lbFrom && form.lbTo && form.acc && form.image && form.subnet && form.ctr);
   const look = useLook(first ? 'first' : 'cluster', form, tab === 4 && full && !!c);
   if (err)
@@ -444,10 +471,18 @@ export function NewCluster({ first }: { first: boolean }) {
               pe?.name,
               (pc?.clusters || []).map((k) => ({ v: k.name, t: k.name })),
             )}
-            {list('Subnet of the nodes', 'subnet', String(form.subnet || ''), same(pe?.subnets), 'Its addresses are given by Prism Central or a DHCP')}
+            {list(
+              'Subnet of the nodes',
+              'subnet',
+              String(form.subnet || ''),
+              same(pe?.subnets),
+              net && net.subnet === form.subnet && net.of
+                ? `${net.why ? net.why + '. ' : ''}Its pool has ${net.free} free addresses of ${net.of}`
+                : 'Its addresses are given by Prism Central or a DHCP',
+            )}
           </div>
           <div className="row wrap gap-14">
-            {list('Prism Central project', 'project', String(f.project || ''), same(pe?.projects), 'For all its nodes', 'None')}
+            {list('Prism Central project', 'project', String(form.project || ''), same(pe?.projects), 'For all its nodes', 'None')}
             {list('Container for the pods', 'ctr', String(form.ctr || ''), same(pe?.boxes))}
             {list(
               'Account of Prism Central',
@@ -474,10 +509,38 @@ export function NewCluster({ first }: { first: boolean }) {
           </div>
           <b className="fs-15">Its addresses, taken in Network when you press. Outside the ranges that Prism Central or a DHCP gives</b>
           <div className="row wrap gap-14">
-            {text('API', 'api', '192.0.2.140')}
-            {text('Load balancer, first', 'lbFrom', '192.0.2.141')}
-            {text('Load balancer, last', 'lbTo', '192.0.2.150')}
+            <F label="API" note="One fixed address">
+              <input className="field" placeholder="192.0.2.140" value={String(form.api || '')} onChange={(e) => put({ api: e.target.value, lbFrom: form.lbFrom, lbTo: form.lbTo })} />
+            </F>
+            <F label="Load balancer, first" note="Usually taken by the web entry">
+              <input className="field" placeholder="192.0.2.141" value={String(form.lbFrom || '')} onChange={(e) => put({ lbFrom: e.target.value, api: form.api, lbTo: form.lbTo })} />
+            </F>
+            <F label="Load balancer, last">
+              <input className="field" placeholder="192.0.2.150" value={String(form.lbTo || '')} onChange={(e) => put({ lbTo: e.target.value, api: form.api, lbFrom: form.lbFrom })} />
+            </F>
           </div>
+          {net?.none ? (
+            <p className="m-0" style={LOOK}>
+              {net.none}
+            </p>
+          ) : net?.api ? (
+            <div className="row wrap gap-10 middle">
+              <span className="muted fs-14">
+                {form.api === net.api && form.lbFrom === net.lbFrom && form.lbTo === net.lbTo ? 'Proposed by IT Factory' : `IT Factory proposes ${net.api}, then ${net.lbFrom} to ${net.lbTo}`}
+                {net.kept ? ', from the addresses your admins keep for NKP' : `, in ${net.subnet}, outside its pool`}. Free in Network and on no VM; the check also looks if something answers there.
+              </span>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  put({ api: net.api, lbFrom: net.lbFrom, lbTo: net.lbTo });
+                  setAgain(again + 1);
+                }}
+              >
+                Take the proposed ones
+              </button>
+            </div>
+          ) : null}
           <div className="row wrap gap-14">
             {text('Network of the pods', 'pods', '192.168.0.0/16', 'Inside the cluster only. It must cross none of yours')}
             {text('Network of the services', 'services', '10.96.0.0/12', 'The same')}
@@ -486,7 +549,34 @@ export function NewCluster({ first }: { first: boolean }) {
         </Card>
       ) : tab === 2 ? (
         <Card title="Its nodes">
-          {text('Image of the nodes', 'image', 'nkp-rocky-9.8-release-cis-1.36.2….qcow2', 'Its name in Prism Central. The Software library can send it there')}
+          {got?.images.length
+            ? list(
+                'Image of the nodes',
+                'image',
+                String(form.image || ''),
+                [
+                  ...got.images.map((x) => ({
+                    v: x.name,
+                    t: `${x.name}${x.nkp ? `, for NKP ${x.nkp}` : x.k8s ? `, Kubernetes ${x.k8s}` : ''}${x.here ? '' : `, not on ${pe?.name}`}${x.fits ? '' : ', another version'}`,
+                  })),
+                  ...(form.image && !got.images.some((x) => x.name === form.image) ? [{ v: String(form.image), t: `${String(form.image)}, typed` }] : []),
+                ],
+                `Found in ${pc?.name} by itself: by its category NKPImage, then by its name. A plain Rocky or Ubuntu image has no Kubernetes in it`,
+                'Choose',
+              )
+            : text('Image of the nodes', 'image', 'nkp-rocky-9.8-release-cis-1.36.2….qcow2', got?.why ? `Not read from ${pc?.name}: ${got.why}` : 'Its name in Prism Central')}
+          {got && !got.images.some((x) => x.fits && x.here) ? (
+            <p className="m-0" style={LOOK}>
+              {pc?.name} has no node image for {ver ? `NKP ${ver}` : 'this version'} on {pe?.name}.{' '}
+              {got.library.length ? (
+                <>
+                  The Software library has {got.library.map((x) => x.name).join(', ')}: send it from <a href="#Library">Software library</a>, Add to Prism Central.
+                </>
+              ) : (
+                <>Download it from the Nutanix portal, then add it in the Software library.</>
+              )}
+            </p>
+          ) : null}
           <div className="row wrap gap-14">
             <Num label="Control plane, nodes" v={f.cp} set={(cp) => put({ cp })} max={5} note="1, 3 or 5" />
             <Num label="vCPU" v={f.cpCpu} set={(cpCpu) => put({ cpCpu })} min={2} max={64} />

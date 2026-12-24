@@ -28,7 +28,7 @@ import httpx
 import yaml
 from sqlalchemy import func, select, text
 
-from . import access, apps, crypto, db, k8s, k8sinv, net, nkp, nkpbox, nkpcli, registry, tasks, vmlists, web
+from . import access, apps, crypto, db, k8s, k8sinv, net, nkp, nkpbox, nkpcli, nkpform, registry, tasks, vmlists, web
 from .approval import ENVS, NONE
 from .core import Ctx, Stop, get_setting, put_setting, record
 from .net import Refused
@@ -795,6 +795,11 @@ def cluster_form(p: Plan) -> dict:
     used, every = taken(s), [api] + [str(ipaddress.IPv4Address(i)) for i in range(net.num(lo), net.num(hi) + 1)]
     busy = [(a, used[a]) for a in every if a in used]
     p.say("bad" if busy else "ok", "Its addresses", f"{busy[0][0]} is taken: {busy[0][1]}" if busy else f"The API and {len(every) - 1} for the load balancer: free, no name, no VM")
+    if not busy:  # 2.7d: free in Network is not enough when a machine that nobody wrote down sits there
+        loud = nkpform.quiet(every)
+        first_ = next(iter(loud), "")
+        none = "No ping and no open port on these addresses"
+        p.say("bad" if loud else "ok", "Nothing answers there", f"{first_} answers ({loud[first_]}): something uses it that Network does not know" if loud else none)
     home = subnet_with(s, api)
     if home is not None:
         inside = [a for a in every if net.status(home, a, {}) in ("ipam", "dhcp", "gateway", "system")]
@@ -805,11 +810,18 @@ def cluster_form(p: Plan) -> dict:
     _room(p, pe, cp, w, size)
     addresses(p, sub, cp + w)
     pc_check(p, pc)
-    try:
-        has = image in images(s, pc)
-        p.say("ok" if has else "bad", "Image of the nodes", f"{image}, in Prism Central" if has else f"{image} is not in {pc.name}")
-    except Refused as e:
-        p.say("look", "Image of the nodes", f"Not checked. {e}")
+    seen_ = nkpform.found(s, pc, cluster=pe)  # 2.7d: with the account that reads, and what its category says
+    row = next((r for r in seen_["rows"] if r["name"] == image), None)
+    if row is not None:
+        there = f"{image}, in Prism Central" + (f", for NKP {row['nkp']}" if row["nkp"] else "")
+        p.say("ok" if row["here"] else "bad", "Image of the nodes", there if row["here"] else f"{image} is in {pc.name}, but not on {pe}")
+        p.more["image"] = row
+    else:
+        try:
+            has = image in images(s, pc)
+            p.say("ok" if has else "bad", "Image of the nodes", f"{image}, in Prism Central" if has else f"{image} is not in {pc.name}")
+        except Refused as e:
+            p.say("look", "Image of the nodes", f"Not checked. {e}")
     if s.scalars(select(Element).where(func.lower(Element.name) == name)).first() is not None:
         p.say("bad", "Its name", f"Components has another {name} already")
     p.cluster, p.env = name, env if env != NONE else ""
@@ -1492,6 +1504,31 @@ class _As2:
 
     def __init__(self, c: Ctx):
         self.__dict__ |= {"s": c.s, "me": c.me, "name": c.name, "groups": c.groups, "is_admin": True, "is_security": True, "role": "Admin", "row": c.row, "security_right": False}
+
+
+def found(c: Ctx, q: dict) -> dict:
+    """2.7d: what the form of a new cluster finds by itself, for the Prism Central and the cluster chosen: the versions, the node images, a subnet and addresses."""
+    s, first = c.s, q.get("kind") == "first"
+    got = choices(c, "first" if first else "cluster")  # the same rights as the form
+    pc = next((x for x in got["pcs"] if x["id"] == q.get("pc")), None)
+    cl = next((k for k in (pc or {}).get("clusters", []) if k["name"] == q.get("pe")), None)
+    boss = next((b for b in got.get("bosses", []) if b["id"] == q.get("boss")), None)
+    version = str(q.get("version") or (boss or {}).get("nkp") or "")
+    out = {"versions": nkpform.versions(s, "" if first else (boss or {}).get("nkp", "")), "images": [], "library": [], "why": "", "pick": "", "to": nkpform.usual(s) | {"clusters": None}}
+    if pc is None or cl is None:
+        return out
+    e = s.get(Element, pc["id"])
+    k8s = next((o.k8s for o in nkp.Lab(c).every if boss and o.sid == boss["id"]), "")
+    seen_ = nkpform.found(s, e, version, k8s, cl["name"])
+    out |= {"images": seen_["rows"], "why": seen_["why"], "pick": seen_["pick"]}
+    if not any(r["fits"] for r in seen_["rows"]):
+        out["library"] = nkpform.library(s, version)
+    try:
+        n = int(q.get("n") or 0)
+    except ValueError:
+        n = 0
+    out["net"] = nkpform.proposed(s, taken(s), cl["subnets"], cl["name"], str(q.get("subnet") or ""), min(max(n, 0), 64))
+    return out
 
 
 def like(x: dict) -> dict:

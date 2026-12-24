@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Card, Checked, Tick, TWO, Where, Will } from './checks';
 import { call } from './core/api';
-import type { BoxForm, BoxLook, BoxRow, BoxView } from './core/kube';
+import type { BoxForm, BoxLook, BoxRow, BoxView, KubeUsual } from './core/kube';
 import { ALERT, AMBER, BLUE, GREEN, LOOK, RED, TABLE, TD, TH, day, size, why } from './core/library';
 import { toast } from './core/state';
 import { F } from './pages/Library';
@@ -296,10 +296,22 @@ function Add({ v, done, cancel }: { v: BoxView; done: (id: string) => Promise<vo
           </div>
           <div className="row wrap gap-14">
             {text('User', 'user', 'sysadmin', 'It may use sudo')}
-            <F label="Password" note="Used once, never kept">
+            <F label="Password" note="Used once, never kept. Or its private key, below">
               <input className="field" type="password" value={f.password || ''} onChange={(e) => put({ password: e.target.value })} autoComplete="new-password" data-lpignore="true" />
             </F>
           </div>
+          <F label="Or the private key of this user" note="For a VM made with cloud-init, which takes no password. Used once, never kept" wide>
+            <textarea
+              className="field mono"
+              rows={3}
+              placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+              value={f.key || ''}
+              onChange={(e) => put({ key: e.target.value })}
+              autoComplete="off"
+              spellCheck={false}
+              data-lpignore="true"
+            />
+          </F>
           <fieldset className="col gap-8" style={{ border: 0, margin: 0, padding: 0 }}>
             <legend className="w-500" style={{ padding: 0, marginBottom: 6 }}>
               It works for
@@ -340,7 +352,7 @@ function Add({ v, done, cancel }: { v: BoxView; done: (id: string) => Promise<vo
               <button type="button" className="btn" disabled={!f.host || !!busy} onClick={() => void run('key')}>
                 {busy === 'key' ? 'Reading…' : key ? 'Read its key again' : 'Read its SSH key'}
               </button>
-              <button type="button" className="btn" disabled={!same || !f.user || !f.password || !!busy} onClick={() => void run('look')}>
+              <button type="button" className="btn" disabled={!same || !f.user || (!f.password && !f.key) || !!busy} onClick={() => void run('look')}>
                 {busy === 'look' ? 'Looking…' : 'Look at it'}
               </button>
             </div>
@@ -370,5 +382,105 @@ function Add({ v, done, cancel }: { v: BoxView; done: (id: string) => Promise<vo
         {seen?.kit ? <span style={AMBER}>IT Factory was on this machine before: it is set up again</span> : null}
       </div>
     </div>
+  );
+}
+
+// 2.7d (sample 13): what the form of a new cluster proposes, set once for each cluster of Nutanix.
+export function Usual() {
+  const [v, setV] = useState<KubeUsual | null>(null),
+    [err, setErr] = useState(''),
+    [busy, setBusy] = useState(false);
+  useEffect(() => {
+    call('GET', '/api/admin/kubernetes/usual').then(setV, (e) => setErr(why(e)));
+  }, []);
+  if (!v)
+    return err ? (
+      <p role="alert" style={ALERT}>
+        {err}
+      </p>
+    ) : null;
+  const rows = (v.pcs || []).flatMap((p) => p.clusters.map((k) => ({ pc: p.name, ...k })));
+  const set = (name: string, y: KubeUsual['clusters'][string]) => setV({ ...v, clusters: { ...v.clusters, [name]: { ...v.clusters[name], ...y } } });
+  const save = async () => {
+    setBusy(true);
+    try {
+      await call('PUT', '/api/admin/kubernetes/usual', { clusters: v.clusters, lb: v.lb, subnet: v.subnet, type: v.type });
+      toast('Usual choices saved');
+      setErr('');
+    } catch (e) {
+      setErr(why(e));
+    }
+    setBusy(false);
+  };
+  const pick = (name: string, k: 'subnet' | 'ctr' | 'project', of: string[], label: string) => (
+    <select className="field" aria-label={`${label} for ${name}`} value={v.clusters[name]?.[k] || ''} onChange={(e) => set(name, { [k]: e.target.value })}>
+      <option value="">IT Factory chooses</option>
+      {of.map((x) => (
+        <option key={x}>{x}</option>
+      ))}
+    </select>
+  );
+  const ip = (name: string, k: 'from' | 'to', label: string, ph: string) => (
+    <input className="field" aria-label={`${label} for ${name}`} placeholder={ph} value={v.clusters[name]?.[k] || ''} onChange={(e) => set(name, { [k]: e.target.value })} style={{ minWidth: 130 }} />
+  );
+  return (
+    <Card title="Usual choices for new clusters">
+      <span className="muted" style={{ maxWidth: '80ch' }}>
+        What the form proposes, so a person has little to choose. The nodes take their addresses from a pool of Prism Central or a DHCP; the API and the load balancer take fixed addresses outside that
+        pool.
+      </span>
+      {rows.length ? (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={TABLE}>
+            <thead>
+              <tr>
+                {['Cluster', 'Subnet of the nodes', 'Fixed addresses kept for NKP', 'Container', 'Project'].map((h) => (
+                  <th key={h} style={TH} scope="col">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((k) => (
+                <tr key={k.pc + k.name} style={{ borderTop: '1px solid var(--line)' }}>
+                  <td style={TD}>
+                    <b>{k.name}</b>
+                    <br />
+                    <span className="muted fs-14">{k.pc}</span>
+                  </td>
+                  <td style={TD}>{pick(k.name, 'subnet', k.subnets, 'Subnet')}</td>
+                  <td style={TD}>
+                    <span className="row gap-6 middle">
+                      {ip(k.name, 'from', 'First fixed address', '192.0.2.140')} to {ip(k.name, 'to', 'Last fixed address', '192.0.2.164')}
+                    </span>
+                  </td>
+                  <td style={TD}>{pick(k.name, 'ctr', k.boxes, 'Container')}</td>
+                  <td style={TD}>{pick(k.name, 'project', k.projects, 'Project')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <span className="muted">No AHV cluster is read from a Prism Central yet.</span>
+      )}
+      <div className="row wrap gap-14 bottom">
+        <F label="Addresses for the load balancer" note="How many the form proposes, 1 to 64">
+          <input className="field" type="number" min={1} max={64} value={v.lb} onChange={(e) => setV({ ...v, lb: Number(e.target.value) })} />
+        </F>
+      </div>
+      {err ? (
+        <p role="alert" style={ALERT}>
+          {err}
+        </p>
+      ) : null}
+      <div className="row wrap gap-10 middle">
+        <button type="button" className="btn main" disabled={busy} onClick={() => void save()}>
+          Save the usual choices
+        </button>
+        <span className="muted fs-14">With no line for a cluster, the form proposes a subnet that has a pool, and free addresses outside it.</span>
+      </div>
+    </Card>
   );
 }

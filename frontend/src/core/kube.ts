@@ -178,8 +178,50 @@ export interface BoxForm {
   port?: number;
   user?: string;
   password?: string;
+  key?: string;
   fp?: string;
   pcs?: string[];
   version?: string;
   from?: string;
+}
+
+// 2.7d: what the form of a new cluster finds by itself (GET /api/kubernetes/found)
+export interface KubeImage {
+  name: string;
+  nkp: string;
+  k8s: string;
+  system: string;
+  made: string;
+  by: 'category' | 'name';
+  here: boolean;
+  fits: boolean;
+}
+export interface KubeNet {
+  subnet: string;
+  why: string;
+  free: number;
+  of: number;
+  api: string;
+  lbFrom: string;
+  lbTo: string;
+  kept: boolean;
+  none: string;
+  ctr: string;
+  project: string;
+}
+export interface KubeFound {
+  versions: { v: string; ok: boolean; why: string }[];
+  images: KubeImage[];
+  library: { id: string; name: string; system: string; k8s: string; made: string }[];
+  why: string;
+  pick: string;
+  to: { lb: number; subnet: boolean; type: boolean };
+  net?: KubeNet;
+}
+export interface KubeUsual {
+  clusters: Record<string, { subnet?: string; from?: string; to?: string; ctr?: string; project?: string }>;
+  lb: number;
+  subnet: boolean;
+  type: boolean;
+  pcs?: NonNullable<KubeChoices['pcs']>;
 }

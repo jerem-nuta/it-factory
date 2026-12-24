@@ -7,7 +7,7 @@ import type { DevIcon, DevOne, DevTools } from './devops';
 import type { KubeList, KubeOne } from './nkp';
 import type { LiveAlert, LiveBackups, LiveClusters, LiveNow, LiveOne, LivePast, LiveSettings, LiveVmNow, LiveVmOne, LiveVms } from './live';
 import type { Images, ImgCheck, RegAdmin } from './images';
-import type { BoxForm, BoxLook, BoxView, KubeAdminView, KubeChange, KubeChangeOne, KubeChoices, KubeForm, KubeLook, KubeRight, Kind as KubeKind } from './kube';
+import type { BoxForm, BoxLook, BoxView, KubeFound, KubeUsual, KubeAdminView, KubeChange, KubeChangeOne, KubeChoices, KubeForm, KubeLook, KubeRight, Kind as KubeKind } from './kube';
 import type { Lib, LibBuildOne, LibCheck, LibForm, LibKit, LibRules, LibVersions } from './library';
 export interface Account {
   id: string;
@@ -6033,6 +6033,9 @@ export interface Answers {
   'PUT /api/admin/kubernetes/{}/writer': { ok: boolean; user: string };
   'POST /api/admin/kubernetes/server': { ok: boolean };
   'GET /api/admin/nkp-machines': BoxView; // 2.7d
+  'GET /api/kubernetes/found': KubeFound;
+  'GET /api/admin/kubernetes/usual': KubeUsual;
+  'PUT /api/admin/kubernetes/usual': { ok: boolean };
   'POST /api/admin/nkp-machines/key': { type: string; fp: string };
   'POST /api/admin/nkp-machines/look': BoxLook;
   'POST /api/admin/nkp-machines': { ok: boolean; id: string };
@@ -7640,6 +7643,7 @@ export interface Takes {
   'POST /api/kubernetes/changes/{}/{}': { reason?: string };
   'PUT /api/admin/kubernetes': { rows: Record<string, KubeRight[]>; approve: Record<string, boolean> };
   'PUT /api/admin/kubernetes/{}/writer': { token: string };
+  'PUT /api/admin/kubernetes/usual': KubeUsual;
   'POST /api/admin/nkp-machines/key': { form: BoxForm };
   'POST /api/admin/nkp-machines/look': { form: BoxForm };
   'POST /api/admin/nkp-machines': { form: BoxForm };
