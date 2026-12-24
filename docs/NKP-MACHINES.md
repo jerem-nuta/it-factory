@@ -85,6 +85,7 @@ Buttons of a machine:
 | Button | What it does |
 |---|---|
 | **Look again** | Reads what the machine has now |
+| **Stop its job** | Shown while a job runs. Ends a job that hangs: its change then says that it stopped. What it made in Prism Central stays |
 | **Clean it** | Removes what a stopped install left there. Nothing is touched in Prism Central |
 | **Take it away** | Removes the files and the sudo rule of IT Factory there, and the machine from the list. The clusters it made are not touched |
 
@@ -98,6 +99,7 @@ Buttons of a machine:
 | **Its clock is not right** | `sudo systemctl enable --now chronyd` on the machine. Certificates are refused when the clock is wrong |
 | **No Docker and no Podman**, and the set-up stops | The repositories of the machine have no Podman. Point them to your mirror, install it, then set the machine up again |
 | **A small cluster is left there** | An install stopped. Press **Clean it** |
+| The machine stays **Busy** and the lines of the change do not move | **Stop its job**, then **Clean it**, and send the change again |
 | The first cluster stopped | Its page shows the last lines of `nkp`, and **Clean it**. The VMs it made stay in Prism Central: find them there by the name of the cluster |
 
 To see what a job did, on the machine:

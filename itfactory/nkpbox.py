@@ -525,13 +525,20 @@ def change(c: Ctx, mid: str, f: dict) -> None:
 
 
 def act(c: Ctx, mid: str, what: str, version: str = "") -> None:
-    """Look again, Clean it, Add or remove a version, Take it away."""
+    """Look again, Stop its job, Clean it, Add or remove a version, Take it away."""
     m = get(c, mid)
-    if what != "look" and busy(m):
+    if what not in ("look", "stop") and busy(m):
         raise Stop(409, f"{m.name} is busy: {m.job_title}.")
     name = m.name
     c.s.expunge(m)
     try:
+        if what == "stop":  # a job that hangs: its change then says that it stopped, and the machine is free at the next look of its follower
+            if not m.job:
+                raise Stop(409, f"{name} runs no job.")
+            call(m, f"stop {m.job}", timeout=120)
+            c.audit("NKP job stopped on a machine", name, m.job_title[:200])
+            c.s.commit()
+            return
         if what == "look":
             c.s.commit()
             if not refresh(mid):

@@ -229,6 +229,24 @@ def test_an_install_that_fails_there(admin, server, machine):  # noqa: F811
     assert admin.post(f"/api/kubernetes/changes/{i}/clean", json={}).status_code == 200 and not (machine.tmp / "m" / "small").exists() and not one(admin, i)["clean"]
 
 
+def test_a_job_that_hangs_is_stopped_from_the_page(admin, user, server, machine):  # noqa: F811
+    mid = add(admin, server)
+    stop = lambda b=admin: b.post(f"/api/admin/nkp-machines/{mid}/stop", json={"form": {}})  # noqa: E731
+    assert stop().status_code == 409 and "runs no job" in stop().json()["error"]
+    i = ask(admin, "first", **(first(server) | {"name": "nkp-hangs"})).json()["id"]
+    for _ in range(100):  # nkp runs, and waits for ever
+        if "Installing kommander" in "".join(p.read_text() for p in (machine.home / "jobs").glob("*.log")):
+            break
+        time.sleep(0.1)
+    assert rows(admin)[0]["busy"] and user.post(f"/api/admin/nkp-machines/{mid}/stop", json={"form": {}}).status_code in (403, 404)
+    assert stop().status_code == 200, stop().text
+    machine.wait()
+    nkpfirst.tick()
+    x = one(admin, i)
+    assert x["st"] == "failed" and "Stopped, as asked" in json.dumps(x) and not rows(admin)[0]["busy"], x
+    assert any("NKP job stopped on a machine" in a and "First cluster of NKP: nkp-hangs" in a for a in audit())
+
+
 def test_the_machine_does_not_answer(admin, server, machine):  # noqa: F811
     add(admin, server)
     i = ask(admin, "first", **first(server)).json()["id"]

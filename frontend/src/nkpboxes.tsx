@@ -208,6 +208,18 @@ function One({ r, v, load }: { r: BoxRow; v: BoxView; load: () => Promise<void> 
         </div>
       ) : null}
       <div className="row wrap gap-10">
+        {r.busy ? (
+          <button
+            type="button"
+            className="btn"
+            disabled={!!busy}
+            onClick={() =>
+              window.confirm(`Stop the job of ${r.name}? ${r.job}. Its change will say that it stopped. What it made in Prism Central stays.`) && void act('stop', `The job of ${r.name} is stopped`)
+            }
+          >
+            {busy === 'stop' ? 'Stopping…' : 'Stop its job'}
+          </button>
+        ) : null}
         {r.st === 'ready' || r.st === 'lost' ? (
           <>
             <button type="button" className="btn" disabled={!!busy} onClick={() => void act('look', `${r.name} was looked at`)}>

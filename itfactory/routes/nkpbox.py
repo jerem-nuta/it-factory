@@ -50,6 +50,6 @@ def change(machine_id: str, body: BoxIn, c: Ctx = Depends(admin)):
 
 @router.post("/api/admin/nkp-machines/{machine_id}/{what}")
 def act(machine_id: str, what: str, body: BoxIn, c: Ctx = Depends(admin)):
-    """Look again, clean, version, drop or leave: POST /api/admin/nkp-machines/{machine_id}/{what}."""
+    """Look again, stop (its job), clean, version, drop or leave: POST /api/admin/nkp-machines/{machine_id}/{what}."""
     nkpbox.act(c, machine_id, what, str(body.form.get("version") or ""))
     return {"ok": True}

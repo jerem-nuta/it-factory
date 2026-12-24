@@ -56,6 +56,9 @@ if "self-managed" in o:
         print(x, flush=True)
     if n == "nkp-broken":
         sys.exit("Error: machines did not become ready")
+    if n == "nkp-hangs":  # 2.7d: a job that never ends, until it is stopped
+        import time
+        time.sleep(300)
     open(n + ".conf", "w").write("apiVersion: v1\nclusters: [{name: x, cluster: {server: 'https://" + o["control-plane-endpoint-ip"] + ":6443'}}]\nusers: [{name: a, user: {token: admin-token}}]\n")
     open("ran.json", "w").write(json.dumps(a))
     sys.exit(0)
