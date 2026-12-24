@@ -109,14 +109,20 @@ def _name(product: str, what: str) -> str:
 
 def pins() -> dict[str, dict[str, list[str]]]:
     """The versions the build sets use: {product or product/file: {version: [systems]}}."""
-    text = (buildsets.HERE / "postgresql.sh").read_text()
     out: dict[str, dict[str, list[str]]] = {}
-    for k, pat in PINNED.items():
-        if m := re.search(pat, text, re.M):
-            out[k] = {m[1].replace("_", "."): [y["label"] for y in buildsets.SYSTEMS.values()]}
+    for kit in ("pg18-ha", "pg17-ha"):  # 2.7e: the script has words in place of its versions, and 17 has its own
+        text = buildsets.script(kit, "rocky97")
+        for k, pat in PINNED.items():
+            if m := re.search(pat, text, re.M):
+                out.setdefault(k, {}).setdefault(m[1].replace("_", "."), [y["label"] for y in buildsets.SYSTEMS.values()])
     for y in buildsets.SYSTEMS.values():
         for k in ("haproxy", "keepalived"):
             out.setdefault(k, {}).setdefault(y[k], []).append(y["label"])
+    for system, y in buildsets.SYSTEMS.items():  # 2.7e: what NDB lists with PostgreSQL 17 in high availability, where it differs
+        hap, keep, _ = buildsets.ha_of("pg17-ha", system)
+        for k, v in (("haproxy", hap), ("keepalived", keep)):
+            if y["label"] not in out[k].setdefault(v, []):
+                out[k][v].append(y["label"])
     for k in buildsets.MORE:  # 2.6k
         for system, y in buildsets.SYSTEMS.items():
             out.setdefault(k, {}).setdefault(buildsets.version(k, system), []).append(y["label"])

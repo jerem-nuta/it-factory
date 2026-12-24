@@ -33,3 +33,14 @@ def test_what_ndb_lists_with_17(admin):
     assert "Patroni 4.0.5, etcd 3.5.12" in said and "HAProxy 2.8.9, Keepalived 2.2.8" in said
     r = admin.get("/api/library/sets/pg17-ha/rocky97")
     assert r.status_code == 200 and "REL_17_11" in r.json()["script"] and admin.get("/api/library/sets/pg17/rocky97").json()["script"] == buildsets.script("pg17", "rocky97")
+
+
+def test_the_library_still_knows_the_versions_the_sets_use(admin):
+    """Found by the demo on 24 December: the script now has words in place of its versions, and the library read them from it (500)."""
+    from itfactory import libversions
+
+    pins = libversions.pins()
+    assert list(pins["postgresql"]) == ["18.6", "17.11"] and list(pins["etcd"]) == ["3.6.14", "3.5.12"] and list(pins["patroni"]) == ["4.1.5", "4.0.5"]
+    assert pins["haproxy"]["2.8.9"] == ["Rocky Linux 9.7"] and "@" not in str(pins)
+    for product in ("etcd", "patroni", "postgresql"):
+        assert admin.get(f"/api/library/versions/{product}?what=Release%20file").status_code == 200

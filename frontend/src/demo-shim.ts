@@ -308,6 +308,9 @@ window.fetch = async (input: any, o = {}) => {
   }
   if (path === '/api/scans' || path === '/api/dns/test') return answer(409, { error: 'Not in the demo: it asks the servers of your lab.' });
   // 2.7d: the machines for nkp, the check of a change of Kubernetes, the images sent to Prism Central and the link of Nutanix all ask a machine of the lab
+  // 2.7e: the inbox is a folder of the server, an AD reset asks the directory, and a key for the policies asks the object store
+  if (/^\/api\/(library\/inbox|adpw\/accounts|adpw-requests)(\/|$)/.test(path) || (path === '/api/apps/objects/keys' && method !== 'GET'))
+    return answer(409, { error: 'Not in the demo: it asks a server or the directory of your lab.' });
   if (path === '/api/kubernetes/look') return answer(409, { error: 'Not in the demo: the check asks Prism Central and the management cluster of your lab.' });
   if (/^\/api\/admin\/nkp-machines(\/|$)/.test(path)) return answer(409, { error: 'Not in the demo: it signs in to a machine of your lab.' });
   if (/^\/api\/library\/(prism|nutanix)(\/|$)/.test(path)) return answer(409, { error: 'Not in the demo: it asks a Prism Central of your lab, or the site of Nutanix.' });

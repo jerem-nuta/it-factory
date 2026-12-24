@@ -76,8 +76,8 @@ def test_the_page_says_how_many_other_servers_follow(maint, box):
 @pytest.fixture
 def checked(maint, box):
     updater_here(box)
-    job = maint.post("/api/updates", files={"file": ("it-factory-2.7d-signed.bundle", b"bundle bytes")}).json()["id"]
-    (box / "status" / f"{job}.json").write_text(json.dumps({"id": job, "state": "checked", "version": "2.7d"}))
+    job = maint.post("/api/updates", files={"file": ("it-factory-2.7e-signed.bundle", b"bundle bytes")}).json()["id"]
+    (box / "status" / f"{job}.json").write_text(json.dumps({"id": job, "state": "checked", "version": "2.7e"}))
     relay.tick()
     (box / "requests" / f"{job}.json").unlink()
     return job
@@ -106,7 +106,7 @@ def test_an_update_waits_for_the_end_of_what_runs(maint, admin, box, checked):
     assert maint.post(f"/api/updates/{checked}/install?when=end").json()["queued"] is True and state(checked) == "queued"
     relay.tick()
     st = maint.get(f"/api/updates/{checked}").json()
-    assert (st["state"], st["action"], st["version"], len(st["busy"])) == ("queued", "install", "2.7d", 1) and asked(box, checked) is None
+    assert (st["state"], st["action"], st["version"], len(st["busy"])) == ("queued", "install", "2.7e", 1) and asked(box, checked) is None
     assert maint.get("/api/updates").json()["waits"]["id"] == checked, "the page opened again finds it"
     # nothing long starts meanwhile; what ends an upload does, and so does a reading
     with pytest.raises(Exception, match="about to be updated"):
@@ -125,11 +125,11 @@ def test_an_update_waits_for_the_end_of_what_runs(maint, admin, box, checked):
     assert state(checked) == "running"
     with pytest.raises(Exception, match="it restarts soon"):
         work()
-    (box / "status" / f"{checked}.json").write_text(json.dumps({"id": checked, "action": "install", "state": "done", "version": "2.7d"}))
+    (box / "status" / f"{checked}.json").write_text(json.dumps({"id": checked, "action": "install", "state": "done", "version": "2.7e"}))
     relay.tick()
     assert state(checked) == "done" and work()
     said = "\n".join(audit())
-    assert "Update waits 2.7d for the end of: Fetch PostgreSQL 18.6" in said
+    assert "Update waits 2.7e for the end of: Fetch PostgreSQL 18.6" in said
 
 
 def test_a_wait_taken_back_or_cut_short(maint, user, box, checked):
@@ -153,9 +153,9 @@ def test_a_wait_gives_up_after_twelve_hours_and_nothing_running_means_no_wait(ma
     assert st["state"] == "failed" and "this still runs: Fetch PostgreSQL 18.6" in st["error"] and asked(box, checked) is None and work(title="B")
     assert any("Update not installed" in a for a in audit())
     sql("UPDATE task SET state = 'done' WHERE kind = 'library'")
-    (box / "status" / f"{checked}.json").write_text(json.dumps({"id": checked, "state": "checked", "version": "2.7d"}))
+    (box / "status" / f"{checked}.json").write_text(json.dumps({"id": checked, "state": "checked", "version": "2.7e"}))
     job = maint.post("/api/updates", files={"file": ("again.bundle", b"x")}).json()["id"]
-    (box / "status" / f"{job}.json").write_text(json.dumps({"id": job, "state": "checked", "version": "2.7d"}))
+    (box / "status" / f"{job}.json").write_text(json.dumps({"id": job, "state": "checked", "version": "2.7e"}))
     assert t and maint.post(f"/api/updates/{job}/install?when=end").json()["queued"] is False and asked(box, job) == "install"
 
 

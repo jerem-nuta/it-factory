@@ -1168,6 +1168,20 @@ def _looks(admin, ids: dict) -> tuple[dict, list]:
     return out, items
 
 
+def two_seven_e(w, u) -> None:
+    """2.7e: on the first stand-in Prism Central, a file server with its shares, an object store with its buckets, and the system users it lists."""
+    from fakepc import P1
+    from test_2_7e_nas import fill
+
+    fill(w)
+    pc = w.pcs[P1]
+    cl = next(iter(pc.db["clusters"].values()))["extId"]
+    for name, kind, status, changed, ends, more in (("admin", "PC", "SECURE", "2026-12-12T02:00:00Z", "2027-02-10T02:00:00Z", {}), ("admin", "AOS", "DEFAULT", "2026-10-27T02:00:00Z", "2026-12-26T02:00:00Z", {"clusterExtId": cl}),
+                                                     ("nutanix", "AOS", "SECURE", "2026-11-01T02:00:00Z", None, {"clusterExtId": cl, "hostIp": {"ipv4": {"value": "10.68.40.31"}}}),
+                                                     ("root", "AHV", "SECURE", "2026-11-01T02:00:00Z", None, {"clusterExtId": cl, "hostIp": {"ipv4": {"value": "10.68.40.21"}}})):
+        pc.put("sups", {"extId": u(f"sup {name} {kind}"), "username": name, "systemType": kind, "status": status, "lastUpdateTime": changed, "expiryTime": ends, "hasHspInUse": False} | more)
+
+
 def two_five_d(w, u) -> None:
     """2.5d: vs1 on every AHV cluster, and what nothing uses any more (Clean up), as checks/2.5d/serve_25d.py."""
     import copy
@@ -1217,6 +1231,7 @@ def test_make_demo_operations(admin, monkeypatch):
     monkeypatch.setattr(itops, "INLINE", True)
     monkeypatch.setattr(dr, "INLINE", True)
     two_five_d(w, u)
+    two_seven_e(w, u)
     vcs = fakevc.lab_vcenter().install(monkeypatch)  # 2.5d: a vCenter with its standard vSwitches and its dvSwitch
     ids = fakepc.lab(admin)
     with db.session() as s:  # 2.5d: the address of each cluster: Clean up never offers the network they have it in
@@ -1274,6 +1289,8 @@ def test_make_demo_operations(admin, monkeypatch):
     asks = record(owner, ["/api/cleanup/asks"] + [f"/api/cleanup/asks/{a['id']}" for a in mine.get("asks", [])]) if owner else {}
     print("demo clean up:", len(owned), "owned of", len(idle), "; the owner who answers:", who, "; asks:", len(mine.get("asks", [])))
     lives = two_seven_c(admin, carol, monkeypatch, ids, w, vcs)
+    ok(admin.post("/api/accounts", json={"name": "admin", "use": "Prism Central pc-anna", "passwords": {"": "Demo-Admin-Passw0rd"}}))
+    nas27e = record(admin, ["/api/apps/files/shares", "/api/apps/objects/buckets", "/api/apps/objects/keys", "/api/admin/prism-passwords"])  # 2.7e: read with the lab above
     both = {"LOOK": {"status": 200, "body": out}, "CHANGE": {"status": 200, "body": {"": back, "container": done, "delete": waits, "enforce": waits, "out": waits, "protect": waits, "clean": waits}}, "TESTED": {"status": 200, "body": tested},
             "TRIED": {"status": 200, "body": tried}, "SEEN": {"status": 200, "body": seen}}
     for role in ("admin", "maint", "user"):
@@ -1287,6 +1304,7 @@ def test_make_demo_operations(admin, monkeypatch):
         if role == "user":
             st["menus"]["mine"]["live"] = "sees"
         if role != "user":
+            rec |= nas27e
             acc = next(a["id"] for a in st["accounts"] if a["name"] == "svc-prism-net")  # the account that writes, in the vault of the sample lab
             st["opsN"] = 1
             st["dem"]["list"] = [demand | {"num": f"DEM-{max([int(x['num'][4:]) for x in st['dem']['list']] + [0]) + 1:04d}"}, *[x for x in st["dem"]["list"] if x["id"] != did]]
@@ -1294,6 +1312,6 @@ def test_make_demo_operations(admin, monkeypatch):
             text = json.dumps(read | both, ensure_ascii=False).replace(vcw, vca).replace("svc-itf-vcenter", "svc-vcenter-net").replace(ids["write"], acc).replace("svc-itf-write", "svc-prism-net").replace('"num": "DEM-0001"', f'"num": "{st["dem"]["list"][0]["num"]}"')
             rec |= json.loads(text)
         text = json.dumps(rec, ensure_ascii=False, sort_keys=True, indent=0)
-        for secret in (fakepc.WRITE_PW if hasattr(fakepc, "WRITE_PW") else "Write-Passw0rd", "Read-Passw0rd", "Demo-Vcenter-Passw0rd"):
+        for secret in (fakepc.WRITE_PW if hasattr(fakepc, "WRITE_PW") else "Write-Passw0rd", "Read-Passw0rd", "Demo-Vcenter-Passw0rd", "Demo-Admin-Passw0rd"):
             assert secret not in text, f"a password of the stand-in is in the {role} recording"
         path.write_text(text + "\n", encoding="utf-8")
