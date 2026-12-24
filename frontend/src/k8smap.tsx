@@ -514,7 +514,7 @@ function Column({ label, kids, empty, gap }: { label: string; kids: React.JSX.El
   );
 }
 
-// the ends of the lines, for each side: what comes in (left) and what goes out (right)
+// the ends of the lines, for each side: the input (left) and the output (right). Jerem, 24 December 2026, 21:24: "replace comes in by input and output for flows"
 function sides(lines: any, here: any, ends: any) {
   const ins: any[] = [],
     outs: any[] = [];
@@ -553,7 +553,7 @@ function NsBox({ b, sel, pick, open, dim }: { b: any; sel: boolean; pick: any; o
       </button>
     );
   const sys = SYSTEM.includes(b.name),
-    openText = sys ? '' : b.openIn && b.openOut ? 'no policy: open both ways' : b.openIn ? 'open coming in' : b.openOut ? 'open going out' : '';
+    openText = sys ? '' : b.openIn && b.openOut ? 'no policy: open both ways' : b.openIn ? 'input open' : b.openOut ? 'output open' : '';
   return (
     <button
       type="button"
@@ -604,7 +604,7 @@ function NsBody({ d, sel, setSel, onlyMe, go }: { d: any; sel: any; setSel: any;
       <div ref={root} style={{ position: 'relative' }}>
         <Wires root={root} edges={edges} dep={JSON.stringify([order, ins, outs, sel, onlyMe])} moving />
         <div className="wm-layer" style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1fr) minmax(220px, 300px) minmax(180px, 1fr)', gap: 64, alignItems: 'start' }}>
-          <Column label="Comes in from outside" kids={ins.map((k: any) => endKid(k, 'L:'))} empty="Nothing allowed in from outside." />
+          <Column label="Input from outside" kids={ins.map((k: any) => endKid(k, 'L:'))} empty="Nothing allowed in from outside." />
           <Column
             label={'Namespaces of ' + d.cluster.name}
             kids={d.namespaces.map((b: any) => (
@@ -695,7 +695,7 @@ function NsSide({ d, sel, go, call, reload }: { d: any; sel: any; go: any; call:
       lines = d.lines.filter((x: any) => (inSide ? x.a : x.b) === k);
     return (
       <>
-        {title(inSide ? 'Comes in from' : 'Goes out to', endName(ends[k]))}
+        {title(inSide ? 'Input from' : 'Output to', endName(ends[k]))}
         {note(endSub(ends[k]))}
         <LineList lines={lines} name={name} here={(x: any) => !!boxes[x]} />
         {help}
@@ -722,8 +722,8 @@ function NsSide({ d, sel, go, call, reload }: { d: any; sel: any; go: any; call:
         {row('Workloads', String(b.workloads))}
         {row('Pods', String(b.pods))}
         {row('Policies', String(b.policies))}
-        {sys ? null : row('Coming in', b.openIn ? 'open: no policy limits it' : 'only what its policies allow', b.openIn ? 'var(--m-warn)' : undefined)}
-        {sys ? null : row('Going out', b.openOut ? 'open: no policy limits it' : 'only what its policies allow', b.openOut ? 'var(--m-warn)' : undefined)}
+        {sys ? null : row('Input', b.openIn ? 'open: no policy limits it' : 'only what its policies allow', b.openIn ? 'var(--m-warn)' : undefined)}
+        {sys ? null : row('Output', b.openOut ? 'open: no policy limits it' : 'only what its policies allow', b.openOut ? 'var(--m-warn)' : undefined)}
         {row('Seen', 'Hubble not read: what is allowed, not what flows')}
       </div>
       {d.cluster.admin && b.teamFrom !== undefined ? <TeamPick key={b.key} d={d} b={b} call={call} reload={reload} /> : null}
@@ -827,14 +827,14 @@ function PodsBody({ d, sel, setSel, line, setLine }: { d: any; sel: any; setSel:
       <div ref={root} style={{ position: 'relative' }}>
         <Wires root={root} edges={edges} dep={JSON.stringify([order, ins, outs, line, sel])} moving />
         <div className="wm-layer" style={{ display: 'grid', gridTemplateColumns: 'minmax(150px, 0.8fr) minmax(320px, 1.6fr) minmax(150px, 0.8fr)', gap: 48, alignItems: 'start' }}>
-          <Column label="Comes in" kids={ins.map((k: any) => endKid(k, 'L:')).concat([<Rest key="rest" text={d.rest.in} open={d.rest.openIn} wire="L:rest" />])} empty="" />
+          <Column label="Input" kids={ins.map((k: any) => endKid(k, 'L:')).concat([<Rest key="rest" text={d.rest.in} open={d.rest.openIn} wire="L:rest" />])} empty="" />
           <section aria-label={'Namespace ' + d.ns + ': workloads and pods'} style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
             <h3 className="wm-h">{'Namespace ' + d.ns + ': workloads and pods'}</h3>
             <div data-wire="center" style={{ display: 'flex', flexDirection: 'column', gap: 26 }}>
               {d.workloads.length ? d.workloads.map((w: any) => <Workload key={w.key} w={w} sel={sel} pick={setSel} />) : note('No workload read in ' + d.ns + '.')}
             </div>
           </section>
-          <Column label="Goes out" kids={outs.map((k: any) => endKid(k, 'R:')).concat([<Rest key="rest" text={d.rest.out} open={d.rest.openOut} wire="R:rest" />])} empty="" />
+          <Column label="Output" kids={outs.map((k: any) => endKid(k, 'R:')).concat([<Rest key="rest" text={d.rest.out} open={d.rest.openOut} wire="R:rest" />])} empty="" />
         </div>
       </div>
       <Legend />
@@ -852,7 +852,7 @@ function PodSide({ d, sel, line, go }: { d: any; sel: any; line: string; go: any
       lines = d.lines.filter((x: any) => (inSide ? x.a : x.b) === k);
     return (
       <>
-        {title(inSide ? 'Comes in from' : 'Goes out to', endName(ends[k]))}
+        {title(inSide ? 'Input from' : 'Output to', endName(ends[k]))}
         {note(endSub(ends[k]))}
         <LineList lines={lines} name={name} here={(x: any) => !!wls[x]} />
       </>

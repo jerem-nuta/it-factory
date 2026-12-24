@@ -37,6 +37,25 @@ def _z(t: dt.datetime) -> str:
     return t.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def said(body) -> str:
+    """The words of Prism Central in an answer that refuses, short, in one line: ' Prism Central says: ...', or nothing.
+
+    2.8 (Jerem, 24 December 2026, 21:34: "Not given, vms: Prism Central answered 400 to /api/vmm/v4.0/ahv/stats/vms."): the number alone
+    did not say why. The v4 API puts its reason in data.error, one message or several.
+    """
+    d = body.get("data") if isinstance(body, dict) else None
+    err = d.get("error") if isinstance(d, dict) else None
+    found: list[str] = []
+    for e in err if isinstance(err, list) else [err] if isinstance(err, dict) else []:
+        if isinstance(e, dict):
+            found += [str(e["message"])] if e.get("message") else []
+            found += [str(v.get("message")) for v in e.get("validationErrorMessages") or [] if isinstance(v, dict) and v.get("message")]
+    if not found and isinstance(body, dict) and isinstance(body.get("message"), str):
+        found = [body["message"]]
+    text = " ".join(" ".join(found).split())[:300]
+    return f" Prism Central says: {text}" if text else ""
+
+
 def pages(get, path: str, q: str, most: int, stop=None) -> tuple[list[dict], bool]:
     """A list, 100 at a time: (its rows, whether it is whole). stop(row): from this row on, it is known already."""
     out, page = [], 0
@@ -45,7 +64,7 @@ def pages(get, path: str, q: str, most: int, stop=None) -> tuple[list[dict], boo
         if st != 200:
             if page:
                 return out, False
-            raise Refused(f"Prism Central answered {st} to {path}." if st else f"Prism Central did not answer to {path}.")
+            raise Refused(f"Prism Central answered {st} to {path}.{said(body)}" if st else f"Prism Central did not answer to {path}.")
         rows = [x for x in body.get("data") or [] if isinstance(x, dict)]
         for x in rows:
             if stop is not None and stop(x):
@@ -229,9 +248,17 @@ def vm_values(x: dict) -> list[int]:
             whole(sum(back), 1 / (1 << 20)) if back else -1, whole(sum(lost), 60 / span) if lost else -1]
 
 
-def _q(job: Job, each: int, all_: bool) -> str:
+# The numbers vm_values reads, as the v4 API wants them named when it gives nothing without a list: $select=stats/<name>,...
+NAMED = ("hypervisorCpuUsagePpm", "guestMemoryUsagePpm", "memoryUsagePpm", "hypervisorMemoryUsagePpm", "controllerAvgIoLatencyMicros", "hypervisorAvgIoLatencyMicros", "controllerNumIops",
+         "hypervisorNumIops", "controllerIoBandwidthKbps", "hypervisorIoBandwidthKbps", "hypervisorNumReceivedBytes", "hypervisorNumTransmittedBytes", "hypervisorTimespanMicros",
+         "hypervisorCpuReadyTimePpm", "memoryBalloonedBytes", "hypervisorMemoryBalloonReclaimedBytes", "hostSwapUsedBytes", "hypervisorNumReceivePacketsDropped",
+         "hypervisorNumTransmitPacketsDropped")  # fmt: skip
+SELECTS = ("", "&$select=*", "&$select=" + ",".join("stats/" + n for n in NAMED))  # asked in this order; the one a Prism Central takes is kept (ways.select)
+
+
+def _q(job: Job, each: int, select: int) -> str:
     end = job.t.replace(second=0, microsecond=0)
-    return f"$startTime={_z(end - dt.timedelta(seconds=2 * each))}&$endTime={_z(end)}&$samplingInterval={each}&$statType=AVG" + ("&$select=*" if all_ else "")
+    return f"$startTime={_z(end - dt.timedelta(seconds=2 * each))}&$endTime={_z(end)}&$samplingInterval={each}&$statType=AVG" + SELECTS[min(int(select), len(SELECTS) - 1)]
 
 
 def _newest(x: dict) -> dict:
@@ -245,11 +272,19 @@ def _vms(get, job: Job, seen: Seen) -> None:
     got: dict[str, list] = {}
     hyps = {("esxi" if c["esx"] else "ahv") for c in job.clusters.values() if not c["vc"]}
     for hyp in sorted(hyps):
-        path, all_ = f"/api/vmm/v4.0/{hyp}/stats/vms", bool((job.was.get("ways") or {}).get("select"))
-        rows, _whole = pages(get, path, _q(job, 300, all_), 20000)
-        if rows and not all_ and not any(_newest(x) for x in rows):  # some versions give the numbers only when they are asked by name
-            rows, _whole = pages(get, path, _q(job, 300, True), 20000)
-            seen.ways["select"] = 1
+        path, first, rows = f"/api/vmm/v4.0/{hyp}/stats/vms", min(int((job.was.get("ways") or {}).get("select") or 0), len(SELECTS) - 1), []
+        for way in range(first, len(SELECTS)):  # some versions give the numbers only when they are asked by name, and some refuse (400) a list that names none
+            last = way == len(SELECTS) - 1
+            try:
+                rows, _whole = pages(get, path, _q(job, 300, way), 20000)
+            except Refused as x:
+                if last or "answered 400" not in str(x):
+                    raise
+                continue
+            if last or not rows or any(_newest(x) for x in rows):
+                if way:
+                    seen.ways["select"] = way
+                break
         for x in rows:
             hit, p = job.vms.get(str(x.get("extId") or "")), _newest(x)
             if hit is not None and p and hit[1].get("p") != "OFF":
@@ -301,10 +336,10 @@ def one(job: Job, ref: str, disks: bool = True) -> dict:
     c, get = client(job)
     try:
         with c:
-            all_ = bool((job.was.get("ways") or {}).get("select"))
+            all_ = int((job.was.get("ways") or {}).get("select") or 0)
             st, body = get(f"/api/vmm/v4.0/{hyp}/stats/vms/{ext}?{_q(job, 60, all_)}")
             if st != 200:
-                raise Refused(f"Prism Central answered {st}." if st else "Prism Central did not answer.")
+                raise Refused(f"Prism Central answered {st}.{said(body)}" if st else "Prism Central did not answer.")
             data = body.get("data")
             p = _newest((data[0] if data else {}) if isinstance(data, list) else data or {})
             out["v"] = vm_values(p) if p else None
@@ -320,7 +355,7 @@ def one(job: Job, ref: str, disks: bool = True) -> dict:
     return out
 
 
-def _disk(get, hyp: str, vm: str, disk: str, job: Job, all_: bool) -> dict:
+def _disk(get, hyp: str, vm: str, disk: str, job: Job, all_: int) -> dict:
     st, body = get(f"/api/vmm/v4.0/{hyp}/stats/vms/{vm}/disks/{disk}?{_q(job, 60, all_)}")
     data = body.get("data") if st == 200 else {}
     return _newest((data[0] if data else {}) if isinstance(data, list) else data or {})

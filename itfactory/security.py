@@ -115,13 +115,16 @@ def policy_tiers(p: SecPolicy, rules: list) -> set[str]:
 
 
 def kind_of(r, tiers: set[str]) -> str:
-    """How a rule reads in a policy's table: Inbound, Within (from another tier of the same application), Outbound, Same tier, Isolation."""
+    """How a rule reads in a policy's table: Input, Within (from another tier of the same application), Output, Same tier, Isolation.
+
+    Input and Output since 2.8 (Jerem, 24 December 2026, 21:24); Prism Central says Inbound and Outbound.
+    """
     d = _get(r, "dir")
     if d == "in":
         ends = _get(r, "src")
         inside = ends and all(e["k"] == "cat" and set(e.get("cats") or []) & tiers for e in ends)
-        return "Within" if inside else "Inbound"
-    return {"out": "Outbound", "within": "Same tier", "isolation": "Isolation"}.get(d, d)
+        return "Within" if inside else "Input"
+    return {"out": "Output", "within": "Same tier", "isolation": "Isolation"}.get(d, d)
 
 
 def port_numbers(ports: list[str]) -> set[int] | None:
@@ -1025,7 +1028,7 @@ def needs(lab: Lab, pols: list[SecPolicy]) -> list[dict]:
     alls = [p for p in live if any(r.dir == "out" and any(_all_open(e, r) for e in r.dst) for r in lab.by_pol.get(p.id, []))]
     if alls:
         names = ", ".join(p.name for p in alls[:3]) + (" and more" if len(alls) > 3 else "")
-        out.append({"key": "allowall", "level": "warn", "title": "Outbound Allow all",
+        out.append({"key": "allowall", "level": "warn", "title": "Output: Allow all",
                     "text": f"{names} let{'s' if len(alls) == 1 else ''} its VMs reach anything outside. List what they need.", "pid": alls[0].id})
     last = [x.at for x in lab.sources.values() if x.at]
     if last and pols:

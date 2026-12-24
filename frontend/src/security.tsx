@@ -215,8 +215,8 @@ function Center({ c }: { c: any }) {
       ))}
       <div className="wm-row" style={{ gap: 6 }}>
         {c.noPolicy && c.kind !== 'Subnet' ? <span className="wm-chip wm-warn">In no policy</span> : null}
-        {c.inAll ? <span className="wm-chip wm-warn">Inbound: Allow all</span> : null}
-        {c.outAll ? <span className="wm-chip wm-warn">Outbound: Allow all</span> : null}
+        {c.inAll ? <span className="wm-chip wm-warn">Input: Allow all</span> : null}
+        {c.outAll ? <span className="wm-chip wm-warn">Output: Allow all</span> : null}
       </div>
     </div>
   );
@@ -573,9 +573,9 @@ function MapTab({
             <div ref={root} style={{ position: 'relative' }}>
               <Wires root={root} edges={edges} dep={JSON.stringify([ref0, ins.length, outs.length, seen, only, sel, theme])} moving />
               <div className="wm-layer" style={{ display: 'grid', gridTemplateColumns: 'minmax(190px, 1fr) minmax(220px, 290px) minmax(190px, 1fr)', gap: 56, alignItems: 'center' }}>
-                <Side title="Comes in" lines={ins} prefix="in" sel={sel} setSel={setSel} seen={seen} more={d.moreIn} days={days} />
+                <Side title="Input" lines={ins} prefix="in" sel={sel} setSel={setSel} seen={seen} more={d.moreIn} days={days} />
                 <Center c={c} />
-                <Side title="Goes out" lines={outs} prefix="out" sel={sel} setSel={setSel} seen={seen} more={d.moreOut} days={days} />
+                <Side title="Output" lines={outs} prefix="out" sel={sel} setSel={setSel} seen={seen} more={d.moreOut} days={days} />
               </div>
             </div>
           </div>

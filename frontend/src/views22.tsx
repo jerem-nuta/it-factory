@@ -768,7 +768,7 @@ export function TalkView({
         {c.kind === 'component' && btn('Open the page of ' + c.name, () => openComp(c.el), { small: true })}
         {hint('The last ' + data.hours + ' hours. Ports on the arrows; dashed: dropped.')}
       </div>
-      <Columns cols={cols} center={cen} heads={{ 1: 'Talks to it', 3: 'It talks to' }} edges={edges} onPick={(id: string) => setCenter(id, cen)} under={under} />
+      <Columns cols={cols} center={cen} heads={{ 1: 'Input', 3: 'Output' }} edges={edges} onPick={(id: string) => setCenter(id, cen)} under={under} />
       {open ? details : null}
       {self ? hint('Between its own VMs: ' + self.p.join(', ') + ', ' + num(self.n) + ' connections.') : null}
       {table(
@@ -1434,7 +1434,7 @@ export function VmPage({ cl, id, close, back, backLabel, load, go }: { cl: any; 
       <AccessCard kind="v" id={`${cl}:${id}`} /> {/* 2.7a */}
       <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <h3 style={{ margin: 0, fontSize: 17 }}>{'Its traffic, the last ' + d.hours + ' hours'}</h3>
-        <Columns cols={[[], L, [me], R, []]} center="__vm" heads={{ 1: 'Sends to it', 3: 'It sends to' }} edges={edges} onPick={null} under={d.subnets.map(nicLine)} />
+        <Columns cols={[[], L, [me], R, []]} center="__vm" heads={{ 1: 'Input', 3: 'Output' }} edges={edges} onPick={null} under={d.subnets.map(nicLine)} />
         {open ? details : null}
         {d.flows.length
           ? null
@@ -1457,7 +1457,7 @@ export function VmPage({ cl, id, close, back, backLabel, load, go }: { cl: any; 
                 ) : (
                   f.name || f.ip
                 ),
-                f.dir === 'in' ? 'To it' : 'From it',
+                f.dir === 'in' ? 'Input' : 'Output',
                 <span style={{ fontFamily: MONO, fontSize: 14 }}>{f.p}</span>,
                 num(f.n),
                 f.act,

@@ -5,7 +5,7 @@ import { adDate, daysUntil, endText } from '../core/dates';
 import { keep, look } from '../core/kept';
 import { MAINT_PAGES, RED, TITLES, compHref, go, keepAfter, takeAfter } from '../core/router';
 import { hiddenMenu, managesPage, seesPage } from '../core/menus';
-import { S, nOf, set, setRoot, toast } from '../core/state';
+import { S, nOf, set, setRoot, toast, untoast } from '../core/state';
 import { LockedPage, roBanner } from '../keys';
 import { Closed } from '../pages/Closed';
 import { RedClosed } from '../pages/RedClosed';
@@ -416,8 +416,13 @@ export class App extends React.Component<object, AppState> {
         )}
         {S.ready && !S.closed && S.over && overlay()}
         {S.ready && !S.closed && !['Login', 'Code', 'Notice'].includes(p) && <TasksPanel key="tasks" />}
-        <div className="toast" role="status" style={{ opacity: S.toast ? 1 : 0 }}>
-          {S.toast}
+        <div className="toast" role="status" style={{ opacity: S.toast ? 1 : 0, pointerEvents: S.toast ? 'auto' : 'none' }} onClick={untoast} title={S.toast ? 'Click to close' : undefined}>
+          <span>{S.toast}</span>
+          {S.toast ? (
+            <button type="button" className="toast-x" aria-label="Close this message" onClick={untoast}>
+              ×
+            </button>
+          ) : null}
         </div>
       </>
     );

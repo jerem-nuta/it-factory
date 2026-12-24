@@ -147,7 +147,7 @@ def test_protections_say_only_what_needs_me(admin, lab):
     one = admin.get(f"/api/security/policies/{next(x['id'] for x in p['policies'] if x['name'] == 'web-app')}").json()
     office = next(r for r in one["rules"] if r["from"][0]["text"] == "Office users")
     assert office["from"][0]["items"] == ["10.68.0.0/16"] and office["to"][0]["text"] == "AppTier: LB" and office["ports"] == ["TCP 443"]
-    assert [r["kind"] for r in one["rules"]] == ["Inbound", "Within", "Within", "Outbound", "Same tier"]
+    assert [r["kind"] for r in one["rules"]] == ["Input", "Within", "Within", "Output", "Same tier"]
     assert [r["seen"] for r in one["rules"]][:3] == [0, 0, 0]  # read, no traffic yet
 
 

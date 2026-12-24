@@ -632,8 +632,8 @@ def pods_view(k: Cluster, ns: str) -> dict:
             x["policies"].append(pol)
             x["pids"].append(pid)
     c = _closed(k).get(ns, {"in": [], "out": []})
-    rest = {"in": ("Blocked: " + ", ".join(c["in"][:3]) + f" in {ns}") if c["in"] else f"Open: no NetworkPolicy limits what comes into {ns}",
-            "out": ("Blocked: " + ", ".join(c["out"][:3]) + f" in {ns}") if c["out"] else f"Open: no NetworkPolicy limits what goes out of {ns}",
+    rest = {"in": ("Blocked: " + ", ".join(c["in"][:3]) + f" in {ns}") if c["in"] else f"Open: no NetworkPolicy limits the input of {ns}",
+            "out": ("Blocked: " + ", ".join(c["out"][:3]) + f" in {ns}") if c["out"] else f"Open: no NetworkPolicy limits the output of {ns}",
             "openIn": not c["in"], "openOut": not c["out"]}
     return {"view": "pods", "ns": ns, "team": "the cluster itself" if ns in SYSTEM else k.team_name(ns), "cluster": k.head(),
             "site": {"path": k.w.path(k.site) if k.site else []}, "workloads": groups, "ends": list(ends.values()), "lines": list(lines.values()),

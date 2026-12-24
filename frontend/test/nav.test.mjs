@@ -13,7 +13,7 @@ test('seven lines, seven, three, and each page once', () => {
   assert.equal(new Set(all).size, all.length);
   const shown = fs.readFileSync(new URL('../src/app/pages.tsx', import.meta.url), 'utf8');
   for (const p of all) assert.match(shown, new RegExp(`\\b${p}: \\(\\) => import`), p + ' is a page');
-  assert.equal(all.length, 19 + 8 + 27 + 12);
+  assert.equal(all.length, 19 + 8 + 28 + 12); // 2.7e added Passwords of Prism to Administration, and this count was not moved: corrected in 2.8
 });
 
 test('by alphabet in a group', () => {

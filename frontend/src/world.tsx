@@ -1035,7 +1035,7 @@ function FocusLevel({ d, go, by, onlyMe, openCl }: { d: any; go: any; by: any; o
       <div ref={root} style={{ position: 'relative' }}>
         <Wires root={root} edges={edges} dep={JSON.stringify([c.ref, ins.length, outs.length, (on || []).length, by, onlyMe])} moving />
         <div className="wm-layer" style={{ display: 'grid', gridTemplateColumns: 'minmax(200px, 1fr) minmax(220px, 300px) minmax(200px, 1fr)', gap: 64, alignItems: 'center' }}>
-          <Side title="Comes in" boxes={ins} by={by} go={go} onlyMe={onlyMe} sel={sel} setSel={setSel} prefix="in" />
+          <Side title="Input" boxes={ins} by={by} go={go} onlyMe={onlyMe} sel={sel} setSel={setSel} prefix="in" />
           <div data-wire="center" className="wm-card" style={{ borderColor: 'var(--m-sel)', boxShadow: '0 0 0 4px var(--m-glow)', display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div className="wm-row" style={{ gap: 10 }}>
               <span style={{ color: 'var(--m-sel)', display: 'flex' }}>{icon(iconOf(c), 26)}</span>
@@ -1118,7 +1118,7 @@ function FocusLevel({ d, go, by, onlyMe, openCl }: { d: any; go: any; by: any; o
             ) : null}
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
-            {outs.length || !on ? <Side title="Goes out" boxes={outs} by={by} go={go} onlyMe={onlyMe} sel={sel} setSel={setSel} prefix="out" /> : null}
+            {outs.length || !on ? <Side title="Output" boxes={outs} by={by} go={go} onlyMe={onlyMe} sel={sel} setSel={setSel} prefix="out" /> : null}
             {on ? (
               <Side
                 title="Runs on it"

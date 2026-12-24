@@ -463,7 +463,9 @@ class Prisms:
         if len(parts) == 4:
             return 200, {"data": {"extId": parts[3], "stats": points(vms[parts[3]]["name"])}}, {}
         n, page, rows = int(q["$limit"]), int(q["$page"]), list(vms.values())
-        named = self.load.get("only when asked by name") is None or q.get("$select") == "*"
+        if "refuses a list that names none" in self.load and not str(q.get("$select") or "").startswith("stats/"):  # 2.8: as Jerem's Prism Central did, 24 December 2026
+            return 400, {"data": {"error": [{"message": "Failed to perform the operation as the request is invalid.", "validationErrorMessages": [{"message": "No stats attributes were selected."}]}]}}, {}
+        named = self.load.get("only when asked by name") is None or q.get("$select") == "*" or str(q.get("$select") or "").startswith("stats/")
         return 200, {"data": [{"extId": x["extId"], "stats": points(x["name"]) if named else []} for x in rows[page * n:(page + 1) * n]], "metadata": {"totalAvailableResults": len(rows)}}, {}
 
     def stats(self, pc: PC, rest: str) -> dict:

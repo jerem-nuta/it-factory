@@ -169,6 +169,24 @@ def test_the_numbers_come_only_when_they_are_asked_by_name(lab, pcs):
         assert len(get_setting(s, live.vms_key(lab["pc-anna"]))["v"]) == 11
 
 
+def test_a_prism_central_that_refuses_a_list_without_names_is_asked_with_them(lab, pcs):
+    """2.8 (Jerem, 24 December 2026, 21:34): "Not given, vms: Prism Central answered 400 to /api/vmm/v4.0/ahv/stats/vms."."""
+    from itfactory import livepc
+
+    pcs.load["refuses a list that names none"] = {}
+    look()
+    got = state(lab, "pc-anna")
+    assert got["ways"]["select"] == 2 and "vms" not in (got.get("no") or {}), got.get("no")
+    with db.session() as s:
+        assert len(get_setting(s, live.vms_key(lab["pc-anna"]))["v"]) == 11
+    look(T + 5 * MIN)  # the way it takes is kept: no refused call the next time
+    assert state(lab, "pc-anna")["ways"]["select"] == 2
+    assert livepc.SELECTS[2].startswith("&$select=stats/hypervisorCpuUsagePpm,") and all(n in livepc.SELECTS[2] for n in ("controllerNumIops", "hostSwapUsedBytes"))
+    # what Prism Central says is in the message, short and in one line
+    body = {"data": {"error": [{"message": "The request  is invalid.", "validationErrorMessages": [{"message": "x" * 400}]}]}}
+    assert livepc.said(body).startswith(" Prism Central says: The request is invalid. xxx") and len(livepc.said(body)) < 330 and livepc.said({}) == "" and livepc.said(None) == ""
+
+
 def test_a_host_above_its_limit_and_a_full_datastore(lab, vc):
     h = vc.hosts[0]
     vc.load(h, 32, 2600, 512, 80000, 210)  # 96% of its CPU

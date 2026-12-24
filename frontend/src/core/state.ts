@@ -123,8 +123,18 @@ export const set = (o: Partial<Store>): void => {
 export const toast = (t: string): void => {
   set({ toast: t });
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => set({ toast: '' }), Math.max(3500, t.length * 70));
+  // 2.8 (Jerem, 24 December 2026, 21:30: "I have this and can't remove or close"): a long message stayed 70 ms a character, 50 seconds for
+  // 700 characters, over the page, with nothing to close it. It now closes on a click, on its × and on Esc, and by itself after 20 s at most.
+  toastTimer = setTimeout(() => set({ toast: '' }), Math.min(20000, Math.max(3500, t.length * 70)));
 };
+export const untoast = (): void => {
+  clearTimeout(toastTimer);
+  if (S.toast) set({ toast: '' });
+};
+if (typeof window !== 'undefined')
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && S.toast) untoast();
+  });
 
 export const me = () => S.me.id;
 

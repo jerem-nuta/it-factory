@@ -1651,8 +1651,8 @@ function NewPolicy({ call, toast, done, demand, ask }: { call: any; toast: any; 
                           r.dir,
                           (v) => setRule(r.k, { dir: v }),
                           [
-                            ['in', 'In'],
-                            ['out', 'Out'],
+                            ['in', 'Input'],
+                            ['out', 'Output'],
                           ],
                           { aria: 'Direction', small: true },
                         )}
