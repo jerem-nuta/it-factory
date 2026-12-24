@@ -36,11 +36,12 @@ LIVE = ("queued", "running")
 WORDS = {"scan": "Scan", "prism": "Prism reading", "automation": "Automation", "autotest": "Automation test", "deploy": "Cluster deployment",
          "subnetprism": "Create in Prism", "s3": "Export to S3", "update": "Update", "addon": "Add-on", "ha": "Deployment and recovery",
          "logs": "Logs", "ndb": "NDB reading", "nsx": "NSX reading", "images": "Container images",
-         "nkp": "Kubernetes change"}  # 2.7b
+         "nkp": "Kubernetes change",  # 2.7b
+         "nkpbox": "Machine for nkp"}  # 2.7d
 HANDLERS: dict = {}  # kind: fn(row) called once by the server that finds the job lost; registered by each module
 # 2.7b (Jerem, 23 December 2026, 21:19: "add to queue to avoid kill a task running"): what an update waits for, because a restart would cut it in the middle.
 # Not here: scans, readings and exports, which start again by themselves, and builds, which go on inside their VM and are followed again.
-WHOLE = {"automation", "autotest", "deploy", "dr", "itops", "subnetprism", "library", "images", "ndb-make", "ndb-delete", "ndb-storage"}
+WHOLE = {"automation", "autotest", "deploy", "dr", "itops", "subnetprism", "library", "images", "ndb-make", "ndb-delete", "ndb-storage", "nkpbox"}  # 2.7d: the set-up of a machine, over SSH
 INSTALLING = dt.timedelta(minutes=60)  # an install handed to its updater longer ago than this holds nothing any more
 STOPPABLE = {"scan", "prism", "automation", "deploy", "images"}  # the kinds that look at "Stop after this step"
 

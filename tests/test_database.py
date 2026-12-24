@@ -73,11 +73,11 @@ def without(table: dict, column: str) -> dict:
     return {"columns": cut(table["columns"]), "rows": [cut(r) for r in table["rows"]]}
 
 
-NEWER = ("prism_change", "cleanup_ask", "library_file", "library_link", "library_build", "devops_tool", "app_icon", "project_note", "dns_change", "account_place", "kube_change")
+NEWER = ("prism_change", "cleanup_ask", "library_file", "library_link", "library_build", "devops_tool", "app_icon", "project_note", "dns_change", "account_place", "kube_change", "nkp_machine")
 
 
 def before_it_operations(content: dict) -> dict:
-    """What 2.4f wrote (tables 0026): no changes in Prism Central, no Clean up asks (2.5g), no library (2.6g), no journal and no DNS change (2.6k), accounts without what they open (2.6h), and people without their role."""
+    """What 2.4f wrote (tables 0026): no changes in Prism Central, no Clean up asks (2.5g), no library (2.6g), no journal and no DNS change (2.6k), accounts without what they open (2.6h), no machine for nkp (2.7d), and people without their role."""
     return {k: v for k, v in content.items() if k not in NEWER} | {"person": without(content["person"], "role"), "account": without(content["account"], "use")}
 
 
