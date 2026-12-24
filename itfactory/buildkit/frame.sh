@@ -20,6 +20,7 @@
 #   SOURCES_URL   a pack of the sources made by this script (sources.tar.gz), when the VM does not reach the Internet
 #   JOBS     compilers at the same time (default: the number of vCPU, and 2 GB of memory for each)
 #   FOR      image (default): every service stopped, for NDB; server: a first database, started, to use now
+#   NDB_USER the user NDB signs in with (default: ndb), made with sudo without a password; none: you have yours
 #
 # Every step ends with its own check. Nothing goes on after a failed one. The log: /var/log/@SET@-build.log
 # =====================================================================================================================
@@ -28,7 +29,7 @@ set -Eeuo pipefail
 SET=@SET@; SYSTEM=@SYSTEM@      # what this script is for
 MEMORY=$(awk '/MemTotal/{print int($2/1024/1024+0.5)}' /proc/meminfo); [ "$MEMORY" -ge 1 ] || MEMORY=1
 LAYOUT="${LAYOUT:-auto}"; PROXY="${PROXY:-}"; JOBS="${JOBS:-$(( MEMORY/2 < 1 ? 1 : MEMORY/2 < $(nproc) ? MEMORY/2 : $(nproc) ))}"
-SOFTWARE_DISK="${SOFTWARE_DISK:-}"; DATA_DISKS="${DATA_DISKS:-}"; LOG_DISKS="${LOG_DISKS:-}"; CONFIRM="${CONFIRM:-}"; SOURCES_URL="${SOURCES_URL:-}"; FOR="${FOR:-image}"; PACK="${PACK:-}"
+SOFTWARE_DISK="${SOFTWARE_DISK:-}"; DATA_DISKS="${DATA_DISKS:-}"; LOG_DISKS="${LOG_DISKS:-}"; CONFIRM="${CONFIRM:-}"; SOURCES_URL="${SOURCES_URL:-}"; FOR="${FOR:-image}"; PACK="${PACK:-}"; NDB_USER="${NDB_USER:-ndb}"
 [ -z "$PROXY" ] || export http_proxy="$PROXY" https_proxy="$PROXY"
 export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
 
@@ -90,6 +91,7 @@ ok_sources(){ ok "$(du -sh $SRC | cut -f1) in $SRC"; }
 
 @PART steps@
 @SHARED settings@
+@SHARED ndb@
 @PART test@
 #@ off | All services off | @ENGINE@ is installed, stopped, and does not start with the VM. NDB starts it itself: a copy that boots with a database already on its port cannot be used.
 do_off(){
@@ -140,14 +142,15 @@ check(){
 validate(){ # every test is done, also after one that is KO
   local n=0 bad=0 s; say "== The final tests of $SET, $(date '+%Y-%m-%d %H:%M'), $(uptime -p 2>/dev/null || true)"
   group(){ FAILS=0; "$@" || FAILS=$((FAILS+1)); n=$((n+1)); [ $FAILS = 0 ] || bad=$((bad+1)); }
-  for s in $(steps); do case $s in sources|packages|test|test-ha|clean|off) ;; *) group "ok_$s";; esac; done
+  for s in $(steps); do case $s in sources|packages|test|test-ha|clean|off|ndb) ;; *) group "ok_$s";; esac; done
   [ "$FOR" = server ] || group services_are_off
   group ok_clean; group ok_owner
   libraries(){ [ -z "$(ldd "$1" | grep "not found")" ] && ok "$1 finds its libraries" || ko "$1 misses a library"; }
   for s in $PROGRAMS; do group libraries "$s"; done
+  [ "$FOR" = server ] || { say "== Is it ready for NDB?"; group ok_ndb; }
   [ $bad = 0 ] && say "ALL GOOD: $n groups of tests" || { say "$bad of $n groups of tests are KO"; return 1; }
 }
 # ------------------------------------------------------ a database to register the VM in NDB, if NDB asks for one that runs
 @PART register@
-steps(){ echo disks packages sources $STEPS settings $TESTS "$([ "$FOR" = server ] && echo server || echo off)" clean; }
+steps(){ local n=ndb; [ "$FOR" != server ] || n=""; echo disks packages sources $STEPS settings $n $TESTS "$([ "$FOR" = server ] && echo server || echo off)" clean; }
 @SHARED run@

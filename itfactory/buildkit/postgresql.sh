@@ -19,6 +19,7 @@
 #   PROXY    http://proxy:port when the VM reaches the Internet through a proxy
 #   SOURCES_URL   a pack of the sources made by this script (sources.tar.gz), when the VM does not reach the Internet
 #   JOBS     compilers at the same time (default: the number of vCPU)
+#   NDB_USER the user NDB signs in with (default: ndb), made with sudo without a password; none: you have yours
 @FOR_LINE@#
 # Every step ends with its own check. Nothing goes on after a failed one. The log: /var/log/@SET@-build.log
 # =====================================================================================================================
@@ -26,7 +27,7 @@ set -Eeuo pipefail
 
 SET=@SET@; SYSTEM=@SYSTEM@      # what this script is for
 LAYOUT="${LAYOUT:-auto}"; JOBS="${JOBS:-$(nproc)}"; PROXY="${PROXY:-}"
-SOFTWARE_DISK="${SOFTWARE_DISK:-}"; DATA_DISKS="${DATA_DISKS:-}"; LOG_DISKS="${LOG_DISKS:-}"; CONFIRM="${CONFIRM:-}"; SOURCES_URL="${SOURCES_URL:-}"; FOR="${FOR:-image}"; PACK="${PACK:-}"
+SOFTWARE_DISK="${SOFTWARE_DISK:-}"; DATA_DISKS="${DATA_DISKS:-}"; LOG_DISKS="${LOG_DISKS:-}"; CONFIRM="${CONFIRM:-}"; SOURCES_URL="${SOURCES_URL:-}"; FOR="${FOR:-image}"; PACK="${PACK:-}"; NDB_USER="${NDB_USER:-ndb}"
 [ -z "$PROXY" ] || export http_proxy="$PROXY" https_proxy="$PROXY"
 export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
 for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem; do [ ! -f $f ] || export PIP_CERT=$f; done   # pip trusts what the system trusts
@@ -357,6 +358,59 @@ ok_settings(){
   fi
 }
 
+#@ ndb | What NDB asks of the VM | Not with FOR=server. What ndb_linux_prechecks.sh, the checks of NDB, looks for and a new VM does not have: the programs it calls, cloud-init, cron, and the user NDB signs in with (NDB_USER, ndb by default), with sudo without a password. That user gets no password here: you give it one, or a key.
+do_ndb(){
+  local u=$NDB_USER p="" h f
+  [[ "$u" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { ko "NDB_USER=$u is not a user name"; return 1; }
+  if [ "$SYSTEM" = ubuntu ]; then
+    apt-get install -y -qq --no-install-recommends acl bc cloud-init cron dbus-bin logrotate lsof lsscsi lvm2 make net-tools nftables open-iscsi openssh-server rsync rsyslog sshpass sudo tar unzip wget zip
+  else
+    # strict=0: a package this release does not have (pcre-devel on 10) is left out, and the check below says it
+    ! grep -qE '^VERSION_ID="?1[0-9]' /etc/os-release || p=iptables-nft-services
+    dnf install -y -q --setopt=strict=0 acl bc chrony cloud-init cronie dbus-tools initscripts iscsi-initiator-utils libxcrypt-compat logrotate lsof lsscsi lvm2 make net-tools nftables \
+      openssh-server pcre-devel python3-libselinux python3-pip rsync rsyslog sshpass sudo tar unzip wget zip $p
+  fi
+  for p in cloud-init-local cloud-init-main cloud-init-network cloud-init cloud-config cloud-final crond cron; do ! unit $p.service || systemctl --root=/ enable -q $p.service; done
+  printf 'postgres %s\n' 'hard cpu unlimited' 'soft cpu unlimited' 'hard memlock unlimited' 'soft memlock unlimited' 'hard as unlimited' 'soft as unlimited' \
+    'hard fsize unlimited' 'soft fsize unlimited' 'soft nofile 65536' 'hard nofile 65536' 'soft nproc 192276' 'hard nproc 192276' > /etc/security/limits.d/90-postgres.conf
+  [ "$u" != none ] || return 0
+  getent group "$u" >/dev/null || groupadd "$u"
+  getent passwd "$u" >/dev/null || useradd -m -g "$u" -s /bin/bash "$u"
+  f=$(mktemp); printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$u" > "$f"; visudo -cf "$f" >/dev/null; install -o root -g root -m 440 "$f" /etc/sudoers.d/90-ndb; rm -f "$f"
+  h=$(getent passwd "$u" | cut -d: -f6)   # umask 0002, first line: a shell that is not a login reads .bashrc, and Ubuntu's stops early
+  for f in "$h/.bashrc" "$h/.profile"; do grep -qsE '^umask 0?002$' "$f" || { { echo 'umask 0002'; cat "$f" 2>/dev/null || true; } > "$f.new"; mv "$f.new" "$f"; chown "$u:" "$f"; }; done
+}
+unit(){ [ -f "/usr/lib/systemd/system/$1" ] || [ -f "/lib/systemd/system/$1" ] || [ -f "/etc/systemd/system/$1" ]; }
+ok_ndb(){
+  local u=$NDB_USER p s miss=""
+  for p in gcc make crontab lvcreate lvscan lvdisplay vgcreate vgscan vgdisplay pvcreate pvscan pvdisplay zip unzip rsync lsof tar wget logrotate rsyslogd dbus-uuidgen lsscsi iscsiadm sshd sshpass; do
+    env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin sh -c "command -v $p" >/dev/null || miss+=" $p"; done
+  [ -z "$miss" ] && ok "the programs the checks of NDB look for are here: lvm, cron, rsync, zip, lsof, lsscsi, iscsiadm, sshpass and the others" || ko "NDB looks for these programs, and they are missing:$miss"
+  if [ "$SYSTEM" != ubuntu ]; then
+    python3 -c 'import selinux' 2>/dev/null && ok "python3 has its selinux module (libselinux-python)" || ko "python3 has no selinux module: sudo dnf install python3-libselinux"
+    rpm -q pcre-devel >/dev/null 2>&1 || warn "pcre-devel is not in this release: line 45 of the checks of NDB can say NO"
+  fi
+  command -v cloud-init >/dev/null && [ "$(systemctl --root=/ is-enabled cloud-init-local.service 2>/dev/null)" = enabled ] && [ "$(systemctl --root=/ is-enabled cloud-final.service 2>/dev/null)" = enabled ] \
+    && ok "cloud-init is here and starts with the VM: NDB names and addresses a new server with it" || ko "cloud-init is missing, or does not start with the VM"
+  s=crond; [ "$SYSTEM" != ubuntu ] || s=cron
+  [ "$(systemctl --root=/ is-enabled $s.service 2>/dev/null)" = enabled ] && ok "cron starts with the VM" || ko "$s.service does not start with the VM"
+  for p in /tmp /var/tmp; do
+    [ "$(stat -c %a $p)" = 1777 ] && [[ ",$(findmnt -no OPTIONS -T $p)," != *,noexec,* ]] && ok "$p is open to all, and programs can run from it" || ko "$p is not in mode 1777, or is mounted noexec: NDB runs its programs from it"; done
+  [ "$(getenforce 2>/dev/null || true)" != Enforcing ] || warn "SELinux is enforcing. Line 37 of the checks of NDB wants it permissive. It is your choice: sudo setenforce 0, and SELINUX=permissive in /etc/selinux/config"
+  if [ "$u" = none ]; then warn "NDB_USER=none: no user was made for NDB. Yours needs sudo without a password, cron, and the umask 0002"; return 0; fi
+  id "$u" >/dev/null 2>&1 || { ko "the user $u does not exist: sudo bash $0 only ndb" || return 1; }
+  [ "$(id -gn "$u")" = "$u" ] || warn "the first group of $u is $(id -gn "$u"), not $u: the document of Nutanix wants a group of its name (sudo usermod -g $u $u)"
+  ! grep -rqsE '^[[:space:]]*Defaults([[:space:]:@>][^#]*)?[[:space:],]requiretty' /etc/sudoers /etc/sudoers.d && ok "sudo asks for no terminal (no requiretty)" || ko "a Defaults requiretty line is active in /etc/sudoers or /etc/sudoers.d: NDB cannot use sudo. Take it away with visudo"
+  if p=$(runuser -u "$u" -- sudo -n sh -c 'echo "$PATH"' 2>/dev/null); then ok "$u has sudo without a password"
+    miss=""; for s in /sbin /bin /usr/sbin /usr/bin; do [[ ":$p:" == *":$s:"* ]] || miss+=" $s"; done
+    [ -z "$miss" ] && ok "the secure_path of sudo has /sbin, /bin, /usr/sbin and /usr/bin" || ko "the secure_path of sudo misses$miss: NDB wants secure_path = /sbin:/bin:/usr/sbin:/usr/bin in /etc/sudoers"
+  else ko "$u has no sudo without a password: sudo bash $0 only ndb"; fi
+  [ "$(runuser -l "$u" -c umask 2>/dev/null)" = 0002 ] && ok "the umask of $u is 0002" || ko "the umask of $u is not 0002: sudo bash $0 only ndb"
+  s=$(runuser -u "$u" -- crontab -l 2>&1 || true); [[ "$s" != *"not allowed"* ]] && ok "$u may use cron" || ko "$u may not use cron: see /etc/cron.allow and /etc/cron.deny"
+  s=$(passwd -S "$u" 2>/dev/null | awk '{print $2}' || true); h=$(getent passwd "$u" | cut -d: -f6)
+  [ "$s" = P ] || [ "$s" = PS ] || [ -s "$h/.ssh/authorized_keys" ] || warn "$u has no password and no SSH key yet, and NDB signs in with one of them. A password: sudo passwd $u (none of ; : ! ( ) in it, Nutanix KB-20450)"
+}
+
 #@ test | Test: one PostgreSQL | A small database, made for the test and removed after it: TLS, a vector search, a distance on a map, and a backup restored to another folder.
 do_test(){
   test_off; rm -rf $TRY; install -d -o postgres -g postgres -m 700 $TRY; cd $TRY
@@ -530,11 +584,12 @@ look(){ # for IT Factory: the facts of the VM, one a line, then the check. Chang
 validate(){ # every test is done, also after one that is KO
   local n=0 bad=0 s; say "== The final tests of $SET, $(date '+%Y-%m-%d %H:%M'), $(uptime -p 2>/dev/null || true)"
   group(){ FAILS=0; "$@" || FAILS=$((FAILS+1)); n=$((n+1)); [ $FAILS = 0 ] || bad=$((bad+1)); }
-  for s in $(steps); do case $s in sources|packages|test|test-ha|clean|off) ;; *) group "ok_$s";; esac; done
+  for s in $(steps); do case $s in sources|packages|test|test-ha|clean|off|ndb) ;; *) group "ok_$s";; esac; done
   [ "$FOR" = server ] || group services_are_off
   group ok_clean; group ok_owner
   libraries(){ [ -z "$(ldd "$1" | grep "not found")" ] && ok "$1 finds its libraries" || ko "$1 misses a library"; }
   for s in $PG/bin/postgres /usr/local/bin/pgbackrest $([ "$SET" = @SINGLE@ ] || echo /usr/local/sbin/haproxy /usr/local/sbin/keepalived); do group libraries "$s"; done
+  [ "$FOR" = server ] || { say "== Is it ready for NDB?"; group ok_ndb; }
   [ $bad = 0 ] && say "ALL GOOD: $n groups of tests" || { say "$bad of $n groups of tests are KO"; return 1; }
 }
 # ------------------------------------------------------ a database to register the VM in NDB, if NDB asks for one that runs
@@ -549,14 +604,15 @@ register_on(){
   say "  Once NDB has registered the VM: sudo bash $0 register-off"
 }
 register_off(){ local d; for d in /pgdata/$SET /var/lib/postgresql/$SET; do [ ! -f "$d/postmaster.pid" ] || aspg pg_ctl -D "$d" -m fast -w stop >/dev/null; done; free 5432 && ok "PostgreSQL is stopped" || ko "something still listens on 5432"; }
-steps(){ if [ "$SET" = @SINGLE@ ]; then echo disks packages sources geo postgresql pgvector postgis pgbackrest settings test "$([ "$FOR" = server ] && echo server || echo off)" clean
-  else echo disks packages sources geo postgresql pgvector postgis pgbackrest etcd patroni haproxy keepalived names settings test test-ha off clean; fi; }
+steps(){ local n=ndb; [ "$FOR" != server ] || n=""
+  if [ "$SET" = @SINGLE@ ]; then echo disks packages sources geo postgresql pgvector postgis pgbackrest settings $n test "$([ "$FOR" = server ] && echo server || echo off)" clean
+  else echo disks packages sources geo postgresql pgvector postgis pgbackrest etcd patroni haproxy keepalived names settings ndb test test-ha off clean; fi; }
 run(){
   local s="$1" t=$SECONDS; CURRENT=$s; say ""; say "== $s, $(date '+%H:%M:%S')"
   if [ "$s" = disks ] || [ "$s" = sources ] || [[ "$s" == test* ]]; then "do_$s"; else "do_$s" >> "$LOG.$s" 2>&1; fi
   "ok_$s"; mkdir -p $STATE; echo $((SECONDS-t)) > "$STATE/$s"; say "   done in $((SECONDS-t)) s"
 }
-failed(){ trap - ERR; say ""; say "STOPPED at the step ${CURRENT:-?}. Nothing after it was done."; [ ! -f "$LOG.${CURRENT:-}" ] || { say "The end of its log, $LOG.$CURRENT:"; tail -15 "$LOG.$CURRENT"; }; say "Once it is fixed: sudo bash $0 from ${CURRENT:-check}"; }
+failed(){ trap - ERR; exec >&3 2>&1; say ""; say "STOPPED at the step ${CURRENT:-?}. Nothing after it was done."; [ ! -f "$LOG.${CURRENT:-}" ] || { say "The end of its log, $LOG.$CURRENT:"; tail -15 "$LOG.$CURRENT"; }; say "Once it is fixed: sudo bash $0 from ${CURRENT:-check}"; }
 
 [ "$(id -u)" = 0 ] || { say "Run it with sudo."; exit 1; }
 case "${1:-}" in
@@ -569,7 +625,7 @@ case "${1:-}" in
   all|from|only) ;;
   *) sed -n '2,/^# ====*$/p' "$0"; exit 1;;
 esac
-exec > >(tee -a "$LOG") 2>&1
+exec > >(tee -a "$LOG") 2>&1; exec 3>&1
 trap failed ERR
 START=$SECONDS
 case "$1" in

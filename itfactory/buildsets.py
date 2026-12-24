@@ -186,12 +186,26 @@ KITS |= {
 }
 # 2.7e: what changes with the major version of PostgreSQL: its tag and commit, and for high availability the Patroni and etcd that NDB lists with it
 PG = {
-    "18": {"v": "18.6", "tag": "REL_18_6", "commit": "724edf9bde9d356724ad384a2e196edc3c9f80f7", "patroni": "4.1.5",
-           "patroni_sha": "7aad8c1539e6c51c269a8005169dd54ddc7668437b7900fa6099d7894e224c84", "etcd": "3.6.14", "etcd_sha": "ffe840ff9295808e88cce2794a18a5ac87f12a5203c8314d0bf6aa119b41bac5"},
-    "17": {"v": "17.11", "tag": "REL_17_11", "commit": "083ac033419f690758508e08c1736089384bbee8", "patroni": "4.0.5",
-           "patroni_sha": "9d8954f2cb4fa616db55584158726d3d6d4c34aa9b969c9c66cd33dd23aa1087", "etcd": "3.5.12", "etcd_sha": "f2ff0cb43ce119f55a85012255609b61c64263baea83aa7c8e6846c0938adca5",
-           # NDB 2.12 lists, with PostgreSQL 17 in high availability on Rocky Linux 9.7: HAProxy 2.8.9 and Keepalived 2.2.8
-           "ha": {"rocky97": ("2.8.9", "2.2.8", "a3f90a1683d9a7d4e3f465fab14bfd8fce3599c9")}},
+    "18": {
+        "v": "18.6",
+        "tag": "REL_18_6",
+        "commit": "724edf9bde9d356724ad384a2e196edc3c9f80f7",
+        "patroni": "4.1.5",
+        "patroni_sha": "7aad8c1539e6c51c269a8005169dd54ddc7668437b7900fa6099d7894e224c84",
+        "etcd": "3.6.14",
+        "etcd_sha": "ffe840ff9295808e88cce2794a18a5ac87f12a5203c8314d0bf6aa119b41bac5",
+    },
+    "17": {
+        "v": "17.11",
+        "tag": "REL_17_11",
+        "commit": "083ac033419f690758508e08c1736089384bbee8",
+        "patroni": "4.0.5",
+        "patroni_sha": "9d8954f2cb4fa616db55584158726d3d6d4c34aa9b969c9c66cd33dd23aa1087",
+        "etcd": "3.5.12",
+        "etcd_sha": "f2ff0cb43ce119f55a85012255609b61c64263baea83aa7c8e6846c0938adca5",
+        # NDB 2.12 lists, with PostgreSQL 17 in high availability on Rocky Linux 9.7: HAProxy 2.8.9 and Keepalived 2.2.8
+        "ha": {"rocky97": ("2.8.9", "2.2.8", "a3f90a1683d9a7d4e3f465fab14bfd8fce3599c9")},
+    },
 }
 
 
@@ -280,8 +294,20 @@ def script(kit: str, system: str) -> str:
     if kit not in MORE:
         g = PG[major(kit)]
         hap, keep, commit = ha_of(kit, system)
-        words |= {"HAPROXY": hap, "KEEPALIVED": keep, "KEEPALIVED_COMMIT": commit, "PGM": major(kit), "PGV": g["v"], "PGTAG": g["tag"], "PGCOMMIT": g["commit"], "SINGLE": f"pg{major(kit)}",
-                  "ETCD": g["etcd"], "ETCD_SHA": g["etcd_sha"], "PATRONI": g["patroni"], "PATRONI_SHA": g["patroni_sha"]}
+        words |= {
+            "HAPROXY": hap,
+            "KEEPALIVED": keep,
+            "KEEPALIVED_COMMIT": commit,
+            "PGM": major(kit),
+            "PGV": g["v"],
+            "PGTAG": g["tag"],
+            "PGCOMMIT": g["commit"],
+            "SINGLE": f"pg{major(kit)}",
+            "ETCD": g["etcd"],
+            "ETCD_SHA": g["etcd_sha"],
+            "PATRONI": g["patroni"],
+            "PATRONI_SHA": g["patroni_sha"],
+        }
     else:
         words |= {"HAPROXY": y["haproxy"], "KEEPALIVED": y["keepalived"], "KEEPALIVED_COMMIT": y["commit"]}
     text = _framed(kit, system) if kit in MORE else (HERE / k["file"]).read_text()
@@ -315,7 +341,8 @@ def _framed(kit: str, system: str) -> str:
         "helpers": _cut(pg, "say(){", "data_at(){") + _cut(pg, "is(){", "\n"),
         "disks": _cut(pg, "disks_empty(){", "#@ disks |"),
         "pack": _cut(pg, "pack(){", "\n"),
-        "settings": _cut(pg, "#@ settings |", "#@ test |").replace("/opt/pgsql /opt/patroni /usr/local", "$SOFT /usr/local"),
+        "settings": _cut(pg, "#@ settings |", "#@ ndb |").replace("/opt/pgsql /opt/patroni /usr/local", "$SOFT /usr/local"),
+        "ndb": re.sub(r"^  printf 'postgres %s.*?90-postgres\.conf\n", "", _cut(pg, "#@ ndb |", "#@ test |"), flags=re.S | re.M),  # the limits of postgres: its own
         "look": _cut(pg, "look(){", "# ----"),
         "run": pg[pg.index("\nrun(){") + 1 :],
     }
@@ -404,14 +431,16 @@ sudo reboot
     kinds = {"mysql": "single instance and high availability", "mariadb": "a single instance", "mongodb": "a single instance and a replica set"}[kit]
     give = f"""## 6. Give it to NDB
 
-By hand until IT Factory does it (planned for 2.8). {first}In NDB:
+By hand until IT Factory does it (planned for 2.9). {first}@NDB_FIRST@
+Then, in NDB:
 
-1. **Database Server VMs**, **List**, **Register**, **{k["engine"]}**. Give the address of the VM, the NDB drive user (it needs `sudo` without a password), and the software home: `{home}`.
-2. If NDB asks for a running database to register the VM, start one for the time of the registration. It never starts with the VM:
+1. NDB registers a database that runs. Start one for the time of the registration (step 2 stops it). It never starts with the VM:
 
 ```bash
 sudo bash @FILE@ register-on
 ```
+
+2. **Database Server VMs**, **List**, **Register**, **{k["engine"]}**. Give the address of the VM, the user `@NDB_USER@` with its password or key, and the software home: `{home}`. Then:
 
 ```bash
 sudo bash @FILE@ register-off
@@ -439,6 +468,36 @@ sudo bash @FILE@ register-off
     return out | {"use": use, "give": give}
 
 
+def _ndb_first(user: str, kind: str, more: str = "", ha: bool = False) -> str:
+    """The first lines of part 6 of a runbook: the user NDB signs in with, and the checks of NDB itself."""
+    if user == "none":
+        who = "This build made no user for NDB (`NDB_USER=none`): yours needs `sudo` without a password, cron, and the umask 0002."
+        user = "ndb"
+    else:
+        who = f"""The final tests above end with **Is it ready for NDB?**: what its checks look for is on the VM,
+with the user `{user}`, which has `sudo` without a password and no password of its own.
+
+Give `{user}` a password (none of `; : ! ( )` in it, Nutanix KB-20450), or put an SSH key in its home:
+
+```bash
+sudo passwd {user}
+```"""
+    run = f'-t {kind} -n {user}{more} -c "$CLUSTER"' if kind else "-h"
+    pip = " Its line `pip_packages` can say NO: Patroni and its packages are in `/opt/patroni`, not in the Python of the system." if ha else ""
+    ask = 'read -rp "Address of the cluster (Prism Element): " CLUSTER\n' if kind else ""
+    types = "" if kind else " For this engine the name of its type (`-t`) is not in the documents IT Factory was given: `-h` lists them. Then: `-t TYPE -n USER -c ADDRESS`."
+    return f"""{who}
+
+The checks of NDB itself, if you have its script (`ndb_linux_prechecks.sh`, from Nutanix), put in `/tmp` of the VM.{types}{pip}
+
+```bash
+{ask}sudo -iu {user} bash /tmp/ndb_linux_prechecks.sh {run}
+```
+
+**Check:** its summary says the machine can be onboarded.
+"""
+
+
 def _without_ha(text: str) -> str:
     """The script without the steps of the high availability."""
     for a, b in (("#@ etcd |", "#@ settings |"), ("#@ test-ha |", "test_off(){"), ("SOURCES_HA='", "ETCD="), ("ETCD=", "FAILS=0"), ("sources_ha(){", "ok_sources(){")):
@@ -449,7 +508,7 @@ def _without_ha(text: str) -> str:
 
 def steps(text: str, server: bool = False) -> list[dict]:
     """The steps of a script, in order: name, title, why."""
-    return [{"k": s, "t": t, "why": w} for s, t, w in re.findall(r"^#@ (\S+) \| (.*?) \| (.*)$", text, re.M) if s != ("off" if server else "server")]
+    return [{"k": s, "t": t, "why": w} for s, t, w in re.findall(r"^#@ (\S+) \| (.*?) \| (.*)$", text, re.M) if s not in (("off", "ndb") if server else ("server",))]
 
 
 # ---------- the runbook
@@ -488,7 +547,8 @@ def runbook(kit: str, system: str, text: str, out: str, after: str, took: dict[s
     todo, sha, total = steps(text, server), hashlib.sha256(text.encode()).hexdigest(), sum(took.values())
     listed, why = SAYS[(kit, system)]
     before = "\n".join(x for x in out.split("\n\n== disks,")[0].strip().split("\n") if re.match(r"  (OK|LOOK|KO) |==|Ready", x))
-    env = "FOR=server " if server else ""
+    env, user = "FOR=server " if server else "", str(m.get("ndbuser") or "ndb")
+    named = "ndb" if user == "none" else user
     mine, home = kit in MORE, k["home"]
     names = {"rocky": "`dl.rockylinux.org` or your Rocky Linux mirror (its CRB repository too), and EPEL", "ubuntu": "the Ubuntu packages"}[y["id"]]
     words = _words(kit, system) if mine else {}
@@ -644,14 +704,14 @@ After the restart, on the VM:
 sudo {env}bash {f} validate
 ```
 
-**It answered** (every line must say `OK`):
+**It answered** (every line must say `OK`; a `LOOK` line is something left to you):
 
 ```text
 {after.strip()}
 ```
 """)
     p.append(
-        (words["use"] if server else words["give"].replace("@FILE@", f))
+        (words["use"] if server else words["give"].replace("@FILE@", f).replace("@NDB_FIRST@", _ndb_first(user, {"mysql": "mysql_database"}.get(kit, ""), " -u mysql")).replace("@NDB_USER@", named))
         if mine
         else """## 6. Use it
 
@@ -659,23 +719,25 @@ A first user, then a database of its own. The first command asks for the passwor
 
 ```bash
 read -rp "Name of the user: " DBUSER
-sudo -u postgres /opt/pgsql/18/bin/createuser --createdb --pwprompt "$DBUSER"
-sudo -u postgres /opt/pgsql/18/bin/createdb --owner "$DBUSER" "$DBUSER"
+sudo -u postgres /opt/pgsql/@PGM@/bin/createuser --createdb --pwprompt "$DBUSER"
+sudo -u postgres /opt/pgsql/@PGM@/bin/createdb --owner "$DBUSER" "$DBUSER"
 ```
 
-**Check:** `sudo -u postgres /opt/pgsql/18/bin/psql -l` shows the database. Stop, start and look: `systemctl stop postgresql`, `systemctl start postgresql`, `systemctl status postgresql`.
+**Check:** `sudo -u postgres /opt/pgsql/@PGM@/bin/psql -l` shows the database. Stop, start and look: `systemctl stop postgresql`, `systemctl start postgresql`, `systemctl status postgresql`.
 """
         if server
         else f"""## 6. Give it to NDB
 
-By hand until IT Factory does it (planned for 2.8). In NDB:
+By hand until IT Factory does it (planned for 2.9). {_ndb_first(user, "postgres_database", ha=ha)}
+Then, in NDB:
 
-1. **Database Server VMs**, **List**, **Register**, **PostgreSQL**. Give the address of the VM, the NDB drive user (it needs `sudo` without a password), and **PG Home**: `/opt/pgsql/18`.
-2. If NDB asks for a running database to register the VM, start one for the time of the registration. It never starts with the VM:
+1. NDB registers a PostgreSQL that runs, with its WAL on. Start one for the time of the registration (step 2 stops it). It never starts with the VM:
 
 ```bash
 sudo bash {f} register-on
 ```
+
+2. **Database Server VMs**, **List**, **Register**, **PostgreSQL**. Give the address of the VM, the user `{named}` with its password or key, and **PG Home**: `/opt/pgsql/{major(kit)}`. Then:
 
 ```bash
 sudo bash {f} register-off
@@ -716,4 +778,4 @@ What the script said before it started:
 ```
 """
     )
-    return "\n".join(p)
+    return "\n".join(p).replace("@PGM@", "" if mine else major(kit))

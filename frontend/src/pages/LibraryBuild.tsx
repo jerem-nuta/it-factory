@@ -179,7 +179,7 @@ const USES = [
 ];
 
 function Build({ kit, onBack }: { kit: LibKit; onBack: () => void }) {
-  const [f, setF] = useState({ host: '', port: '22', user: '', password: '', key: '', proxy: kit.proxy, aim: 'image', sources: '', keep: true }),
+  const [f, setF] = useState({ host: '', port: '22', user: '', password: '', key: '', proxy: kit.proxy, aim: 'image', ndbuser: 'ndb', sources: '', keep: true }),
     [withKey, setWithKey] = useState(false),
     [fp, setFp] = useState<{ type: string; fp: string } | null>(null),
     [ok, setOk] = useState(false),
@@ -298,6 +298,11 @@ function Build({ kit, onBack }: { kit: LibKit; onBack: () => void }) {
               <F label="Proxy, if the VM needs one" note="http://name:port">
                 <input className="field" value={f.proxy} onChange={(e) => put({ proxy: e.target.value.trim() })} data-lpignore="true" />
               </F>
+              {kit.server && f.aim === 'server' ? null : (
+                <F label="The user NDB signs in with" note="Made on the VM with sudo without a password, and no password: you give it one after the build. Write none when the VM has yours.">
+                  <input className="field" value={f.ndbuser} onChange={(e) => put({ ndbuser: e.target.value.trim() })} data-lpignore="true" autoComplete="off" />
+                </F>
+              )}
               {packs.length ? (
                 <F label="The sources come from" note="From the library, the VM does not need the project sites">
                   <select className="field" value={f.sources} onChange={(e) => put({ sources: e.target.value }, false)}>
@@ -665,7 +670,7 @@ function Run({ id }: { id: string }) {
               ) : (
                 <>
                   <p className="m-0">Every service is stopped, and none started with the VM.</p>
-                  <p className="m-0">Register the VM in NDB, then make its software profile: part 6 of the runbook, by hand. IT Factory does it in 2.8.</p>
+                  <p className="m-0">Register the VM in NDB, then make its software profile: part 6 of the runbook, by hand. IT Factory does it in 2.9.</p>
                 </>
               )}
               {b.packed ? <p style={GOOD}>Its sources are in the library, for the next VM.</p> : null}

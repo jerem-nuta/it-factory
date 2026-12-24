@@ -38,6 +38,7 @@ HOME = "/var/lib/it-factory-build"
 HOST = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?$")
 USER = re.compile(r"^[a-z_][a-z0-9_.@\\-]{0,63}$", re.I)
 DISK = re.compile(r"^[a-z][a-z0-9]{1,15}$")
+NDBUSER = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 PROXY = re.compile(r"^https?://[A-Za-z0-9.-]+(:\d{1,5})?/?$")
 LOOPBACK_OK = False  # tests: a trial VM on this machine
 INLINE = False  # tests: follow in the request
@@ -319,6 +320,11 @@ def _env(f: dict, kit: str) -> dict[str, str]:
         names["PROXY"] = proxy
     if buildsets.KITS[kit]["server"]:
         names["FOR"] = "server" if f.get("aim") == "server" else "image"
+    user = str(f.get("ndbuser") or "ndb").strip()
+    if names.get("FOR") != "server":  # 2.7e: the user NDB signs in with; "none" when the VM has one already
+        if not NDBUSER.match(user):
+            raise Stop(400, "The user for NDB has small letters, digits, - and _ only, or is the word none.")
+        names["NDB_USER"] = user
     return names | EXTRA
 
 
@@ -371,12 +377,7 @@ def start(c: Ctx, f: dict) -> str:
     if c.s.scalars(select(LibraryBuild).where(LibraryBuild.vm == host, LibraryBuild.state == "running")).first():
         raise Stop(409, f"A build runs on {host} already.")
     script, priv_pub = buildsets.script(kit, system), _key()
-    settings = (
-        "\n".join(
-            [f"SET={kit}", *_words(env), "CONFIRM=FORMAT", *([f"SOURCES_URL=file://{HOME}/sources.tar.gz"] if pack else [f"PACK={HOME}/sources.tar.gz"] if f.get("keep") else [])]
-        )
-        + "\n"
-    )
+    settings = "\n".join([f"SET={kit}", *_words(env), "CONFIRM=FORMAT", *([f"SOURCES_URL=file://{HOME}/sources.tar.gz"] if pack else [f"PACK={HOME}/sources.tar.gz"] if f.get("keep") else [])]) + "\n"
     x = LibraryBuild(
         id=new_id(),
         kit=kit,
@@ -392,6 +393,7 @@ def start(c: Ctx, f: dict) -> str:
             "user": user,
             "fp": fp,
             "for": "server" if env.get("FOR") == "server" else "image",
+            "ndbuser": env.get("NDB_USER", ""),
             "phase": "start",
             "steps": buildsets.steps(script, env.get("FOR") == "server"),
             "done": {},
