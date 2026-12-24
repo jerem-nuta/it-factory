@@ -81,6 +81,7 @@ export const ADMIN: Line[] = [
       e('Types', 'Component types', 'infrastructure'),
       e('CompAdmin', 'Components', 'infrastructure'),
       e('LiveAdmin', 'Live monitoring', 'activity'), // 2.7c
+      e('PrismPasswords', 'Passwords of Prism', 'infrastructure'), // 2.7e
       e('Places', 'Places and links', 'infrastructure'),
     ],
   },

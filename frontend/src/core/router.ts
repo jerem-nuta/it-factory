@@ -9,6 +9,7 @@ export const RED = [
   'Places',
   'Clouds', // 2.4c
   'AdPasswords',
+  'PrismPasswords', // 2.7e
   'ClusterDeploy',
   'DemandForms',
   'FreeSubnets',
@@ -91,6 +92,7 @@ export const TITLES: Record<string, string> = {
   MyText: 'Text size and font',
   MyAdPassword: 'My AD password',
   AdPasswords: 'AD passwords',
+  PrismPasswords: 'Passwords of Prism',
   ClusterDeploy: 'Cluster deployment',
   Addons: 'Add-ons',
   ClusterNet: 'Network of the nodes',

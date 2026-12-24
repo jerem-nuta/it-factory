@@ -100,7 +100,8 @@ class PC:
              "datapolicies/config/protection-policies": "pps", "volumes/config/volume-groups": "vgs", "volumes/config/iscsi-clients": "iscsi", "iam/authn/users": "users",
              "iam/authn/user-groups": "ugs", "iam/authz/roles": "roles", "iam/authz/authorization-policies": "acps",  # 2.6b: who may do what
              "dataprotection/config/recovery-points": "rps", "lifecycle/resources/entities": "lcm",
-             "files/config/file-servers": "fss", "objects/config/object-stores": "oss"}  # 2.7e
+             "files/config/file-servers": "fss", "objects/config/object-stores": "oss",  # 2.7e
+             "clustermgmt/config/system-user-passwords": "sups"}  # 2.7e: the system users of Prism
     UNDER = {"mount-targets": "shares", "buckets": "buckets", "quota-policies": "quotas"}  # 2.7e: the lists under a file server, a share, an object store: each row says its owner in "_of"
 
     def __init__(self, url: str, name: str, has: str = "v4.2"):

@@ -562,3 +562,15 @@ def delete_secret(secret_id: str, c: Ctx = Depends(signed_in)):
     c.audit("Personal secret deleted", "", x.type)
     c.s.delete(x)
     return c.done()
+
+
+@router.get("/admin/prism-passwords")
+def prism_passwords(c: Ctx = Depends(admin)):
+    """2.7e: what each Prism Central says of its system users: the admin of the Prism Central and of each cluster, nutanix, AHV, IPMI.
+
+    When each password was changed, when it ends, whether it is still the one Nutanix ships, and the vault account kept for it. Reading
+    only: no password is read, none is changed. Admins only.
+    """
+    from .. import prismpw
+
+    return prismpw.view(c)

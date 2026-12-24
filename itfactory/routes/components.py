@@ -519,7 +519,8 @@ def delete_component(component_id: str, c: Ctx = Depends(admin)):
     security.forget(c.s, x.id)
     from .. import adds, ndb, nsx, vcenter  # 2.4a: what a vCenter said goes with it; 2.5a: and what a source offered; 2.5e: an NDB, an NSX
     # 2.1: what Prism said of it goes with it (2.3c: and its plans)
-    for key in (prism.vms_key(x), prism.nets_key(x), prism.vpcs_key(x), vcenter.inv_key(x), adds.key(x), ndb.key(x), nsx.key(x), *(prism.pc_key(k, x) for k in (*prism.PC_PARTS, "files", "objects"))):
+    parts = (*prism.PC_PARTS, "files", "objects", "passwords")  # 2.7e: its file servers, its object stores, its system users
+    for key in (prism.vms_key(x), prism.nets_key(x), prism.vpcs_key(x), vcenter.inv_key(x), adds.key(x), ndb.key(x), nsx.key(x), *(prism.pc_key(k, x) for k in parts)):
         if (row := c.s.get(Setting, key)) is not None:
             c.s.delete(row)
     c.s.delete(x)

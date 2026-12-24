@@ -828,7 +828,7 @@ def inventory(get, cluster_ids: list[str]) -> dict:
 
     2.5d: novms: the hypervisors whose VMs it did not give. Their clusters keep the VMs of the reading before.
     """
-    from . import nas
+    from . import nas, prismpw
 
     # 2.6a: the lists are asked at the same time, within the calls this reading may make (Calls at a time); they are put together after
     one = {"ahv": lambda: _vms(get, "/api/vmm/v4.0/ahv/config/vms", "AHV"), "esx": lambda: _vms(get, "/api/vmm/v4.0/esxi/config/vms", "ESXi"),
@@ -836,7 +836,8 @@ def inventory(get, cluster_ids: list[str]) -> dict:
            "subnets": lambda: _subnets(get), "vgs": lambda: _vgs(get), "stats": lambda: _stats(get, cluster_ids), "pds": lambda: _all_pds(get, cluster_ids),
            "vpcs": lambda: _vpcs(get), "fips": lambda: _fips(get), "secpols": lambda: _secpols(get), "plans": lambda: _plans(get),  # 2.3c: for the map of the whole company
            "agroups": lambda: _addrgroups(get), "sgroups": lambda: _svcgroups(get),  # 2.4a: for Security
-           "files": lambda: nas.read_files(get), "objstores": lambda: nas.read_objects(get)}  # 2.7e: Nutanix Files and Objects, reading only
+           "files": lambda: nas.read_files(get), "objstores": lambda: nas.read_objects(get),  # 2.7e: Nutanix Files and Objects, reading only
+           "sysusers": lambda: prismpw.read(get)}  # 2.7e: the system users and the age of their passwords, reading only
     got = dict(zip(one, get.many(lambda k: _try(one[k]), list(one)), strict=True))
     ahv, esx, users, containers, pps = got["ahv"], got["esx"], got["users"], got["containers"], got["pps"]
     vms, novms = None, [h for h, x in (("AHV", ahv), ("ESXi", esx)) if x is None]
@@ -852,7 +853,7 @@ def inventory(get, cluster_ids: list[str]) -> dict:
                 x["used"] = sizes[x["id"]].get("storageUsageBytes", sizes[x["id"]].get("controllerUserBytes"))
     cats, own, cowners = got["cats"] or (None, [], {})
     kept = {c for p in pps or [] for c in p["cats"]}
-    return {k: got[k] for k in ("subnets", "vgs", "stats", "pds", "vpcs", "fips", "secpols", "plans", "agroups", "sgroups", "files", "objstores")} | {
+    return {k: got[k] for k in ("subnets", "vgs", "stats", "pds", "vpcs", "fips", "secpols", "plans", "agroups", "sgroups", "files", "objstores", "sysusers")} | {
         "vms": vms, "novms": novms, "containers": containers, "cats": cats, "catown": own, "catowners": cowners, "pps": pps,
         "users": users,  # 2.5g: the people Prism names, for Clean up by owner
         "rps": _try(_rps, get, {v["id"] for v in vms or [] if kept & set(v["cats"])})}  # 2.3c: the last copy of each protected VM
@@ -1304,6 +1305,9 @@ def keep_inventory(s, pc: Element, got: dict, targets: dict[str, Element], when:
         from . import nas
 
         words += nas.keep(s, pc, got, names, when)
+        from . import prismpw
+
+        words += prismpw.keep(s, pc, got.get("sysusers"), names, when)
     return words
 
 

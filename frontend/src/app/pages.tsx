@@ -56,6 +56,7 @@ const FILES = {
   MyText: () => import('../pages/MyText').then((m) => m.MyText),
   MyAdPassword: () => import('../pages/MyAdPassword').then((m) => m.MyAdPassword),
   AdPasswords: () => import('../pages/AdPasswords').then((m) => m.AdPasswords),
+  PrismPasswords: () => import('../pages/PrismPasswords').then((m) => m.PrismPasswords),
   ClusterDeploy: () => import('../pages/ClusterDeploy').then((m) => m.ClusterDeploy),
   ClusterNet: () => import('../pages/ClusterNet').then((m) => m.ClusterNet),
   Bookings: () => import('../pages/Bookings').then((m) => m.Bookings),

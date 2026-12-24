@@ -2679,6 +2679,27 @@ Activity and syslog: `IT demand sent`, `AD password reset` (with the server and 
 
 **Check:** after a reset, `Get-ADUser svc-backup -Properties pwdLastSet,LockedOut` on a domain controller shows `pwdLastSet` at 0 when **must be changed at the next logon** was asked, and `LockedOut` False.
 
+## Step 78. The passwords of Prism, reading only (2.7e)
+
+**Where:** your browser, **Administration, Infrastructure, Passwords of Prism**. For admins.
+
+What each Prism Central says of its own accounts, read with the reading of the Prism Central (Components, **Read now**): the admin of the Prism Central and of each cluster, `nutanix` on the CVMs, the users of the AHV hosts, the IPMI. For each: when its password was changed, when it ends, whether it is still **the password Nutanix ships**, and for an admin the vault account kept for it (user name `admin`, **For** `Prism Central pc-1` or `Prism Element cluster-a`), or **Not in the vault**.
+
+**No password is read, and none is changed.** The list comes from one call of Prism Central (clustermgmt, `system-user-passwords`), with the account that reads.
+
+| The page says | Then |
+|---|---|
+| This Prism Central did not give its system users | Its API has no such list, or the account that reads may not see it. Tell me the version of your Prism Central: `docker compose exec api python -m itfactory prism-check` |
+| Password of Nutanix | Change it in Prism today: it is the first thing an attacker tries |
+| Ends in … days, in amber | Within 14 days. The admin of a Prism Central is also a Linux account there: it ends by itself |
+| Not in the vault | **Vault, Add**: user name `admin`, **For** the Prism Central or the cluster |
+
+**Not in 2.7e: the change itself.** You asked for the admin passwords to be changed by IT Factory on a schedule, with the vault updated (24 December). It is not built: it writes the admin password of a Prism Central or of a cluster, with a call that was never tried, on an API whose version on your Prism Central is not known. A change that fails halfway can lock the admin out of a cluster. This page is its first part: once it has shown what your Prism Central answers, the change comes by hand first (one account, its steps shown, the new password saved in the vault before Prism is asked, then a sign-in with it), then on a schedule.
+
+**Tried in my workspace:** with the stand-in Prism Central of the tests, in a browser, wide and on a phone. **Never tried on a real Prism Central.**
+
+**Check:** the page lists `admin` of your Prism Central with a date of change you recognise.
+
 # Part 2. Testing
 
 ## Test 1. Automated tests
