@@ -4,6 +4,7 @@ import { AppIcon } from '../core/appicon';
 import { ENGINES } from '../core/devops';
 import { Base } from '../core/page';
 import { S, me } from '../core/state';
+import { Buckets, Shares } from '../nasviews';
 import { type Made, MadeDbs } from './MadeDbs';
 
 // 2.6e (Jerem, 21 December 2026, 18:32 and 19:45): the menus of Applications. One page for the six lists; the overview lists the ones the person sees.
@@ -22,8 +23,8 @@ interface Row {
 const KIND: Record<string, [kind: string, title: string, lead: string]> = {
   Databases: ['databases', 'Databases', 'The databases of NDB that you or your team own, and those typed in Components.'],
   Kubernetes: ['kubernetes', 'Kubernetes', 'The Kubernetes clusters, those of NKP first: their versions, their node pools, the state of their nodes.'],
-  ObjectStores: ['objects', 'Object storage', 'Nutanix Objects: the versions each Prism Central and cluster runs, and the object stores typed in Components.'],
-  FileServers: ['files', 'Files', 'Nutanix Files: the versions each Prism Central and cluster runs, and the file servers typed in Components.'],
+  ObjectStores: ['objects', 'Object storage', 'Nutanix Objects: the object stores and their buckets, as each Prism Central gives them. IT Factory only reads.'], // 2.7e
+  FileServers: ['files', 'Files', 'Nutanix Files: the file servers, their shares and who may open them, as each Prism Central gives them. IT Factory only reads.'], // 2.7e
   AiServices: ['ai', 'AI', 'Nutanix Enterprise AI: the versions each Prism Central and cluster runs, and what is typed in Components.'],
   DevOps: ['devops', 'DevOps tools', 'The tools of your team: is it up, its version, its certificate, and how to open it.'], // 2.6j, its own page
   Library: ['library', 'Software library', 'Vendor files, sources, ISOs and disk images, and what golden images are built from.'], // 2.6g, its own page
@@ -82,7 +83,21 @@ export class AppList extends Base<St> {
             </p>
           ) : null}
           {page === 'Databases' ? <MadeDbs made={s.made} boss={s.boss} me={me()} admin={S.role === 'Admin'} onDone={() => void this.load()} /> : null}
-          {s.rows === null ? <p className="muted">Reading…</p> : k ? <Rows rows={s.rows} page={page} until={s.until} /> : <Tiles n={s.n} />}
+          {page === 'FileServers' ? <Shares /> : page === 'ObjectStores' ? <Buckets /> : null}
+          {(page === 'FileServers' || page === 'ObjectStores') && s.rows?.length ? <h2 className="h2 m-0">Versions, and what is typed in Components</h2> : null}
+          {s.rows === null ? (
+            <p className="muted">Reading…</p>
+          ) : k ? (
+            page === 'FileServers' || page === 'ObjectStores' ? (
+              s.rows.length ? (
+                <Rows rows={s.rows} page={page} until={s.until} />
+              ) : null
+            ) : (
+              <Rows rows={s.rows} page={page} until={s.until} />
+            )
+          ) : (
+            <Tiles n={s.n} />
+          )}
         </div>
       </Shell>
     );

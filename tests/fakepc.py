@@ -99,11 +99,13 @@ class PC:
              "microseg/config/policies": "pols", "microseg/config/address-groups": "ags", "microseg/config/service-groups": "sgs",
              "datapolicies/config/protection-policies": "pps", "volumes/config/volume-groups": "vgs", "volumes/config/iscsi-clients": "iscsi", "iam/authn/users": "users",
              "iam/authn/user-groups": "ugs", "iam/authz/roles": "roles", "iam/authz/authorization-policies": "acps",  # 2.6b: who may do what
-             "dataprotection/config/recovery-points": "rps", "lifecycle/resources/entities": "lcm"}
+             "dataprotection/config/recovery-points": "rps", "lifecycle/resources/entities": "lcm",
+             "files/config/file-servers": "fss", "objects/config/object-stores": "oss"}  # 2.7e
+    UNDER = {"mount-targets": "shares", "buckets": "buckets", "quota-policies": "quotas"}  # 2.7e: the lists under a file server, a share, an object store: each row says its owner in "_of"
 
     def __init__(self, url: str, name: str, has: str = "v4.2"):
         self.url, self.name, self.has, self.ext = url, name, has, u(name)
-        self.db = {k: {} for k in set(self.LISTS.values())}
+        self.db = {k: {} for k in {*self.LISTS.values(), *self.UNDER.values()}}
         self.plans: dict[str, dict] = {}  # v3: uuid -> {"spec", "metadata"}
         self.etags: dict[str, int] = {}
         self.tasks: dict[str, dict] = {}
@@ -225,6 +227,8 @@ class Prisms:
             return self.listed(list(pc.db[PC.LISTS[key]].values()), query, key)
         if key.startswith("prism/config/tasks/"):
             return self.task(pc, parts[-1])
+        if method == "GET" and area in ("files", "objects") and parts[-1] in PC.UNDER and len(parts) >= 4:  # 2.7e
+            return self.listed([{k: v for k, v in x.items() if k != "_of"} for x in pc.db[PC.UNDER[parts[-1]]].values() if x["_of"] == parts[-2]], query, key)
         if area == "monitoring" and method == "GET" and parts[0] == "serviceability":
             return self.lines(self.said.get(f"{pc.name} {parts[1]}", []), query)
         if "stats" in parts[:2] and "$samplingInterval=" in query and "$samplingInterval=3600" not in query:

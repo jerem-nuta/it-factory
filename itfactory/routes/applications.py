@@ -56,10 +56,26 @@ def rows(c: Ctx, kind: str) -> list[dict]:
     return out
 
 
+@router.get("/api/apps/files/shares")
+def file_shares(who: str = "", c: Ctx = Depends(signed_in)):
+    """2.7e: the file servers and their shares, as Prism Central gave them: GET /api/apps/files/shares. who: what a person or a group may open (who manages Files)."""
+    from .. import nas
+
+    return nas.files(c, who[:300])
+
+
+@router.get("/api/apps/objects/buckets")
+def object_buckets(c: Ctx = Depends(signed_in)):
+    """2.7e: the object stores and their buckets: GET /api/apps/objects/buckets."""
+    from .. import nas
+
+    return nas.objects(c)
+
+
 @router.get("/api/apps/{kind}")
 def app_list(kind: str, c: Ctx = Depends(signed_in)):
     """GET /api/apps/{kind}: the rows of one menu of Applications, for the person (signed in; the menu itself decides, in core.signed_in)."""
     if kind not in KINDS:
         raise Stop(404, "No such menu.")
     got = sorted(rows(c, kind), key=lambda r: (r.get("on", "").lower(), r["name"].lower(), r.get("product", "")))
-    return {"kind": kind, "rows": got, "until": "" if kind in ("databases", "kubernetes", "business") else "a later version"}
+    return {"kind": kind, "rows": got, "until": "" if kind in ("databases", "kubernetes", "business", "files", "objects") else "a later version"}  # 2.7e: Files and Objects are read

@@ -59,8 +59,8 @@ MENUS: dict[str, Menu] = {
     # profile"; "Yes objects files, any new addons, nai"): the group Applications. A new service is a line here, hidden until it is given.
     "databases": Menu("Databases", ("Databases", "NewDatabase"), ("/apps/databases", "/databases"), manage=True, group="Applications"),
     "kubernetes": Menu("Kubernetes", ("Kubernetes",), ("/apps/kubernetes", "/kubernetes"), start="hidden", group="Applications"),
-    "objects": Menu("Object storage", ("ObjectStores",), ("/apps/objects",), start="hidden", group="Applications"),
-    "files": Menu("Files", ("FileServers",), ("/apps/files",), start="hidden", group="Applications"),
+    "objects": Menu("Object storage", ("ObjectStores",), ("/apps/objects",), manage=True, start="hidden", group="Applications"),  # 2.7e: Manages sees every bucket
+    "files": Menu("Files", ("FileServers",), ("/apps/files",), manage=True, start="hidden", group="Applications"),  # 2.7e: Manages sees every share and its rights
     "ai": Menu("AI", ("AiServices",), ("/apps/ai",), start="hidden", group="Applications"),
     "apps": Menu("Business applications", ("BizApps",), ("/apps/business",), group="Applications"),
     # 2.6j (Jerem, 22 December 2026, 18:38: "a devops tool box for solutions like awx or terraform")

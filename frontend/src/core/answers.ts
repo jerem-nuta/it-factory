@@ -6038,6 +6038,7 @@ export interface Answers {
   'POST /api/library/prism': { ok: boolean; tasks: string[]; skipped: { file: string; pc: string; why: string }[] };
   'POST /api/library/prism/category': { ok: boolean; was: boolean };
   'GET /api/kubernetes/found': KubeFound;
+  'GET /api/apps/objects/buckets': import('../nasviews').ObjectsView;
   'GET /api/admin/kubernetes/usual': KubeUsual;
   'PUT /api/admin/kubernetes/usual': { ok: boolean };
   'POST /api/admin/nkp-machines/key': { type: string; fp: string };
