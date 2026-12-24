@@ -60,6 +60,7 @@ NOT_SENT = {  # what Prism Central adds by itself: not sent when a deleted objec
     "category": ("ownerUuid", "associations", "detailedAssociations", "type"),
 }
 LISTS = {
+    "image": "vmm/v4.0/content/images",  # 2.7d
     "subnet": "networking/v4.0/config/subnets",
     "container": "clustermgmt/v4.0/config/storage-containers",
     "policy": "microseg/v4.0/config/policies",
@@ -68,7 +69,7 @@ LISTS = {
     "vg": "volumes/v4.0/config/volume-groups",
 }
 WORD = {"subnet": "the subnet", "container": "the storage container", "policy": "the security policy", "protect": "the protection policy", "category": "the category", "plan": "the recovery plan",
-        "vg": "the volume group"}
+        "vg": "the volume group", "image": "the image"}
 done = lambda detail="", **more: {"state": "done", "detail": detail, **more}  # noqa: E731
 exists = lambda detail="", **more: {"state": "exists", "detail": detail, **more}  # noqa: E731
 failed = lambda detail: {"state": "failed", "detail": detail}  # noqa: E731

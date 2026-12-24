@@ -9,6 +9,7 @@ account that writes of IT operations, both in Activity. Nothing is written in a 
 
 import datetime as dt
 import hashlib
+import re
 import threading
 
 import httpx
@@ -20,6 +21,8 @@ from .net import Refused
 from .tables import Element, LibraryFile, new_id
 
 IMAGES = "/api/vmm/v4.0/content/images"
+CATEGORY = "NKPImage"  # 2.7d (Jerem, 24 December 2026, 09:22: "Using a tag ? Maybe or catégories"): its value is the version of NKP
+WHY = "The node images of NKP, by version. Put by IT Factory."
 DISK = (".qcow2", ".img", ".raw", ".vmdk")
 INLINE = False  # tests
 STREAM = None  # tests: gives the bytes of an image of a pretended Prism Central
@@ -105,10 +108,12 @@ def add(c: Ctx, x: LibraryFile, f: dict) -> str:
         "source": {"$objectType": "vmm.v4.content.UrlSource", "url": f"{base()}/library/f/{token}"},
         "clusterLocationExtIds": clusters,
     }
-    c.audit("Image sent to Prism Central", name, f"{x.name} to {pc.name}, on {', '.join(known[k] for k in clusters)}, from a link that ends {until:%d %b %H:%M} UTC")
+    cat = nkp_of(x)  # 2.7d: a node image of NKP gets the category that says its version
+    more = f", with the category {CATEGORY}: {cat}" if cat else ""
+    c.audit("Image sent to Prism Central", name, f"{x.name} to {pc.name}, on {', '.join(known[k] for k in clusters)}, from a link that ends {until:%d %b %H:%M} UTC{more}")
     tid = tasks.begin(c.s, "library", x.id, f"{name} to {pc.name}", by=c.me, by_name=c.name, total=100)
     c.s.commit()
-    args = (tid, x.id, pc.id, pc.name, doc, c.me)
+    args = (tid, x.id, pc.id, pc.name, doc, c.me, cat)
     if INLINE:
         _add(*args)
     else:
@@ -116,16 +121,22 @@ def add(c: Ctx, x: LibraryFile, f: dict) -> str:
     return tid
 
 
-def _add(tid: str, fid: str, pc_id: str, pc: str, doc: dict, who: str) -> None:
+def _add(tid: str, fid: str, pc_id: str, pc: str, doc: dict, who: str, cat: str = "") -> None:
     w = tasks.Work(tid)
     try:
         with db.session() as s, itops.writer(s, pc_id) as get:
-            st, ans = prismdr._send(get, "POST", IMAGES, doc, {})
-            r = (
-                prismwrite.follow(get, ans, wait=6 * 3600, tell=lambda pct: w.count(pct, 100))
-                if 200 <= st < 300
-                else {"state": "failed", "detail": prismwrite.why(st, ans, "add this image")}
-            )
+            made = prismdr.ensure_category(get, CATEGORY, cat, WHY) if cat else {"state": "exists", "ext": ""}
+            if made["state"] == "failed":
+                st, ans, r = 0, {}, made
+            else:
+                if cat:
+                    doc = doc | {"categoryExtIds": [made.get("ext") or prismdr.find_category(get, CATEGORY, cat)]}
+                st, ans = prismdr._send(get, "POST", IMAGES, doc, {})
+                r = (
+                    prismwrite.follow(get, ans, wait=6 * 3600, tell=lambda pct: w.count(pct, 100))
+                    if 200 <= st < 300
+                    else {"state": "failed", "detail": prismwrite.why(st, ans, "add this image")}
+                )
         good = r["state"] != "failed"
         said = (
             f"{doc['name']} is on {pc}."
@@ -146,6 +157,84 @@ def _add(tid: str, fid: str, pc_id: str, pc: str, doc: dict, who: str) -> None:
         w.end("done" if good else "failed", said[:500])
     except Exception as e:
         w.end("failed", str(e)[:300] if isinstance(e, Refused) else web.why(e) if isinstance(e, httpx.HTTPError) else type(e).__name__)
+
+
+def nkp_of(x: LibraryFile) -> str:
+    """The version of NKP a file is a node image of, or nothing."""
+    return x.version if x.product == "nkp" and x.kind == "Disk image" and re.fullmatch(r"\d+\.\d+\.\d+", x.version or "") else ""
+
+
+def add_many(c: Ctx, f: dict) -> dict:
+    """2.7d (Jerem, 24 December 2026, 10:01 and 10:06): several files to several Prism Centrals and their clusters, in one go.
+
+    f: {"files": [ids], "targets": [{"pc": id, "clusters": [extIds]}]}. Each image keeps the name of its file. Everything is checked before the first
+    one starts; an image that a Prism Central has already under that name is left as it is, and said. Gives {"tasks": [...], "skipped": [...]}.
+    """
+    library.boss(c)
+    ids, targets = [str(i) for i in f.get("files") or []], [t for t in f.get("targets") or [] if isinstance(t, dict)]
+    if not ids or not targets:
+        raise Stop(400, "Choose one file and one Prism Central at least.")
+    if len(ids) * len(targets) > 40:
+        raise Stop(400, "40 images at most in one go: send them in two times.")
+    files = []
+    for i in ids:
+        x = c.s.get(LibraryFile, i)
+        if x is None or x.state != "kept" or not x.name.lower().endswith(library.IMAGES) or library.there(x):
+            raise Stop(400, f"{x.name if x else 'A file'} cannot be sent: it is not kept on this server, or it is not an ISO or a disk image.")
+        files.append(x)
+    seen = {}
+    for t in targets:
+        pc = c.s.get(Element, str(t.get("pc") or ""))
+        if pc is None or not any(p["id"] == pc.id for p in prisms(c.s)) or not t.get("clusters"):
+            raise Stop(400, "Choose the Prism Central, and one of its clusters at least.")
+        seen[pc.id] = (pc, where(c.s, pc.id))
+        if any(str(k) not in {k["id"] for k in seen[pc.id][1]["clusters"]} for k in t["clusters"]):
+            raise Stop(400, f"A cluster is not on {pc.name}.")
+    tasks_, skipped = [], []
+    for x in files:
+        for t in targets:
+            pc, there = seen[str(t["pc"])]
+            if any(i["name"].lower() == x.name.lower() for i in there["images"]):
+                skipped.append({"file": x.name, "pc": pc.name, "why": "It has an image of this name already"})
+                continue
+            tasks_.append(add(c, x, {"pc": pc.id, "name": x.name, "clusters": t["clusters"], "description": str(f.get("description") or "")}))
+    return {"tasks": tasks_, "skipped": skipped}
+
+
+def mark(c: Ctx, f: dict) -> dict:
+    """Put the category NKPImage: <version> on an image that a Prism Central has already (sample 13). f: {"pc", "image": its name, "version"}."""
+    library.boss(c)
+    pc, name, version = c.s.get(Element, str(f.get("pc") or "")), str(f.get("image") or ""), str(f.get("version") or "")
+    if pc is None or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise Stop(400, "Choose the Prism Central, and the version of NKP this image is made for, such as 2.19.0.")
+    try:
+        with itops.writer(c.s, pc.id) as get:
+            ext = next((i["id"] for i in where(c.s, pc.id)["images"] if i["name"] == name and not i["iso"]), "")
+            if not ext:
+                raise Stop(404, f"{name} is not a disk image of {pc.name} any more.")
+            made = prismdr.ensure_category(get, CATEGORY, version, WHY)
+            if made["state"] == "failed":
+                raise Refused(made["detail"])
+            cat = made.get("ext") or prismdr.find_category(get, CATEGORY, version)
+            st, ans, _ = get("GET", f"/api/prism/v4.0/config/categories?$filter=key eq '{CATEGORY}'&$limit=100")
+            every = {str(x.get("extId")) for x in (ans.get("data") or [] if st == 200 else [])}
+
+            def edit(doc):
+                have = [str(i) for i in doc.get("categoryExtIds") or []]
+                if cat in have:
+                    return False
+                doc["categoryExtIds"] = [i for i in have if i not in every] + [cat]  # one version on an image
+                return None
+
+            r = prismwrite.change(get, "image", ext, edit, f"put the category on {name}")
+    except Refused as e:
+        raise Stop(502, str(e)) from None
+    except httpx.HTTPError as e:
+        raise Stop(502, web.why(e)) from None
+    if r["state"] == "failed":
+        raise Stop(502, r["detail"])
+    c.audit("Category put on an image", name, f"{CATEGORY}: {version}, on {pc.name}")
+    return {"ok": True, "was": r["state"] == "exists"}
 
 
 def copy(c: Ctx, f: dict) -> str:

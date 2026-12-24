@@ -417,8 +417,8 @@ function Load({ v, done }: { v: All; done: () => void }) {
       {last.st && last.st !== 'running' ? <Last v={v} /> : null}
       {v.bundles.length ? null : (
         <p className="m-0" style={LOOK}>
-          No bundle in the library. Download <span className="mono fs-14">nkp-air-gapped-bundle</span> from the Nutanix portal, with its SHA-256, then <a href="#Library/upload">upload it</a>: product
-          Nutanix Kubernetes Platform, kind Bundle.
+          No bundle in the library. Download <span className="mono fs-14">nkp-air-gapped-bundle</span> from the Nutanix portal, with its SHA-256, then <a href="#Library/upload">upload it</a>, or{' '}
+          <a href="#Library/nutanix-link">fetch it with its link</a>: product Nutanix Kubernetes Platform, kind Bundle.
         </p>
       )}
       <div style={TWO}>

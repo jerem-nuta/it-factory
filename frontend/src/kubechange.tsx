@@ -565,6 +565,30 @@ export function NewCluster({ first }: { first: boolean }) {
                 'Choose',
               )
             : text('Image of the nodes', 'image', 'nkp-rocky-9.8-release-cis-1.36.2….qcow2', got?.why ? `Not read from ${pc?.name}: ${got.why}` : 'Its name in Prism Central')}
+          {(() => {
+            const img = got?.images.find((x) => x.name === form.image);
+            return img && !img.nkp && ver && c.first ? (
+              <div className="row wrap gap-10 middle">
+                <span className="muted fs-14">Known by its name, which says the Kubernetes only. A category says the exact version of NKP, and stays when the image is renamed.</span>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    window.confirm(`Put the category NKPImage: ${ver} on ${img.name} in ${pc?.name}? Nothing else changes on the image.`) &&
+                    void call('POST', '/api/library/prism/category', { form: { pc: pc?.id, image: img.name, version: ver } }).then(
+                      () => {
+                        toast(`${img.name} is marked for NKP ${ver}`);
+                        setAgain(again + 1);
+                      },
+                      (e) => toast(why(e)),
+                    )
+                  }
+                >
+                  Put the category NKPImage: {ver} on it
+                </button>
+              </div>
+            ) : null;
+          })()}
           {got && !got.images.some((x) => x.fits && x.here) ? (
             <p className="m-0" style={LOOK}>
               {pc?.name} has no node image for {ver ? `NKP ${ver}` : 'this version'} on {pe?.name}.{' '}

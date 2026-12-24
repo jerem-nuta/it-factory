@@ -180,6 +180,11 @@
     "$select"
    ]
   },
+  "GET vmm content/images/{extId}": {
+   "body": "",
+   "headers": [],
+   "query": []
+  },
   "GET vmm content/images/{imageExtId}/file": {
    "body": "",
    "headers": [],
@@ -292,6 +297,13 @@
   "PUT networking config/subnets/{extId}": {
    "body": "networking.v4.config.Subnet",
    "headers": [],
+   "query": []
+  },
+  "PUT vmm content/images/{extId}": {
+   "body": "vmm.v4.content.Image",
+   "headers": [
+    "If-Match"
+   ],
    "query": []
   }
  },

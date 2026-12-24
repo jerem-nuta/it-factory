@@ -4,6 +4,8 @@ import { call } from '../core/api';
 import { AppIcon } from '../core/appicon';
 import { ALERT, AMBER, BLUE, CODE, GREEN, LOOK, RED, SEG, SEGB, TABLE, TD, TH, day, size, who, why, type Lib, type LibFile, type LibProduct, type LibVersions } from '../core/library';
 import { Base } from '../core/page';
+import { FromNutanix } from '../nutanixlink';
+import { SendImages } from '../sendimages';
 import { FromOracle } from '../oraclefiles';
 import { AddApp, Distros, DropApp, Families } from '../libviews';
 import { Images, LibTabs, type LibView } from './Images';
@@ -64,13 +66,17 @@ export class Library extends Base<St> {
             ? 'Copy from Prism Central'
             : at === 'oracle-files'
               ? 'Fetch from Oracle'
-              : at === 'prism'
-                ? 'Add to Prism Central'
-                : at === 'images' && id === 'load'
-                  ? 'Load an NKP version'
-                  : p
-                    ? p.label
-                    : 'Software library';
+              : at === 'nutanix-link'
+                ? 'Fetch with a link of Nutanix'
+                : at === 'send'
+                  ? 'Send images to Prism Central'
+                  : at === 'prism'
+                    ? 'Add to Prism Central'
+                    : at === 'images' && id === 'load'
+                      ? 'Load an NKP version'
+                      : p
+                        ? p.label
+                        : 'Software library';
     return (
       <Shell area="user" page="Library" v={v}>
         <div className="grow border-box col gap-18 min-0" style={{ padding: '28px' }}>
@@ -113,6 +119,10 @@ export class Library extends Base<St> {
             <Fetch lib={lib} first={id} onDone={reload} />
           ) : at === 'oracle-files' ? (
             <FromOracle onDone={reload} />
+          ) : at === 'nutanix-link' ? (
+            <FromNutanix onDone={reload} />
+          ) : at === 'send' ? (
+            <SendImages lib={lib} onDone={reload} />
           ) : at === 'copy' ? (
             <CopyIn lib={lib} onDone={reload} />
           ) : at === 'prism' ? (
@@ -183,6 +193,9 @@ function Products({ lib, view, onDone }: { lib: Lib; view: LibView; onDone: () =
             </a>
             <a href="#Library/fetch" className="btn">
               Fetch from a project site
+            </a>
+            <a href="#Library/send" className="btn">
+              Send images to Prism Central
             </a>
             <a href="#Library/copy" className="btn">
               Copy from Prism Central
@@ -345,6 +358,11 @@ function Product({ lib, p, onDone }: { lib: Lib; p: LibProduct; onDone: () => vo
           {p.key === 'oracle' || p.key === 'oraclegrid' ? (
             <a href="#Library/oracle-files" className="btn">
               Fetch from Oracle
+            </a>
+          ) : null}
+          {p.key === 'nkp' ? (
+            <a href="#Library/nutanix-link" className="btn">
+              Fetch with a link of Nutanix
             </a>
           ) : null}
           {p.own && !mine.some((f) => f.state !== 'refused') ? <DropApp p={p} onDone={onDone} /> : null}

@@ -40,7 +40,8 @@ CALLS = (  # method, area, the address after the version
     ("GET", "volumes", "config/volume-groups/{volumeGroupExtId}/external-iscsi-attachments"), ("GET", "volumes", "config/volume-groups/{volumeGroupExtId}/category-associations"),
     ("DELETE", "volumes", "config/volume-groups/{extId}"),
     # 2.6g: ISOs and disk images between the Software library and Prism Central
-    ("GET", "vmm", "content/images"), ("POST", "vmm", "content/images"), ("GET", "vmm", "content/images/{imageExtId}/file"))
+    ("GET", "vmm", "content/images"), ("POST", "vmm", "content/images"),
+    ("GET", "vmm", "content/images/{extId}"), ("PUT", "vmm", "content/images/{extId}"), ("GET", "vmm", "content/images/{imageExtId}/file"))
 PROJECTS = {"prism": "v4.4", "vmm": "v4.3", "microseg": "v4.3"}  # 2.6k: the first version of each area that knows projects (its packages 4.0 to 4.4 read)
 ADDRESS = re.compile(r"^/api/([a-z]+)/v4\.0/(.*)$", re.S)
 NUMBER = re.compile(r"^v(\d+)\.(\d+)(?:\.([ab]\d+))?$")

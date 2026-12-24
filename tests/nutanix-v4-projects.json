@@ -76,6 +76,11 @@
     "$select"
    ]
   },
+  "GET vmm content/images/{extId}": {
+   "body": "",
+   "headers": [],
+   "query": []
+  },
   "GET vmm content/images/{imageExtId}/file": {
    "body": "",
    "headers": [],
@@ -114,6 +119,13 @@
   "PUT microseg config/policies/{extId}": {
    "body": "microseg.v4.config.NetworkSecurityPolicy",
    "headers": [],
+   "query": []
+  },
+  "PUT vmm content/images/{extId}": {
+   "body": "vmm.v4.content.Image",
+   "headers": [
+    "If-Match"
+   ],
    "query": []
   }
  },

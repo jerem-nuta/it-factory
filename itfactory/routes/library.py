@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from .. import buildsets, buildvm, config, directory, libfetch, libimages, liboracle, library, libversions, menus, registry
+from .. import buildsets, buildvm, config, directory, libfetch, libimages, libnutanix, liboracle, library, libversions, menus, registry
 from ..answer import APIRouter
 from ..core import Ctx, Stop, admin, signed_in
 from ..db import session
@@ -236,6 +236,19 @@ def oracle_fetch(body: FormIn, c: Ctx = Depends(signed_in)):
 # ---------- upload
 
 
+@router.post("/api/library/nutanix/look")
+def nutanix_look(body: FormIn, c: Ctx = Depends(signed_in)):
+    """What a link of the Nutanix portal says: POST /api/library/nutanix/look. Nothing is called, nothing is kept."""
+    library.boss(c)
+    return libnutanix.look(c.s, str(body.form.get("link") or ""))
+
+
+@router.post("/api/library/nutanix")
+def nutanix_fetch(body: FormIn, c: Ctx = Depends(signed_in)):
+    """Fetch one file with the link of the person: POST /api/library/nutanix. The link stays in memory only. Activity: "Library fetch started"."""
+    return {"ok": True, "task": libnutanix.start(c, body.form)}
+
+
 @router.post("/api/library/guess")
 def guess(body: FormIn, c: Ctx = Depends(signed_in)):
     """What the name of a file says of it."""
@@ -366,6 +379,20 @@ def prism(pc_id: str, c: Ctx = Depends(signed_in)):
     """The clusters and the images of one Prism Central, read now."""
     library.boss(c)
     return libimages.where(c.s, pc_id)
+
+
+@router.post("/api/library/prism")
+def to_prisms(body: FormIn, c: Ctx = Depends(signed_in)):
+    """Several files to several Prism Centrals and their clusters: POST /api/library/prism. Activity: "Image sent to Prism Central", once for each."""
+    return {"ok": True} | libimages.add_many(c, body.form)
+
+
+@router.post("/api/library/prism/category")
+def prism_category(body: FormIn, c: Ctx = Depends(signed_in)):
+    """Put the category NKPImage on an image of a Prism Central: POST /api/library/prism/category. Activity: "Category put on an image"."""
+    got = libimages.mark(c, body.form)
+    c.s.commit()
+    return got
 
 
 @router.post("/api/library/files/{file_id}/prism")
