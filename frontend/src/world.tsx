@@ -706,8 +706,30 @@ function TalkLevel({ d }: { d: any }) {
   );
 }
 
+interface SiteBox {
+  ref: string;
+  name: string;
+  health?: string;
+  containers?: { name: string; vms: number; pct?: number | null }[];
+}
+interface SiteRow {
+  box: SiteBox;
+  kids: SiteRow[];
+}
+interface SiteLink {
+  a: string;
+  b: string;
+  k: string;
+}
+
 function SiteLevel({ d, go, onlyMe }: { d: any; go: any; onlyMe: boolean }) {
   const root = React.useRef(null);
+  // 2.7f (Jerem, 24 December 2026, 21:26, a picture of his site: "Can you optimize the way it is presented ?"): the lines of one box at a
+  // time (pointed at, or pinned by its Linked to), the 3 fullest containers of a cluster, and what manages the clusters side by side
+  const [hot, setHot] = React.useState(''),
+    [pin, setPin] = React.useState(''),
+    [every, setEvery] = React.useState(false),
+    [opened, setOpened] = React.useState<string[]>([]);
   if (d.refused) return <p className="wm-muted">{d.refused}</p>;
   if (d.view === 'physical')
     return (
@@ -767,43 +789,97 @@ function SiteLevel({ d, go, onlyMe }: { d: any; go: any; onlyMe: boolean }) {
     const i = rows.findIndex((t: any) => ['compute', 'storage', 'services'].includes(t.id));
     rows.splice(i < 0 ? rows.length : i, 0, { id: 'mgmt', name: 'Management and clusters', boxes: [], tree });
   }
-  const box = (b: any, look: boolean) => (
-    <div key={b.ref} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <Box b={b} wire={b.ref} dim={onlyMe && !look} open={() => go({ lv: 'focus', ref: b.ref })} />
-      {b.containers ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '0 6px' }}>
-          {b.containers.map((x: any) => (
-            <div key={x.name} className="wm-bs">
-              {x.name + ' · ' + nOf(x.vms, 'VM', 'VMs') + (x.pct !== undefined && x.pct !== null ? ' · ' + x.pct + '% full' : '')}
-              {bar(x.pct)}
-            </div>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  );
-  const edges = d.links
-    .filter((l: any) => !tied.has(l.a + ' ' + l.b))
-    .map((l: any) => ({
+  const loose: any[] = d.links.filter((l: SiteLink) => !tied.has(l.a + ' ' + l.b));
+  const named = new Map<string, string>(),
+    near = new Map<string, string[]>();
+  d.tiers.forEach((t: { boxes: SiteBox[] }) => t.boxes.forEach((b) => named.set(b.ref, b.name)));
+  const name = (x: SiteRow) => {
+    named.set(x.box.ref, x.box.name);
+    x.kids.forEach(name);
+  };
+  (tree as SiteRow[]).forEach(name);
+  for (const l of loose) {
+    near.set(l.a, [...(near.get(l.a) || []), named.get(l.b) || '']);
+    near.set(l.b, [...(near.get(l.b) || []), named.get(l.a) || '']);
+  }
+  const box = (b: SiteBox, look: boolean) => {
+    const all = (b.containers || []).slice().sort((x, y) => (y.pct ?? -1) - (x.pct ?? -1)),
+      whole = opened.includes(b.ref) || all.length <= 4,
+      to = [...new Set((near.get(b.ref) || []).filter(Boolean))].sort();
+    return (
+      <div
+        key={b.ref}
+        style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+        onMouseEnter={() => setHot(b.ref)}
+        onMouseLeave={() => setHot('')}
+        onFocus={() => setHot(b.ref)}
+        onBlur={() => setHot('')}
+      >
+        <Box b={b} wire={b.ref} dim={onlyMe && !look} open={() => go({ lv: 'focus', ref: b.ref })} />
+        {all.length ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '0 6px' }}>
+            <div className="wm-bs">{nOf(all.length, 'container', 'containers') + (whole ? '' : ', the fullest:')}</div>
+            {(whole ? all : all.slice(0, 3)).map((x) => (
+              <div key={x.name} className="wm-bs" style={{ overflowWrap: 'anywhere' }}>
+                {x.name + ' · ' + nOf(x.vms, 'VM', 'VMs') + (x.pct !== undefined && x.pct !== null ? ' · ' + x.pct + '% full' : '')}
+                {bar(x.pct ?? null)}
+              </div>
+            ))}
+            {all.length > 4 ? (
+              <button type="button" className="wm-more" aria-expanded={whole} onClick={() => setOpened(whole ? opened.filter((r) => r !== b.ref) : [...opened, b.ref])}>
+                {whole ? 'Only the 3 fullest' : '+' + (all.length - 3) + ' more'}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {to.length && !every ? (
+          <button type="button" className="wm-more" aria-pressed={pin === b.ref} title="Show or hide its lines" onClick={() => setPin(pin === b.ref ? '' : b.ref)} style={{ padding: '0 6px' }}>
+            {'Linked to ' + to.slice(0, 3).join(', ') + (to.length > 3 ? ' and ' + (to.length - 3) + ' more' : '')}
+          </button>
+        ) : null}
+      </div>
+    );
+  };
+  const one = hot || pin;
+  const edges = loose
+    .filter((l) => every || (one && (l.a === one || l.b === one)))
+    .map((l) => ({
       a: l.a,
       b: l.b,
       color: l.k === 'net' || l.k === 'stop' ? 'var(--m-wire)' : 'var(--m-line)',
       dash: l.k === 'limit' ? '5 4' : undefined,
-      faint: l.k === 'net',
+      faint: every && l.k === 'net', // the lines of one box are few: drawn plainly
     }))
     // 2.4d: a Kubernetes cluster and the AHV clusters its nodes run on
     .concat((d.k8s || []).flatMap((k: any) => (k.refs || []).map((r: any, i: number) => ({ a: r, b: 'k8s:' + k.id, color: 'var(--m-wire)', dash: '4 4', mode: 'side', side: 'l', off: 10 + 6 * i }))));
   return (
     <div ref={root} style={{ position: 'relative' }}>
-      <Wires root={root} edges={edges} dep={JSON.stringify(edges)} />
+      <Wires root={root} edges={edges as never} dep={JSON.stringify(edges)} />
       <div className="wm-layer" style={{ display: 'flex', flexDirection: 'column', gap: 26 }}>
         {d.tiers.length || (d.clouds || []).length || (d.k8s || []).length ? null : <p className="wm-muted">Nothing on this site that you may see.</p>}
+        {loose.length ? (
+          <div className="wm-row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button type="button" className="wm-chip" aria-pressed={every} onClick={() => setEvery(!every)} style={{ cursor: 'pointer', font: 'inherit' }}>
+              {every ? 'Show the lines of one box at a time' : 'Show every line (' + loose.length + ')'}
+            </button>
+            {every ? null : <span className="wm-muted">Point at a box, or press its Linked to, to see its lines.</span>}
+          </div>
+        ) : null}
         {rows.map((t: any) => (
           <section key={t.id} aria-label={t.name}>
             <h3 className="wm-h" style={{ marginBottom: 8 }}>
               {t.name}
             </h3>
-            {t.tree ? <Managed rows={t.tree} draw={box} wide /> : null}
+            {t.tree ? (
+              <ul className="wm-tree wide wm-frames">
+                {(t.tree as SiteRow[]).map((x) => (
+                  <li key={x.box.ref || x.box.name} className={x.kids.length > 2 ? 'wm-span3' : x.kids.length === 2 ? 'wm-span2' : undefined}>
+                    {box(x.box, needs(x))}
+                    {x.kids.length ? <Managed rows={x.kids} draw={box} /> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             {t.boxes.length ? (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 12, marginTop: t.tree ? 12 : 0 }}>
                 {t.boxes.map((b: any) => box(b, (b.health || 'ok') !== 'ok'))}
