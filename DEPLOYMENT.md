@@ -2714,7 +2714,7 @@ sudo docker compose -f docker-compose.test.yml run --rm test
 sudo docker compose -f docker-compose.test.yml down -v
 ```
 
-**Expected:** `2213 passed, 5 skipped`. 4 of the skipped need a real Active Directory: they ran against a Samba domain controller in my workspace (`ITF_TEST_SAMBA`). The fifth needs Keepalived, as on the server: it ran in my workspace with Keepalived 2.2.8. If the test container cannot reach the Debian mirror to install Git and ssh-keygen, the tests of the updater and of the signing key are skipped too: they need them. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
+**Expected:** `2265 passed, 5 skipped`. 4 of the skipped need a real Active Directory: they ran against a Samba domain controller in my workspace (`ITF_TEST_SAMBA`). The fifth needs Keepalived, as on the server: it ran in my workspace with Keepalived 2.2.8. If the test container cannot reach the Debian mirror to install Git and ssh-keygen, the tests of the updater and of the signing key are skipped too: they need them. GitLab and GitHub also run these tests by themselves at each push, when a runner is available.
 
 From 1.9, GitLab and GitHub first check the code quality: `ruff check .` for Python (rules in `ruff.toml`: errors, likely bugs, security, docstrings) and, in `frontend`, `npm run lint` (ESLint) and `npm run format` (Prettier). To run them on your PC, in the folder of the code:
 
